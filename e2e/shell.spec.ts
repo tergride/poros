@@ -77,6 +77,72 @@ test('the address of the local proxy says what it is and copies its links', asyn
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('http://127.0.0.1:2090')
 })
 
+test('the local proxy opens from the app menu and «Connection» with System on and in the advanced mode', async ({ page }) => {
+  await throughWizard(page)
+  const dialog = page.getByRole('dialog', { name: 'Локальный прокси' })
+  // With System the hint names no proxy: the menu and the settings still open it.
+  await page.getByTestId('system').click()
+  await expect(page.getByTestId('portal-proxy')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Меню' }).click()
+  await page.getByTestId('menu-proxy').click()
+  await expect(dialog).toContainText('http://127.0.0.1:2090')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+
+  await page.getByTestId('portal-settings').click()
+  await expect(page.getByTestId('kill-switch')).toBeVisible()
+  await expect(page.getByText('127.0.0.1:2090 — HTTP и SOCKS5 на одном порту')).toBeVisible()
+  await page.getByTestId('conn-proxy').click()
+  await expect(dialog).toBeVisible()
+  await shot(page, 'settings-conn-proxy')
+  await page.keyboard.press('Escape')
+
+  await page.getByTestId('mode-chip').click()
+  await page.getByTestId('mode-switch').click()
+  await expect(page).toHaveURL(/#\/adv\/settings\/conn$/)
+  await page.getByRole('button', { name: 'Меню' }).click()
+  await page.getByTestId('menu-proxy').click()
+  await expect(dialog).toContainText('socks5://127.0.0.1:2090')
+})
+
+test('the message, the site and the support of a provider show with its subscription in both modes', async ({ page }) => {
+  await throughWizard(page)
+  // A backup of this Poros with what a provider sends: a message, its site, and a support address that is no web page.
+  await page.getByTestId('portal-settings').click()
+  await page.getByRole('link', { name: 'Резервная копия', exact: true }).click()
+  const saving = page.waitForEvent('download')
+  await page.getByTestId('backup-create').click()
+  const file = JSON.parse((await import('node:fs')).readFileSync(await (await saving).path(), 'utf8')) as { groups: Record<string, unknown>[] }
+  Object.assign(file.groups[0]!, {
+    announce: 'Плановые работы 30 ноября с 02:00 до 05:00.\nПродлите подписку заранее.',
+    webPageUrl: 'https://provider.example.com/account',
+    supportUrl: 'javascript:alert(1)',
+  })
+  await page.getByTestId('backup-file').setInputFiles({ name: 'poros-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) })
+  await page.getByTestId('restore-confirm').click()
+  await expect(page.getByTestId('backup-restored')).toBeVisible()
+  await page.getByRole('link', { name: 'К серверам' }).click()
+
+  const opened = () => page.evaluate(() => (window as { porosOpenedUrls?: string[] }).porosOpenedUrls ?? [])
+  await expect(page.getByTestId('group-announce')).toHaveText('Плановые работы 30 ноября с 02:00 до 05:00.\nПродлите подписку заранее.')
+  await page.getByTestId('server-group').getByRole('button', { name: 'Действия с подпиской' }).click()
+  // Only a web page is offered: the shell would not open the other one either.
+  await expect(page.getByTestId('group-support')).toHaveCount(0)
+  await shot(page, 'main-provider')
+  await page.getByTestId('group-web-page').click()
+  expect(await opened()).toEqual(['https://provider.example.com/account'])
+
+  await page.getByRole('button', { name: 'Меню' }).click()
+  await page.getByTestId('segment-advanced').click()
+  await expect(page.getByTestId('profiles-table')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('group-announce')).toContainText('Плановые работы 30 ноября')
+  await page.getByRole('button', { name: 'Действия с группой' }).click()
+  await expect(page.getByTestId('group-support')).toHaveCount(0)
+  await page.getByTestId('group-web-page').click()
+  expect(await opened()).toEqual(['https://provider.example.com/account', 'https://provider.example.com/account'])
+})
+
 test('the first Start asks what to turn on, and TUN asks for rights', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('start').click()

@@ -5,14 +5,17 @@ import { useI18n } from 'vue-i18n'
 import AdminDialog from '@/components/main/AdminDialog.vue'
 import OptionRow from '@/components/settings/OptionRow.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
-import { Segmented, Switch } from '@/components/ui'
+import { Button, Segmented, Switch } from '@/components/ui'
 import { useConnect } from '@/composables/useConnect'
 import { useSetting, useSettingAction } from '@/composables/useSetting'
 import { useSettingsPage } from '@/composables/useSettingsBlock'
+import { localProxyHost } from '@/platform/core'
 import { KillSwitchAlways, KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
+import { useUiStore } from '@/stores/ui'
 
 const core = useCoreStore()
+const ui = useUiStore()
 const connect = useConnect()
 const { t } = useI18n()
 const allowLan = useSetting('allowLan')
@@ -43,6 +46,9 @@ const killSwitch = useSettingAction('killSwitch', (mode) => connect.setKillSwitc
       data-testid="kill-switch"
     >
       <Segmented v-model="killSwitch" :options="modes" :aria-label="t('settings.conn.killSwitch')" />
+    </OptionRow>
+    <OptionRow :title="t('settings.conn.proxy')" :hint="t('settings.conn.proxyHint', { address: `${localProxyHost}:${core.proxyPort}` })">
+      <Button size="sm" data-testid="conn-proxy" @click="ui.proxy = true">{{ t('settings.conn.proxyShow') }}</Button>
     </OptionRow>
     <OptionRow :title="t('settings.conn.allowLan')" :hint="t('settings.conn.allowLanHint')"><Switch v-model="allowLan" data-testid="allow-lan" /></OptionRow>
     <OptionRow :title="t('settings.conn.checkIp')" :hint="t('settings.conn.checkIpHint')"><Switch v-model="checkIp" /></OptionRow>

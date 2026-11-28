@@ -48,7 +48,7 @@ const label = computed(() => props.options.find((option) => option.value === mod
       <SelectContent
         position="popper"
         :side-offset="4"
-        class="z-50 max-h-[var(--reka-select-content-available-height)] min-w-[var(--reka-select-trigger-width)] overflow-hidden rounded-[10px] border border-line2 bg-s3 p-1 shadow-[0_18px_44px_rgba(0,0,0,.55)]"
+        class="z-50 max-h-[calc(var(--reka-select-content-available-height)/var(--ui-zoom))] min-w-[var(--reka-select-trigger-width)] overflow-hidden rounded-[10px] border border-line2 bg-s3 p-1 shadow-[0_18px_44px_rgba(0,0,0,.55)]"
       >
         <SelectViewport>
           <SelectItem

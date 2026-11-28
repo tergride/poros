@@ -47,6 +47,8 @@ export const useUiStore = defineStore('ui', () => {
   // The ID of a subscription whose link was saved on another computer: the dialog takes the link again.
   const linkAgain = ref('')
   const logs = ref(false)
+  // The address and the links of the local proxy, from the app menu, the portal or the settings.
+  const proxy = ref(false)
   const notice = ref<Notice | null>(null)
   // The dialog that moves to the other mode of the interface, opened from the chip of the title bar.
   const modeDialog = ref(false)
@@ -70,6 +72,7 @@ export const useUiStore = defineStore('ui', () => {
     focusGroup,
     linkAgain,
     logs,
+    proxy,
     notice,
     modeDialog,
     linkServer,

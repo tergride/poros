@@ -167,14 +167,14 @@ function run(item: Item | undefined): void {
       <DialogOverlay class="fixed inset-0 z-40 bg-s0/60" />
       <DialogContent
         :aria-describedby="undefined"
-        class="fixed top-[90px] left-1/2 z-50 w-[600px] max-w-[calc(100%-32px)] -translate-x-1/2 overflow-hidden rounded-[14px] border border-line2 bg-s2 shadow-[0_24px_60px_rgba(0,0,0,.55)] outline-none"
+        class="fixed top-[90px] left-1/2 z-50 flex max-h-[calc(100%-110px)] w-[600px] max-w-[calc(100%-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-[14px] border border-line2 bg-s2 shadow-[0_24px_60px_rgba(0,0,0,.55)] outline-none"
         data-testid="palette"
         @keydown.down.prevent="move(1)"
         @keydown.up.prevent="move(-1)"
         @keydown.enter.prevent="run(flat[current])"
       >
         <DialogTitle class="sr-only">{{ t('adv.palette.title') }}</DialogTitle>
-        <div class="flex h-[50px] items-center gap-2.5 border-b border-line px-3.5">
+        <div class="flex h-[50px] flex-none items-center gap-2.5 border-b border-line px-3.5">
           <Search class="size-5 flex-none text-t3" />
           <input
             v-model="query"
@@ -186,7 +186,7 @@ function run(item: Item | undefined): void {
           />
           <kbd class="font-mono text-[11px] text-t3">Esc</kbd>
         </div>
-        <div ref="list" class="max-h-[360px] overflow-auto p-1.5" role="listbox">
+        <div ref="list" class="max-h-[360px] min-h-0 overflow-auto p-1.5" role="listbox">
           <template v-for="g in shown" :key="g.group">
             <div class="px-2.5 pt-2 pb-1 text-[11.5px] text-t3">{{ t(`adv.palette.group.${g.group}`) }}</div>
             <button
@@ -211,7 +211,7 @@ function run(item: Item | undefined): void {
           </template>
           <p v-if="flat.length === 0" class="px-2.5 py-3 text-[13px] text-t3" data-testid="palette-empty">{{ t('adv.palette.nothing') }}</p>
         </div>
-        <div class="flex gap-3.5 border-t border-line px-3.5 py-2 text-[11.5px] text-t3">
+        <div class="flex flex-none gap-3.5 border-t border-line px-3.5 py-2 text-[11.5px] text-t3">
           <span><kbd class="font-mono">↑</kbd> <kbd class="font-mono">↓</kbd> {{ t('adv.palette.move') }}</span>
           <span><kbd class="font-mono">Enter</kbd> {{ t('adv.palette.open') }}</span>
           <span><kbd class="font-mono">Esc</kbd> {{ t('adv.palette.close') }}</span>

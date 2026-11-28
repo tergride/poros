@@ -82,6 +82,16 @@ export const appControls = {
   openLogs: (): Promise<void> => (inTauri ? invoke('app_open_logs') : Promise.resolve()),
   /** Opens the data folder in Explorer. */
   openData: (): Promise<void> => (inTauri ? invoke('app_open_data') : Promise.resolve()),
+  /**
+   * Opens a web page in the browser of the system; the shell takes an http or https address only. Outside Tauri the
+   * address is kept in window.porosOpenedUrls, for tests to read.
+   */
+  openUrl: (url: string): Promise<void> => {
+    if (inTauri) return invoke('app_open_url', { url })
+    const opened = ((window as { porosOpenedUrls?: string[] }).porosOpenedUrls ??= [])
+    opened.push(url)
+    return Promise.resolve()
+  },
   /** Puts text on the clipboard through the shell, which works while the window is hidden, as for the tray. */
   copy: (text: string): Promise<void> => (inTauri ? invoke('app_copy', { text }) : navigator.clipboard.writeText(text)),
   /** Keeps the window out of snapshots of the screen, while the core reads the QR codes on it, or lets it back in. */

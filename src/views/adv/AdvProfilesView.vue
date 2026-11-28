@@ -10,8 +10,10 @@ import {
   Gauge,
   Globe,
   KeyRound,
+  LifeBuoy,
   Link,
   LoaderCircle,
+  Megaphone,
   MoreHorizontal,
   Pencil,
   Play,
@@ -49,6 +51,8 @@ import { useScanScreen } from '@/composables/useScanScreen'
 import { useSelection } from '@/composables/useSelection'
 import { inField, isShortcut } from '@/lib/shortcuts'
 import { formatAgo, formatBytes, latencyTone, protocolName, serverTitle } from '@/lib/format'
+import { webLink } from '@/lib/provider'
+import { appControls } from '@/platform'
 import type { Group, Server } from '@/platform/core-types'
 import { GroupManual, MethodGroupsRemove, MethodServersClean, MethodServersLinks, MethodSubscriptionsUpdate } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -80,6 +84,11 @@ const manual = computed(() => group.value?.kind === GroupManual)
 const needsLink = (g: Group) => g.kind !== GroupManual && !!g.need?.length
 const lost = computed(() => !!group.value && needsLink(group.value))
 const count = (id: string) => core.servers.filter((s) => s.groupId === id).length
+// What the provider tells with the subscription: a message, its site and its support.
+const announce = computed(() => group.value?.announce.trim() ?? '')
+const webPage = computed(() => webLink(group.value?.webPageUrl ?? ''))
+const support = computed(() => webLink(group.value?.supportUrl ?? ''))
+const openUrl = (url: string) => attempt(() => appControls.openUrl(url))
 
 const query = ref('')
 const rows = computed(() => {
@@ -342,10 +351,20 @@ async function importEntered(): Promise<void> {
           <div class="min-w-[180px] flex-1">
             <h2 class="truncate font-disp text-[17px] font-normal" data-testid="group-title">{{ group.name }}</h2>
             <small :class="['block truncate text-xs', lost ? 'text-warn' : 'text-t3']">{{ updatedText }}</small>
+            <!-- One line, so that the table keeps its room in a low window; the whole message shows on the pointer. -->
+            <small v-if="announce" class="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-t2" data-testid="group-announce">
+              <Megaphone class="size-3.5 flex-none text-act" :aria-label="t('list.announce')" />
+              <span v-tooltip.cut="announce" class="truncate">{{ announce }}</span>
+            </small>
           </div>
           <div class="ml-auto flex flex-wrap items-center justify-end gap-3">
             <!-- The header of a subscription: its quota and its end date, as in the simple mode. -->
-            <SubscriptionQuota v-if="!manual" :group="group" class="w-[230px]" />
+            <!-- As in the simple mode, only when the provider tells a quota, an end date or the traffic used. -->
+            <SubscriptionQuota
+              v-if="!manual && (group.total > 0 || group.expire > 0 || group.upload + group.download > 0)"
+              :group="group"
+              class="w-[230px]"
+            />
             <div class="flex items-center gap-3">
               <Button v-if="lost" size="sm" :disabled="!core.ready" data-testid="group-link-again" @click="ui.linkAgain = group.id">
                 <KeyRound />{{ t('list.linkAgain') }}
@@ -363,6 +382,11 @@ async function importEntered(): Promise<void> {
                 <MenuItem @select="attempt(() => core.testServers(group!.id))"><Gauge />{{ t('list.test') }}</MenuItem>
                 <MenuItem v-if="!manual && !lost" @select="attempt(() => actions.copyText(group!.url))"><Copy />{{ t('list.copyLink') }}</MenuItem>
                 <MenuItem @select="editing = group"><SquarePen />{{ t('profiles.editGroupMenu') }}</MenuItem>
+                <template v-if="webPage || support">
+                  <MenuSeparator />
+                  <MenuItem v-if="webPage" data-testid="group-web-page" @select="openUrl(webPage)"><Globe />{{ t('list.webPage') }}</MenuItem>
+                  <MenuItem v-if="support" data-testid="group-support" @select="openUrl(support)"><LifeBuoy />{{ t('list.support') }}</MenuItem>
+                </template>
                 <MenuSeparator />
                 <MenuItem :shortcut="keys?.updateAll" @select="updateAll()"><Radar />{{ t('profiles.updateAll') }}</MenuItem>
                 <MenuSeparator />
@@ -412,12 +436,14 @@ async function importEntered(): Promise<void> {
 
         <ContextMenu min-width="270px">
           <template #trigger>
-            <div class="min-h-0 flex-1 overflow-auto px-4 pb-3 focus-visible:-outline-offset-2" tabindex="0" @keydown="onKey">
+            <!-- The name takes the room the other columns leave, at least its own minimum, and ends with «…»; the address
+                 and the results end with «…» past their widths, and a narrow table gives the address up. -->
+            <div class="@container min-h-0 flex-1 overflow-auto px-4 pb-3 focus-visible:-outline-offset-2" tabindex="0" @keydown="onKey">
               <table class="w-full border-collapse text-[13px]" aria-multiselectable="true" data-testid="profiles-table">
                 <thead class="sticky top-0 bg-s1 text-left text-xs text-t3">
                   <tr>
                     <th class="px-2.5 py-2 font-medium">{{ t('profiles.type') }}</th>
-                    <th class="px-2.5 py-2 font-medium">{{ t('profiles.address') }}</th>
+                    <th class="px-2.5 py-2 font-medium @max-[38rem]:hidden">{{ t('profiles.address') }}</th>
                     <th class="px-2.5 py-2 font-medium">{{ t('profiles.name') }}</th>
                     <th class="px-2.5 py-2 font-medium">{{ t('profiles.result') }}</th>
                     <th class="px-2.5 py-2 text-right font-medium">{{ t('profiles.traffic') }}</th>
@@ -445,20 +471,23 @@ async function importEntered(): Promise<void> {
                         <ShieldAlert class="size-3.5" />{{ t(`profiles.securityShort.${s.security}`) }}
                       </span>
                     </td>
-                    <td class="px-2.5 py-2 font-mono text-xs text-t2">
-                      <template v-if="s.host">{{ s.host }}:{{ s.port }}</template><span v-else class="text-t3">—</span>
+                    <td class="px-2.5 py-2 font-mono text-xs text-t2 @max-[38rem]:hidden">
+                      <div v-if="s.host" v-tooltip.cut="`${s.host}:${s.port}`" class="max-w-[200px] truncate">{{ s.host }}:{{ s.port }}</div>
+                      <span v-else class="text-t3">—</span>
                     </td>
-                    <td class="px-2.5 py-2">
+                    <td class="w-full max-w-0 min-w-[160px] px-2.5 py-2">
                       <span class="flex min-w-0 items-center gap-2">
                         <Play v-if="running(s)" class="size-3.5 flex-none fill-current" />
                         <Flag v-if="s.country" :code="s.country" />
-                        <span class="truncate">{{ serverTitle(s.name, s.country) }}</span>
+                        <span v-tooltip.cut="serverTitle(s.name, s.country)" class="truncate">{{ serverTitle(s.name, s.country) }}</span>
                         <span v-if="s.need?.length" class="flex flex-none" v-tooltip="t('servers.lost')" data-testid="server-lost">
                           <KeyRound class="size-3.5 text-warn" :aria-label="t('servers.lost')" />
                         </span>
                       </span>
                     </td>
-                    <td :class="['px-2.5 py-2 whitespace-nowrap', toneClass[latencyTone(s.latency)]]">{{ result(s) || '—' }}</td>
+                    <td :class="['px-2.5 py-2 whitespace-nowrap', toneClass[latencyTone(s.latency)]]">
+                      <div v-tooltip.cut="result(s)" class="max-w-[190px] truncate">{{ result(s) || '—' }}</div>
+                    </td>
                     <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap text-t2">
                       {{ s.upload + s.download > 0 ? bytes(s.upload + s.download) : '—' }}
                     </td>
@@ -552,7 +581,7 @@ async function importEntered(): Promise<void> {
     </Dialog>
 
     <Dialog :open="removingProfiles.length > 0" :title="t('profiles.removeTitle', removingProfiles.length)" @update:open="(open) => !open && (removingProfiles = [])">
-      <p class="text-t2">{{ t(manual ? 'profiles.removeText' : 'profiles.removeTextSubscription') }}</p>
+      <p class="text-t2">{{ t(manual ? 'profiles.removeText' : 'profiles.removeTextSubscription', removingProfiles.length) }}</p>
       <template #footer>
         <Button variant="ghost" class="sp" @click="removingProfiles = []">{{ t('common.cancel') }}</Button>
         <Button

@@ -98,7 +98,7 @@ const methods = computed(() => [
     </div>
     <label class="flex items-start gap-3 pt-3 pb-1">
       <Switch v-model="spoof" :aria-label="t('settings.protocols.byDefault')" data-testid="spoof-default" />
-      <span>{{ t('settings.protocols.byDefault') }}<br /><span class="text-xs text-t3">{{ t('settings.protocols.spoofHint') }}</span></span>
+      <NoteText :title="t('settings.protocols.byDefault')" :hint="t('settings.protocols.spoofHint')" :note="t('settings.protocols.spoofNote')" />
     </label>
   </SettingsCard>
   <SettingsCard :title="t('settings.protocols.quic')" :block="quic">

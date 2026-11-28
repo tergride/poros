@@ -6,9 +6,10 @@ import type en from '../src/i18n/en.json'
 
 // Every screen of both modes in both languages at the smallest, the default and a large window, and with the large text
 // of the settings in the first two, against the core in memory: no warning or error in the console (vue-i18n warns of
-// a missing message), nothing wider or higher than the window, no
+// a missing message), nothing wider or higher than the window, no control or menu past its edge, no
 // text cut off where the screen does not end it with «…», no phrase pressed into a column of single words, and no
-// Russian text in English. Screenshots of the smallest window go to test-results/shots.
+// Russian text in English. The screens a long name stretches are checked once more with the long names a subscription
+// and its user give. Screenshots of the smallest window go to test-results/shots.
 
 // Each language and size goes through the wizard on its own page, so they run side by side.
 test.describe.configure({ mode: 'parallel' })
@@ -121,6 +122,19 @@ function layoutProblems(): string[] {
       }
     }
   }
+
+  // A control, a dialog or a menu past the edge of the window, which no scrolling box brings into view.
+  for (const el of document.body.querySelectorAll('button, a, input, [role="dialog"], [role="menu"], [role="listbox"]')) {
+    const box = el.getBoundingClientRect()
+    if (box.width === 0 || box.height === 0 || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
+    if (box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1 && box.left >= -1 && box.top >= -1) continue
+    let scrolled = false
+    for (let up = el.parentElement; up && !scrolled; up = up.parentElement) {
+      const style = getComputedStyle(up)
+      scrolled = ['auto', 'scroll'].includes(style.overflowX) || ['auto', 'scroll'].includes(style.overflowY)
+    }
+    if (!scrolled) problems.push(`past the edge of the window: ${describe(el)}`)
+  }
   return problems
 }
 
@@ -134,6 +148,8 @@ test('the layout check finds cut text and sideways scrolling, and lets «…» a
       <span style="position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap">for screen readers</span>
       <div style="display:none;width:10px;overflow:hidden;white-space:nowrap">not shown</div>
       <div style="display:flex;width:300px"><span>a hint of a few short words</span><b style="flex:none;width:260px"></b></div>
+      <button style="position:fixed;left:-500px;top:0">past the edge</button>
+      <div style="position:fixed;left:-500px;top:40px;width:100px;height:20px;overflow:auto"><button>scrolls into view</button></div>
     </body>`)
   const found = await page.evaluate(layoutProblems)
   expect(found).toEqual([
@@ -141,8 +157,81 @@ test('the layout check finds cut text and sideways scrolling, and lets «…» a
     expect.stringMatching(/^text cut at the side: <span> «cut at the side/),
     expect.stringMatching(/^text cut at the bottom: <div> «a second line/),
     expect.stringMatching(/^text pressed into \d+px, \d lines: <span> «a hint of a few/),
+    expect.stringMatching(/^past the edge of the window: <button> «past the edge»/),
   ])
 })
+
+/**
+ * A backup of the page's own data with the long names providers and users give: of a subscription with its quota
+ * running out, of its servers, of the chosen preset and of a code of OTP. Restored on the open backup page of the
+ * simple mode, the long server is chosen.
+ */
+async function restoreLongNames(page: Page): Promise<void> {
+  type Backup = {
+    groups: { name: string; upload: number; download: number; total: number; expire: number }[]
+    servers: { server: { id: string; name: string; country: string; host: string; latency: number }; profile: { name: string; server: string } }[]
+    presets: unknown[]
+    otp: unknown[]
+    settings: { server: string; preset: string }
+  }
+  const saving = page.waitForEvent('download')
+  await page.getByTestId('backup-create').click()
+  const file = JSON.parse(readFileSync(await (await saving).path(), 'utf8')) as Backup
+  const group = file.groups[0]!
+  Object.assign(group, {
+    name: 'A very long name of the subscription of a VPN provider with servers all over the world',
+    upload: 3_100_000_000,
+    download: 94_600_000_000,
+    total: 100_000_000_000,
+    expire: Date.now() + 2 * 24 * 3600 * 1000,
+  })
+  const long = [
+    ['United States · Los Angeles · Premium 10 Gbit/s · Netflix · YouTube · ChatGPT', 'US', 'us-la-premium-10g.edge.provider-with-long-domain.example.com'],
+    ['Russia — Moscow, a spare server to get around blocks (TCP only, no UDP)', 'RU', 'msk.example.com'],
+  ] as const
+  long.forEach(([name, country, host], i) => {
+    const pair = file.servers[i]!
+    Object.assign(pair.server, { name, country, host, latency: 168 })
+    Object.assign(pair.profile, { name, server: host })
+  })
+  const rule = (kind: string, value: string, action: string) => ({ name: '', conditions: [{ kind, values: [value] }], invert: false, off: false, action })
+  file.presets = [
+    {
+      id: 'long',
+      builtin: false,
+      basedOn: 'all',
+      name: 'My own rules for work, games, video and everything else on this computer',
+      advanced: false,
+      rules: [rule('suffix', 'a-very-long-subdomain-name.of-a-service-with-a-long-domain.example.com', 'proxy'), rule('processName', 'steam.exe', 'direct')],
+      dns: '',
+      directDns: '',
+      default: '',
+      inherited: [
+        { name: 'Route DNS', action: 'dns', first: true },
+        { name: 'Local networks', action: 'direct', first: false },
+      ],
+    },
+  ]
+  file.otp = [
+    {
+      id: 'long',
+      name: 'Corporate VPN with a very long name of the service',
+      account: 'ivan.petrov.very.long.account.name@corporation-with-long-domain.example.com',
+      secret: 'JBSWY3DPEHPK3PXP',
+      kind: 'totp',
+      algorithm: 'SHA1',
+      digits: 6,
+      period: 30,
+      counter: 0,
+    },
+  ]
+  file.settings.server = file.servers[0]!.server.id
+  file.settings.preset = 'long'
+  const buffer = Buffer.from(JSON.stringify(file))
+  await page.getByTestId('backup-file').setInputFiles({ name: 'poros-backup.json', mimeType: 'application/json', buffer })
+  await page.getByTestId('restore-confirm').click()
+  await expect(page.getByTestId('backup-restored')).toBeVisible()
+}
 
 for (const { lang, locale } of languages) {
   const s = strings(lang)
@@ -308,6 +397,40 @@ for (const { lang, locale } of languages) {
         const settings = await pagesIn(page, '/adv/settings/')
         expect(settings).toContain('/adv/settings/hotkeys')
         for (const path of settings) await visit(page, path)
+      })
+
+      test('long names', async ({ page }) => {
+        test.setTimeout(60_000)
+        await throughWizard(page, false)
+        if (size.large) await largeText(page)
+        await visit(page, '/settings/backup', false)
+        await restoreLongNames(page)
+        await visit(page, '/main', false)
+        await expect(page.getByTestId('portal-server')).toContainText('Los Angeles')
+        await check(page, 'long-main')
+
+        // System alone connects without rights.
+        await page.getByTestId('start').click()
+        const modes = page.getByRole('dialog', { name: s.modes.title, exact: true })
+        await modes.getByRole('checkbox').first().click()
+        await modes.getByRole('checkbox').nth(1).click()
+        await page.getByTestId('modes-connect').click()
+        await expect(page.getByTestId('stop')).toBeVisible()
+        await check(page, 'long-main-connected')
+
+        await page.getByRole('button', { name: s.menu.open, exact: true }).click()
+        await page.getByTestId('segment-advanced').click()
+        await expect(page.getByTestId('profiles-table')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(page.getByTestId('segment-advanced')).toBeHidden()
+        await check(page, 'long-adv-profiles')
+        // The longest menu of the window, over the row of a profile.
+        await page.getByTestId('profile-row').first().click({ button: 'right' })
+        await expect(page.getByRole('menu')).toBeVisible()
+        await check(page, 'long-adv-profile-menu')
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('menu')).toBeHidden()
+        for (const path of ['/adv/connections', '/adv/stats/now', '/adv/stats/traffic', '/adv/tools/otp']) await visit(page, path)
       })
     })
   }

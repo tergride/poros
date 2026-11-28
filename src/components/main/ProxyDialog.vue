@@ -8,8 +8,8 @@ import { useAttempt } from '@/composables/useAttempt'
 import { localProxyHost } from '@/platform/core'
 import { useCoreStore } from '@/stores/core'
 
-// What the local proxy of the portal's hint is and how to use it: the address for a program's settings and the links
-// to paste, each copied by a click. HTTP and SOCKS5 share the port.
+// What the local proxy is and how to use it, from the portal's hint, the app menu or «Connection»: the address for a
+// program's settings and the links to paste, each copied by a click. HTTP and SOCKS5 share the port.
 const open = defineModel<boolean>('open', { default: false })
 const core = useCoreStore()
 const attempt = useAttempt()

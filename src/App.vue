@@ -7,6 +7,7 @@ import AddSubscriptionDialog from '@/components/main/AddSubscriptionDialog.vue'
 import KnownSubscriptionDialog from '@/components/main/KnownSubscriptionDialog.vue'
 import LinkAgainDialog from '@/components/main/LinkAgainDialog.vue'
 import LinkPresetDialog from '@/components/main/LinkPresetDialog.vue'
+import ProxyDialog from '@/components/main/ProxyDialog.vue'
 import LogsDialog from '@/components/shell/LogsDialog.vue'
 import ModeDialog from '@/components/shell/ModeDialog.vue'
 import RestartDialog from '@/components/shell/RestartDialog.vue'
@@ -112,12 +113,14 @@ async function addSubscription(): Promise<void> {
       @kill-switch="router.push('/settings/conn')"
       @add-subscription="addSubscription"
       @logs="ui.logs = true"
+      @proxy="ui.proxy = true"
       @check-updates="checkUpdates"
     />
     <div class="flex min-h-0 flex-1">
       <RouterView />
     </div>
     <LogsDialog v-model:open="ui.logs" />
+    <ProxyDialog v-model:open="ui.proxy" />
     <AddSubscriptionDialog v-model:open="ui.addSubscription" />
     <KnownSubscriptionDialog />
     <LinkAgainDialog />

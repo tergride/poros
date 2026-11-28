@@ -153,12 +153,12 @@ async function save(): Promise<void> {
             <Input v-model="url" class="font-mono" data-testid="group-url" />
           </label>
           <label class="grid gap-1.5">
-            <span class="text-xs text-t3">{{ t('groupEditor.landing') }}</span>
-            <Select v-model="settings.landingProxy" :options="proxies" :aria-label="t('groupEditor.landing')" />
-          </label>
-          <label class="grid gap-1.5">
             <span class="text-xs text-t3">{{ t('groupEditor.front') }}</span>
             <Select v-model="settings.frontProxy" :options="proxies" :aria-label="t('groupEditor.front')" />
+          </label>
+          <label class="grid gap-1.5">
+            <span class="text-xs text-t3">{{ t('groupEditor.landing') }}</span>
+            <Select v-model="settings.landingProxy" :options="proxies" :aria-label="t('groupEditor.landing')" />
           </label>
           <p class="col-span-2 text-xs text-t3">{{ t('groupEditor.proxiesHint') }}</p>
           <div class="col-span-2 flex flex-wrap gap-2">
@@ -218,6 +218,7 @@ async function save(): Promise<void> {
               <Input v-model="customHours" type="number" min="1" max="168" />
             </label>
           </div>
+          <p class="pt-1 text-xs text-t3">{{ t('groupEditor.afterUpdate') }}</p>
           <label class="flex items-start gap-2.5">
             <Checkbox v-model="settings.keepWorking" /><span>{{ t('groupEditor.keepWorking') }}<br /><span class="text-xs text-t3">{{ t('groupEditor.keepWorkingHint') }}</span></span>
           </label>

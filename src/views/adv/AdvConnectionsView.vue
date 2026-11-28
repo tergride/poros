@@ -151,9 +151,9 @@ onBeforeUnmount(() => clearInterval(timer))
                     <td class="px-3.5 py-2 font-semibold" v-tooltip="group.connections[0]?.processPath">{{ processName(group.process) }}</td>
                     <td class="px-2.5 py-2" />
                     <td class="px-2.5 py-2 font-mono text-xs text-t2">{{ group.networks.join(', ') }}</td>
-                    <td class="px-2.5 py-2 text-t2">{{ group.outbounds.map(outboundName).join(', ') }}</td>
-                    <td class="px-2.5 py-2 text-right font-mono text-xs">{{ bytes(group.traffic) }}</td>
-                    <td class="px-3.5 py-2 text-right font-mono text-xs">{{ speed(group.speed) }}</td>
+                    <td class="px-2.5 py-2 text-t2"><div v-tooltip.cut="group.outbounds.map(outboundName).join(', ')" class="max-w-[200px] truncate">{{ group.outbounds.map(outboundName).join(', ') }}</div></td>
+                    <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(group.traffic) }}</td>
+                    <td class="px-3.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ speed(group.speed) }}</td>
                   </tr>
                   <tr
                     v-for="c in group.connections"
@@ -165,9 +165,9 @@ onBeforeUnmount(() => clearInterval(timer))
                     <td class="truncate py-2 pr-2.5 pl-7 text-t1" v-tooltip="c.rule">{{ c.destination }}</td>
                     <td class="px-2.5 py-2 font-mono text-xs">{{ c.source }}</td>
                     <td class="px-2.5 py-2 font-mono text-xs">{{ protocolOf(c) }}</td>
-                    <td class="px-2.5 py-2">{{ outboundName(c.outbound) }}</td>
-                    <td class="px-2.5 py-2 text-right font-mono text-xs">{{ bytes(c.upload + c.download) }}</td>
-                    <td class="px-3.5 py-2 text-right font-mono text-xs">{{ speed(c.speed) }}</td>
+                    <td class="px-2.5 py-2"><div v-tooltip.cut="outboundName(c.outbound)" class="max-w-[200px] truncate">{{ outboundName(c.outbound) }}</div></td>
+                    <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(c.upload + c.download) }}</td>
+                    <td class="px-3.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ speed(c.speed) }}</td>
                   </tr>
                 </template>
               </tbody>
@@ -185,9 +185,9 @@ onBeforeUnmount(() => clearInterval(timer))
                   </td>
                   <td class="px-2.5 py-2 font-mono text-xs">{{ c.source }}</td>
                   <td class="px-2.5 py-2 font-mono text-xs">{{ protocolOf(c) }}</td>
-                  <td class="px-2.5 py-2">{{ outboundName(c.outbound) }}</td>
-                  <td class="px-2.5 py-2 text-right font-mono text-xs">{{ bytes(c.upload + c.download) }}</td>
-                  <td class="px-3.5 py-2 text-right font-mono text-xs">{{ speed(c.speed) }}</td>
+                  <td class="px-2.5 py-2"><div v-tooltip.cut="outboundName(c.outbound)" class="max-w-[200px] truncate">{{ outboundName(c.outbound) }}</div></td>
+                  <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(c.upload + c.download) }}</td>
+                  <td class="px-3.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ speed(c.speed) }}</td>
                 </tr>
               </tbody>
             </table>

@@ -12,6 +12,7 @@ import { Button, Dialog, Input } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useReason } from '@/composables/useReason'
+import { appControls } from '@/platform'
 import type { Group } from '@/platform/core-types'
 import { GroupManual, MethodGroupsRemove, MethodGroupsRename, MethodSubscriptionsUpdate } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -54,6 +55,9 @@ async function update(subscription: Group): Promise<void> {
     updating.delete(subscription.id)
   }
 }
+
+// The site or the support of a provider, in the browser.
+const openUrl = (url: string) => attempt(() => appControls.openUrl(url))
 
 function copyLink(subscription: Group): Promise<void> {
   return attempt(async () => {
@@ -149,6 +153,7 @@ watch(
           @update="update(group.group)"
           @test="attempt(() => core.testServers(group.group.id))"
           @copy-link="copyLink(group.group)"
+          @open-url="openUrl"
           @link-again="ui.linkAgain = group.group.id"
           @rename="startRename(group.group)"
           @remove="removing = group.group"

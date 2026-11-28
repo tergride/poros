@@ -49,7 +49,9 @@ const lockTitle = computed(() =>
 </script>
 
 <template>
-  <div class="flex flex-none items-center gap-3 border-b border-line bg-s0 px-3.5 py-2.5" data-testid="connbar" :data-state="state">
+  <!-- A narrow bar gives the speeds up, which «Connections» and «Statistics» show too, and narrows the presets, so that
+       the switches stay in the window and the server keeps a few words. -->
+  <div class="@container flex flex-none items-center gap-3 border-b border-line bg-s0 px-3.5 py-2.5" data-testid="connbar" :data-state="state">
     <div ref="actions" v-tooltip="lockTitle" class="flex-none">
       <Button v-if="on || held" :disabled="!core.ready" data-testid="stop" @click="attempt(() => connect.stop())">
         <Square class="size-4 fill-current" />{{ t('portal.stop') }}
@@ -79,10 +81,13 @@ const lockTitle = computed(() =>
         />
         <span class="truncate" v-tooltip.cut="on ? serverName : stateText" data-testid="connbar-state">{{ on ? serverName : stateText }}</span>
       </strong>
-      <small class="truncate text-xs text-t3">
-        <template v-if="!on">{{ core.server ? t('adv.selected', { name: serverName }) : serverName }}</template>
-        <template v-else-if="group">{{ group.name }}</template>
-        <template v-if="ipText">
+      <!-- The name gives way, so that the IP, which opens «IP and DNS», stays in view. -->
+      <small class="flex min-w-0 items-center gap-1 text-xs whitespace-nowrap text-t3">
+        <span class="min-w-0 truncate">
+          <template v-if="!on">{{ core.server ? t('adv.selected', { name: serverName }) : serverName }}</template>
+          <template v-else-if="group">{{ group.name }}</template>
+        </span>
+        <span v-if="ipText" class="flex-none">
           ·
           <button
             type="button"
@@ -93,20 +98,20 @@ const lockTitle = computed(() =>
             {{ ipText }}
           </button>
           <template v-if="shownIp && address.countryCode"> · <Flag :code="address.countryCode" /></template>
-        </template>
-        <template v-if="on && core.server && latencyText(core.server.latency)">
+        </span>
+        <span v-if="on && core.server && latencyText(core.server.latency)" class="flex-none">
           ·
           <span :class="{ 'text-ok': latencyTone(core.server.latency) === 'good' }">{{ latencyText(core.server.latency) }}</span>
-        </template>
+        </span>
       </small>
     </div>
 
-    <div v-if="on" class="flex flex-none gap-3 font-mono text-xs text-t2" data-testid="speed">
+    <div v-if="on" class="flex flex-none gap-3 font-mono text-xs text-t2 @max-[50rem]:hidden" data-testid="speed">
       <span class="inline-flex items-center gap-1"><ArrowDown class="size-3.5" />{{ speed(core.traffic?.download ?? 0) }}</span>
       <span class="inline-flex items-center gap-1"><ArrowUp class="size-3.5" />{{ speed(core.traffic?.upload ?? 0) }}</span>
     </div>
 
-    <Select v-model="preset" :options="presetOptions" class="w-[170px] flex-none" :aria-label="t('portal.preset')" />
+    <Select v-model="preset" :options="presetOptions" class="w-[170px] flex-none @max-[44rem]:w-[136px]" :aria-label="t('portal.preset')" />
     <label class="flex flex-none cursor-pointer items-center gap-2 text-[13px] font-semibold">
       <Switch v-model="tun" :disabled="!core.ready" data-testid="tun" />TUN<ShieldAlert v-if="!core.status.elevated" class="size-3.5 text-warn" />
     </label>

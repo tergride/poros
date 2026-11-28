@@ -12,7 +12,7 @@ defineEmits<{ open: [] }>()
     <ContextMenuPortal>
       <ContextMenuContent
         :style="{ minWidth: minWidth ?? '260px' }"
-        class="z-50 max-h-[calc(100vh-24px)] overflow-auto rounded-[10px] border border-line2 bg-s3 p-1.5 shadow-[0_18px_44px_rgba(0,0,0,.55)] outline-none"
+        class="z-50 max-h-[calc((100vh-24px)/var(--ui-zoom))] overflow-auto rounded-[10px] border border-line2 bg-s3 p-1.5 shadow-[0_18px_44px_rgba(0,0,0,.55)] outline-none"
       >
         <slot />
       </ContextMenuContent>

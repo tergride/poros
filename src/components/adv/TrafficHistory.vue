@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
-import { Button, Select } from '@/components/ui'
+import { Button, Select, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { formatBytes, serverTitle } from '@/lib/format'
 import { MethodStatsTraffic, type TrafficHistory } from '@/platform/core-types'
@@ -61,51 +61,55 @@ watch(hours, () => void attempt(load), { immediate: true })
       <span class="flex-1">{{ t('adv.traffic.off') }}</span>
       <Button size="sm" @click="router.push('/adv/settings/logging')"><Settings2 />{{ t('adv.connections.toSettings') }}</Button>
     </div>
-    <div class="grid min-h-0 flex-1 grid-cols-2 gap-3 overflow-auto px-3.5 py-3">
-      <section>
-        <h3 class="mb-1.5 text-[13px] font-semibold">{{ t('adv.traffic.byProfile') }}</h3>
-        <table class="w-full border-collapse text-[13px]" data-testid="traffic-profiles">
-          <thead class="text-left text-xs text-t3">
-            <tr>
-              <th class="px-2.5 py-2 font-medium">{{ t('adv.traffic.profile') }}</th>
-              <th class="px-2.5 py-2 font-medium">{{ t('adv.traffic.group') }}</th>
-              <th class="px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.download') }}</th>
-              <th class="px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.upload') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in profiles" :key="item.key" class="border-t border-line">
-              <td class="truncate px-2.5 py-2">{{ item.name }}</td>
-              <td class="truncate px-2.5 py-2 text-t2">{{ item.group }}</td>
-              <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.download) }}</td>
-              <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.upload) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-if="profiles.length === 0" class="px-2.5 py-4 text-t3">{{ t('adv.traffic.empty') }}</p>
-      </section>
-      <section>
-        <h3 class="mb-1.5 text-[13px] font-semibold">{{ t('adv.traffic.byApp') }}</h3>
-        <table class="w-full border-collapse text-[13px]" data-testid="traffic-apps">
-          <thead class="text-left text-xs text-t3">
-            <tr>
-              <th class="px-2.5 py-2 font-medium">{{ t('adv.traffic.app') }}</th>
-              <th class="px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.download') }}</th>
-              <th class="px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.upload') }}</th>
-              <th class="px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.total') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in apps" :key="item.key" class="border-t border-line">
-              <td class="truncate px-2.5 py-2">{{ item.name }}</td>
-              <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.download) }}</td>
-              <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.upload) }}</td>
-              <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.download + item.upload) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-if="apps.length === 0" class="px-2.5 py-4 text-t3">{{ t('adv.traffic.empty') }}</p>
-      </section>
+    <!-- The two tables side by side keep to their halves: long names end with «…». A narrow window puts one under the
+         other. -->
+    <div class="@container min-h-0 flex-1 overflow-auto">
+      <div class="grid grid-cols-2 items-start gap-3 px-3.5 py-3 @max-[46rem]:grid-cols-1">
+        <section>
+          <h3 class="mb-1.5 text-[13px] font-semibold">{{ t('adv.traffic.byProfile') }}</h3>
+          <table class="w-full table-fixed border-collapse text-[13px]" data-testid="traffic-profiles">
+            <thead class="text-left text-xs text-t3">
+              <tr>
+                <th class="px-2.5 py-2 font-medium">{{ t('adv.traffic.profile') }}</th>
+                <th class="px-2.5 py-2 font-medium">{{ t('adv.traffic.group') }}</th>
+                <th class="w-[92px] px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.download') }}</th>
+                <th class="w-[92px] px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.upload') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in profiles" :key="item.key" class="border-t border-line">
+                <td v-tooltip.cut="item.name" class="truncate px-2.5 py-2">{{ item.name }}</td>
+                <td v-tooltip.cut="item.group" class="truncate px-2.5 py-2 text-t2">{{ item.group }}</td>
+                <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.download) }}</td>
+                <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.upload) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="profiles.length === 0" class="px-2.5 py-4 text-t3">{{ t('adv.traffic.empty') }}</p>
+        </section>
+        <section>
+          <h3 class="mb-1.5 text-[13px] font-semibold">{{ t('adv.traffic.byApp') }}</h3>
+          <table class="w-full table-fixed border-collapse text-[13px]" data-testid="traffic-apps">
+            <thead class="text-left text-xs text-t3">
+              <tr>
+                <th class="px-2.5 py-2 font-medium">{{ t('adv.traffic.app') }}</th>
+                <th class="w-[92px] px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.download') }}</th>
+                <th class="w-[92px] px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.upload') }}</th>
+                <th class="w-[92px] px-2.5 py-2 text-right font-medium">{{ t('adv.traffic.total') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in apps" :key="item.key" class="border-t border-line">
+                <td v-tooltip.cut="item.name" class="truncate px-2.5 py-2">{{ item.name }}</td>
+                <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.download) }}</td>
+                <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.upload) }}</td>
+                <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap">{{ bytes(item.download + item.upload) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-if="apps.length === 0" class="px-2.5 py-4 text-t3">{{ t('adv.traffic.empty') }}</p>
+        </section>
+      </div>
     </div>
   </div>
 </template>

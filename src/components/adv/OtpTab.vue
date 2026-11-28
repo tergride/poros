@@ -40,10 +40,15 @@ const scanning = ref(false)
 const shown = ref<Record<string, string>>({})
 
 const codes = computed(() => core.otp)
-watch(now, async (time) => {
-  if (!core.ready || !codes.value.some((c) => c.until > 0 && c.until <= time)) return
-  core.otp = await core.core().call(MethodOTPList).catch(() => core.otp)
-})
+// At once too: codes that ran out while the tab was closed are not shown with «0 s» for the first second.
+watch(
+  now,
+  async (time) => {
+    if (!core.ready || !codes.value.some((c) => c.until > 0 && c.until <= time)) return
+    core.otp = await core.core().call(MethodOTPList).catch(() => core.otp)
+  },
+  { immediate: true },
+)
 
 const title = (c: OTPCode) => c.name || c.account || t('adv.tools.unnamed')
 const subtitle = (c: OTPCode) => [c.name ? c.account : '', c.kind === OTPKindHOTP ? t('adv.tools.hotp') : ''].filter(Boolean).join(' · ')

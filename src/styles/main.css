@@ -130,12 +130,21 @@
   /*
    * The Large text size of the settings: the whole window scales, as a browser zoom would. The zoom sits on the app
    * and on each menu and tooltip, not on the page: a menu placed from inside a zoomed page lands off its button, past
-   * the edge of a narrow window. Dialogs open inside the app and scale with it.
+   * the edge of a narrow window. Dialogs open inside the app and scale with it. A height taken from the window inside
+   * a zoomed box is divided by --ui-zoom, or the zoom makes it taller than the window.
    */
+  :root {
+    --ui-zoom: 1;
+  }
+
+  html.text-large {
+    --ui-zoom: 1.125;
+  }
+
   html.text-large #app,
   html.text-large [data-reka-popper-content-wrapper] > *,
   html.text-large [data-tooltip-wrapper] > * {
-    zoom: 1.125;
+    zoom: var(--ui-zoom);
   }
 
   /*

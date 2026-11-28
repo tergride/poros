@@ -965,12 +965,10 @@ test('«Inbound» sets the port and a password of the local proxy, «Tests» the
   await page.locator('section', { has: page.getByTestId('latency-timeout') }).getByTestId('block-apply').click()
   await expect(page.getByTestId('block-bar')).toHaveCount(0)
 
-  // The local proxy is shown with its port and the password in its links.
-  await page.getByTestId('mode-chip').click()
-  await page.getByTestId('mode-switch').click()
-  await page.goto('/#/main')
-  await page.getByTestId('portal-proxy').click()
-  const proxy = page.getByRole('dialog')
+  // The local proxy, from the app menu, is shown with its port and the password in its links.
+  await page.getByRole('button', { name: 'Меню' }).click()
+  await page.getByTestId('menu-proxy').click()
+  const proxy = page.getByRole('dialog', { name: 'Локальный прокси' })
   await expect(proxy).toContainText('127.0.0.1:2095')
   await expect(proxy).toContainText('socks5://me:secret@127.0.0.1:2095')
 })
@@ -1182,7 +1180,7 @@ test('«Statistics → Now» shows the core, the connection, the network and the
   await page.getByTestId('modes-connect').click()
   await expect(page.getByTestId('stats-process')).toContainText('sing-box stub')
   await expect(page.getByTestId('stats-config')).toContainText('Germany')
-  await expect(page.getByTestId('stats-network')).toContainText('Через сервер3')
+  await expect(page.getByTestId('stats-network')).toContainText('Соединений через сервер3')
   await page.waitForTimeout(2500)
   await shot(page, 'adv-stats-now')
 })

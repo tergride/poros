@@ -10,6 +10,7 @@ mod savefile;
 mod screen;
 mod system;
 mod tray;
+mod weblink;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -158,6 +159,12 @@ fn app_open_logs() -> Result<(), String> {
 #[tauri::command]
 fn app_open_data() -> Result<(), String> {
     applog::open_data_dir()
+}
+
+/// Opens a web page of a subscription's provider in the browser of the system: an http or https address only.
+#[tauri::command]
+fn app_open_url(url: String) -> Result<(), String> {
+    weblink::open(&url)
 }
 
 /// Keeps the window out of snapshots of the screen while the core scans it for QR codes, and lets it back in.
@@ -530,6 +537,7 @@ pub fn run() {
             app_log,
             app_open_logs,
             app_open_data,
+            app_open_url,
             app_copy,
             app_capture_exclude,
             hotkeys_failed,

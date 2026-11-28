@@ -28,9 +28,9 @@
       "always": "Kill switch always: while Poros runs, VPN traffic goes only through the server and is closed without a connection. Click to open its setting."
     },
     "killSwitchBlocking": {
-      "held": "The kill switch blocks VPN traffic now: the connection to the server dropped. Poros refuses in place of the server, and what the preset sends directly works. Stop opens all traffic without the VPN. Click to open the kill switch setting.",
+      "held": "The kill switch blocks VPN traffic now: the connection to the server dropped. Poros refuses the connections meant for the server, and what the preset sends directly works. Stop opens all traffic without the VPN. Click to open the kill switch setting.",
       "heldFull": "The kill switch blocks the whole internet now: the Poros core restarted without rights, and TUN is down. Until it is back, Windows lets only Poros and the local network out. Connect again with rights or press Stop to open the internet without the VPN. Click to open the kill switch setting.",
-      "always": "The kill switch blocks VPN traffic now: there is no connection, and in Always VPN traffic goes only through the server. Poros refuses in place of the server, and what the preset sends directly works. Connect so that the traffic goes through the server. Click to open the kill switch setting.",
+      "always": "The kill switch blocks VPN traffic now: there is no connection, and in Always VPN traffic goes only through the server. Poros refuses the connections meant for the server, and what the preset sends directly works. Connect so that the traffic goes through the server. Click to open the kill switch setting.",
       "alwaysFull": "The kill switch blocks the whole internet now: the Poros core restarted without rights, and TUN is down. Until it is back, Windows lets only Poros and the local network out. Connect again with rights. Click to open the kill switch setting."
     }
   },
@@ -40,6 +40,7 @@
     "wizard": "Quick setup…",
     "settings": "Settings",
     "logs": "Log",
+    "proxy": "Local proxy…",
     "checkUpdates": "Check for updates",
     "hide": "Hide to tray",
     "exit": "Exit"
@@ -88,7 +89,7 @@
     },
     "about": {
       "all": "Everything goes through the server, the local network directly.",
-      "hardened": "Like All traffic, plus TLS fragmentation: the start of a TLS connection goes to the server in several packets."
+      "hardened": "Like All traffic, but the start of each connection to the server leaves in several packets (TLS fragmentation), so a blocker does not see the site name in it."
     },
     "rule": {
       "Local networks": "Local networks",
@@ -145,7 +146,7 @@
       "autoConnectHint": "Right after it starts, Poros connects to the server that worked last time.",
       "urlScheme": "Open poros:// links",
       "urlSchemeHint": "poros:// links will open in Poros.",
-      "note": "Windows keeps autostart and links outside the Poros folder. They can be turned off in the settings."
+      "note": "Autostart and opening poros:// links are recorded in Windows, outside the Poros folder. They can be turned off in the settings."
     },
     "routing": {
       "title": "Which traffic goes through the server",
@@ -176,7 +177,7 @@
     "ipChecking": "Checking the IP…",
     "preset": "Preset:",
     "hint": {
-      "both": "TUN takes all of the computer's traffic through the server, and System also points programs at the proxy directly.",
+      "both": "TUN takes all of the computer's traffic through the server, and System also sets the Poros proxy in the Windows settings.",
       "tun": "All of the computer's traffic goes through the server, programs without proxy settings included.",
       "system": "Programs that use the system proxy go through the server.",
       "none": "Without TUN and System only programs set to the proxy {address} go through the server.",
@@ -210,6 +211,9 @@
     "update": "Update subscription",
     "actions": "Subscription actions",
     "copyLink": "Copy link",
+    "webPage": "Provider's website",
+    "support": "Provider's support",
+    "announce": "Message from the provider",
     "rename": "Rename",
     "removeSubscription": "Remove subscription",
     "manualGroup": "{servers} · your group",
@@ -291,7 +295,7 @@
     "how": "Set it in the program's proxy settings: type HTTP or SOCKS5, address {host}, port {port}. Or copy a ready link:",
     "copy": "Copy the {kind} link",
     "copied": "Copied",
-    "modes": "TUN and System do this by themselves: TUN for every program, System for those that take the Windows proxy.",
+    "modes": "TUN and System need no such setting: TUN takes every program through Poros, System those that use the Windows proxy.",
     "lan": "Devices in your network can connect to port {port} too, at this computer's address in the local network.",
     "lanOff": "Only this computer can connect. “Let other devices connect” in Connection opens it to other devices on the network."
   },
@@ -386,20 +390,23 @@
       "killSwitchHint": {
         "off": "The internet is not blocked, even if the connection to the server breaks.",
         "connected": "If the connection to the server breaks, VPN traffic does not go out directly until you press Stop. The rest of the internet works.",
-        "always": "While Poros runs, VPN traffic goes only through the server and is closed without a connection. The rest of the internet works. With TUN, needs administrator rights from the start."
+        "always": "While Poros runs, VPN traffic goes only through the server and is closed without a connection. The rest of the internet works. With TUN, needs administrator rights from the start of Poros."
       },
       "killSwitchOff": "Off",
       "killSwitchConnected": "While connected",
       "killSwitchAlways": "Always",
+      "proxy": "Local proxy",
+      "proxyHint": "{address}: HTTP and SOCKS5 on one port, for programs set to a proxy by hand.",
+      "proxyShow": "Address and links…",
       "allowLan": "Let other devices connect",
       "allowLanHint": "Devices on this network can go online through Poros. On the first connection Windows Firewall asks about PorosCore: allow it on private networks.",
       "checkIp": "Check IP and DNS",
       "checkIpHint": "Before and after connecting, Poros asks an outside service for the IP and DNS servers. Click the IP for details and DNS leaks.",
       "ipv6": "IPv6",
-      "ipv6Hint": "Off, sites open over IPv4 only, and IPv6 connections do not go past the server.",
+      "ipv6Hint": "Lets connections use IPv6. Off, sites resolve to IPv4 addresses only, and IPv6 connections are refused rather than going past the server.",
       "reality": "REALITY on Xray",
       "realityHint": "VLESS servers with REALITY run on Xray. Off, they run on sing-box.",
-      "killSwitchNote": "How the kill switch works: VPN traffic is what the preset sends through the server. If the connection breaks, Poros keeps TUN and System on and refuses in place of the server: sites and programs the preset sends directly still work. With TUN, while the Poros core restarts, Windows closes the whole internet except Poros and the local network. While the WinDivert driver (used by zapret and GoodbyeDPI) is loaded, the kill switch works in compatible mode: the block also lets out raw TCP and UDP packets of the System process, which is how Windows sees the packets WinDivert sends on. Stop lifts the kill switch in the While connected mode, and so does choosing Off."
+      "killSwitchNote": "How the kill switch works: VPN traffic is what the preset sends through the server. If the connection breaks, Poros keeps TUN and System on and refuses the connections meant for the server: sites and programs the preset sends directly still work. With TUN, while the Poros core restarts, Windows closes the whole internet except Poros and the local network. While the WinDivert driver (used by zapret and GoodbyeDPI) is loaded, the kill switch works in compatible mode: the block also lets out raw TCP and UDP packets of the System process, which is how Windows sees the packets WinDivert sends on. Stop lifts the kill switch in the While connected mode, and so does choosing Off."
     },
     "dns": {
       "lead": "How Poros learns the addresses of sites and who sees these queries.",
@@ -419,9 +426,9 @@
       "fakeIpNote": "Programs get an address of 198.18.0.0/15 at once instead of the real one, and Poros knows the site by it and routes it by the rules. Sites open a little faster. Some programs do not work with such addresses; then turn FakeIP off.",
       "hostsTitle": "Hosts file",
       "hosts": "Use the hosts file",
-      "hostsHint": "Names of the Windows hosts file are answered as without Poros, with TUN too.",
+      "hostsHint": "Names from the Windows hosts file get its addresses, as without Poros, with TUN too.",
       "answers": "Ready answers",
-      "answersHint": "One per line: a name and one or more addresses separated by spaces. They answer before hosts and DNS servers.",
+      "answersHint": "One per line: a name and one or more addresses separated by spaces. They come before the hosts file and DNS servers.",
       "more": "More",
       "cache": "Cache and timeouts",
       "cacheHint": "How many answers to keep and how long to wait for a server.",
@@ -454,10 +461,10 @@
       "tls": "TLS version",
       "http": "HTTP version",
       "deviceData": "Own device data",
-      "deviceDataHint": "Replace what Poros tells providers with “Send device data”. A group may have its own."
+      "deviceDataHint": "Replace the HWID, system and device model that Poros sends providers with “Send device information”. A group may have its own."
     },
     "start": {
-      "lead": "The same as the Start step of quick setup.",
+      "lead": "Autostart, connecting at start, the window and poros:// links.",
       "startMinimized": "Start minimized",
       "startMinimizedHint": "The window does not open, Poros stays in the tray.",
       "closeToTray": "Hide to the tray on close",
@@ -538,7 +545,7 @@
       "latency": "Delay",
       "url": "Delay test URL",
       "timeout": "Timeout, ms",
-      "concurrency": "Concurrency",
+      "concurrency": "Tests at once",
       "speed": "Speed",
       "mode": "Mode",
       "speedUrl": "Simple download URL",
@@ -547,7 +554,7 @@
         "download": "Download only",
         "upload": "Upload only",
         "simple": "Simple download",
-        "country": "Country only"
+        "country": "Exit country only"
       }
     },
     "tun": {
@@ -573,7 +580,8 @@
       "spoof": "TLS spoofing",
       "method": "Method",
       "coreMethod": "The core’s default",
-      "spoofHint": "Needs administrator rights, the WinDivert driver. Only for servers with a name in the SNI.",
+      "spoofHint": "A forged start of TLS with another site's name misleads a blocker. Needs administrator rights; only for servers with a name in the SNI.",
+      "spoofNote": "Before the real ClientHello, the first message of TLS, Poros sends a forged one with the name of “Spoof SNI”. The forged packet is spoiled in the way of “Method”, so the server drops it, while a blocker that reads only the first ClientHello takes the connection for one to an allowed site. Poros sends it through the WinDivert driver, which needs administrator rights.",
       "quic": "HTTP/2 and QUIC",
       "quicHint": "For Hysteria, Hysteria2, TUIC and MASQUE. Empty is the core’s own."
     },
@@ -587,7 +595,7 @@
       "server": "Server",
       "port": "Port",
       "interval": "Interval, minutes",
-      "outbound": "Outbound",
+      "outbound": "Reach the NTP server",
       "direct": "Directly",
       "proxy": "Through the server"
     },
@@ -597,7 +605,7 @@
       "systemCertsHint": "Xray takes the certificates of Windows instead of its own list.",
       "systemCertsNote": "Xray normally checks the certificates of servers against its own list of certificate authorities; with this setting, against the Windows store. If Windows has a root certificate of an organization or of an antivirus that inspects HTTPS, for example, Xray will trust it.",
       "insecure": "Skip the TLS check by default (allowInsecure)",
-      "insecureHint": "For profiles without a check of their own; pinned certificates of a profile are still checked. Xray always checks."
+      "insecureHint": "For profiles without a check setting of their own. Certificates pinned in a profile are checked anyway, and Xray always checks."
     },
     "logging": {
       "screen": "Log screen",
@@ -607,7 +615,7 @@
       "stats": "Statistics of connections",
       "statsHint": "Traffic counters for “Connections”, “Statistics” and the speed. Turned off, there are none. Takes effect with the next connection.",
       "history": "Keep the traffic history",
-      "historyHint": "By profile and application, 90 days, in a database of its own, for “Statistics → Traffic”.",
+      "historyHint": "Traffic by profile and application for 90 days, for “Statistics → Traffic”. It is kept in a database of its own.",
       "historyNeedsStats": "Works with the statistics of connections."
     },
     "hotkeys": {
@@ -692,7 +700,7 @@
       "restoreButton": "Restore",
       "encrypt": "Encrypt with a password",
       "encryptHint": "Poros does not keep the password: without it the backup cannot be restored.",
-      "encryptNote": "The whole file is encrypted with AES-256-GCM under a key that Argon2id derives from the password. Only the kind of the file stays readable.",
+      "encryptNote": "The whole file is encrypted with AES-256-GCM under a key that Argon2id derives from the password. Only the mark that it is a Poros backup stays readable.",
       "password": "Password",
       "repeat": "Repeat the password",
       "mismatch": "The passwords differ.",
@@ -715,7 +723,7 @@
     "title": "A preset with this name exists",
     "text": "“My presets” already has “{name}”. Replace it or create a new one?",
     "current": "Now",
-    "incoming": "Import",
+    "incoming": "Incoming",
     "replaceHint": "“Replace”: the current one becomes the same as the imported one, and your changes to it are lost.",
     "createHint": "“Create new”: “{name}” appears, and the current one does not change.",
     "staysAdvanced": "The current preset is advanced and stays so after it is replaced.",
@@ -894,7 +902,7 @@
       "kind": "Kind of the condition",
       "suffix": "Site and subdomains",
       "remove": "Remove the condition",
-      "invert": "Inverted",
+      "invert": "Invert the conditions",
       "invertHint": "The rule takes everything its conditions do not match.",
       "done": "Done"
     },
@@ -974,7 +982,7 @@
     "reading": "Reading…",
     "imported": "The endpoint “{name}” is added.",
     "fillTitle": "Data for signing in to “{name}”",
-    "fillText": "The file has no data for signing in. Until it is there, the endpoint is off.",
+    "fillText": "Data for signing in is missing. Until it is there, the endpoint is off.",
     "later": "Enter later"
   },
   "dnsCache": {
@@ -1008,14 +1016,14 @@
     "simple": "Simple",
     "simpleText": "Sites, IPs and programs: through the server, directly or blocked.",
     "advanced": "Advanced",
-    "advancedText": "Adds rules of several conditions, ports and protocols, WARP and a direct DNS of your own.",
+    "advancedText": "Adds rules of several conditions, ports and protocols, WARP and an own DNS for direct traffic.",
     "note": "A simple preset can become advanced later, but not back.",
     "create": "Create"
   },
   "toAdvanced": {
     "button": "Make advanced",
     "title": "Make the preset advanced?",
-    "text": "The preset “{name}” gets all the settings of an advanced one: rules of several conditions, ports and protocols, WARP and a direct DNS. Its rules stay as they are.",
+    "text": "The preset “{name}” gets all the settings of an advanced one: rules of several conditions, ports and protocols, WARP and a DNS for direct traffic. Its rules stay as they are.",
     "warn": "The preset cannot become simple again."
   },
   "routing": {
@@ -1065,8 +1073,8 @@
   },
   "reason": {
     "start_failed": "the core could not connect",
-    "port_busy": "port 2090 is taken by another program",
-    "port_poros": "port 2090 is taken by another Poros on this computer, such as one of another Windows user",
+    "port_busy": "the port of the local proxy is taken by another program",
+    "port_poros": "the port of the local proxy is taken by another Poros on this computer, such as one of another Windows user",
     "tun_taken": "another Poros on this computer, such as one of another Windows user, has its TUN on. Windows has one set of routes for everyone, so only one can have a TUN: connect through System",
     "kill_switch_taken": "another Poros on this computer, such as one of another Windows user, holds a kill switch with TUN. Two blocks of Windows would shut out each other's connection, so this one did not turn on",
     "tun_busy": "Windows still holds the TUN adapter of an earlier start. Try again; if that does not help, restart Windows",
@@ -1087,7 +1095,7 @@
     "subscription_url": "this is a subscription link: add it as a subscription",
     "not_manual": "servers go only to a group of your own, not to a subscription",
     "check_failed": "a part of the check failed",
-    "invalid_entry": "the value does not fit its kind",
+    "invalid_entry": "the value does not fit this kind",
     "invalid_link": "this is no Poros preset link",
     "invalid_value": "invalid value",
     "unknown": "something went wrong",
@@ -1146,7 +1154,7 @@
     "toSimpleTitle": "Move to the simple mode?",
     "toAdvancedText": "The advanced mode opens every setting and feature of Poros: your own groups and profiles, the profile editor, routing rules, connections, statistics and tools.",
     "toSimpleText": "The simple mode keeps the main things: servers, presets and the basic settings. Everything set up in the advanced mode stays and keeps working.",
-    "note": "The connection keeps running. You can come back the same way, with the mode chip in the title bar or from the menu.",
+    "note": "The connection keeps running. You can come back the same way, with the mode button in the title bar or from the menu.",
     "toAdvanced": "Move to the advanced mode",
     "toSimple": "Move to the simple mode"
   },
@@ -1200,12 +1208,12 @@
       "byProcess": "By process",
       "list": "List",
       "view": "View",
-      "filter": "Filter by process, address or outbound",
+      "filter": "Filter by process, address or route",
       "active": "Active: {n}",
       "what": "Process / destination",
       "source": "Source",
       "protocol": "Protocol",
-      "outbound": "Outbound",
+      "outbound": "Route",
       "traffic": "Traffic",
       "speed": "Speed",
       "system": "System",
@@ -1241,9 +1249,9 @@
       "online": "online",
       "offline": "offline",
       "adapter": "Adapter",
-      "throughServer": "Through the server",
-      "direct": "Directly",
-      "other": "Endpoints and WARP",
+      "throughServer": "Connections through the server",
+      "direct": "Direct connections",
+      "other": "Through endpoints and WARP",
       "speed": "Speed",
       "nextUpdate": "Next update of subscriptions",
       "soon": "any moment",
@@ -1406,7 +1414,7 @@
     "testLatencyGroup": "Test the delay of the group",
     "testSpeedGroup": "Measure the speed of the group",
     "testIpGroup": "Find the exit IP of the group",
-    "resolveGroup": "Resolve the domains of the group",
+    "resolveGroup": "Replace the domains of the group with IPs",
     "clearResults": "Clear the results",
     "clearResult": "Clear the result",
     "stopTests": "Stop the tests",
@@ -1443,12 +1451,12 @@
     "exportConfig": "Export the config",
     "exportConfigs": "Export the configs",
     "copyLinks": "Copy links",
-    "copyDeepLink": "Copy as a deep link",
+    "copyDeepLink": "Copy as a poros:// link",
     "copyResult": "Copy the test result",
     "testLatency": "Test the delay",
     "testSpeed": "Measure the speed",
     "testIp": "Find the exit IP",
-    "resolve": "Resolve the domain",
+    "resolve": "Replace the domain with an IP",
     "resetTraffic": "Reset the traffic",
     "moveTo": "Move to a group…",
     "toGroup": "To a group",
@@ -1458,8 +1466,8 @@
     "moveText": "Profiles of your own group move to the other one; profiles of a subscription are copied, as its update would bring them back.",
     "moveApply": "Move",
     "removeTitle": "Remove {n} profiles? | Remove the profile? | Remove {n} profiles?",
-    "removeText": "The profiles leave the group.",
-    "removeTextSubscription": "The profiles leave the subscription until its next update.",
+    "removeText": "The profiles leave the group. | The profile leaves the group. | The profiles leave the group.",
+    "removeTextSubscription": "The profiles leave the subscription until its next update. | The profile leaves the subscription until its next update. | The profiles leave the subscription until its next update.",
     "copiedLinks": "No links copied | {n} link copied | {n} links copied",
     "copiedConfigs": "No configs copied | The config is copied | {n} configs copied",
     "copiedResult": "The test result is copied.",
@@ -1485,12 +1493,12 @@
     },
     "name": "Name",
     "url": "Subscription URL",
-    "landing": "Landing proxy",
-    "front": "Front proxy",
+    "landing": "Proxy after the servers",
+    "front": "Proxy before the servers",
     "none": "None",
-    "proxiesHint": "The front proxy is a server Poros reaches the servers of the group through; the landing proxy one the traffic leaves by after them.",
+    "proxiesHint": "Poros reaches the servers of the group through the proxy before them, and the traffic leaves for the internet through the proxy after them.",
     "copyLinks": "Copy the links of the profiles",
-    "copyDeepLinks": "Copy as deep links",
+    "copyDeepLinks": "Copy as poros:// links",
     "address": "Server address",
     "addressPlaceholder": "The addresses of the profiles",
     "addressHint": "A host or IP for every server of the group. The server name stays in SNI.",
@@ -1523,10 +1531,11 @@
     "keepWorkingHint": "Profiles whose test worked stay, even when the subscription no longer has them.",
     "removeDuplicates": "Remove duplicates",
     "removeInsecure": "Remove insecure",
-    "test": "Run a URL test",
+    "test": "Test the delay",
     "removeUnavailable": "Remove unavailable",
     "sortByLatency": "Sort by delay",
-    "byTest": "By the results of the URL test."
+    "byTest": "By the results of the delay test.",
+    "afterUpdate": "After each update"
   },
   "profileEditor": {
     "title": "Profile",
@@ -1883,7 +1892,7 @@
   },
   "cleanup": {
     "title": "Remove Poros traces",
-    "lead": "Poros disconnects, turns off the start with Windows and rights at sign-in, removes from Windows what it left outside its folder, and exits. The folder with the program and its data stays; you can delete it yourself.",
+    "lead": "Poros disconnects, turns off the start with Windows, removes from Windows what it left outside its folder, and exits. The folder with the program and its data stays; you can delete it yourself.",
     "scanning": "Looking for traces of Poros…",
     "found": "To be removed:",
     "nothing": "Nothing of Poros was found outside its folder.",
@@ -1901,7 +1910,7 @@
       "proxyRecovery": "Windows proxy recovery at the next sign-in",
       "shortcuts": "Shortcuts on the desktop and in the Start menu",
       "tempFiles": "Temporary files",
-      "logonTask": "Task Scheduler task for rights at sign-in",
+      "logonTask": "Task Scheduler task of earlier Poros versions for rights at sign-in",
       "tunDevice": "TUN adapter left after a crash",
       "firewall": "Windows firewall rules for the Poros programs",
       "networks": "The poros-net network in the Windows network list",

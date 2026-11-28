@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CircleAlert, Download, EyeOff, Lock, Menu as MenuIcon, Minus, Plus, RefreshCw, ScrollText, Settings, ShieldCheck, Square, X, Zap } from '@lucide/vue'
+import { CircleAlert, Download, EyeOff, Lock, Menu as MenuIcon, Minus, Plug, Plus, RefreshCw, ScrollText, Settings, ShieldCheck, Square, X, Zap } from '@lucide/vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -29,6 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   addSubscription: []
   logs: []
+  proxy: []
   checkUpdates: []
   restart: []
   killSwitch: []
@@ -80,6 +81,7 @@ const windowButton = 'h-11 w-[46px] rounded-none border-0 text-t2 hover:bg-s4 ho
       <!-- The advanced mode has its settings on the rail. -->
       <MenuItem v-if="mode !== 'advanced'" @select="router.push('/settings/presets')"><Settings />{{ t('menu.settings') }}</MenuItem>
       <MenuItem @select="emit('logs')"><ScrollText />{{ t('menu.logs') }}</MenuItem>
+      <MenuItem data-testid="menu-proxy" @select="emit('proxy')"><Plug />{{ t('menu.proxy') }}</MenuItem>
       <MenuItem @select="emit('checkUpdates')"><Download />{{ t('menu.checkUpdates') }}</MenuItem>
       <MenuSeparator />
       <MenuItem @select="appControls.hide()"><EyeOff />{{ t('menu.hide') }}</MenuItem>

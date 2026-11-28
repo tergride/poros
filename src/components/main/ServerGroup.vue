@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronRight, Copy, Gauge, KeyRound, MoreHorizontal, Pencil, RefreshCw, Trash2 } from '@lucide/vue'
+import { ChevronDown, ChevronRight, Copy, Gauge, Globe, KeyRound, LifeBuoy, Megaphone, MoreHorizontal, Pencil, RefreshCw, Trash2 } from '@lucide/vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -7,6 +7,7 @@ import SubscriptionQuota from '@/components/main/SubscriptionQuota.vue'
 import { useClock } from '@/composables/useClock'
 import { Button, Flag, Menu, MenuItem, MenuSeparator, vTooltip } from '@/components/ui'
 import { formatAgo, latencyTone, serverTitle } from '@/lib/format'
+import { webLink } from '@/lib/provider'
 import type { Group, Server } from '@/platform/core-types'
 import { GroupManual } from '@/platform/core-types'
 
@@ -17,6 +18,7 @@ const emit = defineEmits<{
   update: []
   test: []
   copyLink: []
+  openUrl: [url: string]
   linkAgain: []
   rename: []
   remove: []
@@ -30,6 +32,10 @@ const now = useClock(60_000)
 const manual = computed(() => props.group.kind === GroupManual)
 const lost = computed(() => !manual.value && !!props.group.need?.length)
 const used = computed(() => props.group.upload + props.group.download)
+// What the provider tells with the subscription: a message, its site and its support.
+const announce = computed(() => props.group.announce.trim())
+const webPage = computed(() => webLink(props.group.webPageUrl))
+const support = computed(() => webLink(props.group.supportUrl))
 const summary = computed(() => {
   const servers = t('servers.count', props.group.servers)
   if (manual.value) return t('list.manualGroup', { servers })
@@ -46,8 +52,9 @@ function latencyText(latency: number): string {
 </script>
 
 <template>
-  <section class="flex-none overflow-hidden rounded-xl border border-line bg-s2" data-testid="server-group">
-    <div class="flex items-center gap-2 py-[9px] pr-2.5 pl-3">
+  <section class="@container flex-none overflow-hidden rounded-xl border border-line bg-s2" data-testid="server-group">
+    <!-- A narrow group, as with the large text, puts the quota under the name rather than squeezing the name. -->
+    <div class="flex flex-wrap items-center gap-2 py-[9px] pr-2.5 pl-3">
       <button
         type="button"
         class="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
@@ -60,7 +67,11 @@ function latencyText(latency: number): string {
           <small :class="['block truncate text-xs', lost ? 'text-warn' : 'text-t3']">{{ summary }}</small>
         </span>
       </button>
-      <SubscriptionQuota v-if="!manual && (group.total > 0 || group.expire > 0 || used > 0)" :group="group" class="w-[196px]" />
+      <SubscriptionQuota
+        v-if="!manual && (group.total > 0 || group.expire > 0 || used > 0)"
+        :group="group"
+        class="w-[196px] @max-[26rem]:order-last @max-[26rem]:w-full @max-[26rem]:pl-[26px]"
+      />
       <!-- A narrow window keeps the icon and gives the name its room. -->
       <Button v-if="lost" size="sm" data-testid="group-link-again" @click="emit('linkAgain')">
         <KeyRound /><span class="max-[1079px]:sr-only">{{ t('list.linkAgain') }}</span>
@@ -77,10 +88,19 @@ function latencyText(latency: number): string {
         <MenuItem @select="emit('test')"><Gauge />{{ t('list.test') }}</MenuItem>
         <MenuItem v-if="!manual && !lost" @select="emit('copyLink')"><Copy />{{ t('list.copyLink') }}</MenuItem>
         <MenuItem @select="emit('rename')"><Pencil />{{ t('list.rename') }}</MenuItem>
+        <template v-if="webPage || support">
+          <MenuSeparator />
+          <MenuItem v-if="webPage" data-testid="group-web-page" @select="emit('openUrl', webPage)"><Globe />{{ t('list.webPage') }}</MenuItem>
+          <MenuItem v-if="support" data-testid="group-support" @select="emit('openUrl', support)"><LifeBuoy />{{ t('list.support') }}</MenuItem>
+        </template>
         <MenuSeparator />
         <MenuItem danger @select="emit('remove')"><Trash2 />{{ t(manual ? 'list.removeGroup' : 'list.removeSubscription') }}</MenuItem>
       </Menu>
     </div>
+    <p v-if="announce" class="flex gap-2 border-t border-line px-3 py-2 text-xs text-t2" data-testid="group-announce">
+      <Megaphone class="mt-px size-3.5 flex-none text-act" :aria-label="t('list.announce')" />
+      <span v-tooltip.cut="announce" class="line-clamp-3 whitespace-pre-line">{{ announce }}</span>
+    </p>
     <template v-if="open">
       <button
         v-for="server in servers"
