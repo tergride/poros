@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.6.0
+
+<!-- ru -->
+- **Самораспаковывающийся архив:** рядом с zip у выпуска есть `Poros-0.6.0-windows-amd64.exe`. Он распаковывает Poros в выбранную папку, по умолчанию `%LOCALAPPDATA%\Programs\Poros`, и по желанию создаёт ярлыки на рабочем столе и в меню «Пуск». В реестр он ничего не пишет. Обновление из самого Poros работает как раньше.
+- **Удаление следов Poros:** кнопка в «Помощи» в обоих режимах убирает то, что Poros оставил в Windows вне своей папки: автозапуск, ссылки `poros://`, ярлыки, правила брандмауэра, задачу планировщика, оставшийся адаптер TUN и профиль его сети. Папка и данные не трогаются, после этого её можно просто удалить.
+- **Настройки расширенного режима применяются сразу,** как в простом: общей кнопки «Сохранить» больше нет. Карточки с полями ввода применяются своей кнопкой «Применить», а «Отменить» сбрасывает правки. Если ядро не приняло значение, переключатель возвращается назад, а карточка показывает причину. Уход со страницы с неприменённой карточкой спрашивает, применить или уйти без сохранения.
+- **Настройка «Давать права администратора при автозапуске» убрана:** то же даёт «Запускать с правами администратора» после одного запроса UAC. Задача планировщика от прежних версий удаляет себя при следующем запуске. Остальные настройки остаются как были.
+- **Обычная учётная запись Windows:** если в запросе UAC ввели пароль другого администратора, ядро с TUN и Kill switch больше не завершается само, и подключение остаётся.
+- **Сообщения провайдера:** подписка показывает сообщение, которое присылает провайдер, а меню её группы открывает в браузере сайт провайдера и его поддержку. Открываются только адреса http и https.
+- **Локальный прокси** с адресом и ссылками для копирования открывается из меню приложения и с экрана подключения в обоих режимах.
+- **Программа для правила** выбирается из запущенных: кнопка в поле значения открывает окно «Запущенные программы» с поиском. В правило попадает имя файла или полный путь, смотря по виду правила.
+- **Копия любого пресета:** у своих пресетов в меню «…» есть «Создать копию», в простом режиме и в «Маршрутизации». Копия повторяет сохранённый пресет, копия расширенного пресета остаётся расширенной.
+- **График скорости** в «Соединениях» и «Статистике» получил легенду с текущими скоростями, оси скорости и времени за последнюю минуту и подсказку со скоростями выбранной секунды при наведении или стрелками.
+- **Подсказки при наведении** во всём приложении теперь одного вида и не выходят за окно. Полный текст обрезанного имени показывается, только когда оно действительно обрезано.
+- **Поиск Ctrl+K** в расширенном режиме открывает страницу настроек сразу на найденной настройке.
+- **Узкое окно и крупный текст:** длинные имена заканчиваются многоточием и больше не раздвигают экраны, меню и списки помещаются в окно, правила в узкой карточке занимают две строки, а кнопки редактора пресета переносятся на вторую строку.
+- **Размеры и скорости,** которые округляются до 1024, показываются в следующей единице: «1 МБ/с» вместо «1 024 КБ/с».
+- **Коды OTP,** которые истекли, пока вкладка была закрыта, больше не показываются с «0 с».
+- **OpenVPN|BY:** профили и конечные точки для серверов OpenVPN|BY с белорусской криптографией — BTLS, belt и bash. Poros сам узнаёт такой `.ovpn`. Ключ bign под паролем открывается паролем из профиля, а при неверном пароле «Старт» останавливается и называет сервер.
+- **`.ovpn` с ключами в отдельных файлах** больше не отказывает при импорте: профиль открывается в редакторе, ключи и сертификаты выбираются кнопкой «Из файла…». Конечная точка из такого файла показывает, каких данных не хватает.
+- **Строка `cipher` в `.ovpn`:** конфиги с ней, а это большинство файлов, больше не падают при «Старте».
+- **Секреты зашифрованы:** пароли, ключи, ссылки подписок, секреты OTP, пароль локального прокси и ключи WARP больше не лежат в данных Poros открытым текстом. Их защищает DPAPI Windows для этого компьютера.
+- **Папка на другом компьютере** открывается без секретов. Такие серверы помечены ключом, а у подписки без ссылки есть кнопка «Ввести ссылку». При неудачном «Старте» Poros подсказывает, куда ввести данные: ссылку подписки, профиль в редакторе или резервную копию. Коды OTP без секрета ждут, пока его введут.
+- **Резервная копия с паролем:** если в копии есть секреты, её можно целиком зашифровать паролем (AES-256-GCM, ключ из пароля получается Argon2id). При восстановлении Poros спросит пароль. Копия без пароля работает как раньше.
+- **Пресеты** остаются в том порядке, в котором их создали.
+- **Баннеры** в узком окне переносят кнопки под текст.
+
+<!-- en -->
+- **A self-extracting archive:** next to the zip, each release has `Poros-0.6.0-windows-amd64.exe`. It unpacks Poros into a folder you choose, `%LOCALAPPDATA%\Programs\Poros` by default, and can add shortcuts on the desktop and in the Start menu. It writes nothing to the registry. Updates from within Poros work as before.
+- **Remove Poros traces:** a button in Help in both modes removes what Poros left in Windows outside its folder: autostart, `poros://` links, shortcuts, firewall rules, the Task Scheduler task, a leftover TUN adapter and the profile of its network. The folder and the data stay untouched, so the folder can simply be deleted afterwards.
+- **Advanced settings apply at once,** as in the simple mode: the page-wide Save is gone. Cards with typed fields apply with their own "Apply", and "Discard" drops the edits. When the core refuses a value, the switch goes back and the card shows why. Leaving a page with an unapplied card asks whether to apply or leave without saving.
+- **The "Give administrator rights at autostart" setting is removed:** "Run with administrator rights" gives the same after a single UAC prompt. A Task Scheduler task left by an earlier version removes itself the next time it runs. The other settings stay as they were.
+- **A standard Windows account:** when the UAC prompt gets the password of another administrator, the core with TUN and the kill switch no longer exits by itself, and the connection stays.
+- **Provider messages:** a subscription shows the message its provider sends, and the menu of its group opens the provider's website and support in the browser. Only http and https addresses are opened.
+- **The local proxy,** with its address and links to copy, opens from the app menu and from the connection screen in both modes.
+- **A program for a rule** can be picked from the running ones: a button in the value field opens the "Running programs" window with a search box. The rule gets the file name or the full path, as its kind asks.
+- **Copy any preset:** presets of your own have "Make a copy" in their "…" menu, in the simple mode and in Routing. The copy repeats the saved preset, and a copy of an advanced preset stays advanced.
+- **The speed chart** in Connections and Statistics has a legend with the current speeds, speed and time axes over the last minute, and a tooltip with both speeds of the chosen second on hover or with the arrow keys.
+- **Hover hints** look the same across the app and stay inside the window. The full text of a cut name shows only while it is actually cut.
+- **Ctrl+K search** in advanced mode opens the settings page right at the setting found.
+- **A narrow window and large text:** long names end with an ellipsis and no longer push screens apart, menus and lists fit the window, rules in a narrow card take two lines, and the buttons of the preset editor wrap onto a second line.
+- **Sizes and speeds** that round up to 1024 show in the next unit: "1 MB/s" instead of "1 024 KB/s".
+- **OTP codes** that ran out while their tab was closed no longer show "0 s".
+- **OpenVPN|BY:** profiles and endpoints for OpenVPN|BY servers with Belarusian cryptography — BTLS, belt and bash. Poros recognizes such an `.ovpn` by itself. A bign key under a password opens with the password from the profile, and a wrong password stops Start and names the server.
+- **An `.ovpn` with its keys in separate files** no longer fails to import: the profile opens in the editor, and the keys and certificates are chosen with "From file…". An endpoint from such a file shows which data is missing.
+- **The `cipher` line in `.ovpn`:** configs with it, which is most files, no longer fail at Start.
+- **Secrets are encrypted:** passwords, keys, subscription links, OTP secrets, the password of the local proxy and the WARP keys no longer lie in Poros's data as plain text. Windows DPAPI protects them for this computer.
+- **The folder on another computer** opens without its secrets. Such servers carry a key mark, and a subscription without its link has an "Enter the link" button. After a failed Start, Poros shows where to enter the data: the subscription link, the profile in the editor or a backup. OTP codes without their secret wait until it is entered.
+- **Backups with a password:** when a backup holds secrets, it can be encrypted whole with a password (AES-256-GCM, with the key derived from the password by Argon2id). Poros asks for the password when restoring. A backup without a password works as before.
+- **Presets** keep the order they were created in.
+- **Banners** in a narrow window move their buttons under the text.
+
 ## 0.5.0
 
 <!-- ru -->
