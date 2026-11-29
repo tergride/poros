@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
@@ -24,7 +23,7 @@ type Bridge struct {
 	Password string
 }
 
-var errDownloadLeg = errors.New("the XHTTP download leg needs an address, a port and the xhttp network")
+var errDownloadLeg error = profile.NewProblem(profile.ProblemXHTTPDownload, "the XHTTP download leg needs an address, a port and the xhttp network").In("transport.xhttpExtra")
 
 // RunsOnXray tells which core runs a server: VLESS that needs Xray, and VLESS with REALITY over TCP or gRPC while
 // realityOnXray holds. sing-box runs everything else.
@@ -185,7 +184,7 @@ var xrayNetworks = map[string]string{
 func xrayStream(t profile.TLS, tr profile.Transport, host string, replaced bool, iface string, resolved map[string]netip.Addr) (map[string]any, error) {
 	network, ok := xrayNetworks[tr.Type]
 	if !ok {
-		return nil, fmt.Errorf("Xray has no %q transport", tr.Type)
+		return nil, profile.NewProblem(profile.ProblemUnsupportedValue, "Xray has no %q transport", tr.Type).In("transport.type").About(tr.Type)
 	}
 	stream := map[string]any{"network": network}
 	serverName := ace(t.ServerName)
@@ -325,7 +324,7 @@ func xrayTLS(t profile.TLS, serverName string) (map[string]any, error) {
 		for i, pin := range t.CertificateSHA256 {
 			value, err := base64.StdEncoding.DecodeString(pin)
 			if err != nil || len(value) != 32 {
-				return nil, fmt.Errorf("the certificate pin %q is not a base64 SHA-256", pin)
+				return nil, profile.NewProblem(profile.ProblemCertificatePin, "the certificate pin %q is not a base64 SHA-256", pin).In("tls.certificatePin").About(pin)
 			}
 			pins[i] = hex.EncodeToString(value)
 		}
@@ -353,7 +352,7 @@ func echConfigList(lines []string) (string, error) {
 	}
 	decoded, err := base64.StdEncoding.DecodeString(body.String())
 	if err != nil || len(decoded) == 0 {
-		return "", errors.New("the ECH config is not PEM")
+		return "", profile.NewProblem(profile.ProblemNotPEM, "the ECH config is not PEM").In("tls.echConfig")
 	}
 	return base64.StdEncoding.EncodeToString(decoded), nil
 }
@@ -368,7 +367,7 @@ func xrayExtra(raw json.RawMessage, mode, iface string, resolved map[string]neti
 	decoder.UseNumber()
 	var extra map[string]any
 	if err := decoder.Decode(&extra); err != nil || extra == nil {
-		return nil, errors.New("the XHTTP extra is not a JSON object")
+		return nil, profile.NewProblem(profile.ProblemNotJSONObject, "the XHTTP extra is not a JSON object").In("transport.xhttpExtra")
 	}
 	key := findKey(extra, "downloadSettings")
 	if key == "" {
@@ -417,7 +416,7 @@ func xrayDownloadLeg(leg map[string]any, iface string, resolved map[string]netip
 		}
 		deleteKey(settings, "masterKeyLog")
 		if insecure, _ := settings[findKey(settings, "allowInsecure")].(bool); insecure {
-			return nil, profile.Unsupported("Xray no longer skips the certificate check of the XHTTP download leg")
+			return nil, profile.NewProblem(profile.ProblemXHTTPDownloadInsecure, "Xray no longer skips the certificate check of the XHTTP download leg").In("transport.xhttpExtra").AsUnsupported()
 		}
 		deleteKey(settings, "allowInsecure")
 	}

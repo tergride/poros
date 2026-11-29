@@ -72,11 +72,11 @@ func chainServer(links []profile.Profile, tag string, entry *option.Outbound, tu
 		case i == 0 && entry != nil:
 			part = boxServer{outbounds: []option.Outbound{*entry}}
 		case link.Type == profile.TypeChain:
-			return boxServer{}, profile.Unsupported("a chain cannot hold another chain")
+			return boxServer{}, profile.NewProblem(profile.ProblemChainInChain, "a chain cannot hold another chain").In("chain.servers").AsUnsupported()
 		case link.Type == profile.TypeDirect:
-			return boxServer{}, profile.Unsupported("a chain goes through servers, and Direct is none")
+			return boxServer{}, profile.NewProblem(profile.ProblemChainDirect, "a chain goes through servers, and Direct is none").In("chain.servers").AsUnsupported()
 		case link.VLESS != nil && link.VLESS.NeedsXray():
-			return boxServer{}, profile.Unsupported("a server only Xray runs can be only the first in a chain: Xray dials the network itself")
+			return boxServer{}, profile.NewProblem(profile.ProblemChainXray, "a server only Xray runs can be only the first in a chain: Xray dials the network itself").In("chain.servers").AsUnsupported()
 		default:
 			// Only the first link meets the network, where fragments of the TLS handshake help.
 			linkTune := tune
@@ -114,20 +114,20 @@ func customServer(raw stdjson.RawMessage, tag string) (boxServer, error) {
 		Type string `json:"type"`
 	}
 	if err := stdjson.Unmarshal(raw, &head); err != nil {
-		return boxServer{}, errors.New("the custom outbound is not a JSON object")
+		return boxServer{}, profile.NewProblem(profile.ProblemNotJSONObject, "the custom outbound is not a JSON object").In("custom.json")
 	}
 	ctx := include.Context(context.Background())
 	if endpointTypes()[head.Type] {
 		var endpoint option.Endpoint
 		if err := json.UnmarshalContext(ctx, raw, &endpoint); err != nil {
-			return boxServer{}, fmt.Errorf("sing-box cannot read the custom endpoint: %w", err)
+			return boxServer{}, profile.NewProblem(profile.ProblemSingBoxRefused, "sing-box cannot read the custom endpoint: %v", err).In("custom.json").About(err)
 		}
 		endpoint.Tag = tag
 		return boxServer{endpoints: []option.Endpoint{endpoint}}, nil
 	}
 	var outbound option.Outbound
 	if err := json.UnmarshalContext(ctx, raw, &outbound); err != nil {
-		return boxServer{}, fmt.Errorf("sing-box cannot read the custom outbound: %w", err)
+		return boxServer{}, profile.NewProblem(profile.ProblemSingBoxRefused, "sing-box cannot read the custom outbound: %v", err).In("custom.json").About(err)
 	}
 	outbound.Tag = tag
 	return boxServer{outbounds: []option.Outbound{outbound}}, nil
@@ -165,7 +165,7 @@ func validateServer(p profile.Profile, links []profile.Profile) error {
 		return nil
 	}
 	if len(links) != len(p.Chain.Servers) {
-		return errors.New("a server of the chain is gone")
+		return profile.NewProblem(profile.ProblemChainGone, "a server of the chain is gone").In("chain.servers")
 	}
 	for _, link := range links {
 		if err := link.Validate(); err != nil {

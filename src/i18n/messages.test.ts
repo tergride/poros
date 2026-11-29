@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { shellReasons } from '@/composables/useReason'
 import * as coreTypes from '@/platform/core-types'
+import * as profileTypes from '@/platform/profile-types'
 
 import en from './en.json'
 import { createAppI18n } from './index'
@@ -111,5 +112,25 @@ describe('the reasons of failures', () => {
       const updater = installReasons.filter((reason) => typeof messages[locale].get(`updates.failed.${reason}`) !== 'string')
       expect(updater, locale).toEqual([])
     }
+  })
+})
+
+describe('the problems of a profile', () => {
+  // The editor tells a problem in words; without them it shows the core's English text.
+  const problems = Object.entries(profileTypes)
+    .filter(([name, value]) => name.startsWith('Problem') && typeof value === 'string')
+    .map(([, value]) => value as string)
+
+  it('are found among the constants of the profile', () => {
+    expect(problems).toContain(profileTypes.ProblemMissing)
+    expect(problems.length).toBeGreaterThan(70)
+  })
+
+  it('have words in both languages', () => {
+    for (const locale of ['en', 'ru'] as const) {
+      expect(problems.filter((reason) => typeof messages[locale].get(`profileEditor.problems.${reason}`) !== 'string'), locale).toEqual([])
+    }
+    const words = [...messages.en.keys()].filter((key) => key.startsWith('profileEditor.problems.'))
+    expect(words.filter((key) => !problems.includes(key.slice('profileEditor.problems.'.length))), 'words of no problem').toEqual([])
   })
 })

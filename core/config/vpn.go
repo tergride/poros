@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -140,7 +139,7 @@ func openKey(p profile.Profile) (string, error) {
 	case errors.Is(err, stbkey.ErrPasswordRequired) || errors.Is(err, stbkey.ErrBadPassword):
 		return "", &KeyPasswordError{Server: p.Name, Err: err}
 	case err != nil:
-		return "", fmt.Errorf("the client key of OpenVPN|BY: %w", err)
+		return "", profile.NewProblem(profile.ProblemBadKey, "the client key of OpenVPN|BY: %v", err).In("pem.key")
 	}
 	data, err := stbkey.EncodePEM(key)
 	return string(data), err

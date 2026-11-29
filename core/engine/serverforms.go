@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+
 	"github.com/sagernet/bbolt"
 
 	"PorosCore/config"
@@ -31,7 +33,7 @@ func (e *Engine) CheckServer(req SaveServer) (ServerCheck, error) {
 	}
 	switch {
 	case err != nil:
-		check.Problem = err.Error()
+		check.Problem = serverProblem(err)
 	case p.Type != profile.TypeChain:
 		check.Link = profile.ShareLink(p)
 	}
@@ -49,8 +51,8 @@ func (e *Engine) chainLinks(id string, p profile.Profile) ([]profile.Profile, er
 		if err != nil {
 			return err
 		}
-		if err := checkChain(store, id, p); err != nil {
-			return err
+		if problem := chainProblem(store, id, p); problem != nil {
+			return problem
 		}
 		for _, linkID := range p.Chain.Servers {
 			g, i := store.locate(linkID)
@@ -75,13 +77,27 @@ func checkBuild(p profile.Profile, links []profile.Profile, realityOnXray bool) 
 		return err
 	}
 	data, err := configs.SingBoxJSON()
-	if err == nil {
-		err = boxmain.Check(data)
+	if err != nil {
+		return err
 	}
-	if err == nil && configs.Xray != nil {
-		err = xray.CheckXrayConfig(string(configs.Xray))
+	if err := boxmain.Check(data); err != nil {
+		return profile.NewProblem(profile.ProblemSingBoxRefused, "%v", err).About(err)
 	}
-	return err
+	if configs.Xray != nil {
+		if err := xray.CheckXrayConfig(string(configs.Xray)); err != nil {
+			return profile.NewProblem(profile.ProblemXrayRefused, "%v", err).About(err)
+		}
+	}
+	return nil
+}
+
+// serverProblem is why the cores would not run a profile, as the editor tells it.
+func serverProblem(err error) *profile.Problem {
+	var keyPassword *config.KeyPasswordError
+	if errors.As(err, &keyPassword) {
+		return profile.NewProblem(profile.ProblemKeyPassword, "%v", err).In("pem.keyPassword")
+	}
+	return profile.ProblemOf(err)
 }
 
 // serversThrough are the servers a connection to id goes through: id itself, the links of its chain and the

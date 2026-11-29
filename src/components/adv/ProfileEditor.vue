@@ -11,6 +11,7 @@ import { useReason } from '@/composables/useReason'
 import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import { protocolName } from '@/lib/format'
 import { cleanProfile, fieldState, getAt, holds, isSet, jsonErrorLine, securityOf } from '@/lib/profileForm'
+import { profileProblemText } from '@/lib/profileProblem'
 import type { ServerCheck } from '@/platform/core-types'
 import { CoreXray, MethodGroupsAdd, MethodServersCheck, MethodServersSave } from '@/platform/core-types'
 import type { Field, FieldCondition, Profile } from '@/platform/profile-types'
@@ -26,7 +27,7 @@ const restart = useRestartNeeded()
 const actions = useProfileActions()
 const reason = useReason()
 const { forms, load, formOf } = useProfileForms()
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 type Draft = Record<string, unknown>
 const draft = ref<Draft | null>(null)
@@ -130,6 +131,7 @@ const securityName = computed(() => {
 })
 const chip = computed(() => [protocolName(type.value, t), securityName.value].filter(Boolean).join(' · '))
 const coreName = computed(() => (check.value ? (check.value.core === CoreXray ? 'Xray' : 'sing-box') : ''))
+const problem = computed(() => (check.value?.problem ? profileProblemText(check.value.problem, t, te) : ''))
 
 const clean = (): Profile | null => (draft.value ? cleanProfile(form.value, draft.value as unknown as Profile) : null)
 
@@ -255,7 +257,7 @@ async function save(): Promise<void> {
         </TabsContent>
       </template>
       <p v-if="lostFields" class="mt-3 text-xs text-warn" data-testid="profile-lost">{{ t('profileEditor.lost', { fields: lostFields }) }}</p>
-      <p v-if="check?.problem" class="mt-3 text-xs text-warn" data-testid="profile-problem">{{ t('profileEditor.problem', { problem: check.problem }) }}</p>
+      <p v-if="problem" class="mt-3 text-xs text-warn" data-testid="profile-problem">{{ problem }}</p>
       <Banner v-if="failure" class="mt-3" data-testid="profile-failure">{{ failure }}</Banner>
       <template #footer>
         <Button variant="ghost" class="sp" :disabled="!check?.link" data-testid="profile-copy-link" @click="actions.copyText(check!.link)">

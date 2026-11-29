@@ -6,11 +6,12 @@ packages:
     include_files:
       - "profile.go"
       - "fields.go"
+      - "problem.go"
     preserve_comments: "types"
     type_mappings:
       json.RawMessage: "unknown"
     frontmatter: |
-      // Source: core/profile/profile.go and fields.go. Change the Go types and run `go tool tygo generate` in core.
+      // Source: core/profile/profile.go, fields.go and problem.go. Change the Go types and run `go tool tygo generate` in core.
   - path: "PorosCore/engine"
     output_path: "../src/platform/core-types.ts"
     include_files:
@@ -20,6 +21,7 @@ packages:
       profile.Profile: "profile.Profile"
       profile.ProfileForm: "profile.ProfileForm"
       profile.NewProfile: "profile.NewProfile"
+      profile.Problem: "profile.Problem"
     frontmatter: |
       // Source: core/engine/api.go. Change the Go types and run `go tool tygo generate` in core.
       import type * as profile from './profile-types'

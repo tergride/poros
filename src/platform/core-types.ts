@@ -1427,9 +1427,9 @@ export interface ServerCheck {
    */
   core: string;
   /**
-   * Problem is why it would not run, as the core says it, in English; empty when it would.
+   * Problem is why it would not run; none when it would.
    */
-  problem: string;
+  problem?: profile.Problem;
   /**
    * Link is its share link once it would run; a chain has none.
    */

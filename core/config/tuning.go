@@ -116,7 +116,7 @@ func (t Tuning) spoofSNI(tls profile.TLS, server string) (string, error) {
 		}
 	}
 	if sni == "" {
-		return "", errors.New("the forged TLS handshake has no name: set the spoof SNI of the profile or of the settings")
+		return "", profile.NewProblem(profile.ProblemSpoofNoName, "the forged TLS handshake has no name: set the spoof SNI of the profile or of the settings").In("tls.spoofSni")
 	}
 	return sni, nil
 }

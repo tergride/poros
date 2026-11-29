@@ -37,22 +37,34 @@ func (e *Engine) serverWithLinks(id string) (p profile.Profile, links []profile.
 // checkChain refuses a chain through a server that is gone, through itself, or through a server that is no server
 // of its own: another chain or Direct.
 func checkChain(s *serverStore, id string, p profile.Profile) error {
+	switch problem := chainProblem(s, id, p); {
+	case problem == nil:
+		return nil
+	case problem.Reason == profile.ProblemChainGone:
+		return serverNotFound(problem.Value)
+	default:
+		return jsonrpc.Failed(ReasonInvalidValue, "%s", problem.Text)
+	}
+}
+
+// chainProblem is why a chain cannot go through its servers, nil when it can; a server that is gone is its Value.
+func chainProblem(s *serverStore, id string, p profile.Profile) *profile.Problem {
 	if p.Type != profile.TypeChain {
 		return nil
 	}
 	for _, linkID := range p.Chain.Servers {
 		if linkID == id && id != "" {
-			return jsonrpc.Failed(ReasonInvalidValue, "a chain cannot go through itself")
+			return profile.NewProblem(profile.ProblemChainSelf, "a chain cannot go through itself").In("chain.servers")
 		}
 		g, i := s.locate(linkID)
 		if g < 0 {
-			return serverNotFound(linkID)
+			return profile.NewProblem(profile.ProblemChainGone, "there is no server %q", linkID).In("chain.servers").About(linkID)
 		}
 		switch s.servers[s.groups[g].ID][i].Profile.Type {
 		case profile.TypeChain:
-			return jsonrpc.Failed(ReasonInvalidValue, "a chain cannot go through another chain")
+			return profile.NewProblem(profile.ProblemChainInChain, "a chain cannot go through another chain").In("chain.servers")
 		case profile.TypeDirect:
-			return jsonrpc.Failed(ReasonInvalidValue, "a chain goes through servers, and Direct is none")
+			return profile.NewProblem(profile.ProblemChainDirect, "a chain goes through servers, and Direct is none").In("chain.servers")
 		}
 	}
 	return nil

@@ -184,6 +184,7 @@ import {
 } from './core-types'
 import type { CoreClient, CoreError, CoreEvent, CoreEvents, CoreMethod, CoreMethods, CoreStatus } from './core'
 import type { Profile } from './profile-types'
+import { ProblemChainShort, ProblemMissing, ProblemUnknownType } from './profile-types'
 import stubForms from './stubForms.json'
 import { checkDnsObject, checkDnsSettings } from './stubDns'
 import { createStubEndpoints, partKey, readOpenVPN } from './stubEndpoints'
@@ -546,11 +547,15 @@ const forms = stubForms as ServerForms
 function checkProfile(p: Profile): ServerCheck {
   const vless = p.vless
   const core = vless && (vless.encryption || vless.transport?.type === 'xhttp') ? CoreXray : CoreSingBox
-  if (!forms.forms.some((f) => f.type === p.type)) return { core, problem: `unknown server type "${p.type}"`, link: '' }
-  if (!validProfile(p)) return { core, problem: 'the server address is missing', link: '' }
-  if (p.type === 'chain' && (p.chain?.servers?.length ?? 0) < 2) return { core, problem: 'a chain needs at least two servers', link: '' }
+  if (!forms.forms.some((f) => f.type === p.type)) {
+    return { core, problem: { reason: ProblemUnknownType, value: p.type, text: `unknown server type "${p.type}"` }, link: '' }
+  }
+  if (!validProfile(p)) return { core, problem: { reason: ProblemMissing, field: 'server', text: 'the server address is missing' }, link: '' }
+  if (p.type === 'chain' && (p.chain?.servers?.length ?? 0) < 2) {
+    return { core, problem: { reason: ProblemChainShort, field: 'chain.servers', text: 'a chain needs at least two servers' }, link: '' }
+  }
   const shared = Object.values(shareSchemes).includes(p.type)
-  return { core, problem: '', link: p.type === 'chain' ? '' : shared ? writeShareLink(p) : 'poros://add/' + encodeBase64(JSON.stringify(p)) }
+  return { core, link: p.type === 'chain' ? '' : shared ? writeShareLink(p) : 'poros://add/' + encodeBase64(JSON.stringify(p)) }
 }
 
 const shareSchemes: Record<string, string> = {
@@ -1083,7 +1088,7 @@ export function createStubCore(): CoreClient {
     [MethodServersSave]: ({ id, groupId, profile }) => {
       if (!forms.forms.some((f) => f.type === profile.type)) throw failed(ReasonServerUnsupported, `unknown server type "${profile.type}"`)
       const problem = checkProfile(profile).problem
-      if (problem) throw failed(ReasonInvalidValue, problem)
+      if (problem) throw failed(ReasonInvalidValue, problem.text)
       const before = chosenGroup()
       let saved: Server
       if (id) {

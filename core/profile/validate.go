@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -43,19 +41,19 @@ func (p Profile) Validate() error {
 		return nil
 	}
 	if strings.TrimSpace(p.Server) == "" {
-		return errors.New("the server address is missing")
+		return NewProblem(ProblemMissing, "the server address is missing").In("server")
 	}
 	for _, m := range []*Multiplex{p.muxOf(TypeVLESS), p.muxOf(TypeVMess), p.muxOf(TypeTrojan), p.muxOf(TypeShadowsocks)} {
 		if m != nil && m.Mode != "" && m.Mode != SwitchOn && m.Mode != SwitchOff {
-			return fmt.Errorf("the multiplex must be on, off or empty, not %q", m.Mode)
+			return NewProblem(ProblemUnsupportedValue, "the multiplex must be on, off or empty, not %q", m.Mode).In("mux.mode").About(m.Mode)
 		}
 	}
 	if p.ServerPort < 1 || p.ServerPort > 65535 {
-		return fmt.Errorf("the server port %d is not from 1 to 65535", p.ServerPort)
+		return NewProblem(ProblemPortRange, "the server port %d is not from 1 to 65535", p.ServerPort).In("port").About(p.ServerPort)
 	}
 	switch p.Type {
 	case TypeVLESS:
-		if err := requiredField(p.VLESS.UUID, "the VLESS UUID"); err != nil {
+		if err := requiredField(p.VLESS.UUID, "uuid", "the VLESS UUID"); err != nil {
 			return err
 		}
 		if err := p.VLESS.TLS.validate(p.VLESS.Transport.Type); err != nil {
@@ -63,13 +61,13 @@ func (p Profile) Validate() error {
 		}
 		if p.VLESS.NeedsXray() {
 			if t := p.VLESS.Transport.Type; t == TransportHTTP || t == TransportQUIC {
-				return unsupported("Xray no longer runs the %s transport", t)
+				return NewProblem(ProblemXrayTransport, "Xray no longer runs the %s transport", t).In("transport.type").About(t).AsUnsupported()
 			}
 			return p.VLESS.TLS.validateXray()
 		}
 		return nil
 	case TypeVMess:
-		if err := requiredField(p.VMess.UUID, "the VMess UUID"); err != nil {
+		if err := requiredField(p.VMess.UUID, "uuid", "the VMess UUID"); err != nil {
 			return err
 		}
 		if err := p.VMess.Transport.validateSingBox(p.VMess.TLS.Enabled); err != nil {
@@ -77,7 +75,7 @@ func (p Profile) Validate() error {
 		}
 		return p.VMess.TLS.validate(p.VMess.Transport.Type)
 	case TypeTrojan:
-		if err := requiredField(p.Trojan.Password, "the Trojan password"); err != nil {
+		if err := requiredField(p.Trojan.Password, "password", "the Trojan password"); err != nil {
 			return err
 		}
 		if err := p.Trojan.Transport.validateSingBox(p.Trojan.TLS.Enabled); err != nil {
@@ -91,13 +89,13 @@ func (p Profile) Validate() error {
 	case TypeTUIC:
 		if !isUUID(strings.TrimSpace(p.TUIC.UUID)) {
 			// The value stays out of the message: a TUIC v4 server puts its token there.
-			return unsupported("the TUIC UUID is not a UUID; only TUIC v5 servers work")
+			return NewProblem(ProblemTUICVersion, "the TUIC UUID is not a UUID; only TUIC v5 servers work").In("uuid").AsUnsupported()
 		}
 		return p.TUIC.TLS.validate("")
 	case TypeHTTP:
 		return p.HTTP.TLS.validate("")
 	case TypeAnyTLS:
-		if err := requiredField(p.AnyTLS.Password, "the AnyTLS password"); err != nil {
+		if err := requiredField(p.AnyTLS.Password, "password", "the AnyTLS password"); err != nil {
 			return err
 		}
 		return p.AnyTLS.TLS.validate("")
@@ -142,55 +140,74 @@ func (o *OpenVPN) validate(by bool) error {
 		return err
 	}
 	choices := []struct {
-		value, what string
-		allowed     []string
+		value, what, label string
+		allowed            []string
 	}{
-		{o.Network, "network", openVPNNetworks},
-		{o.ControlWrap.Type, "control channel protection", []string{"", "tls_auth", "tls_crypt", "tls_crypt_v2"}},
-		{o.ControlWrap.Direction, "tls-auth direction", []string{"", "server", "client"}},
-		{o.VerifyNameType, "verify-x509-name type", []string{"", "subject", "name", "name-prefix"}},
-		{o.RemoteCertTLS, "remote-cert-tls", []string{"", "server", "client", "none"}},
-		{o.TLSVersionMin, "minimum TLS version", []string{"", "1.0", "1.1", "1.2", "1.3"}},
-		{o.TLSVersionMax, "maximum TLS version", []string{"", "1.0", "1.1", "1.2", "1.3"}},
-		{o.Compression, "compression", []string{"", "none", "no", "lz4", "lz4-v2", "stub", "stub-v2", "disabled", "off"}},
-		{o.CompressionLZO, "LZO compression", []string{"", "none", "no", "yes", "adaptive", "asym", "disabled", "off"}},
-		{o.AllowCompression, "allow-compression", []string{"", "no", "asym", "yes"}},
+		{o.Network, "network", "openvpn.network", openVPNNetworks},
+		{o.ControlWrap.Type, "control channel protection", "openvpn.wrap", []string{"", "tls_auth", "tls_crypt", "tls_crypt_v2"}},
+		{o.ControlWrap.Direction, "tls-auth direction", "openvpn.wrapDirection", []string{"", "server", "client"}},
+		{o.VerifyNameType, "verify-x509-name type", "openvpn.verifyNameType", []string{"", "subject", "name", "name-prefix"}},
+		{o.RemoteCertTLS, "remote-cert-tls", "openvpn.remoteCertTls", []string{"", "server", "client", "none"}},
+		{o.TLSVersionMin, "minimum TLS version", "tls.minVersion", []string{"", "1.0", "1.1", "1.2", "1.3"}},
+		{o.TLSVersionMax, "maximum TLS version", "tls.maxVersion", []string{"", "1.0", "1.1", "1.2", "1.3"}},
+		{o.Compression, "compression", "openvpn.compression", []string{"", "none", "no", "lz4", "lz4-v2", "stub", "stub-v2", "disabled", "off"}},
+		{o.CompressionLZO, "LZO compression", "openvpn.lzo", []string{"", "none", "no", "yes", "adaptive", "asym", "disabled", "off"}},
 	}
 	for _, c := range choices {
 		if !slices.Contains(c.allowed, c.value) {
-			return unsupported("OpenVPN's %s %q is not supported", c.what, c.value)
+			return NewProblem(ProblemUnsupportedValue, "OpenVPN's %s %q is not supported", c.what, c.value).In(c.label).About(c.value).AsUnsupported()
 		}
+	}
+	// allow-compression has no field of its own.
+	if !slices.Contains([]string{"", "no", "asym", "yes"}, o.AllowCompression) {
+		return NewProblem(ProblemAllowCompression, "OpenVPN's allow-compression %q is not supported", o.AllowCompression).About(o.AllowCompression).AsUnsupported()
 	}
 	for _, r := range o.Remotes {
 		if strings.TrimSpace(r.Server) == "" || r.Port < 1 || r.Port > 65535 || !slices.Contains(openVPNNetworks, r.Network) {
-			return fmt.Errorf("the OpenVPN remote %q is not a server with a port from 1 to 65535", r.Server)
+			return NewProblem(ProblemOpenVPNRemote, "the OpenVPN remote %q is not a server with a port from 1 to 65535", r.Server).About(r.Server)
 		}
 	}
-	for _, d := range []string{o.PingInterval, o.PingRestart, o.RenegotiateInterval} {
-		if d != "" && goDuration(d) == "" {
-			return fmt.Errorf("%q is not a duration such as 10s", d)
+	durations := []struct{ text, label string }{
+		{o.PingInterval, "openvpn.ping"}, {o.PingRestart, "openvpn.pingRestart"}, {o.RenegotiateInterval, "openvpn.renegotiate"},
+	}
+	for _, d := range durations {
+		if d.text != "" && goDuration(d.text) == "" {
+			return NewProblem(ProblemNotDuration, "%q is not a duration such as 10s", d.text).In(d.label).About(d.text)
 		}
 	}
-	pems := []struct{ text, marker, what string }{
-		{o.CA, "CERTIFICATE-----", "the OpenVPN CA"},
-		{o.Cert, "CERTIFICATE-----", "the OpenVPN client certificate"},
-		{o.Key, "PRIVATE KEY-----", "the OpenVPN client key"},
-		{o.ControlWrap.Key, "-----BEGIN OpenVPN", "the key of " + strings.ReplaceAll(o.ControlWrap.Type, "_", "-")},
+	pems := []struct{ text, marker, what, label string }{
+		{o.CA, "CERTIFICATE-----", "the OpenVPN CA", "pem.ca"},
+		{o.Cert, "CERTIFICATE-----", "the OpenVPN client certificate", "pem.cert"},
+		{o.Key, "PRIVATE KEY-----", "the OpenVPN client key", "pem.key"},
+		{o.ControlWrap.Key, "-----BEGIN OpenVPN", "the key of " + strings.ReplaceAll(o.ControlWrap.Type, "_", "-"), "openvpn.wrapKey"},
 	}
 	for _, p := range pems {
 		if p.text != "" && !strings.Contains(p.text, p.marker) {
-			return fmt.Errorf("%s is not a PEM block", p.what)
+			return NewProblem(ProblemNotPEM, "%s is not a PEM block", p.what).In(p.label)
 		}
 	}
 	switch {
 	case (o.Cert == "") != (o.Key == ""):
-		return errors.New("the OpenVPN client certificate and its key go together")
+		return certKeyPair("the OpenVPN client certificate and its key go together", o.Cert)
 	case o.ControlWrap.Type != "" && o.ControlWrap.Key == "":
-		return errors.New("the key of the control channel protection is missing")
+		return NewProblem(ProblemMissing, "the key of the control channel protection is missing").In("openvpn.wrapKey")
 	case o.CA == "" && len(o.PeerFingerprint) == 0:
-		return errors.New("OpenVPN needs the CA of the server's certificate or its fingerprint")
+		return NewProblem(ProblemOpenVPNCA, "OpenVPN needs the CA of the server's certificate or its fingerprint").In("pem.ca")
 	}
 	return nil
+}
+
+// certKeyPair is a client certificate without its key, or a key without its certificate: the field left empty.
+func certKeyPair(text, cert string) error {
+	label := "pem.key"
+	if cert == "" {
+		label = "pem.cert"
+	}
+	return NewProblem(ProblemCertKeyPair, "%s", text).In(label)
+}
+
+func mtuRange(mtu int) error {
+	return NewProblem(ProblemMTURange, "the MTU %d is not from 576 to 65535", mtu).In("mtu").About(mtu)
 }
 
 // validateCryptography keeps OpenVPN|BY to the cryptography it runs, BTLS over TLS 1.2 with belt and bash, and the
@@ -198,37 +215,41 @@ func (o *OpenVPN) validate(by bool) error {
 func (o *OpenVPN) validateCryptography(by bool) error {
 	if !by {
 		if len(o.TLSCipher) > 0 || o.KeyPassword != "" {
-			return unsupported("the TLS suites and the password of the key are settings of OpenVPN|BY")
+			label := "pem.keyPassword"
+			if len(o.TLSCipher) > 0 {
+				label = "openvpn.tlsCipher"
+			}
+			return NewProblem(ProblemOpenVPNBYOnly, "the TLS suites and the password of the key are settings of OpenVPN|BY").In(label).AsUnsupported()
 		}
 		return nil
 	}
 	if len(o.TLSCipher) == 0 {
-		return errors.New("OpenVPN|BY needs the BTLS suites of its control channel")
+		return NewProblem(ProblemMissing, "OpenVPN|BY needs the BTLS suites of its control channel").In("openvpn.tlsCipher")
 	}
 	for _, suite := range o.TLSCipher {
 		if !slices.Contains(btlsSuites, suite) {
-			return unsupported("OpenVPN|BY runs the BTLS suites alone, not %q", suite)
+			return NewProblem(ProblemBTLSSuite, "OpenVPN|BY runs the BTLS suites alone, not %q", suite).In("openvpn.tlsCipher").About(suite).AsUnsupported()
 		}
 	}
 	for _, v := range []string{o.TLSVersionMin, o.TLSVersionMax} {
 		if v != "" && v != "1.2" {
-			return unsupported("BTLS is defined for TLS 1.2 alone, not %s", v)
+			return NewProblem(ProblemBTLSVersion, "BTLS is defined for TLS 1.2 alone, not %s", v).About(v).AsUnsupported()
 		}
 	}
 	ciphers := append(slices.Clone(o.DataCiphers), o.Cipher, o.DataCiphersFallback)
 	if !slices.ContainsFunc(ciphers, func(c string) bool { return c != "" }) {
-		return errors.New("OpenVPN|BY needs a belt cipher of its data channel")
+		return NewProblem(ProblemBeltCipherMissing, "OpenVPN|BY needs a belt cipher of its data channel").In("openvpn.dataCiphers")
 	}
 	for _, c := range ciphers {
 		if c != "" && !slices.Contains(beltCiphers, strings.ToLower(c)) {
-			return unsupported("OpenVPN|BY runs the belt ciphers alone, not %q", c)
+			return NewProblem(ProblemBeltCipher, "OpenVPN|BY runs the belt ciphers alone, not %q", c).About(c).AsUnsupported()
 		}
 	}
 	switch {
 	case o.Auth == "":
-		return errors.New("OpenVPN|BY needs the digest of its HMAC: bash256, bash384, bash512 or belt-hash")
+		return NewProblem(ProblemMissing, "OpenVPN|BY needs the digest of its HMAC: bash256, bash384, bash512 or belt-hash").In("openvpn.auth")
 	case !slices.Contains(bashDigests, strings.ToLower(o.Auth)):
-		return unsupported("OpenVPN|BY runs the HMAC of bash256, bash384, bash512 or belt-hash, not %q", o.Auth)
+		return NewProblem(ProblemBashDigest, "OpenVPN|BY runs the HMAC of bash256, bash384, bash512 or belt-hash, not %q", o.Auth).In("openvpn.auth").About(o.Auth).AsUnsupported()
 	}
 	return nil
 }
@@ -238,15 +259,15 @@ var openConnectFlavors = []string{"", "anyconnect", "gp", "fortinet", "f5", "pul
 func (o *OpenConnect) validate() error {
 	switch {
 	case !slices.Contains(openConnectFlavors, o.Flavor):
-		return unsupported("the OpenConnect gateway %q is not supported", o.Flavor)
+		return NewProblem(ProblemUnsupportedValue, "the OpenConnect gateway %q is not supported", o.Flavor).In("openconnect.flavor").About(o.Flavor).AsUnsupported()
 	case o.Path != "" && !strings.HasPrefix(o.Path, "/"):
-		return errors.New("the gateway's path starts with /")
+		return NewProblem(ProblemPathSlash, "the gateway's path starts with /").In("transport.path")
 	case (o.Cert == "") != (o.Key == ""):
-		return errors.New("the OpenConnect client certificate and its key go together")
+		return certKeyPair("the OpenConnect client certificate and its key go together", o.Cert)
 	case o.CA != "" && !strings.Contains(o.CA, "CERTIFICATE-----"):
-		return errors.New("the OpenConnect CA is not a PEM block")
+		return NewProblem(ProblemNotPEM, "the OpenConnect CA is not a PEM block").In("pem.ca")
 	case o.MTU != 0 && (o.MTU < 576 || o.MTU > 65535):
-		return fmt.Errorf("the MTU %d is not from 576 to 65535", o.MTU)
+		return mtuRange(o.MTU)
 	}
 	return nil
 }
@@ -254,13 +275,13 @@ func (o *OpenConnect) validate() error {
 func (m *MASQUE) validate() error {
 	switch {
 	case !m.TLS.Enabled:
-		return errors.New("MASQUE needs TLS")
+		return NewProblem(ProblemNeedsTLS, "MASQUE needs TLS").About("MASQUE")
 	case m.Version < 0 || m.Version > 3:
-		return unsupported("MASQUE over HTTP/%d is not supported", m.Version)
+		return NewProblem(ProblemMASQUEHTTP, "MASQUE over HTTP/%d is not supported", m.Version).In("masque.version").About(m.Version).AsUnsupported()
 	case m.Path != "" && !strings.HasPrefix(m.Path, "/"):
-		return errors.New("the MASQUE path starts with /")
+		return NewProblem(ProblemPathSlash, "the MASQUE path starts with /").In("transport.path")
 	case m.MTU != 0 && (m.MTU < 576 || m.MTU > 65535):
-		return fmt.Errorf("the MTU %d is not from 576 to 65535", m.MTU)
+		return mtuRange(m.MTU)
 	}
 	return m.TLS.validate("")
 }
@@ -270,41 +291,41 @@ func (m *MASQUE) validate() error {
 func (t TLS) validate(transport string) error {
 	if transport == TransportQUIC {
 		if !t.Enabled {
-			return errors.New("the QUIC transport needs TLS")
+			return NewProblem(ProblemNeedsTLS, "the QUIC transport needs TLS").In("transport.type").About("QUIC")
 		}
 		if t.Reality.Enabled {
-			return errors.New("REALITY does not work over the QUIC transport")
+			return NewProblem(ProblemRealityQUIC, "REALITY does not work over the QUIC transport").In("transport.type")
 		}
 	}
 	if t.MinVersion != "" && t.MaxVersion != "" && t.MinVersion > t.MaxVersion {
-		return errors.New("the minimum TLS version is above the maximum")
+		return NewProblem(ProblemTLSVersions, "the minimum TLS version is above the maximum").In("tls.minVersion")
 	}
 	for name, value := range map[string]string{"fragment": t.Fragment, "spoof": t.Spoof} {
 		if value != "" && value != SwitchOn && value != SwitchOff {
-			return fmt.Errorf("the TLS %s must be on, off or empty, not %q", name, value)
+			return NewProblem(ProblemUnsupportedValue, "the TLS %s must be on, off or empty, not %q", name, value).In("tls." + name).About(value)
 		}
 	}
 	if t.Spoof == SwitchOn && t.DisableSNI {
-		return errors.New("a forged TLS handshake needs the server name that disable_sni leaves out")
+		return NewProblem(ProblemSpoofNoSNI, "a forged TLS handshake needs the server name that disable_sni leaves out").In("tls.disableSni")
 	}
 	if t.Spoof == SwitchOn && t.SpoofSNI != "" && strings.EqualFold(t.SpoofSNI, t.ServerName) {
-		return errors.New("the forged server name must differ from the real one")
+		return NewProblem(ProblemSpoofSameSNI, "the forged server name must differ from the real one").In("tls.spoofSni")
 	}
 	if !t.Reality.Enabled {
 		return nil
 	}
 	if key, err := base64.RawURLEncoding.DecodeString(t.Reality.PublicKey); err != nil || len(key) != 32 {
-		return errors.New("the REALITY public key is not 32 bytes in URL-safe base64")
+		return NewProblem(ProblemRealityKey, "the REALITY public key is not 32 bytes in URL-safe base64").In("tls.realityPublicKey")
 	}
 	// sing-box decodes the short ID into 8 bytes and panics on a longer one.
 	if _, err := hex.DecodeString(t.Reality.ShortID); err != nil || len(t.Reality.ShortID) > 16 {
-		return errors.New("the REALITY short ID must be up to 16 hex digits, an even number of them")
+		return NewProblem(ProblemRealityShortID, "the REALITY short ID must be up to 16 hex digits, an even number of them").In("tls.realityShortId")
 	}
 	if t.ECH.Enabled {
-		return errors.New("REALITY cannot be combined with ECH")
+		return NewProblem(ProblemRealityECH, "REALITY cannot be combined with ECH").In("tls.ech")
 	}
 	if t.DisableSNI && !t.Insecure {
-		return errors.New("REALITY cannot run with disable_sni")
+		return NewProblem(ProblemRealityNoSNI, "REALITY cannot run with disable_sni").In("tls.disableSni")
 	}
 	return nil
 }
@@ -318,10 +339,10 @@ func (v *VLESS) NeedsXray() bool {
 // validateSingBox refuses the Xray transports of a protocol only sing-box runs.
 func (t Transport) validateSingBox(tls bool) error {
 	if t.Type == TransportXHTTP {
-		return unsupported("XHTTP works only with VLESS")
+		return NewProblem(ProblemXHTTPVLESS, "XHTTP works only with VLESS").In("transport.type").AsUnsupported()
 	}
 	if t.HeaderType == "http" && tls {
-		return unsupported("HTTP header obfuscation under TLS works only with VLESS")
+		return NewProblem(ProblemHTTPHeaderTLS, "HTTP header obfuscation under TLS works only with VLESS").In("transport.headerType").AsUnsupported()
 	}
 	return nil
 }
@@ -332,16 +353,16 @@ func (t TLS) validateXray() error {
 		return nil
 	}
 	if t.Insecure && len(t.CertificateSHA256) == 0 {
-		return unsupported("Xray no longer skips the certificate check; the server needs a certificate pin")
+		return NewProblem(ProblemXrayInsecure, "Xray no longer skips the certificate check; the server needs a certificate pin").In("tls.certificatePin").AsUnsupported()
 	}
 	if len(t.CertificatePublicKeySHA256) > 0 {
-		return unsupported("Xray pins only the certificate, not the server key")
+		return NewProblem(ProblemXrayKeyPin, "Xray pins only the certificate, not the server key").In("tls.publicKeyPin").AsUnsupported()
 	}
 	if t.DisableSNI {
-		return unsupported("Xray always sends the server name")
+		return NewProblem(ProblemXraySNI, "Xray always sends the server name").In("tls.disableSni").AsUnsupported()
 	}
 	if t.ECH.Enabled && len(t.ECH.Config) == 0 {
-		return unsupported("Xray needs the ECH config itself, not a DNS lookup for it")
+		return NewProblem(ProblemXrayECH, "Xray needs the ECH config itself, not a DNS lookup for it").In("tls.echConfig").AsUnsupported()
 	}
 	return nil
 }
@@ -360,11 +381,11 @@ func (h *Hysteria2) validate() error {
 func validatePortHopping(ports []string, hopInterval string) error {
 	for _, item := range ports {
 		if ranges, err := hysteriaPortRanges(item); err != nil || len(ranges) != 1 || !strings.Contains(item, ":") {
-			return fmt.Errorf("the port range %q is not written as 20000:30000", item)
+			return NewProblem(ProblemPortRanges, "the port range %q is not written as 20000:30000", item).In("hysteria.ports").About(item)
 		}
 	}
 	if interval, _ := time.ParseDuration(hopInterval); len(ports) > 0 && interval > 0 && interval < minHopInterval {
-		return fmt.Errorf("port hopping needs at least %v between hops", minHopInterval)
+		return NewProblem(ProblemHopInterval, "port hopping needs at least %v between hops", minHopInterval).In("hysteria.hopInterval").About(minHopInterval)
 	}
 	return nil
 }
@@ -377,20 +398,24 @@ func (r HysteriaRealm) validate(hopping bool) error {
 		return nil
 	}
 	if u, err := url.Parse(r.ServerURL); err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return errors.New("the realm service must be an https:// address")
+		return NewProblem(ProblemRealmURL, "the realm service must be an https:// address").In("realm.server")
 	}
 	if strings.TrimSpace(r.RealmID) == "" {
-		return errors.New("the realm ID is missing")
+		return NewProblem(ProblemMissing, "the realm ID is missing").In("realm.id")
 	}
 	if hopping {
-		return errors.New("a realm cannot be combined with port hopping")
+		return NewProblem(ProblemRealmHopping, "a realm cannot be combined with port hopping").In("hysteria.ports")
 	}
 	return nil
 }
 
 func (h *Hysteria) validate() error {
 	if h.UpMbps <= 0 || h.DownMbps <= 0 {
-		return errors.New("Hysteria v1 needs the upload and download speeds")
+		label := "hysteria.down"
+		if h.UpMbps <= 0 {
+			label = "hysteria.up"
+		}
+		return NewProblem(ProblemHysteriaSpeeds, "Hysteria v1 needs the upload and download speeds").In(label)
 	}
 	if err := validatePortHopping(h.ServerPorts, h.HopInterval); err != nil {
 		return err
@@ -400,38 +425,42 @@ func (h *Hysteria) validate() error {
 
 func (w *WireGuard) validate() error {
 	keys := []struct {
-		key, what string
-		optional  bool
-	}{{w.PrivateKey, "private key", false}, {w.PeerPublicKey, "peer's public key", false}, {w.PreSharedKey, "pre-shared key", true}}
+		key, what, label string
+		optional         bool
+	}{
+		{w.PrivateKey, "private key", "wireguard.privateKey", false},
+		{w.PeerPublicKey, "peer's public key", "wireguard.peerPublicKey", false},
+		{w.PreSharedKey, "pre-shared key", "wireguard.preSharedKey", true},
+	}
 	for _, k := range keys {
 		if k.key == "" && k.optional {
 			continue
 		}
 		if decoded, err := base64.StdEncoding.DecodeString(k.key); err != nil || len(decoded) != 32 {
-			return fmt.Errorf("the WireGuard %s must be 32 bytes in base64", k.what)
+			return NewProblem(ProblemBase64Key, "the WireGuard %s must be 32 bytes in base64", k.what).In(k.label)
 		}
 	}
 	if len(w.Address) == 0 {
-		return errors.New("the WireGuard tunnel needs its own address, such as 172.16.0.2/32")
+		return NewProblem(ProblemMissing, "the WireGuard tunnel needs its own address, such as 172.16.0.2/32").In("wireguard.address")
 	}
 	for _, address := range w.Address {
 		if _, err := netip.ParsePrefix(address); err != nil {
-			return fmt.Errorf("the WireGuard address %q is not written as 172.16.0.2/32", address)
+			return NewProblem(ProblemWireGuardAddress, "the WireGuard address %q is not written as 172.16.0.2/32", address).In("wireguard.address").About(address)
 		}
 	}
 	if len(w.Reserved) != 0 && len(w.Reserved) != 3 {
-		return errors.New("WireGuard's reserved bytes are three numbers")
+		return NewProblem(ProblemReserved, "WireGuard's reserved bytes are three numbers").In("wireguard.reserved")
 	}
 	for _, b := range w.Reserved {
 		if b < 0 || b > 255 {
-			return errors.New("WireGuard's reserved bytes are numbers from 0 to 255")
+			return NewProblem(ProblemReserved, "WireGuard's reserved bytes are numbers from 0 to 255").In("wireguard.reserved")
 		}
 	}
 	if w.MTU != 0 && (w.MTU < 576 || w.MTU > 65535) {
-		return fmt.Errorf("the MTU %d is not from 576 to 65535", w.MTU)
+		return mtuRange(w.MTU)
 	}
 	if w.PersistentKeepalive < 0 || w.PersistentKeepalive > 65535 {
-		return errors.New("the keepalive interval is not from 0 to 65535 seconds")
+		return NewProblem(ProblemKeepaliveRange, "the keepalive interval is not from 0 to 65535 seconds").In("wireguard.keepalive")
 	}
 	return nil
 }
@@ -443,26 +472,26 @@ func (n *Naive) validate() error {
 	t := n.TLS
 	switch {
 	case !t.Enabled:
-		return errors.New("NaiveProxy needs TLS")
+		return NewProblem(ProblemNeedsTLS, "NaiveProxy needs TLS").About("NaiveProxy")
 	case t.Insecure || len(t.CertificateSHA256) > 0 || len(t.CertificatePublicKeySHA256) > 0:
-		return unsupported("NaiveProxy checks the server certificate as a browser does: it cannot skip the check or pin a certificate")
+		return NewProblem(ProblemNaiveCertificate, "NaiveProxy checks the server certificate as a browser does: it cannot skip the check or pin a certificate").AsUnsupported()
 	case t.DisableSNI || len(t.ALPN) > 0 || t.MinVersion != "" || t.MaxVersion != "" || t.UTLS.Enabled || t.Reality.Enabled:
-		return unsupported("NaiveProxy takes only the server name and ECH of the TLS settings")
+		return NewProblem(ProblemNaiveTLS, "NaiveProxy takes only the server name and ECH of the TLS settings").AsUnsupported()
 	case !slices.Contains(naiveCongestionControls, n.QUICCongestionControl):
-		return unsupported("unknown QUIC congestion control %q", n.QUICCongestionControl)
+		return NewProblem(ProblemUnsupportedValue, "unknown QUIC congestion control %q", n.QUICCongestionControl).In("congestion").About(n.QUICCongestionControl).AsUnsupported()
 	case n.InsecureConcurrency < 0:
-		return errors.New("the number of connections cannot be negative")
+		return NewProblem(ProblemNegative, "the number of connections cannot be negative").In("naive.concurrency")
 	}
 	return nil
 }
 
 func (s *SSH) validate() error {
 	if key := strings.TrimSpace(s.PrivateKey); key != "" && !(strings.Contains(key, "-----BEGIN ") && strings.Contains(key, "PRIVATE KEY-----")) {
-		return errors.New("the SSH private key must be the whole block from -----BEGIN to the PRIVATE KEY----- line")
+		return NewProblem(ProblemSSHKey, "the SSH private key must be the whole block from -----BEGIN to the PRIVATE KEY----- line").In("ssh.privateKey")
 	}
 	for _, key := range s.HostKey {
 		if len(strings.Fields(key)) < 2 {
-			return fmt.Errorf("the host key %q is not written as ssh-ed25519 AAAA...", key)
+			return NewProblem(ProblemSSHHostKey, "the host key %q is not written as ssh-ed25519 AAAA...", key).In("ssh.hostKey").About(key)
 		}
 	}
 	return nil
@@ -472,22 +501,22 @@ func (s *Snell) validate() error {
 	switch s.Version {
 	case 4:
 		if !slices.Contains([]string{"", "none", "http", "tls"}, s.ObfsMode) {
-			return unsupported("unknown Snell obfuscation %q", s.ObfsMode)
+			return NewProblem(ProblemUnsupportedValue, "unknown Snell obfuscation %q", s.ObfsMode).In("snell.obfs").About(s.ObfsMode).AsUnsupported()
 		}
 		if s.Mode != "" {
-			return errors.New("the Snell mode is a setting of version 6")
+			return NewProblem(ProblemSnellSetting, "the Snell mode is a setting of version 6").In("snell.mode").About(6)
 		}
 	case 6:
 		if !slices.Contains([]string{"", "default", "unshaped", "unsafe-raw"}, s.Mode) {
-			return unsupported("unknown Snell mode %q", s.Mode)
+			return NewProblem(ProblemUnsupportedValue, "unknown Snell mode %q", s.Mode).In("snell.mode").About(s.Mode).AsUnsupported()
 		}
 		if s.ObfsMode != "" || s.ObfsHost != "" {
-			return errors.New("Snell obfuscation is a setting of version 4")
+			return NewProblem(ProblemSnellSetting, "Snell obfuscation is a setting of version 4").In("snell.obfs").About(4)
 		}
 	default:
-		return unsupported("Snell v%d is not supported; sing-box runs versions 4 and 6", s.Version)
+		return NewProblem(ProblemSnellVersion, "Snell v%d is not supported; sing-box runs versions 4 and 6", s.Version).In("snell.version").About(s.Version).AsUnsupported()
 	}
-	return requiredField(s.PSK, "the Snell PSK")
+	return requiredField(s.PSK, "snell.psk", "the Snell PSK")
 }
 
 func (s ShadowTLS) validate(plugin string) error {
@@ -495,15 +524,15 @@ func (s ShadowTLS) validate(plugin string) error {
 	case s.Version == 0:
 		return nil
 	case s.Version < 1 || s.Version > 3:
-		return unsupported("ShadowTLS v%d is not supported; versions 1 to 3 are", s.Version)
+		return NewProblem(ProblemShadowTLSVersion, "ShadowTLS v%d is not supported; versions 1 to 3 are", s.Version).In("shadowtls.version").About(s.Version).AsUnsupported()
 	case plugin != "":
-		return errors.New("ShadowTLS cannot be combined with a Shadowsocks plugin")
+		return NewProblem(ProblemShadowTLSPlugin, "ShadowTLS cannot be combined with a Shadowsocks plugin").In("shadowsocks.plugin")
 	case s.Version > 1 && s.Password == "":
-		return errors.New("the ShadowTLS password is missing")
+		return NewProblem(ProblemMissing, "the ShadowTLS password is missing").In("shadowtls.password")
 	case strings.TrimSpace(s.TLS.ServerName) == "":
-		return errors.New("ShadowTLS needs the site of its handshake as the server name")
+		return NewProblem(ProblemMissing, "ShadowTLS needs the site of its handshake as the server name").In("shadowtls.site")
 	case s.TLS.Reality.Enabled || s.TLS.ECH.Enabled:
-		return unsupported("ShadowTLS runs neither REALITY nor ECH")
+		return NewProblem(ProblemShadowTLSTLS, "ShadowTLS runs neither REALITY nor ECH").AsUnsupported()
 	}
 	return s.TLS.validate("")
 }
@@ -526,35 +555,35 @@ func (p Profile) validatePart() error {
 	for _, part := range parts {
 		switch {
 		case part.kind == kind && !part.set:
-			return fmt.Errorf("the %s settings are missing", p.Type)
+			return NewProblem(ProblemPartMissing, "the %s settings are missing", p.Type).About(p.Type)
 		case part.kind == kind:
 			known = true
 		case part.set:
-			return fmt.Errorf("a %s server carries %s settings", p.Type, part.kind)
+			return NewProblem(ProblemPartForeign, "a %s server carries %s settings", p.Type, part.kind).About(part.kind)
 		}
 	}
 	if !known {
-		return fmt.Errorf("unknown server type %q", p.Type)
+		return NewProblem(ProblemUnknownType, "unknown server type %q", p.Type).About(p.Type)
 	}
 	return nil
 }
 
-func requiredField(value, what string) error {
+func requiredField(value, label, what string) error {
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("%s is missing", what)
+		return NewProblem(ProblemMissing, "%s is missing", what).In(label)
 	}
 	return nil
 }
 
 func (s *Shadowsocks) validate() error {
 	if s.Method == "" {
-		return errors.New("the Shadowsocks method is missing")
+		return NewProblem(ProblemMissing, "the Shadowsocks method is missing").In("shadowsocks.method")
 	}
 	if !slices.Contains(shadowsocksMethods, s.Method) {
-		return unsupported("unknown Shadowsocks method %q", s.Method)
+		return NewProblem(ProblemUnsupportedValue, "unknown Shadowsocks method %q", s.Method).In("shadowsocks.method").About(s.Method).AsUnsupported()
 	}
 	if !slices.Contains(shadowsocksPlugins, s.Plugin) {
-		return unsupported("the Shadowsocks plugin %q is not supported; use obfs-local or v2ray-plugin", s.Plugin)
+		return NewProblem(ProblemUnsupportedValue, "the Shadowsocks plugin %q is not supported; use obfs-local or v2ray-plugin", s.Plugin).In("shadowsocks.plugin").About(s.Plugin).AsUnsupported()
 	}
 	if err := s.ShadowTLS.validate(s.Plugin); err != nil {
 		return err
@@ -568,19 +597,19 @@ func (s *Shadowsocks) validate() error {
 	case "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
 	default:
 		if s.Password == "" {
-			return errors.New("the Shadowsocks password is missing")
+			return NewProblem(ProblemMissing, "the Shadowsocks password is missing").In("password")
 		}
 		return nil
 	}
 	// 2022 methods take base64 keys of the cipher's size; AES ones may join several with ':' for multiple users.
 	keys := strings.Split(s.Password, ":")
 	if s.Method == "2022-blake3-chacha20-poly1305" && len(keys) > 1 {
-		return errors.New("2022-blake3-chacha20-poly1305 takes a single key")
+		return NewProblem(ProblemShadowsocksSingleKey, "2022-blake3-chacha20-poly1305 takes a single key").In("password")
 	}
 	for _, key := range keys {
 		decoded, err := base64.StdEncoding.DecodeString(key)
 		if err != nil || len(decoded) != keySize || strings.ContainsFunc(key, unicode.IsSpace) {
-			return fmt.Errorf("a %s key must be %d bytes in base64", s.Method, keySize)
+			return NewProblem(ProblemShadowsocksKey, "a %s key must be %d bytes in base64", s.Method, keySize).In("password").About(keySize)
 		}
 	}
 	return nil
@@ -614,15 +643,15 @@ func isUUID(text string) bool {
 
 func (c *Chain) validate() error {
 	if len(c.Servers) < 2 {
-		return errors.New("a chain needs at least two servers")
+		return NewProblem(ProblemChainShort, "a chain needs at least two servers").In("chain.servers")
 	}
 	seen := map[string]bool{}
 	for _, id := range c.Servers {
 		if strings.TrimSpace(id) == "" {
-			return errors.New("a server of the chain is missing")
+			return NewProblem(ProblemChainGap, "a server of the chain is missing").In("chain.servers")
 		}
 		if seen[id] {
-			return errors.New("a server comes twice in the chain")
+			return NewProblem(ProblemChainTwice, "a server comes twice in the chain").In("chain.servers")
 		}
 		seen[id] = true
 	}
@@ -639,16 +668,16 @@ func (c *Custom) validate() error {
 		Detour string `json:"detour"`
 	}
 	if trimmed := bytes.TrimSpace(c.JSON); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(c.JSON, &head) != nil {
-		return errors.New("the custom outbound is not a JSON object")
+		return NewProblem(ProblemNotJSONObject, "the custom outbound is not a JSON object").In("custom.json")
 	}
 	kind, _ := head.Type.(string)
 	switch {
 	case strings.TrimSpace(kind) == "":
-		return errors.New("the custom outbound has no type")
+		return NewProblem(ProblemCustomType, "the custom outbound has no type").In("custom.json")
 	case slices.Contains(customInfraTypes, kind):
-		return fmt.Errorf("a %s outbound is no server", kind)
+		return NewProblem(ProblemCustomNotServer, "a %s outbound is no server", kind).In("custom.json").About(kind)
 	case strings.TrimSpace(head.Detour) != "":
-		return errors.New("Poros dials the custom outbound itself; to go through another server, make a chain")
+		return NewProblem(ProblemCustomDetour, "Poros dials the custom outbound itself; to go through another server, make a chain").In("custom.json")
 	}
 	return nil
 }

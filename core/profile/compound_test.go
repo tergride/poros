@@ -30,9 +30,11 @@ func TestValidateCompoundProfiles(t *testing.T) {
 		"custom direct":        {Profile{Type: TypeCustom, Custom: &Custom{JSON: json.RawMessage(`{"type": "direct"}`)}}, "no server"},
 		"custom with a detour": {Profile{Type: TypeCustom, Custom: &Custom{JSON: json.RawMessage(`{"type": "tor", "detour": "x"}`)}}, "chain"},
 	} {
-		if err := tt.p.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) {
+		err := tt.p.Validate()
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
 		}
+		checkProblem(t, name, err)
 	}
 
 	chain, _ := json.Marshal(valid[0])

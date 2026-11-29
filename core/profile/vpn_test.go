@@ -183,9 +183,11 @@ func TestValidateVPNProfiles(t *testing.T) {
 		o := base()
 		tt.edit(o)
 		p := Profile{Type: TypeOpenVPN, Server: "v.example.com", ServerPort: 1194, OpenVPN: o}
-		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrUnsupported) != tt.unsupported {
+		err := p.Validate()
+		if err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrUnsupported) != tt.unsupported {
 			t.Errorf("%s: %v, want %q", name, err, tt.want)
 		}
+		checkProblem(t, name, err)
 	}
 	by := func() *OpenVPN {
 		return &OpenVPN{CA: testCA, TLSCipher: []string{"DHE-BIGN-WITH-BELT-DWP-HBELT"}, DataCiphers: []string{"belt-cbc256"}, Auth: "bash512"}
@@ -207,9 +209,11 @@ func TestValidateVPNProfiles(t *testing.T) {
 		o := by()
 		tt.edit(o)
 		p := Profile{Type: TypeOpenVPNBY, Server: "v.example.com", ServerPort: 443, OpenVPN: o}
-		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrUnsupported) != tt.unsupported {
+		err := p.Validate()
+		if err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrUnsupported) != tt.unsupported {
 			t.Errorf("OpenVPN|BY, %s: %v, want %q", name, err, tt.want)
 		}
+		checkProblem(t, name, err)
 	}
 	o := by()
 	o.KeyPassword, o.Cipher, o.Auth = "pw", "BELT-CFB256", "BASH512"

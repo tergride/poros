@@ -167,5 +167,6 @@ func TestValidateMoreProtocols(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tt.want) || errors.Is(err, ErrUnsupported) != tt.unsupported {
 			t.Errorf("%s: %v, want %q (unsupported %v)", name, err, tt.want, tt.unsupported)
 		}
+		checkProblem(t, name, err)
 	}
 }

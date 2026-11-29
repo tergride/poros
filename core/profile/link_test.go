@@ -494,6 +494,7 @@ func TestValidateParts(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("Validate() = %v, want an error with %q", err, tt.want)
 			}
+			checkProblem(t, tt.name, err)
 		})
 	}
 }

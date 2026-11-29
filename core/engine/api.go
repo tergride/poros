@@ -968,8 +968,8 @@ type ServerForms struct {
 type ServerCheck struct {
 	// Core is the core that would run it with the current settings: sing-box or xray.
 	Core string `json:"core"`
-	// Problem is why it would not run, as the core says it, in English; empty when it would.
-	Problem string `json:"problem"`
+	// Problem is why it would not run; none when it would.
+	Problem *profile.Problem `json:"problem,omitempty"`
 	// Link is its share link once it would run; a chain has none.
 	Link string `json:"link"`
 }

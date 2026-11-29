@@ -271,7 +271,7 @@ test('a profile changes in the editor, and a chain goes through other profiles',
   await page.getByTestId('new-profile').click()
   await page.getByTestId('new-chain').click()
   const chain = page.getByRole('dialog', { name: 'Новый профиль' })
-  await expect(chain.getByTestId('profile-problem')).toContainText('at least two servers')
+  await expect(chain.getByTestId('profile-problem')).toHaveText('Ядро не запустит профиль: в цепочке нужно хотя бы два сервера')
   for (const name of [/Переименован/, /Netherlands/]) {
     await chain.getByTestId('chain-add').click()
     await page.getByRole('option', { name }).first().click()

@@ -183,7 +183,7 @@ func singBoxOutbound(p profile.Profile, tag string, tune Tuning) (option.Outboun
 		if err != nil {
 			return option.Outbound{}, err
 		}
-		hop, err := duration(h.HopInterval)
+		hop, err := fieldDuration(h.HopInterval, "hysteria.hopInterval")
 		if err != nil {
 			return option.Outbound{}, err
 		}
@@ -212,7 +212,7 @@ func singBoxOutbound(p profile.Profile, tag string, tune Tuning) (option.Outboun
 		if err != nil {
 			return option.Outbound{}, err
 		}
-		hop, err := duration(h.HopInterval)
+		hop, err := fieldDuration(h.HopInterval, "hysteria.hopInterval")
 		if err != nil {
 			return option.Outbound{}, err
 		}
@@ -279,7 +279,7 @@ func singBoxOutbound(p profile.Profile, tag string, tune Tuning) (option.Outboun
 		if err != nil {
 			return option.Outbound{}, err
 		}
-		heartbeat, err := duration(t.Heartbeat)
+		heartbeat, err := fieldDuration(t.Heartbeat, "tuic.heartbeat")
 		if err != nil {
 			return option.Outbound{}, err
 		}
@@ -321,11 +321,11 @@ func singBoxOutbound(p profile.Profile, tag string, tune Tuning) (option.Outboun
 		if err != nil {
 			return option.Outbound{}, err
 		}
-		check, err := duration(a.IdleSessionCheckInterval)
+		check, err := fieldDuration(a.IdleSessionCheckInterval, "anytls.checkInterval")
 		if err != nil {
 			return option.Outbound{}, err
 		}
-		timeout, err := duration(a.IdleSessionTimeout)
+		timeout, err := fieldDuration(a.IdleSessionTimeout, "anytls.idleTimeout")
 		if err != nil {
 			return option.Outbound{}, err
 		}
@@ -377,10 +377,10 @@ func singBoxTLS(t profile.TLS, server string, quic bool, tune Tuning) (*option.O
 			options.SpoofMethod = tune.SpoofMethod
 		}
 	}
-	if options.CertificateSHA256, err = decodePins(t.CertificateSHA256); err != nil {
+	if options.CertificateSHA256, err = decodePins(t.CertificateSHA256, "tls.certificatePin"); err != nil {
 		return nil, err
 	}
-	if options.CertificatePublicKeySHA256, err = decodePins(t.CertificatePublicKeySHA256); err != nil {
+	if options.CertificatePublicKeySHA256, err = decodePins(t.CertificatePublicKeySHA256, "tls.publicKeyPin"); err != nil {
 		return nil, err
 	}
 	if t.ECH.Enabled {
@@ -402,12 +402,13 @@ func singBoxTLS(t profile.TLS, server string, quic bool, tune Tuning) (*option.O
 	return options, nil
 }
 
-func decodePins(pins []string) (badoption.Listable[[]byte], error) {
+// decodePins reads the pins of the field labelled label.
+func decodePins(pins []string, label string) (badoption.Listable[[]byte], error) {
 	var decoded badoption.Listable[[]byte]
 	for _, pin := range pins {
 		value, err := base64.StdEncoding.DecodeString(pin)
 		if err != nil || len(value) != 32 {
-			return nil, fmt.Errorf("the certificate pin %q is not a base64 SHA-256", pin)
+			return nil, profile.NewProblem(profile.ProblemCertificatePin, "the certificate pin %q is not a base64 SHA-256", pin).In(label).About(pin)
 		}
 		decoded = append(decoded, value)
 	}
@@ -448,7 +449,7 @@ func singBoxTransport(t profile.Transport) (*option.V2RayTransportOptions, error
 	case profile.TransportQUIC:
 		return &option.V2RayTransportOptions{Type: C.V2RayTransportTypeQUIC}, nil
 	}
-	return nil, fmt.Errorf("sing-box has no %q transport", t.Type)
+	return nil, profile.NewProblem(profile.ProblemUnsupportedValue, "sing-box has no %q transport", t.Type).In("transport.type").About(t.Type)
 }
 
 // singBoxMultiplex builds the multiplex of a server; a profile that leaves it to the default takes tune's, which can
@@ -489,6 +490,15 @@ func httpHeader(headers map[string]string, host string) badoption.HTTPHeader {
 		result["Host"] = badoption.Listable[string]{host}
 	}
 	return result
+}
+
+// fieldDuration reads the duration of the field labelled label.
+func fieldDuration(text, label string) (badoption.Duration, error) {
+	value, err := duration(text)
+	if err != nil {
+		return 0, profile.NewProblem(profile.ProblemNotDuration, "%v", err).In(label).About(text)
+	}
+	return value, nil
 }
 
 func duration(text string) (badoption.Duration, error) {
