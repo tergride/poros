@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0
+
+<!-- ru -->
+- **Тест задержки через VPN-туннели** (OpenVPN, OpenVPN|BY, OpenConnect, WireGuard) больше не пишет «нет ответа» в сетях, которые не выпускают DNS на порт 53: адрес страницы ищется через туннель и обычным DNS, и DoH. Поиск адреса в задержку не входит, она показывает сам запрос через сервер, как при подключении.
+- **Сервер, к которому Poros подключён,** в тестах задержки, скорости и IP проверяется через само подключение. Раньше тест открывал к нему второй туннель, и сервер мог выкинуть подключение. Задержка текущего подключения ищет адреса через его DNS.
+- **Тест скорости через VPN-туннели** без подключения больше не падает с «endpoint is not ready yet»: он ждёт, пока туннель поднимется, и ищет адреса через него.
+- **Полный тест скорости,** если ни один сервер speedtest.net не отвечает (их порт 8080 бывает закрыт), меряет загрузку и отдачу тестом Cloudflare по HTTPS. Вместо «0,00 Кбит/с» без данных теперь ошибка.
+- **Редакторы с несохранёнными изменениями** — профиль, группа, правило, списки пресета, домены регистрации WARP, кэш и тайм-ауты DNS, свой объект DNS, клавиши меню и коды OTP — перед закрытием спрашивают: закрыть без сохранения или сохранить. Без изменений они закрываются сразу.
+- **Проверка профиля** в редакторе объясняет, почему профиль не запустится, на языке интерфейса и называет поле так же, как форма.
+
+<!-- en -->
+- **The delay test through VPN tunnels** (OpenVPN, OpenVPN|BY, OpenConnect, WireGuard) no longer shows "no response" on networks that let no DNS out on port 53: the address of the page is looked up through the tunnel by plain DNS and DoH at once. The lookup is left out of the delay, which shows the request through the server alone, as with a connection.
+- **The server Poros is connected to** is tested for delay, speed and IP through the connection itself. The test used to open a second tunnel to it, and the server could drop the connection. The delay of the current connection looks addresses up with its own DNS.
+- **The speed test through VPN tunnels** without a connection no longer fails with "endpoint is not ready yet": it waits for the tunnel to come up and looks addresses up through it.
+- **The full speed test,** when no speedtest.net server answers (their port 8080 may be shut), measures download and upload with the speed test of Cloudflare over HTTPS. A test that got no data now shows an error instead of "0.00 Kbps".
+- **Editors with unsaved changes** — profile, group, rule, preset lists, WARP registration domains, DNS cache and timeouts, own DNS object, menu keys and OTP codes — ask before closing: close without saving or save. Without changes they close at once.
+- **The profile check** in the editor tells why a profile will not start in the language of the interface and names the field as the form does.
+
 ## 0.6.0
 
 <!-- ru -->
