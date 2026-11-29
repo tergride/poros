@@ -37,6 +37,7 @@ function problem(action: keyof MenuKeys): string {
 }
 const problems = computed(() => Object.fromEntries(actions.map((a) => [a, problem(a)])))
 const wrong = computed(() => Object.values(problems.value).some(Boolean))
+const changed = () => actions.some((a) => draft.value[a] !== keys.value[a])
 
 function done(): void {
   keys.value = { ...draft.value }
@@ -45,7 +46,7 @@ function done(): void {
 </script>
 
 <template>
-  <Dialog v-model:open="open" :title="t('settings.hotkeys.menuTitle')" class="h-[620px] w-[640px]">
+  <Dialog v-model:open="open" :title="t('settings.hotkeys.menuTitle')" class="h-[620px] w-[640px]" :changed="changed" :can-save="!wrong" @save="done()">
     <template #icon><Keyboard /></template>
     <p class="mb-1.5 text-xs text-t3">{{ t('settings.hotkeys.menuDialogHint') }}</p>
     <div v-for="action in actions" :key="action" class="flex items-center gap-3.5 border-t border-line py-2.5 first-of-type:border-t-0" :data-testid="`menu-key-${action}`">
@@ -56,9 +57,9 @@ function done(): void {
       </div>
       <KeyRecorder v-model="draft[action]" :bad="!!problems[action]" :label="t(`settings.hotkeys.menu.${action}`)" />
     </div>
-    <template #footer>
+    <template #footer="{ close }">
       <Button variant="ghost" class="sp" data-testid="menu-keys-defaults" @click="draft = { ...defaults }">{{ t('settings.hotkeys.defaults') }}</Button>
-      <Button variant="ghost" @click="open = false">{{ t('common.cancel') }}</Button>
+      <Button variant="ghost" data-testid="menu-keys-cancel" @click="close()">{{ t('common.cancel') }}</Button>
       <Button variant="primary" :disabled="wrong" data-testid="menu-keys-done" @click="done()">{{ t('common.done') }}</Button>
     </template>
   </Dialog>

@@ -129,11 +129,26 @@ async function save(): Promise<void> {
     saving.value = false
   }
 }
+
+const canSave = computed(() => !saving.value && !(manual.value && !name.value.trim()))
+const changed = () => {
+  const group = props.group
+  if (!group || !settings.value) return false
+  return name.value.trim() !== group.name || (!manual.value && url.value.trim() !== group.url) || JSON.stringify(settings.value) !== JSON.stringify(group.settings)
+}
 </script>
 
 <template>
   <Tabs v-model="tab">
-    <Dialog :open="group !== null" :title="t('groupEditor.title')" class="h-[560px] w-[720px]" @update:open="(open) => !open && emit('close')">
+    <Dialog
+      :open="group !== null"
+      :title="t('groupEditor.title')"
+      class="h-[560px] w-[720px]"
+      :changed="changed"
+      :can-save="canSave"
+      @update:open="(open) => !open && emit('close')"
+      @save="save()"
+    >
       <template #icon><Pencil /></template>
       <template #tabs>
         <TabsList class="px-3">
@@ -234,9 +249,9 @@ async function save(): Promise<void> {
         </TabsContent>
       </template>
       <Banner v-if="failure" class="mt-3" data-testid="group-failure">{{ failure }}</Banner>
-      <template #footer>
-        <Button variant="ghost" class="sp" @click="emit('close')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" :disabled="saving || (manual && !name.trim())" data-testid="group-save" @click="save()">{{ t('common.save') }}</Button>
+      <template #footer="{ close }">
+        <Button variant="ghost" class="sp" data-testid="group-cancel" @click="close()">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="!canSave" data-testid="group-save" @click="save()">{{ t('common.save') }}</Button>
       </template>
     </Dialog>
   </Tabs>

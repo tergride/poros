@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Trash2, TriangleAlert, X } from '@lucide/vue'
 import { useDebounceFn } from '@vueuse/core'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog, Textarea } from '@/components/ui'
@@ -32,9 +32,10 @@ const example = `{
 const text = ref('')
 const problem = ref('')
 const checking = ref(false)
+let opened = ''
 watch(open, (shown) => {
   if (!shown) return
-  text.value = object.value || example
+  text.value = opened = object.value || example
   problem.value = ''
 })
 
@@ -67,6 +68,9 @@ async function done(): Promise<void> {
   open.value = false
 }
 
+const canDone = computed(() => !checking.value && !problem.value)
+const changed = () => text.value !== opened
+
 function remove(): void {
   object.value = ''
   open.value = false
@@ -74,9 +78,9 @@ function remove(): void {
 </script>
 
 <template>
-  <Dialog v-model:open="open" :title="t('dnsObject.title')" class="w-[720px]">
-    <template #actions>
-      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="open = false"><X /></Button>
+  <Dialog v-model:open="open" :title="t('dnsObject.title')" class="w-[720px]" :changed="changed" :can-save="canDone" @save="done">
+    <template #actions="{ close }">
+      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close()"><X /></Button>
     </template>
     <div class="grid gap-2.5">
       <p class="text-xs text-t3">{{ t('dnsObject.hint') }}</p>
@@ -85,10 +89,10 @@ function remove(): void {
         <TriangleAlert class="size-4 flex-none text-warn" /><span>{{ problem }}</span>
       </div>
     </div>
-    <template #footer>
+    <template #footer="{ close }">
       <Button v-if="object" variant="ghost" class="sp text-bad" data-testid="dns-object-remove" @click="remove"><Trash2 />{{ t('dnsObject.remove') }}</Button>
-      <Button variant="ghost" :class="!object && 'sp'" @click="open = false">{{ t('common.cancel') }}</Button>
-      <Button variant="primary" :disabled="checking || !!problem" data-testid="dns-object-done" @click="done">{{ t('common.done') }}</Button>
+      <Button variant="ghost" :class="!object && 'sp'" data-testid="dns-object-cancel" @click="close()">{{ t('common.cancel') }}</Button>
+      <Button variant="primary" :disabled="!canDone" data-testid="dns-object-done" @click="done">{{ t('common.done') }}</Button>
     </template>
   </Dialog>
 </template>

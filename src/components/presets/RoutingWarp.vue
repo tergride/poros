@@ -84,6 +84,7 @@ const hostsText = ref('')
 watch(hostsOpen, (shown) => {
   if (shown) hostsText.value = hosts.value
 })
+const hostsChanged = () => hostsText.value.trim() !== hosts.value
 function saveHosts(): void {
   hosts.value = hostsText.value.trim()
   hostsOpen.value = false
@@ -158,16 +159,16 @@ function saveHosts(): void {
       <Button variant="primary" :disabled="registering" data-testid="warp-accept" @click="register"><Download />{{ t('routing.warp.accept') }}</Button>
     </template>
   </Dialog>
-  <Dialog v-model:open="hostsOpen" :title="t('routing.warp.hostsTitle')">
-    <template #actions>
-      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="hostsOpen = false"><X /></Button>
+  <Dialog v-model:open="hostsOpen" :title="t('routing.warp.hostsTitle')" :changed="hostsChanged" @save="saveHosts">
+    <template #actions="{ close }">
+      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close()"><X /></Button>
     </template>
     <div class="grid gap-2">
       <Textarea v-model="hostsText" mono class="h-[120px] resize-none" placeholder="api.cloudflareclient.com" :aria-label="t('routing.warp.hostsTitle')" data-testid="warp-hosts-text" />
       <p class="text-xs text-t3">{{ t('routing.warp.hostsHint') }}</p>
     </div>
-    <template #footer>
-      <Button variant="ghost" class="sp" @click="hostsOpen = false">{{ t('common.cancel') }}</Button>
+    <template #footer="{ close }">
+      <Button variant="ghost" class="sp" data-testid="warp-hosts-cancel" @click="close()">{{ t('common.cancel') }}</Button>
       <Button variant="primary" data-testid="warp-hosts-done" @click="saveHosts">{{ t('common.done') }}</Button>
     </template>
   </Dialog>

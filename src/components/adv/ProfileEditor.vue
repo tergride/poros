@@ -10,7 +10,7 @@ import { useProfileForms } from '@/composables/useProfileForms'
 import { useReason } from '@/composables/useReason'
 import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import { protocolName } from '@/lib/format'
-import { cleanProfile, fieldState, getAt, holds, isSet, jsonErrorLine, securityOf } from '@/lib/profileForm'
+import { cleanProfile, fieldState, getAt, holds, isSet, jsonErrorLine, sameProfile, securityOf } from '@/lib/profileForm'
 import { profileProblemText } from '@/lib/profileProblem'
 import type { ServerCheck } from '@/platform/core-types'
 import { CoreXray, MethodGroupsAdd, MethodServersCheck, MethodServersSave } from '@/platform/core-types'
@@ -31,6 +31,7 @@ const { t, te } = useI18n()
 
 type Draft = Record<string, unknown>
 const draft = ref<Draft | null>(null)
+let opened: Draft = {}
 const tab = ref<string>(TabCommon)
 const failure = ref('')
 const saving = ref(false)
@@ -44,6 +45,7 @@ watch(
   () => ui.profileEdit,
   async (edit) => {
     if (!edit) return
+    opened = copyOf(edit.profile)
     draft.value = copyOf(edit.profile)
     tab.value = TabCommon
     failure.value = jsonError.value = ''
@@ -204,6 +206,11 @@ async function save(): Promise<void> {
     saving.value = false
   }
 }
+
+// JSON that does not read yet is a change too; what saving would drop, as the values of fields that do not apply, is not.
+const canSave = computed(() => !saving.value && !!draft.value && !(tab.value === 'json' && !!jsonError.value))
+const changed = () =>
+  (tab.value === 'json' && jsonError.value !== '') || !sameProfile(clean(), cleanProfile(form.value, opened as unknown as Profile))
 </script>
 
 <template>
@@ -212,7 +219,10 @@ async function save(): Promise<void> {
       :open="ui.profileEdit !== null"
       :title="t(ui.profileEdit?.id ? 'profileEditor.title' : 'profileEditor.newProfile')"
       class="h-[680px] w-[900px]"
+      :changed="changed"
+      :can-save="canSave"
       @update:open="(open) => !open && (ui.profileEdit = null)"
+      @save="save()"
     >
       <template #icon><SquarePen /></template>
       <template #actions>
@@ -259,12 +269,12 @@ async function save(): Promise<void> {
       <p v-if="lostFields" class="mt-3 text-xs text-warn" data-testid="profile-lost">{{ t('profileEditor.lost', { fields: lostFields }) }}</p>
       <p v-if="problem" class="mt-3 text-xs text-warn" data-testid="profile-problem">{{ problem }}</p>
       <Banner v-if="failure" class="mt-3" data-testid="profile-failure">{{ failure }}</Banner>
-      <template #footer>
+      <template #footer="{ close }">
         <Button variant="ghost" class="sp" :disabled="!check?.link" data-testid="profile-copy-link" @click="actions.copyText(check!.link)">
           <Copy />{{ t('profileEditor.copyLink') }}
         </Button>
-        <Button variant="ghost" @click="ui.profileEdit = null">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" :disabled="saving || !draft || (tab === 'json' && !!jsonError)" data-testid="profile-save" @click="save()">
+        <Button variant="ghost" data-testid="profile-cancel" @click="close()">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="!canSave" data-testid="profile-save" @click="save()">
           {{ t('common.save') }}
         </Button>
       </template>

@@ -46,6 +46,11 @@ const error = ref('')
 const saving = ref(false)
 // A name typed by hand stays when the link changes.
 let named = false
+// The entry as it opened, to tell whether closing loses anything.
+const snapshot = () =>
+  JSON.stringify([link.value.trim(), secret.value, name.value, account.value, kind.value, algorithm.value, digits.value, period.value, counter.value])
+let opened = ''
+const changed = () => snapshot() !== opened
 
 const editing = computed(() => props.editId !== '')
 const kinds = computed(() => [
@@ -69,6 +74,7 @@ function reset(): void {
 watch(open, async (now) => {
   if (!now) return
   reset()
+  opened = snapshot()
   if (!editing.value) return
   try {
     const entry = await core.core().call(MethodOTPGet, { id: props.editId })
@@ -81,6 +87,7 @@ watch(open, async (now) => {
     period.value = String(entry.period || 30)
     counter.value = String(entry.counter)
     more.value = true
+    opened = snapshot()
   } catch (e) {
     error.value = failure(e)
   }
@@ -151,7 +158,14 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <Dialog v-model:open="open" :title="t(editing ? 'adv.tools.editTitle' : 'adv.tools.newTitle')" class="w-[620px]">
+  <Dialog
+    v-model:open="open"
+    :title="t(editing ? 'adv.tools.editTitle' : 'adv.tools.newTitle')"
+    class="w-[620px]"
+    :changed="changed"
+    :can-save="ready"
+    @save="save()"
+  >
     <div class="grid gap-3" data-testid="otp-dialog">
       <div class="grid grid-cols-2 gap-x-4 gap-y-3">
         <label v-if="editing" class="col-span-2 grid gap-1.5">
@@ -211,8 +225,8 @@ async function save(): Promise<void> {
       </div>
       <p v-if="error" class="rounded-[10px] border border-line bg-s1 px-3.5 py-2.5 text-[13px] text-warn" data-testid="otp-error">{{ error }}</p>
     </div>
-    <template #footer>
-      <Button variant="ghost" class="sp" @click="open = false">{{ t('common.cancel') }}</Button>
+    <template #footer="{ close }">
+      <Button variant="ghost" class="sp" data-testid="otp-cancel" @click="close()">{{ t('common.cancel') }}</Button>
       <Button variant="primary" :disabled="!ready" data-testid="otp-save" @click="save()">
         <template v-if="editing">{{ t('common.save') }}</template>
         <template v-else><Plus />{{ t('common.add') }}</template>

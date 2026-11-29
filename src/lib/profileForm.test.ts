@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Profile, ProfileForm } from '@/platform/profile-types'
 import stubForms from '@/platform/stubForms.json'
 
-import { cleanProfile, fieldState, getAt, jsonErrorLine, parseBytes, parseHeaders, securityOf, setAt, setSecurity } from './profileForm'
+import { cleanProfile, fieldState, getAt, jsonErrorLine, parseBytes, parseHeaders, sameProfile, securityOf, setAt, setSecurity } from './profileForm'
 
 const vlessForm = (stubForms.forms as ProfileForm[]).find((f) => f.type === 'vless')!
 const field = (path: string, at = 0) => vlessForm.fields.filter((f) => f.path === path)[at]!
@@ -64,6 +64,19 @@ describe('the profile editor', () => {
         tls: { enabled: true, server_name: 'a.example', reality: { enabled: true, public_key: 'key' } },
       },
     })
+  })
+
+  it('tells a changed profile from one typed and erased again', () => {
+    const saved = { type: 'vless', name: 'A', server: 'a.example', vless: { uuid: 'id', flow: '' } }
+    const typed = JSON.parse(JSON.stringify(saved)) as Record<string, unknown>
+    setAt(typed, 'name', '')
+    setAt(typed, 'name', 'A')
+    setAt(typed, 'vless.tls.enabled', true)
+    setAt(typed, 'vless.tls.enabled', false)
+    expect(sameProfile(saved, typed)).toBe(true)
+    setAt(typed, 'vless.uuid', 'other')
+    expect(sameProfile(saved, typed)).toBe(false)
+    expect(sameProfile({ type: 'vless', vless: { alpn: ['h2', 'http/1.1'] } }, { type: 'vless', vless: { alpn: ['http/1.1', 'h2'] } })).toBe(false)
   })
 
   it('reads headers, bytes and where JSON broke', () => {

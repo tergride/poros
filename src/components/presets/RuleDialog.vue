@@ -49,6 +49,8 @@ const open = computed({
     if (!shown) ruleOpen.value = null
   },
 })
+// The rule as it opened, to tell whether closing loses anything.
+let opened = ''
 
 const first = (kind: string) => (kind === CondNetwork ? 'udp' : kind === CondIPVersion ? '4' : '')
 
@@ -60,6 +62,7 @@ watch(ruleOpen, (i) => {
   invert.value = rule?.invert ?? false
   target.value = endpoint ? ActionEndpoint : (rule?.action ?? ActionDirect)
   problem.value = ''
+  opened = JSON.stringify(built())
 })
 
 const kindLabel = (kind: string) => t(kind === 'suffix' ? 'rules.dialog.suffix' : `rules.kinds.${kind}`)
@@ -129,12 +132,15 @@ async function done(): Promise<void> {
     busy.value = false
   }
 }
+
+const canDone = computed(() => !busy.value && !problem.value && conditions.value.length > 0)
+const changed = () => JSON.stringify(built()) !== opened
 </script>
 
 <template>
-  <Dialog v-model:open="open" :title="t('rules.dialog.title')" class="w-[720px]">
-    <template #actions>
-      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="open = false"><X /></Button>
+  <Dialog v-model:open="open" :title="t('rules.dialog.title')" class="w-[720px]" :changed="changed" :can-save="canDone" @save="done">
+    <template #actions="{ close }">
+      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close()"><X /></Button>
     </template>
     <div class="grid gap-3">
       <label class="grid max-w-[360px] gap-[5px]">
@@ -214,9 +220,9 @@ async function done(): Promise<void> {
         <Select v-model="target" :options="actions" class="w-full" :aria-label="t('rules.action')" data-testid="rule-target" />
       </label>
     </div>
-    <template #footer>
-      <Button variant="ghost" class="sp" @click="open = false">{{ t('common.cancel') }}</Button>
-      <Button variant="primary" :disabled="busy || !!problem || conditions.length === 0" data-testid="rule-done" @click="done">{{ t('rules.dialog.done') }}</Button>
+    <template #footer="{ close }">
+      <Button variant="ghost" class="sp" data-testid="rule-cancel" @click="close()">{{ t('common.cancel') }}</Button>
+      <Button variant="primary" :disabled="!canDone" data-testid="rule-done" @click="done">{{ t('rules.dialog.done') }}</Button>
     </template>
   </Dialog>
   <RunningProgramsDialog v-model:open="pickerOpen" :kind="picking?.kind ?? ''" @pick="addProgram" />

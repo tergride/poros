@@ -6,6 +6,13 @@ import { type Page, expect, test } from '@playwright/test'
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/shots/${name}.png`, animations: 'disabled' })
 
+// A click on the shade around the open dialog. reka-ui listens for clicks outside a dialog from a timer it sets again
+// after the dialog renders, so a click within a few milliseconds of typing goes unseen; a person's never comes so soon.
+async function clickMask(page: Page): Promise<void> {
+  await page.waitForTimeout(100)
+  await page.mouse.click(4, 4)
+}
+
 async function throughWizard(page: Page): Promise<void> {
   await page.goto('/')
   await page.getByRole('button', { name: 'Далее' }).click()
@@ -247,7 +254,18 @@ test('a new profile comes from «New profile», and the editor greys out what do
   await expect(editor.getByTestId('profile-json-error')).toHaveText('Ошибка JSON в строке 3')
   await expect(editor.getByTestId('profile-save')).toBeDisabled()
   await editor.getByRole('tab', { name: 'Общее' }).click()
-  await editor.getByTestId('profile-save').click()
+
+  // Closing with changes asks: Escape leaves the question and keeps them, a click on the mask asks again, Save saves.
+  await page.keyboard.press('Escape')
+  const question = page.getByRole('dialog', { name: 'Сохранить изменения?' })
+  await expect(question).toContainText('В окне есть несохранённые изменения.')
+  await shot(page, 'adv-profile-unsaved')
+  await page.keyboard.press('Escape')
+  await expect(question).toBeHidden()
+  await expect(editor.getByLabel('Имя', { exact: true })).toHaveValue('Мой VLESS')
+  await clickMask(page)
+  await expect(question).toBeVisible()
+  await question.getByTestId('unsaved-save').click()
   await expect(editor).toBeHidden()
 
   await page.getByTestId('group-item').nth(1).click()
@@ -262,7 +280,25 @@ test('a profile changes in the editor, and a chain goes through other profiles',
   await rows.nth(0).click({ button: 'right' })
   await page.getByTestId('edit-profile').click()
   const editor = page.getByRole('dialog', { name: 'Профиль' })
-  await editor.getByLabel('Имя', { exact: true }).fill('Переименован')
+  const name = editor.getByLabel('Имя', { exact: true })
+
+  // Cancel with changes asks and can close without them; a name typed and put back is no change.
+  const before = await name.inputValue()
+  await name.fill('Черновик')
+  await editor.getByTestId('profile-cancel').click()
+  await page.getByTestId('unsaved-leave').click()
+  await expect(editor).toBeHidden()
+  await expect(rows.nth(0)).not.toContainText('Черновик')
+  await rows.nth(0).click({ button: 'right' })
+  await page.getByTestId('edit-profile').click()
+  await name.fill('Черновик')
+  await name.fill(before)
+  await editor.getByTestId('profile-cancel').click()
+  await expect(editor).toBeHidden()
+
+  await rows.nth(0).click({ button: 'right' })
+  await page.getByTestId('edit-profile').click()
+  await name.fill('Переименован')
   await expect(editor.getByTestId('profile-copy-link')).toBeEnabled()
   await editor.getByTestId('profile-save').click()
   await expect(editor).toBeHidden()
@@ -1536,4 +1572,116 @@ test('the simple mode keeps all of its data in one backup and puts all of it bac
   await shot(page, 'simple-backup-restore')
   await page.getByTestId('restore-confirm').click()
   await expect(page.getByTestId('backup-restored')).toBeVisible()
+})
+
+test('every editor asks before it closes with changes, and closes at once without them', async ({ page }) => {
+  await toAdvanced(page)
+  const question = page.getByRole('dialog', { name: 'Сохранить изменения?' })
+
+  // The group: Cancel without changes closes; with them it asks, and Save of the question saves.
+  await page.getByTestId('edit-group').click()
+  const group = page.getByRole('dialog', { name: 'Группа' })
+  await group.getByTestId('group-cancel').click()
+  await expect(group).toBeHidden()
+  await page.getByTestId('edit-group').click()
+  await group.getByTestId('group-name').fill('Подписка')
+  await group.getByTestId('group-cancel').click()
+  await expect(question).toContainText('В окне есть несохранённые изменения.')
+  await question.getByTestId('unsaved-save').click()
+  await expect(group).toBeHidden()
+  await expect(page.getByTestId('group-title')).toHaveText('Подписка')
+
+  // A rule: its cross asks too; «Close without saving» puts nothing into the preset.
+  await page.getByTestId('rail-routing').click()
+  await page.getByTestId('preset-copy').click()
+  await page.getByTestId('new-preset-advanced').click()
+  await page.getByTestId('new-preset-create').click()
+  const rows = await page.getByTestId('rule-value').count()
+  await page.getByTestId('rule-new').click()
+  const rule = page.getByRole('dialog', { name: 'Правило' })
+  await rule.getByTestId('rule-cancel').click()
+  await expect(rule).toBeHidden()
+  await page.getByTestId('rule-new').click()
+  await rule.getByTestId('rule-values').first().fill('example.com')
+  await rule.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await question.getByTestId('unsaved-leave').click()
+  await expect(rule).toBeHidden()
+  await expect(page.getByTestId('rule-value')).toHaveCount(rows)
+
+  // The lists of the preset: Escape asks, and Escape on the question keeps what is typed.
+  await page.getByTestId('preset-lists').click()
+  const lists = page.getByRole('dialog', { name: /Списки пресета/ })
+  const text = lists.getByTestId('lists-text')
+  await text.fill('suffix:example.org')
+  await page.keyboard.press('Escape')
+  await expect(question).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(question).toBeHidden()
+  await expect(text).toHaveValue('suffix:example.org')
+  await lists.getByTestId('lists-cancel').click()
+  await question.getByTestId('unsaved-leave').click()
+  await expect(lists).toBeHidden()
+
+  // The registration domains of WARP: a click on the mask asks.
+  await page.getByRole('tab', { name: 'WARP' }).click()
+  await page.getByTestId('warp-hosts').click()
+  await page.getByTestId('warp-hosts-text').fill('api.cloudflareclient.com')
+  await clickMask(page)
+  await question.getByTestId('unsaved-leave').click()
+  await expect(page.getByTestId('warp-hosts-text')).toBeHidden()
+  await expect(page.getByTestId('block-bar')).toHaveCount(0)
+
+  // The DNS cache: Save of the question applies it.
+  await page.getByTestId('rail-settings').click()
+  await page.getByRole('link', { name: 'DNS', exact: true }).click()
+  await page.getByTestId('dns-cache').click()
+  const cache = page.getByRole('dialog', { name: 'Кэш и таймауты' })
+  await cache.getByTestId('dns-timeout').fill('7')
+  await cache.getByTestId('dns-cache-cancel').click()
+  await question.getByTestId('unsaved-save').click()
+  await expect(cache).toBeHidden()
+  await page.getByTestId('dns-cache').click()
+  await expect(cache.getByTestId('dns-timeout')).toHaveValue('7')
+  await cache.getByTestId('dns-cache-cancel').click()
+  await expect(cache).toBeHidden()
+
+  // An own dns object that does not read: the question cannot save it, only close without it.
+  await page.getByTestId('dns-object').click()
+  const object = page.getByRole('dialog', { name: 'Свой объект DNS' })
+  await object.getByTestId('dns-object-text').fill('{ oops')
+  await expect(object.getByTestId('dns-object-problem')).toBeVisible()
+  await object.getByTestId('dns-object-cancel').click()
+  await expect(question.getByTestId('unsaved-save')).toBeDisabled()
+  await shot(page, 'adv-unsaved-cannot-save')
+  await question.getByTestId('unsaved-leave').click()
+  await expect(object).toBeHidden()
+  await expect(page.getByTestId('dns-object-set')).toHaveCount(0)
+
+  // The shortcuts of the menu.
+  await page.locator('a[href="#/adv/settings/hotkeys"]').click()
+  await page.getByTestId('menu-keys-open').click()
+  const keys = page.getByRole('dialog', { name: 'Сочетания меню' })
+  await page.getByTestId('menu-key-logs').getByTestId('key-recorder').click()
+  await page.keyboard.press('F7')
+  await keys.getByTestId('menu-keys-cancel').click()
+  await question.getByTestId('unsaved-leave').click()
+  await expect(keys).toBeHidden()
+  await page.getByTestId('menu-keys-open').click()
+  await expect(page.getByTestId('menu-key-logs').getByTestId('key-recorder')).not.toContainText('F7')
+  await keys.getByTestId('menu-keys-cancel').click()
+  await expect(keys).toBeHidden()
+
+  // A code of OTP from a link: the question saves it.
+  await page.getByTestId('rail-tools').click()
+  await page.getByTestId('otp-add').click()
+  const otp = page.getByTestId('otp-dialog')
+  await page.getByTestId('otp-cancel').click()
+  await expect(otp).toBeHidden()
+  await page.getByTestId('otp-add').click()
+  await otp.getByTestId('otp-link').fill('otpauth://totp/GitHub:poros-dev?secret=JBSWY3DPEHPK3PXP&issuer=GitHub')
+  await expect(otp.getByTestId('otp-name')).toHaveValue('GitHub')
+  await page.keyboard.press('Escape')
+  await question.getByTestId('unsaved-save').click()
+  await expect(otp).toBeHidden()
+  await expect(page.getByTestId('otp-row')).toHaveCount(1)
 })

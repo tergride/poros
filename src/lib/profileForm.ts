@@ -105,6 +105,23 @@ export function cleanProfile(form: ProfileForm | undefined, profile: Profile): P
   return clean as unknown as Profile
 }
 
+// A value without its empty parts and with its keys in order, so that what the core would store alike reads alike.
+function settled(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(settled)
+  if (!isObject(value)) return value
+  const out: Json = {}
+  for (const key of Object.keys(value).sort()) {
+    const next = settled(value[key])
+    if (isSet(next)) out[key] = next
+  }
+  return out
+}
+
+/** Whether two profiles are the same server: empty values count as missing, and the order of keys does not matter. */
+export function sameProfile(a: unknown, b: unknown): boolean {
+  return JSON.stringify(settled(a)) === JSON.stringify(settled(b))
+}
+
 /** HTTP headers as one "Name: value" per line. */
 export function headersText(value: unknown): string {
   return isObject(value)

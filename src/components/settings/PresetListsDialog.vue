@@ -46,6 +46,10 @@ const read = ref<PresetListsRead | null>(null)
 const failure = ref('')
 // Only the answer to the latest text counts.
 let serial = 0
+// The lists as they opened, to tell whether closing loses anything.
+let opened = ''
+const changed = () => lists.value !== null && JSON.stringify(lists.value) !== opened
+const canApply = computed(() => !!read.value && read.value.problems.length === 0)
 
 watch(open, async (shown) => {
   if (!shown) return
@@ -55,6 +59,7 @@ watch(open, async (shown) => {
   failure.value = ''
   try {
     lists.value = (await core.core().call(MethodPresetsWriteLists, { advanced: props.advanced, endpoint: props.endpoint, rules: props.rules })).lists
+    opened = JSON.stringify(lists.value)
     await check()
   } catch (error) {
     failure.value = reason(error)
@@ -135,10 +140,10 @@ const title = computed(() => {
 
 <template>
   <Tabs v-model="tab">
-    <Dialog v-model:open="open" :title="title" class="h-[600px] w-[720px]">
+    <Dialog v-model:open="open" :title="title" class="h-[600px] w-[720px]" :changed="changed" :can-save="canApply" @save="apply">
       <template #icon><TextAlignStart /></template>
-      <template #actions>
-        <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="open = false"><X /></Button>
+      <template #actions="{ close }">
+        <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close()"><X /></Button>
       </template>
       <template #tabs>
         <TabsList class="px-3">
@@ -177,10 +182,10 @@ const title = computed(() => {
           <Button size="sm" data-testid="lists-help" @click="helpOpen = true"><CircleQuestionMark />{{ t('presetLists.help.open') }}</Button>
         </div>
       </TabsContent>
-      <template #footer>
+      <template #footer="{ close }">
         <span class="sp text-xs text-t3">{{ t(endpoint ? 'presetLists.lockedEndpoint' : 'presetLists.locked') }}</span>
-        <Button variant="ghost" @click="open = false">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" :disabled="!read || read.problems.length > 0" data-testid="lists-apply" @click="apply">
+        <Button variant="ghost" data-testid="lists-cancel" @click="close()">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="!canApply" data-testid="lists-apply" @click="apply">
           {{ t('presetLists.apply') }}
         </Button>
       </template>

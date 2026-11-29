@@ -28,6 +28,8 @@ const ignoreTtl = ref(false)
 const optimistic = ref(false)
 const timeout = ref('')
 const subnet = ref('')
+const snapshot = () => JSON.stringify([cache.value, size.value.trim(), ignoreTtl.value, optimistic.value, timeout.value.trim(), subnet.value.trim()])
+let opened = ''
 watch(open, (shown) => {
   block.discard()
   if (!shown) return
@@ -37,6 +39,7 @@ watch(open, (shown) => {
   optimistic.value = settings.optimistic.value
   timeout.value = String(settings.timeout.value)
   subnet.value = settings.subnet.value
+  opened = snapshot()
 })
 watch(ignoreTtl, (on) => {
   if (on) optimistic.value = false
@@ -48,6 +51,9 @@ const problem = computed(() => {
   if (whole(timeout.value, 60) === null) return t('dnsCache.wrongTimeout')
   return ''
 })
+
+const canDone = computed(() => !problem.value && !block.applying)
+const changed = () => snapshot() !== opened
 
 async function done(): Promise<void> {
   if (problem.value) return
@@ -62,9 +68,9 @@ async function done(): Promise<void> {
 </script>
 
 <template>
-  <Dialog v-model:open="open" :title="t('dnsCache.title')" class="w-[640px]">
-    <template #actions>
-      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="open = false"><X /></Button>
+  <Dialog v-model:open="open" :title="t('dnsCache.title')" class="w-[640px]" :changed="changed" :can-save="canDone" @save="done">
+    <template #actions="{ close }">
+      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="close()"><X /></Button>
     </template>
     <OptionRow :title="t('dnsCache.cache')" :hint="t('dnsCache.cacheHint')"><Switch v-model="cache" data-testid="dns-cache-on" /></OptionRow>
     <OptionRow :title="t('dnsCache.size')" :hint="t('dnsCache.sizeHint')">
@@ -81,9 +87,9 @@ async function done(): Promise<void> {
       <Input v-model="subnet" mono class="w-[130px]" placeholder="203.0.113.0/24" :aria-label="t('dnsCache.subnet')" />
     </OptionRow>
     <p v-if="problem || block.problem" class="mt-2 text-xs text-warn" data-testid="dns-cache-problem">{{ problem || block.problem }}</p>
-    <template #footer>
-      <Button variant="ghost" class="sp" @click="open = false">{{ t('common.cancel') }}</Button>
-      <Button variant="primary" :disabled="!!problem || block.applying" data-testid="dns-cache-done" @click="done">{{ t('common.done') }}</Button>
+    <template #footer="{ close }">
+      <Button variant="ghost" class="sp" data-testid="dns-cache-cancel" @click="close()">{{ t('common.cancel') }}</Button>
+      <Button variant="primary" :disabled="!canDone" data-testid="dns-cache-done" @click="done">{{ t('common.done') }}</Button>
     </template>
   </Dialog>
 </template>
