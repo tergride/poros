@@ -2,9 +2,14 @@ package engine
 
 import (
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/netip"
+	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -112,6 +117,124 @@ func TestServerTestsAndCleanup(t *testing.T) {
 	}
 	if got, _ := e.Server(ByID{ID: alive}); got.Server.Download != 0 || got.Server.Latency != 0 || got.Server.SpeedDown != "" {
 		t.Errorf("after the reset and the clearing: %+v", got.Server)
+	}
+}
+
+// countingFront forwards the connections to a port of its own to target on loopback and counts them.
+func countingFront(t *testing.T, target uint16) (uint16, *atomic.Int32) {
+	t.Helper()
+	port := freePort(t)
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	accepted := new(atomic.Int32)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			go func() {
+				defer conn.Close()
+				upstream, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(target))))
+				if err != nil {
+					return
+				}
+				defer upstream.Close()
+				go io.Copy(upstream, conn)
+				io.Copy(conn, upstream)
+			}()
+		}
+	}()
+	return port, accepted
+}
+
+// Tests of an OpenVPN server. With no connection the speed test waits for the handshake of its own tunnel, which
+// refuses dials until then. The server in use is tested through its connection, not through a tunnel of its own, which
+// a server may take for the same client coming back and push the connection off: its delay and speed come, and the
+// server sees no other client.
+func TestOpenVPNServerTests(t *testing.T) {
+	var mu sync.Mutex
+	var tested []ServerLatency
+	var speeds []ServerSpeed
+	latencyDone, speedDone := make(chan struct{}, 1), make(chan struct{}, 1)
+	e, states := openConnectionTestWith(t, func(method string, params any) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch method {
+		case EventServersTested:
+			report := params.(ServersTested)
+			tested = append(tested, report.Results...)
+			if report.Done {
+				latencyDone <- struct{}{}
+			}
+		case EventServersSpeedTested:
+			report := params.(ServersSpeedTested)
+			speeds = append(speeds, report.Results...)
+			if report.Done {
+				speedDone <- struct{}{}
+			}
+		}
+	})
+	wait := func(done chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("the %s did not finish", what)
+		}
+	}
+	page := insidePage(t)
+	e.latencyURL = page
+	certificate, key := testCertificate(t)
+	port := freePort(t)
+	runServer(t, fmt.Sprintf(`{"log":{"level":"warn"},"endpoints":[{"type":"openvpn-server","tag":"ovpn-in","listen":"127.0.0.1",`+
+		`"listen_port":%d,"network":"tcp","address":["10.8.0.1/24"],"users":[{"username":"u","password":"pw"}],`+
+		`"tls":{"certificate":%s,"key":%s,"verify_client_certificate":"none"}}],"outbounds":[{"type":"direct","tag":"direct"}],%s}`,
+		port, jsonText(t, certificate), jsonText(t, key), insideRoute))
+	front, clients := countingFront(t, port)
+	useServer(t, e, porosLink(t, fmt.Sprintf(`{"type":"openvpn","name":"local","server":"127.0.0.1","server_port":%d,`+
+		`"openvpn":{"network":"tcp","username":"u","password":"pw","ca":%s}}`, front, jsonText(t, certificate))))
+	settings, _ := e.Settings()
+	settings.SpeedTestMode, settings.SpeedTestURL = SpeedTestSimple, page
+	if _, err := e.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SpeedTestServers(ServersQuery{IDs: []string{settings.Server}}); err != nil {
+		t.Fatal(err)
+	}
+	wait(speedDone, "speed test with no connection")
+	mu.Lock()
+	if len(speeds) != 1 || speeds[0].Error != "" || speeds[0].Download == "" {
+		t.Errorf("the speed with no connection: %+v", speeds)
+	}
+	speeds = nil
+	mu.Unlock()
+
+	connectAndFetch(t, e, states, page)
+	connected := clients.Load()
+	if _, err := e.TestServers(ServersQuery{IDs: []string{settings.Server}}); err != nil {
+		t.Fatal(err)
+	}
+	wait(latencyDone, "delay test")
+	if _, err := e.SpeedTestServers(ServersQuery{IDs: []string{settings.Server}}); err != nil {
+		t.Fatal(err)
+	}
+	wait(speedDone, "speed test")
+	mu.Lock()
+	defer mu.Unlock()
+	// The delay the connection measures by itself may come too.
+	if len(tested) == 0 || slices.ContainsFunc(tested, func(r ServerLatency) bool { return r.ServerID != settings.Server || r.Latency <= 0 }) {
+		t.Errorf("the delay of the server in use: %+v", tested)
+	}
+	if len(speeds) != 1 || speeds[0].ServerID != settings.Server || speeds[0].Error != "" || speeds[0].Download == "" {
+		t.Errorf("the speed of the server in use: %+v", speeds)
+	}
+	if n := clients.Load() - connected; n != 0 {
+		t.Errorf("the tests of the server in use opened %d tunnels of their own", n)
 	}
 }
 

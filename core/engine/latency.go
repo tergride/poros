@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -103,13 +104,34 @@ func (e *Engine) testServers(query ServersQuery, onDone func(results map[string]
 	ctx, done := e.tests.start(testLatency, latencyBudget)
 	go func() {
 		defer done()
-		in := e.testInput(ctx, servers, settings)
-		results := e.runLatencyTest(ctx, in)
+		servers, live := e.takeLive(servers)
+		results := e.runLatencyTest(ctx, servers, settings, live)
 		if onDone != nil && ctx.Err() == nil {
 			onDone(results)
 		}
 	}()
 	return nil, nil
+}
+
+// liveServer is the server of the running connection, which a test measures through that connection: a second
+// tunnel with the same certificate or key may push the connection off its server.
+type liveServer struct {
+	id  string
+	box *boxbox.Box
+}
+
+// takeLive takes the server of the running connection out of the servers of a test.
+func (e *Engine) takeLive(servers []config.TestServer) ([]config.TestServer, *liveServer) {
+	box := e.conn.box.Load()
+	state := e.ConnectionState()
+	if box == nil || state.State != ConnectionRunning {
+		return servers, nil
+	}
+	i := slices.IndexFunc(servers, func(s config.TestServer) bool { return s.Tag == state.ServerID })
+	if i < 0 {
+		return servers, nil
+	}
+	return slices.Delete(slices.Clone(servers), i, i+1), &liveServer{id: state.ServerID, box: box}
 }
 
 // testServersOf picks the servers of a query with what they connect with, as resolveServer gives it.
@@ -286,7 +308,7 @@ func openTestBox(in config.TestInput) (*testBox, error) {
 	return t, nil
 }
 
-func (e *Engine) runLatencyTest(ctx context.Context, in config.TestInput) map[string]int {
+func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer, settings Settings, live *liveServer) map[string]int {
 	all := map[string]int{}
 	report := func(results []ServerLatency, done bool) {
 		e.latency.mu.Lock()
@@ -297,6 +319,16 @@ func (e *Engine) runLatencyTest(ctx context.Context, in config.TestInput) map[st
 		e.latency.mu.Unlock()
 		e.notify(EventServersTested, ServersTested{Results: results, Done: done})
 	}
+	if live != nil {
+		if latency, measured := e.latencyThrough(ctx, live.box); measured {
+			report([]ServerLatency{{ServerID: live.id, Latency: latency}}, false)
+		}
+	}
+	if len(servers) == 0 {
+		report([]ServerLatency{}, true)
+		return all
+	}
+	in := e.testInput(ctx, servers, settings)
 	t, err := openTestBox(in)
 	defer t.close()
 	if err != nil {
@@ -322,8 +354,21 @@ func (e *Engine) runLatencyTest(ctx context.Context, in config.TestInput) map[st
 	return all
 }
 
+// latencyThrough measures the delay through the running connection, the way a delay test measures through each
+// server; names are found as for the rest of its traffic. measured is false when ctx ended first.
+func (e *Engine) latencyThrough(ctx context.Context, box *boxbox.Box) (latency int, measured bool) {
+	latency = -1
+	url, timeout, _ := e.latencyTest()
+	probe.BatchURLTestTo(probe.LiveInstance(ctx), box, []string{config.TagProxy}, url, 1, false, timeout, func(result *probe.URLTestResult) {
+		if result.Error == nil {
+			latency = max(1, int(result.Duration.Milliseconds()))
+		}
+	})
+	return latency, ctx.Err() == nil
+}
+
 // pingConnection keeps the delay of the server in use current: now and then it measures through the running
-// connection, the way a delay test measures through each server, until ctx ends with the connection.
+// connection until ctx ends with the connection.
 func (e *Engine) pingConnection(ctx context.Context, box *boxbox.Box, serverID string) {
 	timer := time.NewTimer(pingFirst)
 	defer timer.Stop()
@@ -333,14 +378,8 @@ func (e *Engine) pingConnection(ctx context.Context, box *boxbox.Box, serverID s
 			return
 		case <-timer.C:
 		}
-		latency := -1
-		url, timeout, _ := e.latencyTest()
-		probe.BatchURLTestTo(ctx, box, []string{config.TagProxy}, url, 1, false, timeout, func(result *probe.URLTestResult) {
-			if result.Error == nil {
-				latency = max(1, int(result.Duration.Milliseconds()))
-			}
-		})
-		if ctx.Err() != nil {
+		latency, measured := e.latencyThrough(ctx, box)
+		if !measured {
 			return
 		}
 		e.latency.mu.Lock()

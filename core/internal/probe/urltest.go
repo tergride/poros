@@ -35,11 +35,15 @@ func BatchURLTestTo(ctx context.Context, i Box, outboundTags []string, url strin
 			if err := AwaitTunnels(ctx, i, tag); err != nil {
 				return &URLTestResult{Tag: tag, Error: err}
 			}
-			client, closeClient := outboundHTTPClient(ctx, i, tag, outbound)
-			defer closeClient()
-			duration, err := urlTest(ctx, client, url, firstRequestTimeout(i, tag, twice, timeout))
+			client := outboundHTTPClient(ctx, i, tag, outbound)
+			defer client.close()
+			first := firstRequestTimeout(i, tag, twice, timeout)
+			if err := client.resolveWithin(ctx, url, first); err != nil {
+				return &URLTestResult{Tag: tag, Error: err}
+			}
+			duration, err := urlTest(ctx, client.Client, url, first)
 			if err == nil && twice {
-				duration, err = urlTest(ctx, client, url, timeout)
+				duration, err = urlTest(ctx, client.Client, url, timeout)
 			}
 			return &URLTestResult{Duration: duration, Tag: tag, Error: err}
 		},

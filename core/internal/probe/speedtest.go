@@ -109,26 +109,33 @@ func BatchSpeedTest(ctx context.Context, i Box, outboundTags []string, testDl, t
 			continue
 		}
 
-		var err error
 		if countryOnly {
 			queuer <- struct{}{}
 			wg.Add(1)
-			go func(res *SpeedTestResult, outbound adapter.Outbound) {
+			go func(res *SpeedTestResult, tag string, outbound adapter.Outbound) {
 				defer func() { <-queuer }()
 				defer wg.Done()
-				err := countryTest(ctx, getNetDialer(outbound.DialContext), res)
+				dial, closeDial, err := speedDialer(ctx, i, tag, outbound)
+				if err == nil {
+					err = countryTest(ctx, dial, res)
+					closeDial()
+				}
 				if err != nil && !errors.Is(err, context.Canceled) {
 					res.Error = err
 					fmt.Println("Failed to countryTest with err:", err)
 				}
 				CountryResults.AddResult(res)
-			}(res, outbound)
+			}(res, tag, outbound)
 			continue
 		}
-		if simpleDL {
-			err = simpleDownloadTest(ctx, getNetDialer(outbound.DialContext), res, simpleAddress, timeout)
-		} else {
-			err = speedTestWithDialer(ctx, getNetDialer(outbound.DialContext), res, testDl, testUl, timeout)
+		dial, closeDial, err := speedDialer(ctx, i, tag, outbound)
+		if err == nil {
+			if simpleDL {
+				err = simpleDownloadTest(ctx, dial, res, simpleAddress, timeout)
+			} else {
+				err = speedTestWithDialer(ctx, dial, res, testDl, testUl, timeout)
+			}
+			closeDial()
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			res.Error = err
@@ -145,6 +152,16 @@ func BatchSpeedTest(ctx context.Context, i Box, outboundTags []string, testDl, t
 	CountryResults.Reclaim(results)
 
 	return results
+}
+
+// speedDialer waits for the tunnels behind tag that refuse dials until their handshake completes, then dials through
+// outbound as the other probes do, with names through the tunnel of an endpoint.
+func speedDialer(ctx context.Context, i Box, tag string, outbound adapter.Outbound) (func(ctx context.Context, network, address string) (net.Conn, error), func(), error) {
+	if err := AwaitTunnels(ctx, i, tag); err != nil {
+		return nil, nil, err
+	}
+	d := outboundDial(ctx, i, tag, outbound)
+	return d.dial, d.cancel, nil
 }
 
 func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, network string, address string) (net.Conn, error), res *SpeedTestResult, testURL string, timeout time.Duration) error {
@@ -219,8 +236,20 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 
 func speedTestWithDialer(ctx context.Context, dialer func(ctx context.Context, network string, address string) (net.Conn, error), res *SpeedTestResult, testDl, testUl bool, timeout time.Duration) error {
 	srv, closeClient, err := getSpeedtestServer(ctx, dialer)
+	if err == nil && srv.Latency <= 0 {
+		closeClient()
+		err = errors.New("no server of speedtest.net answered")
+	}
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return err
+		}
+		// The servers of speedtest.net listen on their own ports, 8080 as a rule, which a network may keep shut
+		// where HTTPS goes out.
+		if httpsErr := httpsSpeedTest(ctx, dialer, res, testDl, testUl, timeout); httpsErr != nil {
+			return fmt.Errorf("%w; speedtest.net: %v", httpsErr, err)
+		}
+		return nil
 	}
 	defer closeClient()
 	res.ServerName = srv.Name
@@ -259,8 +288,8 @@ func speedTestWithDialer(ctx context.Context, dialer func(ctx context.Context, n
 	for {
 		select {
 		case <-done:
-			// A transfer that never got going leaves a negative rate rather than an error.
-			if testErr == nil && (srv.DLSpeed < 0 || srv.ULSpeed < 0) {
+			// A transfer that never got going leaves a rate of nothing or a negative one rather than an error.
+			if testErr == nil && ((testDl && srv.DLSpeed <= 0) || (testUl && srv.ULSpeed <= 0)) {
 				testErr = errors.New("the speed test server sent nothing to measure")
 			}
 			if testErr != nil {
@@ -286,4 +315,131 @@ func speedTestWithDialer(ctx context.Context, dialer func(ctx context.Context, n
 			SpTQuerier.storeResult(res)
 		}
 	}
+}
+
+// The speed test of Cloudflare over HTTPS measures where no server of speedtest.net answers; a test replaces them.
+var (
+	httpsDownURL = "https://speed.cloudflare.com/__down?bytes=25000000"
+	httpsUpURL   = "https://speed.cloudflare.com/__up"
+)
+
+const (
+	// httpsStreams are the connections a direction runs at once, as the servers of speedtest.net are measured.
+	httpsStreams = 4
+	httpsUpChunk = 10_000_000
+)
+
+// httpsSpeedTest measures each direction asked for over httpsStreams connections for timeout: downloads of
+// httpsDownURL and uploads to httpsUpURL, again and again.
+func httpsSpeedTest(ctx context.Context, dialer func(ctx context.Context, network string, address string) (net.Conn, error), res *SpeedTestResult, testDl, testUl bool, timeout time.Duration) error {
+	client, closeClient := dialerHTTPClient(dialer, 0)
+	defer closeClient()
+	res.ServerName = "speed.cloudflare.com"
+	res.ServerCountry = "N/A"
+	if testDl {
+		n, rate, err := measureStreams(ctx, timeout, func(ctx context.Context, counted *countingWriter) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpsDownURL, nil)
+			if err != nil {
+				return err
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("%s: %s", httpsDownURL, resp.Status)
+			}
+			_, err = io.Copy(counted, resp.Body)
+			return err
+		})
+		res.DlBytes = n
+		if err != nil {
+			return err
+		}
+		res.DlSpeed = BrateToStr(rate)
+	}
+	if testUl {
+		n, rate, err := measureStreams(ctx, timeout, func(ctx context.Context, counted *countingWriter) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpsUpURL, &zeroes{left: httpsUpChunk, counted: counted})
+			if err != nil {
+				return err
+			}
+			req.ContentLength = httpsUpChunk
+			req.Header.Set("Content-Type", "application/octet-stream")
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			_, _ = io.Copy(io.Discard, resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("%s: %s", httpsUpURL, resp.Status)
+			}
+			return nil
+		})
+		res.UlBytes = n
+		if err != nil {
+			return err
+		}
+		res.UlSpeed = BrateToStr(rate)
+	}
+	return nil
+}
+
+// measureStreams runs transfer on httpsStreams connections, each again and again, for duration and gives the bytes
+// it counted and their rate a second. A stream ends on its first failure; the test fails when nothing came through.
+func measureStreams(parent context.Context, duration time.Duration, transfer func(ctx context.Context, counted *countingWriter) error) (int64, float64, error) {
+	ctx, cancel := context.WithTimeout(parent, duration)
+	defer cancel()
+	var counted countingWriter
+	var failed error
+	var access sync.Mutex
+	var wg sync.WaitGroup
+	start := time.Now()
+	for range httpsStreams {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				if err := transfer(ctx, &counted); err != nil && ctx.Err() == nil {
+					access.Lock()
+					if failed == nil {
+						failed = err
+					}
+					access.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if parent.Err() != nil {
+		return 0, 0, parent.Err()
+	}
+	n := counted.n.Load()
+	if n == 0 {
+		if failed == nil {
+			failed = errors.New("nothing came through in time")
+		}
+		return 0, 0, failed
+	}
+	return n, float64(n) / time.Since(start).Seconds(), nil
+}
+
+// zeroes is the body of an upload: left zero bytes, counted as they are read.
+type zeroes struct {
+	left    int64
+	counted *countingWriter
+}
+
+func (z *zeroes) Read(p []byte) (int, error) {
+	if z.left <= 0 {
+		return 0, io.EOF
+	}
+	n := min(int64(len(p)), z.left)
+	clear(p[:n])
+	z.left -= n
+	z.counted.n.Add(n)
+	return int(n), nil
 }

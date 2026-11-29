@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -231,28 +232,70 @@ func dialerHTTPClient(dial func(ctx context.Context, network, address string) (n
 
 type liveInstanceKey struct{}
 
-// Marks a batch run on the live instance, whose own DNS already reaches names through its tunnel, cached.
+// Marks a batch run on the live instance, whose own DNS already reaches names through its tunnel, cached: its
+// endpoints resolve with it, as for the rest of its traffic.
 func LiveInstance(ctx context.Context) context.Context {
 	return context.WithValue(ctx, liveInstanceKey{}, true)
 }
 
+// probeClient asks pages through an outbound. Through an endpoint, which needs an address before anything enters
+// its tunnel, resolve finds the name of a page ahead, so that a timed request is the request alone, as through a
+// proxy, which resolves names on its server.
+type probeClient struct {
+	*http.Client
+	resolve func(ctx context.Context, page string) error
+	close   func()
+}
+
+// resolveWithin resolves the name of page within timeout.
+func (c probeClient) resolveWithin(ctx context.Context, page string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return c.resolve(ctx, page)
+}
+
+// probeDial dials TCP through an outbound for a probe; resolve and cancel are those of probeClient.
+type probeDial struct {
+	dial    func(ctx context.Context, network, addr string) (net.Conn, error)
+	resolve func(ctx context.Context, page string) error
+	cancel  func()
+}
+
 // Dials carry a child of the batch context, not the per-request one, so cancelling the batch tears
-// them down -- and so does the closer, leaving none inside the outbound once the probe returns.
-func outboundHTTPClient(ctx context.Context, i Box, tag string, outbound adapter.Outbound) (*http.Client, func()) {
+// them down -- and so does cancel, leaving none inside the outbound once the probe returns.
+func outboundDial(ctx context.Context, i Box, tag string, outbound adapter.Outbound) probeDial {
 	dialCtx, cancelDials := context.WithCancel(ctx)
-	dial := func(_ context.Context, network, addr string) (net.Conn, error) {
-		return outbound.DialContext(dialCtx, "tcp", metadata.ParseSocksaddr(addr))
+	d := probeDial{
+		dial: func(_ context.Context, network, addr string) (net.Conn, error) {
+			return outbound.DialContext(dialCtx, "tcp", metadata.ParseSocksaddr(addr))
+		},
+		resolve: func(context.Context, string) error { return nil },
+		cancel:  cancelDials,
 	}
-	if endpoints := service.FromContext[adapter.EndpointManager](i.Context()); endpoints != nil && ctx.Value(liveInstanceKey{}) == nil {
+	if endpoints := service.FromContext[adapter.EndpointManager](i.Context()); endpoints != nil {
 		if _, isEndpoint := endpoints.Get(tag); isEndpoint {
-			dial = tunnelResolvingDial(dialCtx, outbound)
+			lookup := func(ctx context.Context, host string) ([]netip.Addr, error) {
+				return lookupThroughTunnel(ctx, outbound, host)
+			}
+			if router := service.FromContext[adapter.DNSRouter](i.Context()); router != nil && ctx.Value(liveInstanceKey{}) != nil {
+				lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+					return router.Lookup(ctx, host, adapter.DNSQueryOptions{})
+				}
+			}
+			names := newTunnelNames(dialCtx, outbound, lookup)
+			d.dial, d.resolve = names.dial, names.resolve
 		}
 	}
-	client, closeClient := dialerHTTPClient(dial, 0)
-	return client, func() {
-		cancelDials()
+	return d
+}
+
+func outboundHTTPClient(ctx context.Context, i Box, tag string, outbound adapter.Outbound) probeClient {
+	d := outboundDial(ctx, i, tag, outbound)
+	client, closeClient := dialerHTTPClient(d.dial, 0)
+	return probeClient{Client: client, resolve: d.resolve, close: func() {
+		d.cancel()
 		closeClient()
-	}
+	}}
 }
 
 // Endpoint membership, not a type assertion: plain outbounds such as direct also satisfy adapter.Endpoint.
@@ -359,12 +402,6 @@ func firstRequestTimeout(i Box, tag string, cold bool, timeout time.Duration) ti
 		}
 	}
 	return timeout
-}
-
-func getNetDialer(dialer func(ctx context.Context, network string, destination metadata.Socksaddr) (net.Conn, error)) func(ctx context.Context, network string, address string) (net.Conn, error) {
-	return func(ctx context.Context, network string, address string) (net.Conn, error) {
-		return dialer(ctx, network, metadata.ParseSocksaddr(address))
-	}
 }
 
 func getSpeedtestServer(ctx context.Context, dialer func(ctx context.Context, network string, address string) (net.Conn, error)) (*speedtest.Server, func(), error) {

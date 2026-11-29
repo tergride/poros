@@ -36,9 +36,9 @@ func BatchIPTest(ctx context.Context, i Box, outboundTags []string, maxConcurren
 			if err := AwaitTunnels(ctx, i, tag); err != nil {
 				return &IPTestResult{Tag: tag, Error: err}
 			}
-			client, closeClient := outboundHTTPClient(ctx, i, tag, outbound)
-			defer closeClient()
-			info, err := ipTest(ctx, client, firstRequestTimeout(i, tag, cold, timeout))
+			client := outboundHTTPClient(ctx, i, tag, outbound)
+			defer client.close()
+			info, err := ipTest(ctx, client.Client, firstRequestTimeout(i, tag, cold, timeout))
 			return &IPTestResult{Result: info, Tag: tag, Error: err}
 		},
 		fail: func(tag string, err error) *IPTestResult {

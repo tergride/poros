@@ -8,6 +8,7 @@ import (
 
 	"github.com/sagernet/bbolt"
 
+	"PorosCore/config"
 	"PorosCore/internal/probe"
 	"PorosCore/profile"
 )
@@ -68,6 +69,32 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 			e.results.mu.Unlock()
 			e.notify(EventServersSpeedTested, ServersSpeedTested{Results: results, Done: last})
 		}
+		mode := settings.SpeedTestMode
+		download := mode == SpeedTestFull || mode == SpeedTestDownload
+		upload := mode == SpeedTestFull || mode == SpeedTestUpload
+		// measure tests the outbound tag of box and tells it as the server id.
+		measure := func(ctx context.Context, box probe.Box, tag, id string) {
+			results := probe.BatchSpeedTest(ctx, box, []string{tag}, download, upload, mode == SpeedTestSimple,
+				settings.SpeedTestURL, speedTimeout, mode == SpeedTestCountry, 1)
+			for _, result := range results {
+				if result.Error == nil && ctx.Err() != nil {
+					continue
+				}
+				report([]ServerSpeed{{
+					ServerID: id, Download: result.DlSpeed, Upload: result.UlSpeed, Country: result.ServerCountry,
+					Error: errorText(result.Error),
+				}}, false)
+				e.addTraffic(id, result.UlBytes, result.DlBytes)
+			}
+		}
+		servers, live := e.takeLive(servers)
+		if live != nil {
+			measure(probe.LiveInstance(ctx), live.box, config.TagProxy, live.id)
+		}
+		if len(servers) == 0 || ctx.Err() != nil {
+			report([]ServerSpeed{}, true)
+			return
+		}
 		in := e.testInput(ctx, servers, settings)
 		t, err := openTestBox(in)
 		defer t.close()
@@ -87,25 +114,11 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 			report([]ServerSpeed{}, true)
 			return
 		}
-		mode := settings.SpeedTestMode
-		download := mode == SpeedTestFull || mode == SpeedTestDownload
-		upload := mode == SpeedTestFull || mode == SpeedTestUpload
 		for _, tag := range t.tags {
 			if ctx.Err() != nil {
 				break
 			}
-			results := probe.BatchSpeedTest(ctx, t.box, []string{tag}, download, upload, mode == SpeedTestSimple,
-				settings.SpeedTestURL, speedTimeout, mode == SpeedTestCountry, 1)
-			for _, result := range results {
-				if result.Error == nil && ctx.Err() != nil {
-					continue
-				}
-				report([]ServerSpeed{{
-					ServerID: result.Tag, Download: result.DlSpeed, Upload: result.UlSpeed, Country: result.ServerCountry,
-					Error: errorText(result.Error),
-				}}, false)
-				e.addTraffic(result.Tag, result.UlBytes, result.DlBytes)
-			}
+			measure(ctx, t.box, tag, tag)
 		}
 		report([]ServerSpeed{}, true)
 	}()
@@ -125,10 +138,19 @@ func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
 	ctx, done := e.tests.start(testIP, ipBudget)
 	go func() {
 		defer done()
+		_, _, concurrency := e.latencyTest()
+		results := []ServerIP{}
+		servers, live := e.takeLive(servers)
+		if live != nil {
+			for _, result := range probe.BatchIPTest(probe.LiveInstance(ctx), live.box, []string{config.TagProxy}, 1, true, 0) {
+				results = append(results, ServerIP{
+					ServerID: live.id, IP: result.Result.IP, Country: result.Result.CountryCode, Error: errorText(result.Error),
+				})
+			}
+		}
 		in := e.testInput(ctx, servers, settings)
 		t, err := openTestBox(in)
 		defer t.close()
-		results := []ServerIP{}
 		for _, tag := range t.failed {
 			results = append(results, ServerIP{ServerID: tag, Error: "the server cannot be built"})
 		}
@@ -138,7 +160,6 @@ func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
 				results = append(results, ServerIP{ServerID: tag, Error: err.Error()})
 			}
 		case t.box != nil:
-			_, _, concurrency := e.latencyTest()
 			for _, result := range probe.BatchIPTest(ctx, t.box, t.tags, concurrency, true, 0) {
 				results = append(results, ServerIP{
 					ServerID: result.Tag, IP: result.Result.IP, Country: result.Result.CountryCode, Error: errorText(result.Error),
