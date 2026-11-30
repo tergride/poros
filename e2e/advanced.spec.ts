@@ -612,7 +612,7 @@ test('the dialog opened last is the one on top, with the focus and the clicks', 
   await send(linkTo('Music', ['music.example']))
   await expect.poll(middle).toEqual({ text: expect.stringContaining('«Music»'), focused: true })
   const overList = await paintedAt(option.x + option.width / 2, option.y + option.height / 2)
-  expect(overList.text, 'an open list does not show over the dialog').not.toContain('Сайт и поддомены')
+  expect(overList.text, 'an open list does not show over the dialog').not.toContain('Домен и поддомены')
   expect((await paintedAt(under.x + 12, under.y + 12)).text, 'the shade covers the dialog under it').toBe('')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('link-preset-add')).toBeHidden()

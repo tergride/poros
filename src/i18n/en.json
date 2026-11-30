@@ -792,7 +792,7 @@
       "what": "What it matches",
       "example": "Example",
       "kinds": {
-        "suffix": "A site and all its subdomains",
+        "suffix": "A domain and all its subdomains",
         "ip": "An IP address or a subnet",
         "processName": "A program by its file name",
         "processPath": "A program by its full path",
@@ -845,7 +845,7 @@
     "rest": "Everything else",
     "restValue": "the card “Traffic goes by default”",
     "kinds": {
-      "suffix": "Site",
+      "suffix": "Domain",
       "ip": "IP or subnet",
       "processName": "Program",
       "processPath": "Program path",
@@ -876,7 +876,7 @@
       "sourceIP": "192.168.1.20"
     },
     "invalid": {
-      "suffix": "not a site",
+      "suffix": "not a domain",
       "ip": "neither an address nor a subnet",
       "processName": "not a program name",
       "processPath": "not a path to a program",
@@ -907,7 +907,7 @@
       "addCondition": "Condition",
       "conditionsHint": "The rule matches when all its conditions do; a condition matches by any of its values, one per line.",
       "kind": "Kind of the condition",
-      "suffix": "Site and subdomains",
+      "suffix": "Domain and subdomains",
       "remove": "Remove the condition",
       "invert": "Invert the conditions",
       "invertHint": "The rule takes everything its conditions do not match.",
@@ -1021,7 +1021,7 @@
     "copyTitle": "Copy of the preset “{name}”",
     "name": "New preset",
     "simple": "Simple",
-    "simpleText": "Sites, IPs and programs: through the server, directly or blocked.",
+    "simpleText": "Domains, IPs and programs: through the server, directly or blocked.",
     "advanced": "Advanced",
     "advancedText": "Adds rules of several conditions, ports and protocols, WARP and an own DNS for direct traffic.",
     "note": "A simple preset can become advanced later, but not back.",
