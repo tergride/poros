@@ -104,6 +104,8 @@ pub trait Sink: Send + Sync + 'static {
 pub struct CoreConfig {
     pub program: PathBuf,
     pub data_dir: PathBuf,
+    /// The window that installed the update this shell started after.
+    pub previous_window: Option<u32>,
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, CoreError>>>>>;
@@ -500,6 +502,7 @@ async fn prepare(
             format!("cannot create the core channel: {err}"),
         )
     })?;
+    let previous_window = config.previous_window;
     let mut process = if elevated {
         let (program, data_dir, name, token) = (
             config.program.clone(),
@@ -514,6 +517,7 @@ async fn prepare(
                 token: &token,
                 data_dir: &data_dir,
                 wait_pid: replaces,
+                previous_window,
             };
             core_launch::spawn_elevated(&program, &args, window)
         })
@@ -532,6 +536,7 @@ async fn prepare(
             token: &token,
             data_dir: &config.data_dir,
             wait_pid: replaces,
+            previous_window,
         };
         core_launch::spawn(&config.program, &args).map_err(|err| {
             CoreError::local(
@@ -953,6 +958,7 @@ mod tests {
             CoreConfig {
                 program: program.into(),
                 data_dir,
+                previous_window: None,
             },
             Channel(tx),
         );

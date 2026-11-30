@@ -25,6 +25,8 @@ type fakeGuard struct {
 	disarms  int
 	whileRun bool
 	engine   *Engine
+	// keptFor is the updater the block was kept for.
+	keptFor int
 }
 
 type fakeLink struct {
@@ -72,6 +74,13 @@ func (l *fakeLink) Close() error          { return nil }
 
 func (l *fakeLink) Compatible() bool         { return l.compatible.Load() }
 func (l *fakeLink) Changed() <-chan struct{} { return l.changed }
+
+func (l *fakeLink) KeepFor(updater int) error {
+	l.guard.mu.Lock()
+	defer l.guard.mu.Unlock()
+	l.guard.keptFor = updater
+	return nil
+}
 
 // setCompatible is the guard finding or losing the driver of WinDivert.
 func (l *fakeLink) setCompatible(on bool) {
@@ -132,12 +141,18 @@ func openKillSwitchTest(t *testing.T, g *fakeGuard, dir, mode string) ksTest {
 // openWindowTest opens the engine as a core of the Poros window with the PID window.
 func openWindowTest(t *testing.T, g *fakeGuard, dir, mode string, window int) ksTest {
 	t.Helper()
+	return openUpdatedWindowTest(t, g, dir, mode, window, 0)
+}
+
+// openUpdatedWindowTest opens the engine as a core of the window that the update of the window previous started.
+func openUpdatedWindowTest(t *testing.T, g *fakeGuard, dir, mode string, window, previous int) ksTest {
+	t.Helper()
 	k := ksTest{states: make(chan ConnectionState, 64), blocks: make(chan KillSwitchState, 64)}
 	var guard Guard
 	if g != nil {
 		guard = g
 	}
-	e, err := Open(Config{DataDir: dir, MixedPort: freePort(t), Guard: guard, Window: window, Notify: func(method string, params any) {
+	e, err := Open(Config{DataDir: dir, MixedPort: freePort(t), Guard: guard, Window: window, PreviousWindow: previous, Notify: func(method string, params any) {
 		switch method {
 		case EventConnectionChanged:
 			k.states <- params.(ConnectionState)
@@ -460,6 +475,54 @@ func TestKillSwitchGoesOnWithTheNextCoreOfTheWindow(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, markFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mark of another window must go: %v", err)
+	}
+}
+
+// An update leaves what the kill switch holds to the window the updater starts, and the block of Windows to the
+// updater meanwhile; with nothing held Poros goes as on exit.
+func TestKillSwitchGoesOnAfterAnUpdate(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	dir := tempDir(t)
+	first := openWindowTest(t, g, dir, KillSwitchConnected, 42)
+	first.HandOverUpdate(7)
+	if first.ks.handover.Load() {
+		t.Fatal("the connected mode holds nothing without a connection, yet the core handed it over")
+	}
+	first.StartConnection()
+	waitState(t, first.states)
+	// The block of a connection with TUN, which runs without it here: the tests have no rights.
+	first.conn.lifecycle.Lock()
+	err := first.armBlock()
+	first.conn.lifecycle.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.HandOverUpdate(7)
+	first.close()
+	g.mu.Lock()
+	keptFor := g.keptFor
+	g.mu.Unlock()
+	if keptFor != 7 || !g.on() {
+		t.Fatalf("the block must stay for the updater: kept for %d, on %v", keptFor, g.on())
+	}
+
+	next := openUpdatedWindowTest(t, g, dir, KillSwitchConnected, 43, 42)
+	next.StartKillSwitch()
+	if !refusing(next.Engine) || !next.KillSwitchState().On {
+		t.Fatalf("the window after the update refuses: %+v", next.KillSwitchState())
+	}
+	// The mark is of the new window from then on, for its next core.
+	next.HandOver()
+	next.close()
+	again := openWindowTest(t, g, dir, KillSwitchConnected, 43)
+	again.StartKillSwitch()
+	if !refusing(again.Engine) {
+		t.Fatalf("the next core of the new window refuses: %+v", again.KillSwitchState())
+	}
+	again.StopConnection()
+	waitState(t, again.states)
+	if refusing(again.Engine) || again.KillSwitchState().On {
+		t.Fatalf("Stop lets it go: %+v", again.KillSwitchState())
 	}
 }
 

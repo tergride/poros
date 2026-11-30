@@ -856,6 +856,12 @@ export interface UpdateInstall {
   archive: string;
 }
 /**
+ * UpdateHandOver is the updater the shell started and exits for.
+ */
+export interface UpdateHandOver {
+  updater: number /* int */;
+}
+/**
  * IPInfo is what outside services know about the addresses of a way out: IP is the IPv4 address, IPv6 the IPv6 one,
  * either empty when the way out has none. The place and the provider are those of the IPv4 address when there is one.
  */
@@ -2214,6 +2220,11 @@ export const MethodUpdatesState = "updates.state";
  * MethodUpdatesInstall gives the shell the downloaded release for the updater, after checking it again.
  */
 export const MethodUpdatesInstall = "updates.install";
+/**
+ * MethodUpdatesHandOver tells the core that Poros exits for the updater: what the kill switch holds goes on
+ * until the Poros the updater starts takes it.
+ */
+export const MethodUpdatesHandOver = "updates.handOver";
 /**
  * MethodOTPList gives the codes of «Tools → OTP» in their order; MethodOTPGet one entry with its secret.
  */

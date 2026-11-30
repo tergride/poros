@@ -49,6 +49,9 @@ type GuardLink interface {
 	Disarm() error
 	// Close lets go of the block and leaves it on.
 	Close() error
+	// KeepFor keeps the block on across an update: while the updater with that PID runs, and then for the window
+	// it starts.
+	KeepFor(updater int) error
 }
 
 var errGuardRights = errors.New("the kill switch needs administrator rights")
@@ -81,9 +84,10 @@ type killSwitch struct {
 	rearm   *time.Timer
 	// rearmEvery stands in for rearmInterval in tests.
 	rearmEvery time.Duration
-	// window is the PID of the Poros window, 0 without one; resume is the mark of this window found at the open.
-	window int
-	resume bool
+	// window is the PID of the Poros window, 0 without one, and previous that of the window before an update;
+	// resume is the mark of either found at the open.
+	window, previous int
+	resume           bool
 	// handover is a core that is being replaced: it leaves the system proxy and the mark to the next one.
 	handover atomic.Bool
 }
@@ -154,7 +158,8 @@ func (e *Engine) writeMark(on bool) {
 	}
 }
 
-// readMark tells whether the mark names this window; one of another window, a Poros that is gone, is removed.
+// readMark tells whether the mark names this window, or the one that installed the update this window started
+// after; one of another window, a Poros that is gone, is removed.
 func (e *Engine) readMark() bool {
 	path := filepath.Join(e.dataDir, markFile)
 	data, err := os.ReadFile(path)
@@ -164,7 +169,7 @@ func (e *Engine) readMark() bool {
 	var mark struct {
 		Window int `json:"window"`
 	}
-	if json.Unmarshal(data, &mark) == nil && mark.Window != 0 && mark.Window == e.ks.window {
+	if json.Unmarshal(data, &mark) == nil && mark.Window != 0 && (mark.Window == e.ks.window || mark.Window == e.ks.previous) {
 		return true
 	}
 	_ = os.Remove(path)
@@ -530,4 +535,28 @@ func (e *Engine) closeKillSwitch() {
 func (e *Engine) HandOver() {
 	log.Print("handing over to the next core")
 	e.ks.handover.Store(true)
+}
+
+// HandOverUpdate leaves what the kill switch holds to the Poros the updater starts: the system proxy and the mark,
+// as for the next core of the window, and the block of Windows, which stays on while the updater runs and then for
+// the next window. With nothing held Poros goes as it does on exit.
+func (e *Engine) HandOverUpdate(updater int) {
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	e.ks.mu.Lock()
+	guarding, link := e.ks.guarding, e.ks.link
+	e.ks.mu.Unlock()
+	if !guarding {
+		return
+	}
+	log.Print("kill switch: holding the traffic of the server while the update installs")
+	e.HandOver()
+	if link == nil {
+		return
+	}
+	if err := link.KeepFor(updater); err != nil {
+		log.Printf("kill switch: the block of Windows goes with this window: %v", err)
+		return
+	}
+	log.Printf("kill switch: the block of Windows stays while the updater %d runs", updater)
 }

@@ -935,13 +935,15 @@ test('an update is checked from the menu, downloaded and offered over the server
   await page.getByTestId('system').click()
   await page.getByTestId('start').click()
   await expect(page.getByTestId('update-ready')).toContainText('Подключение вернётся само.')
+  // The kill switch is on by default and holds VPN traffic through the restart too.
+  await expect(page.getByTestId('update-ready')).toContainText('Пока Poros перезапускается, Kill switch не выпустит трафик VPN напрямую.')
   await shot(page, 'main-update-ready')
   // A running connection drops for the restart: Poros asks first, and Cancel leaves everything as it was.
   await page.getByTestId('update-ready').getByRole('button', { name: 'Перезапустить и обновить' }).click()
   const confirm = page.getByRole('dialog', { name: 'Перезапустить и обновить?' })
-  await expect(confirm).toContainText('подключение к VPN прервётся, и трафик пойдёт напрямую')
-  // The kill switch is on by default, and the restart lets it go too.
-  await expect(confirm).toContainText('Kill switch на время перезапуска тоже снимается.')
+  await expect(confirm).toContainText('подключение к VPN прервётся, но Kill switch не выпустит его трафик напрямую')
+  // Only TUN closes the whole internet meanwhile; this connection is System alone.
+  await expect(confirm).not.toContainText('С TUN')
   await shot(page, 'main-update-confirm')
   await confirm.getByRole('button', { name: 'Отмена' }).click()
   await expect(confirm).toBeHidden()

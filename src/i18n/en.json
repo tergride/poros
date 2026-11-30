@@ -283,12 +283,13 @@
   },
   "updates": {
     "ready": "Poros {version} is ready to install.",
-    "killSwitch": "The kill switch is off during the restart.",
+    "killSwitch": "While Poros restarts, the kill switch keeps VPN traffic from going out directly.",
     "reconnect": "The connection comes back by itself.",
     "install": "Restart and update",
     "confirmTitle": "Restart and update?",
     "confirmText": "Poros will close, install version {version} and start again. Meanwhile the VPN connection drops and traffic goes directly. Poros reconnects by itself once it starts.",
-    "confirmKillSwitch": "The kill switch is off during the restart too.",
+    "confirmTextKillSwitch": "Poros will close, install version {version} and start again. Meanwhile the VPN connection drops, but the kill switch keeps its traffic from going out directly. Poros reconnects by itself once it starts.",
+    "confirmKillSwitch": "With TUN, the whole internet except the local network is closed meanwhile.",
     "installFailed": "The update did not start: {reason}.",
     "failed": {
       "busy": "The update to {version} did not install: a file is held by another program. Poros runs the previous version.",
@@ -413,7 +414,7 @@
       "ipv6Hint": "Lets connections use IPv6. Off, sites resolve to IPv4 addresses only, and IPv6 connections are refused rather than going past the server.",
       "reality": "REALITY on Xray",
       "realityHint": "VLESS servers with REALITY run on Xray. Off, they run on sing-box.",
-      "killSwitchNote": "How the kill switch works: VPN traffic is what the preset sends through the server. If the connection breaks, Poros keeps TUN and System on and refuses the connections meant for the server: sites and programs the preset sends directly still work. With TUN, while the Poros core restarts, Windows closes the whole internet except Poros and the local network. While the WinDivert driver (used by zapret and GoodbyeDPI) is loaded, the kill switch works in compatible mode: the block also lets out raw TCP and UDP packets of the System process, which is how Windows sees the packets WinDivert sends on. Stop lifts the kill switch in the While connected mode, and so does choosing Off."
+      "killSwitchNote": "How the kill switch works: VPN traffic is what the preset sends through the server. If the connection breaks, Poros keeps TUN and System on and refuses the connections meant for the server: sites and programs the preset sends directly still work. With TUN, while the Poros core restarts or Poros installs an update, Windows closes the whole internet except Poros and the local network. While the WinDivert driver (used by zapret and GoodbyeDPI) is loaded, the kill switch works in compatible mode: the block also lets out raw TCP and UDP packets of the System process, which is how Windows sees the packets WinDivert sends on. Stop lifts the kill switch in the While connected mode, and so does choosing Off."
     },
     "dns": {
       "lead": "How Poros learns the addresses of sites and who sees these queries.",

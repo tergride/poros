@@ -89,17 +89,19 @@ func writeHeapProfile() (string, error) {
 }
 
 // options are what the shell passes: its channel and the token it will greet the core with, the data folder, the
-// app's version, its own process and account, the core this one replaces, and another release feed for tests. An
-// elevated core gets no environment from its shell, so all of it comes as arguments.
+// app's version, its own process and account, the core this one replaces, the window that installed the update the
+// shell started after, and another release feed for tests. An elevated core gets no environment from its shell, so
+// all of it comes as arguments.
 type options struct {
-	pipe       string
-	token      string
-	dataDir    string
-	version    string
-	hostPID    int
-	hostUser   string
-	waitPID    int
-	updateFeed string
+	pipe           string
+	token          string
+	dataDir        string
+	version        string
+	hostPID        int
+	hostUser       string
+	waitPID        int
+	previousWindow int
+	updateFeed     string
 }
 
 func parseOptions(args []string) (options, error) {
@@ -113,6 +115,7 @@ func parseOptions(args []string) (options, error) {
 	flags.IntVar(&opts.hostPID, "host-pid", 0, "")
 	flags.StringVar(&opts.hostUser, "host-user", "", "")
 	flags.IntVar(&opts.waitPID, "wait-pid", 0, "")
+	flags.IntVar(&opts.previousWindow, "previous-window", 0, "")
 	flags.StringVar(&opts.updateFeed, "update-feed", "", "")
 	if err := flags.Parse(args); err != nil {
 		return opts, err
@@ -247,7 +250,8 @@ func serve(opts options, conn net.Conn) {
 	peer := jsonrpc.NewConn(conn)
 	eng, err := engine.Open(engine.Config{
 		DataDir: opts.dataDir, Version: opts.version, Notify: peer.Notify, ForeignUser: foreignUser,
-		Guard: engine.NewGuard(opts.hostPID, opts.hostUser, opts.dataDir), Window: opts.hostPID, UpdateFeed: opts.updateFeed,
+		Guard:  engine.NewGuard(opts.hostPID, opts.previousWindow, opts.hostUser, opts.dataDir),
+		Window: opts.hostPID, PreviousWindow: opts.previousWindow, UpdateFeed: opts.updateFeed,
 	})
 	if err != nil {
 		log.Printf("open the data folder: %v", err)
