@@ -168,7 +168,12 @@ func TestCreateShortcutStartsTheProgramInItsFolder(t *testing.T) {
 	}
 	defer windows.CoUninitialize()
 
-	dir := filepath.Join(t.TempDir(), "Programs", "Poros")
+	// A shortcut gives the long names of its program's path, and the temporary folder may come with 8.3 names.
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "Programs", "Poros")
 	program := filepath.Join(dir, "Poros.exe")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
