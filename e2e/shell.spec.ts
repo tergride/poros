@@ -393,6 +393,37 @@ test('a preset copy is made, saved and chosen', async ({ page }) => {
   await page.getByTestId('preset-save').click()
   await expect(page.getByText('Свой пресет: нет правил.')).toHaveCount(2)
 
+  // Leaving the editor with changes, by «Presets» or «Cancel», asks first: Esc stays, «Leave without saving» drops them,
+  // «Save» saves and chooses the preset. Without changes it leaves at once.
+  const unsaved = page.getByRole('dialog', { name: 'Сохранить изменения?' })
+  const back = page.getByRole('button', { name: 'Пресеты', exact: true })
+  const edit = async (name: string) => {
+    await page.getByTestId('preset').filter({ has: page.getByRole('radio', { name, exact: true }) }).getByRole('button', { name: 'Изменить' }).click()
+    await expect(page.getByTestId('preset-name')).toHaveValue(name)
+  }
+  await edit('Дом — копия')
+  await page.getByTestId('preset-cancel').click()
+  await expect(page.getByRole('radio', { name: 'Дом — копия', exact: true })).toBeVisible()
+  await expect(unsaved).toBeHidden()
+  await edit('Дом — копия')
+  await page.getByTestId('preset-name').fill('Дача')
+  await back.click()
+  await expect(unsaved).toBeVisible()
+  await shot(page, 'preset-unsaved')
+  await page.keyboard.press('Escape')
+  await expect(unsaved).toBeHidden()
+  await expect(page.getByTestId('preset-name')).toHaveValue('Дача')
+  await page.getByTestId('preset-cancel').click()
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByTestId('unsaved-leave').click()
+  await expect(page.getByRole('radio', { name: 'Дом — копия', exact: true })).toBeVisible()
+  await edit('Дом — копия')
+  await page.getByTestId('preset-name').fill('Дача')
+  await back.click()
+  await unsaved.getByTestId('unsaved-save').click()
+  await expect(page.getByRole('radio', { name: 'Дача', exact: true })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Дом — копия', exact: true })).toHaveCount(0)
+
   for (const [link, heading] of [
     ['Подключение', 'Подключение'],
     ['Подписки', 'Подписки'],
