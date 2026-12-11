@@ -166,22 +166,31 @@ func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
 				})
 			}
 		}
-		if ctx.Err() != nil {
-			return
-		}
+		e.finishIPTest(ctx, results)
+	}()
+	return nil, nil
+}
+
+func (e *Engine) finishIPTest(ctx context.Context, results []ServerIP) {
+	e.tests.publish(testIP, ctx, func() {
 		e.results.mu.Lock()
 		for _, result := range results {
 			e.results.ip[result.ServerID] = result
 		}
 		e.results.mu.Unlock()
 		e.notify(EventServersIPTested, ServersIPTested{Results: results, Done: true})
-	}()
-	return nil, nil
+	})
 }
 
 // ResolveServers replaces the host names of servers by the addresses they resolve to now, looked up past any TUN.
 // The servers keep their names for TLS and HTTP. A chain, Direct and a custom outbound have no host to resolve.
 func (e *Engine) ResolveServers(query ServersQuery) (ServersResolved, error) {
+	return e.resolveServers(context.Background(), query)
+}
+
+func (e *Engine) resolveServers(parent context.Context, query ServersQuery) (ServersResolved, error) {
+	ctx, cancel := context.WithTimeout(parent, ipBudget)
+	defer cancel()
 	settings, err := e.Settings()
 	if err != nil {
 		return ServersResolved{}, err
@@ -202,11 +211,12 @@ func (e *Engine) ResolveServers(query ServersQuery) (ServersResolved, error) {
 	}); err != nil {
 		return ServersResolved{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), ipBudget)
-	defer cancel()
 	addresses := resolveEach(ctx, e.systemResolver(), hosts, !settings.IPv6)
 	var resolved ServersResolved
 	err = e.changeServers(func(s *serverStore) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, id := range queryIDs(s, query) {
 			g, i := s.locate(id)
 			groupID := s.groups[g].ID

@@ -114,8 +114,7 @@ func preferIPv4(addrs []netip.Addr) (netip.Addr, bool) {
 	return addrs[0].Unmap(), true
 }
 
-// lookupDoH asks the DoH servers at once over the network adapter and takes the first real answer: A, then AAAA
-// when IPv6 is allowed.
+// lookupDoH asks for both families within the same deadline, preferring a usable IPv4 answer.
 func lookupDoH(ctx context.Context, host string, ipv4Only bool) (netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, dohTimeout)
 	defer cancel()
@@ -124,32 +123,45 @@ func lookupDoH(ctx context.Context, host string, ipv4Only bool) (netip.Addr, err
 	if !ipv4Only {
 		types = append(types, 28)
 	}
-	var errs []error
+	answers := make(chan dohAnswer, len(dohServers)*len(types))
 	for _, kind := range types {
-		answers := make(chan dohAnswer, len(dohServers))
 		for _, server := range dohServers {
 			go func() { answers <- askDoH(ctx, client, server, host, kind) }()
 		}
-		for range dohServers {
-			answer := <-answers
-			if answer.err != nil {
-				errs = append(errs, answer.err)
-				continue
-			}
-			if !isFake(answer.addr) {
+	}
+	var errs []error
+	var ipv6 netip.Addr
+	pendingA := len(dohServers)
+	for range len(dohServers) * len(types) {
+		answer := <-answers
+		if answer.kind == 1 {
+			pendingA--
+		}
+		if answer.err != nil {
+			errs = append(errs, answer.err)
+		} else if !isFake(answer.addr) {
+			if answer.addr.Is4() {
 				return answer.addr, nil
 			}
+			if !ipv6.IsValid() {
+				ipv6 = answer.addr
+			}
+		}
+		if pendingA == 0 && ipv6.IsValid() {
+			return ipv6, nil
 		}
 	}
 	return netip.Addr{}, errors.Join(append(errs, fmt.Errorf("no real address for %s", host))...)
 }
 
 type dohAnswer struct {
+	kind int
 	addr netip.Addr
 	err  error
 }
 
-func askDoH(ctx context.Context, client *http.Client, server, host string, kind int) dohAnswer {
+func askDoH(ctx context.Context, client *http.Client, server, host string, kind int) (result dohAnswer) {
+	defer func() { result.kind = kind }()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s?name=%s&type=%d", server, host, kind), nil)
 	if err != nil {
 		return dohAnswer{err: err}
@@ -176,7 +188,7 @@ func askDoH(ctx context.Context, client *http.Client, server, host string, kind 
 		if answer.Type != kind {
 			continue
 		}
-		if addr, err := netip.ParseAddr(answer.Data); err == nil {
+		if addr, err := netip.ParseAddr(answer.Data); err == nil && (kind == 1) == addr.Unmap().Is4() {
 			return dohAnswer{addr: addr.Unmap()}
 		}
 	}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -62,11 +63,18 @@ const defaultSpeedTestURL = "https://speed.cloudflare.com/__down?bytes=25000000"
 const maxUpdateHours = 7 * 24
 
 func (e *Engine) Settings() (Settings, error) {
-	settings := DefaultSettings()
+	var settings Settings
 	err := e.db.View(func(tx *bbolt.Tx) error {
-		_, err := getJSON(tx, bucketSettings, keySettings, &settings)
+		var err error
+		settings, err = readSettings(tx)
 		return err
 	})
+	return settings, err
+}
+
+func readSettings(tx *bbolt.Tx) (Settings, error) {
+	settings := DefaultSettings()
+	_, err := getJSON(tx, bucketSettings, keySettings, &settings)
 	return settings, err
 }
 
@@ -80,18 +88,41 @@ func (e *Engine) SetSettings(settings Settings) (Settings, error) {
 // setSettings is SetSettings for a caller that holds writeMu. The check holds it too: a server or preset removed
 // between the check and the write would stay chosen.
 func (e *Engine) setSettings(settings Settings) (Settings, error) {
-	if err := e.validateSettings(settings); err != nil {
-		return Settings{}, err
-	}
-	previous, err := e.Settings()
-	if err != nil {
-		return Settings{}, err
-	}
+	var previous Settings
 	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		return putJSON(tx, bucketSettings, keySettings, settings)
+		var err error
+		if previous, err = readSettings(tx); err != nil {
+			return err
+		}
+		return e.writeSettings(tx, settings)
 	}); err != nil {
 		return Settings{}, err
 	}
+	e.settingsChanged(previous, settings)
+	return settings, nil
+}
+
+func (e *Engine) patchSettings(_ context.Context, raw json.RawMessage) (any, error) {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	settings, err := e.Settings()
+	if err != nil {
+		return nil, err
+	}
+	if err = jsonrpc.DecodeParams(raw, &settings); err != nil {
+		return nil, err
+	}
+	return e.setSettings(settings)
+}
+
+func (e *Engine) writeSettings(tx *bbolt.Tx, settings Settings) error {
+	if err := e.validateSettingsTx(tx, settings); err != nil {
+		return err
+	}
+	return putJSON(tx, bucketSettings, keySettings, settings)
+}
+
+func (e *Engine) settingsChanged(previous, settings Settings) {
 	e.notify(EventSettingsChanged, settings)
 	go e.syncSystemProxy()
 	if settings.KillSwitch != previous.KillSwitch {
@@ -106,7 +137,6 @@ func (e *Engine) setSettings(settings Settings) (Settings, error) {
 	case !settings.CheckIP && previous.CheckIP:
 		e.clearNetworkCheck()
 	}
-	return settings, nil
 }
 
 // dropAdminAutostart takes rights at sign-in out of the stored settings: earlier versions had that setting and made a
@@ -143,17 +173,21 @@ func dropAdminAutostart(db *bbolt.DB, dataDir string) error {
 }
 
 func (e *Engine) validateSettings(settings Settings) error {
+	return e.db.View(func(tx *bbolt.Tx) error { return e.validateSettingsTx(tx, settings) })
+}
+
+func (e *Engine) validateSettingsTx(tx *bbolt.Tx, settings Settings) error {
 	if !slices.Contains([]string{"simple", "advanced"}, settings.UIMode) {
 		return jsonrpc.Failed(ReasonInvalidValue, "uiMode must be simple or advanced, not %q", settings.UIMode)
 	}
 	if !slices.Contains([]string{"", "en", "ru"}, settings.Language) {
 		return jsonrpc.Failed(ReasonInvalidValue, "language must be empty, en or ru, not %q", settings.Language)
 	}
-	if _, found, err := e.preset(settings.Preset); err != nil || !found {
+	if _, found, err := e.presetTx(tx, settings.Preset); err != nil || !found {
 		return jsonrpc.Failed(ReasonUnknownPreset, "there is no preset %q", settings.Preset)
 	}
 	if settings.Server != "" {
-		if _, found, err := e.serverProfile(settings.Server); err != nil || !found {
+		if place, err := findServer(tx, settings.Server); err != nil || !place.found() {
 			return jsonrpc.Failed(ReasonNotFound, "there is no server %q", settings.Server)
 		}
 	}

@@ -179,8 +179,12 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	// The subscription may have been removed or renamed while it downloaded.
+	requested := rec
 	if rec, err = e.subscription(id); err != nil {
 		return SubscriptionUpdate{}, err
+	}
+	if rec.URL != requested.URL || rec.Settings != requested.Settings || !slices.Equal(rec.Lost, requested.Lost) {
+		return SubscriptionUpdate{}, jsonrpc.Failed(ReasonSubscriptionChanged, "the subscription changed while it was being updated")
 	}
 	now := e.now().UnixMilli()
 	if failure != nil {

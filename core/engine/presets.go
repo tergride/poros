@@ -130,10 +130,22 @@ func (e *Engine) Presets() ([]Preset, error) {
 
 // preset gives the preset the connection runs with: a built-in one, or a copy put together with its base.
 func (e *Engine) preset(id string) (config.Preset, bool, error) {
+	var preset config.Preset
+	var found bool
+	err := e.db.View(func(tx *bbolt.Tx) error {
+		var err error
+		preset, found, err = e.presetTx(tx, id)
+		return err
+	})
+	return preset, found, err
+}
+
+func (e *Engine) presetTx(tx *bbolt.Tx, id string) (config.Preset, bool, error) {
 	if record, ok := e.builtin(id); ok {
 		return record.Preset, true, nil
 	}
-	record, found, err := e.copyRecord(id)
+	var record copyRecord
+	found, err := getJSON(tx, bucketPresets, []byte(id), &record)
 	if err != nil || !found {
 		return config.Preset{}, false, err
 	}

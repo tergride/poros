@@ -92,6 +92,11 @@ func (e *Engine) RegisterWARP(ctx context.Context, r WARPRegister) (Settings, er
 		device.Reserved = strings.Join(reserved, ", ")
 	}
 	// The settings may have changed while Cloudflare answered.
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Settings{}, err
+	}
 	if settings, err = e.Settings(); err != nil {
 		return Settings{}, err
 	}
@@ -101,5 +106,5 @@ func (e *Engine) RegisterWARP(ctx context.Context, r WARPRegister) (Settings, er
 		device.ServerName, device.HTTP = settings.WARPMASQUE.ServerName, settings.WARPMASQUE.HTTP
 		settings.WARPMASQUE = device
 	}
-	return e.SetSettings(settings)
+	return e.setSettings(settings)
 }

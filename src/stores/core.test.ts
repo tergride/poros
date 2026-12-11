@@ -1,14 +1,20 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { MethodSubscriptionsAdd } from '@/platform/core-types'
+import * as platform from '@/platform'
+import { MethodOTPList, MethodSettingsGet, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { createStubCore } from '@/platform/stubCore'
 
 import { useCoreStore } from './core'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 
 describe('the core store over a new core', () => {
-  beforeEach(() => setActivePinia(createPinia()))
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())
+  })
+  afterEach(() => vi.restoreAllMocks())
 
   it('ends a test the old core ran and keeps what was measured until the new one measures again', async () => {
     const core = useCoreStore()
@@ -27,5 +33,61 @@ describe('the core store over a new core', () => {
     expect(core.testing).toBe(false)
     expect(core.servers.every((server, i) => server.latency === 40 + i)).toBe(true)
     expect(core.network.direct.ip).toBe('192.0.2.1')
+  })
+
+  it('keeps both settings after overlapping writes', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const debugLog = !core.settings!.debugLog
+    const showChanges = !core.settings!.showChanges
+    await Promise.all([core.updateSettings({ debugLog }), core.updateSettings({ showChanges })])
+    expect(await core.core().call(MethodSettingsGet)).toMatchObject({ debugLog, showChanges })
+    expect(core.settings).toMatchObject({ debugLog, showChanges })
+  })
+
+  it('keeps a settings event that arrives during other initial reads', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const client = core.core()
+    const call = client.call.bind(client)
+    let finishOTP!: () => void
+    const gate = new Promise<void>((resolve) => (finishOTP = resolve))
+    vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      if (method === MethodOTPList) await gate
+      return call(method, ...params)
+    })
+    const loading = core.load()
+    const closeToTray = !core.settings!.closeToTray
+    await core.updateSettings({ closeToTray })
+    finishOTP()
+    await loading
+    expect(core.settings?.closeToTray).toBe(closeToTray)
+  })
+
+  it.each([false, true])('accepts a fully loaded replacement before the restart command returns (%s)', async (elevated) => {
+    const core = useCoreStore()
+    await core.start()
+    const client = core.core()
+    const method = elevated ? 'elevate' : 'restart'
+    const original = client[method].bind(client)
+    vi.spyOn(client, method).mockImplementation(async () => {
+      await original()
+      await vi.waitFor(() => expect(core.status).toMatchObject({ state: 'ready', elevated }))
+    })
+    await core.restartCore(elevated)
+  })
+
+  it('stops waiting when a replacement never becomes ready', async () => {
+    const core = useCoreStore()
+    await core.start()
+    vi.spyOn(core.core(), 'restart').mockResolvedValue()
+    vi.useFakeTimers()
+    try {
+      const result = expect(core.restartCore(false)).rejects.toThrow('the core did not become ready')
+      await vi.advanceTimersByTimeAsync(120_000)
+      await result
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

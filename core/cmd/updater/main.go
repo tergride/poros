@@ -51,10 +51,14 @@ func main() {
 	}
 
 	waitForExit(*pid)
-	// A failed install still starts Poros: the old files are back in place, and the user must not be left without it.
 	if err := release.InstallFile(*archive, *dir, lockWait); err != nil {
 		report := reasonOf(err) + "\n" + err.Error()
-		_ = os.WriteFile(filepath.Join(filepath.Dir(*archive), errorFile), []byte(report), 0o644)
+		path := filepath.Join(filepath.Dir(*archive), errorFile)
+		_ = os.WriteFile(path, []byte(report), 0o644)
+		if errors.Is(err, release.ErrRollback) {
+			showRollbackError(path, err.Error())
+			os.Exit(1)
+		}
 	} else {
 		_ = os.Remove(*archive)
 	}

@@ -158,31 +158,10 @@ export const useConnect = defineStore('connect', () => {
     await start()
   }
 
-  function readyWithRights(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        stopWatching()
-        reject(new Error('the core with administrator rights did not start'))
-      }, 60_000)
-      const stopWatching = watch(
-        () => core.status,
-        (status) => {
-          if (status.state === 'ready' && status.elevated && core.loaded) {
-            clearTimeout(timer)
-            stopWatching()
-            resolve()
-          }
-        },
-        { immediate: true, deep: true },
-      )
-    })
-  }
-
   /** Restarts the core with rights after the UAC prompt; false when the user declined, and the old core runs on. */
   async function gainRights(): Promise<boolean> {
     try {
-      await core.core().elevate()
-      await readyWithRights()
+      await core.restartCore(true)
     } catch (error) {
       if (isCoreError(error) && error.code === CodeElevationCancelled) return false
       throw error

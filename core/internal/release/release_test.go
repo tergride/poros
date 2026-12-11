@@ -151,7 +151,7 @@ func TestInstallKeepsTheProgramWhenTheArchiveIsDamaged(t *testing.T) {
 
 func TestReplacePutsEverythingBackWhenOneFileFails(t *testing.T) {
 	dir := programFolder(t)
-	stage := t.TempDir()
+	stage := filepath.Join(t.TempDir(), "incoming")
 	writeFile(t, filepath.Join(stage, Program), "new program")
 
 	// The second file has nothing staged, so its swap fails after the first one went through.
@@ -164,5 +164,28 @@ func TestReplacePutsEverythingBackWhenOneFileFails(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(dir, "PorosCore.exe")); got != "old core" {
 		t.Fatalf("core is %q", got)
+	}
+}
+
+func TestRollbackPreservesTheOldFileWhenItCannotReplaceTheNewOne(t *testing.T) {
+	dir := programFolder(t)
+	stage := filepath.Join(dir, stageName)
+	backup := filepath.Join(stage, backupDir, Program)
+	writeFile(t, backup, "old program")
+	target := filepath.Join(dir, "in use")
+	writeFile(t, filepath.Join(target, "file"), "blocking the rename")
+	if err := rollback([]replacedFile{{target: target, backup: backup, hadOld: true, hasNew: true}}, 0); !errors.Is(err, ErrRollback) {
+		t.Fatalf("rollback failure was not reported: %v", err)
+	}
+	if got := readFile(t, backup); got != "old program" {
+		t.Fatalf("the previous file was lost: %q", got)
+	}
+	archive := filepath.Join(t.TempDir(), "release.zip")
+	writeArchive(t, archive, map[string]string{Program: "new program"})
+	if err := InstallFile(archive, dir, 0); !errors.Is(err, ErrRollback) {
+		t.Fatalf("another install accepted a pending rollback: %v", err)
+	}
+	if got := readFile(t, backup); got != "old program" {
+		t.Fatalf("the next install deleted the previous file: %q", got)
 	}
 }

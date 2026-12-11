@@ -77,6 +77,13 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 	}
 	has := func(part string) bool { return slices.Contains(file.Parts, part) }
 	err := e.db.View(func(tx *bbolt.Tx) error {
+		if has(BackupSettings) {
+			settings, err := readSettings(tx)
+			if err != nil {
+				return err
+			}
+			file.Settings = &settings
+		}
 		if has(BackupProfiles) {
 			store, err := loadServers(tx)
 			if err != nil {
@@ -109,13 +116,6 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 	})
 	if err != nil {
 		return BackupFile{}, err
-	}
-	if has(BackupSettings) {
-		settings, err := e.Settings()
-		if err != nil {
-			return BackupFile{}, err
-		}
-		file.Settings = &settings
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err == nil && p.Password != "" {
@@ -346,7 +346,12 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 	// leave chosen what the restore took away.
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	var previous, settings Settings
 	err = e.db.Update(func(tx *bbolt.Tx) error {
+		var err error
+		if previous, err = readSettings(tx); err != nil {
+			return err
+		}
 		if has(BackupProfiles) {
 			for _, bucket := range [][]byte{bucketGroups, bucketServers} {
 				if err := clearBucket(tx, bucket); err != nil {
@@ -374,32 +379,33 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 			}
 		}
 		if has(BackupOTP) {
-			return putJSON(tx, bucketOTP, keyOTP, nonNil(file.OTP))
+			if err := putJSON(tx, bucketOTP, keyOTP, nonNil(file.OTP)); err != nil {
+				return err
+			}
+		}
+		settings = previous
+		if has(BackupSettings) {
+			settings = *file.Settings
+		}
+		if _, found, err := e.presetTx(tx, settings.Preset); err != nil || !found {
+			settings.Preset = standardPreset
+		}
+		if settings.Server != "" {
+			if place, err := findServer(tx, settings.Server); err != nil {
+				return err
+			} else if !place.found() {
+				settings.Server = ""
+			}
+		}
+		if err := e.writeSettings(tx, settings); err != nil {
+			return fmt.Errorf("the settings after the restore: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
 		return BackupInfo{}, err
 	}
-
-	settings, err := e.Settings()
-	if err != nil {
-		return BackupInfo{}, err
-	}
-	if has(BackupSettings) {
-		settings = *file.Settings
-	}
-	if _, found, err := e.preset(settings.Preset); err != nil || !found {
-		settings.Preset = standardPreset
-	}
-	if settings.Server != "" {
-		if _, found, err := e.serverProfile(settings.Server); err != nil || !found {
-			settings.Server = ""
-		}
-	}
-	if _, err = e.setSettings(settings); err != nil {
-		return BackupInfo{}, fmt.Errorf("the settings after the restore: %w", err)
-	}
+	e.settingsChanged(previous, settings)
 	if groups, err := e.Groups(); err == nil {
 		e.notify(EventGroupsChanged, groups)
 	}

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { type Ref, computed, ref, shallowRef, watch } from 'vue'
 
 import { speedSeconds } from '@/lib/speedChart'
 import { type CoreClient, type CoreStatus, useCore } from '@/platform'
@@ -115,6 +115,9 @@ export const useCoreStore = defineStore('core', () => {
   const speedTesting = ref(false)
   const ipTesting = ref(false)
   const loaded = ref(false)
+  const synchronized = ref(false)
+  const generation = ref(0)
+  let serverRequest = 0
 
   const running = computed(() => connection.value.state === ConnectionRunning)
   /** The core answers: a call now gets a reply. */
@@ -129,8 +132,27 @@ export const useCoreStore = defineStore('core', () => {
     return client.value
   }
 
-  async function loadServers(): Promise<void> {
-    servers.value = await core().call(MethodServersList, { groupId: '' })
+  async function loadServers(keepLatency = false): Promise<void> {
+    const request = ++serverRequest
+    const epoch = generation.value
+    const previous = servers.value
+    const list = await core().call(MethodServersList, { groupId: '' })
+    if (epoch !== generation.value || request !== serverRequest) return
+    const before = new Map(previous.map((server) => [server.id, server]))
+    const current = new Map(servers.value.map((server) => [server.id, server]))
+    servers.value = list.map((server) => {
+      const recent = current.get(server.id)
+      const old = before.get(server.id)
+      if (!recent) return server
+      return {
+        ...server,
+        latency: recent.latency !== old?.latency || (keepLatency && server.latency === 0) ? recent.latency : server.latency,
+        speedDown: recent.speedDown !== old?.speedDown ? recent.speedDown : server.speedDown,
+        speedUp: recent.speedUp !== old?.speedUp ? recent.speedUp : server.speedUp,
+        exitIp: recent.exitIp !== old?.exitIp ? recent.exitIp : server.exitIp,
+        exitCountry: recent.exitCountry !== old?.exitCountry ? recent.exitCountry : server.exitCountry,
+      }
+    })
   }
 
   // Reads everything again: at the start and whenever a new core takes over. A new core knows no delays and no
@@ -138,33 +160,29 @@ export const useCoreStore = defineStore('core', () => {
   // same. A test the old core ran is over: its results never come.
   async function load(): Promise<void> {
     const c = core()
-    testing.value = false
-    speedTesting.value = false
-    ipTesting.value = false
-    const [s, groupList, list, presetList, conn, net, block, upd, codes, endpointList] = await Promise.all([
-      c.call(MethodSettingsGet),
-      c.call(MethodGroupsList),
-      c.call(MethodServersList, { groupId: '' }),
-      c.call(MethodPresetsList),
-      c.call(MethodConnectionState),
-      c.call(MethodNetworkState),
-      c.call(MethodKillSwitchState),
-      c.call(MethodUpdatesState),
-      c.call(MethodOTPList),
-      c.call(MethodEndpointsList),
+    const epoch = generation.value
+    async function read<T>(target: Ref<T>, result: Promise<T>, accept?: (next: T) => boolean): Promise<void> {
+      const previous = target.value
+      const next = await result
+      if (epoch === generation.value && target.value === previous && (!accept || accept(next))) target.value = next
+    }
+    const conn = read(connection, c.call(MethodConnectionState))
+    await Promise.all([
+      read(settings, c.call(MethodSettingsGet)),
+      read(groups, c.call(MethodGroupsList)),
+      loadServers(true),
+      read(presets, c.call(MethodPresetsList)),
+      conn,
+      read(network, Promise.all([c.call(MethodNetworkState), conn]).then(([net]) => net),
+        (net) => net.checkedAt !== 0 || net.checking || network.value.checkedAt === 0 || connection.value.state !== ConnectionIdle),
+      read(killSwitch, c.call(MethodKillSwitchState)),
+      read(updates, c.call(MethodUpdatesState)),
+      read(otp, c.call(MethodOTPList)),
+      read(endpoints, c.call(MethodEndpointsList)),
     ])
-    const known = new Map(servers.value.map((server) => [server.id, server.latency]))
-    settings.value = s
-    groups.value = groupList
-    servers.value = list.map((server) => (server.latency === 0 && known.get(server.id) ? { ...server, latency: known.get(server.id)! } : server))
-    presets.value = presetList
-    connection.value = conn
-    if (net.checkedAt !== 0 || net.checking || network.value.checkedAt === 0 || conn.state !== ConnectionIdle) network.value = net
-    killSwitch.value = block
-    updates.value = upd
-    otp.value = codes
-    endpoints.value = endpointList
+    if (epoch !== generation.value) return
     loaded.value = true
+    synchronized.value = true
   }
 
   let started: Promise<void> | undefined
@@ -176,7 +194,7 @@ export const useCoreStore = defineStore('core', () => {
       client.value = c
       c.on(EventSettingsChanged, (next) => (settings.value = next))
       c.on(EventGroupsChanged, (next) => (groups.value = next))
-      c.on(EventServersChanged, () => void loadServers())
+      c.on(EventServersChanged, () => void loadServers().catch(() => undefined))
       c.on(EventPresetsChanged, (next) => (presets.value = next))
       c.on(EventOTPChanged, (next) => (otp.value = next))
       c.on(EventEndpointsChanged, (next) => (endpoints.value = next))
@@ -215,14 +233,23 @@ export const useCoreStore = defineStore('core', () => {
         })
         if (report.done) ipTesting.value = false
       })
+      let heardStatus = false
       c.onStatus((next) => {
-        const wasReady = status.value.state === 'ready'
+        heardStatus = true
+        const wasReady = ready.value
+        if (next.state !== 'ready') {
+          if (next.state !== status.value.state) generation.value++
+          synchronized.value = false
+          testing.value = speedTesting.value = ipTesting.value = false
+        }
         status.value = next
-        if (next.state !== 'ready') testing.value = speedTesting.value = ipTesting.value = false
-        if (next.state === 'ready' && !wasReady) void load().catch(() => undefined)
+        if (ready.value && !wasReady && !synchronized.value) void load().catch(() => undefined)
       })
-      status.value = await c.status()
-      if (status.value.state === 'ready') await load()
+      const initial = await c.status()
+      if (!heardStatus) {
+        status.value = initial
+        if (ready.value) await load()
+      }
     })()
     return started
   }
@@ -230,8 +257,31 @@ export const useCoreStore = defineStore('core', () => {
   /** Changes some settings; the core answers with all of them. */
   async function updateSettings(patch: Partial<Settings>): Promise<Settings> {
     if (!settings.value) throw new Error('the settings are not loaded yet')
-    settings.value = await core().call(MethodSettingsSet, { ...settings.value, ...patch })
-    return settings.value
+    const previous = settings.value
+    const epoch = generation.value
+    const next = await core().call(MethodSettingsSet, patch)
+    if (epoch === generation.value && settings.value === previous) settings.value = next
+    return next
+  }
+
+  async function restartCore(elevated: boolean): Promise<void> {
+    const epoch = generation.value
+    const client = core()
+    await (elevated ? client.elevate() : client.restart())
+    const readyAgain = () => generation.value !== epoch && ready.value && synchronized.value && status.value.elevated === elevated
+    if (readyAgain()) return
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        stop()
+        reject(new Error(status.value.error || 'the core did not become ready after the restart'))
+      }, 120_000)
+      const stop = watch(readyAgain, (ready) => {
+        if (!ready) return
+        clearTimeout(timer)
+        stop()
+        resolve()
+      })
+    })
   }
 
   /** A delay test of a group, of all servers, or of those ids names. */
@@ -298,6 +348,7 @@ export const useCoreStore = defineStore('core', () => {
     start,
     load,
     updateSettings,
+    restartCore,
     testServers,
     speedTestServers,
     ipTestServers,

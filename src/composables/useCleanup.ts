@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 
 import { useConnect } from '@/composables/useConnect'
 import { appControls, shellCleanup } from '@/platform'
@@ -29,22 +29,6 @@ export function useCleanup() {
   const runCore = async () => (await core.core().call(MethodCleanupRun)).items
   const waitsForProfile = (items: CleanupItem[]) => items.some((item) => item.kind === CleanupProfile)
 
-  /** A new core without rights, the one that sees the user's profile. */
-  async function restartWithoutRights(): Promise<void> {
-    await core.core().restart()
-    await new Promise<void>((resolve) => {
-      const stop = watch(
-        () => core.status.state === 'ready' && !core.status.elevated && core.loaded,
-        (ready) => {
-          if (!ready) return
-          stop()
-          resolve()
-        },
-        { immediate: true },
-      )
-    })
-  }
-
   /** Removes the traces; Poros exits when none stays, otherwise `left` tells which. */
   async function run(): Promise<void> {
     busy.value = true
@@ -55,7 +39,7 @@ export function useCleanup() {
         items = await runCore()
       }
       if (!profileSeen && waitsForProfile(items)) {
-        await restartWithoutRights()
+        await core.restartCore(false)
         items = await runCore()
       }
       // A core of another account after the rights does not see the profile a core of the user has cleaned already.

@@ -11,6 +11,7 @@
 //! checks it is killed and started again, so that the interface never waits on a core that hangs.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,7 @@ const MAX_RESTARTS: u32 = 5;
 const EXIT_GRACE: Duration = Duration::from_secs(20);
 /// The last lines the core wrote, to show why it stopped.
 const TAIL_LINES: usize = 20;
+const TAIL_BYTES: u64 = 64 * 1024;
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
 /// A core that misses this many checks in a row hangs: it is killed and started again.
@@ -211,7 +213,7 @@ impl Core {
 
     /// Stops the core for good and waits until its process is gone.
     pub async fn shutdown(&self) {
-        let _ = self.shared.stop.send(true);
+        self.shared.stop.send_replace(true);
         let task = self.shared.supervisor.lock().unwrap().take();
         if let Some(task) = task {
             let _ = task.await;
@@ -288,7 +290,8 @@ impl Core {
                 "the core is not running",
             ));
         }
-        match tokio::time::timeout(CALL_TIMEOUT, reply_rx).await {
+        let timeout = call_timeout(method);
+        match tokio::time::timeout(timeout, reply_rx).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(_)) => Err(CoreError::local(
                 CODE_NOT_RUNNING,
@@ -298,10 +301,19 @@ impl Core {
                 pending.lock().unwrap().remove(&id);
                 Err(CoreError::local(
                     CODE_TIMEOUT,
-                    format!("{method}: no answer in {CALL_TIMEOUT:?}"),
+                    format!("{method}: no answer in {timeout:?}"),
                 ))
             }
         }
+    }
+}
+
+fn call_timeout(method: &str) -> Duration {
+    // The core bounds these operations to 60 and 180 seconds before committing their result.
+    match method {
+        "warp.register" => Duration::from_secs(75),
+        "servers.resolve" => Duration::from_secs(210),
+        _ => CALL_TIMEOUT,
     }
 }
 
@@ -353,6 +365,10 @@ async fn supervise(
     let mut restarts = 0;
     let mut next: Option<Prepared> = None;
     loop {
+        if *stop.borrow() && next.is_none() {
+            shared.set_status(CoreState::Down, false, None);
+            return;
+        }
         let prepared = match next.take() {
             Some(prepared) => prepared,
             None => match prepare(&config, false, None, None).await {
@@ -774,14 +790,28 @@ fn with_tail(reason: String, stderr: &Mutex<VecDeque<String>>, data_dir: &Path) 
 }
 
 fn log_tail(data_dir: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(data_dir.join("logs").join("core.log")) else {
+    let Ok(mut file) = std::fs::File::open(data_dir.join("logs").join("core.log")) else {
         return Vec::new();
     };
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(TAIL_LINES)..]
-        .iter()
-        .map(|line| line.to_string())
-        .collect()
+    let Ok(size) = file.metadata().map(|meta| meta.len()) else {
+        return Vec::new();
+    };
+    let start = size.saturating_sub(TAIL_BYTES);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
+    }
+    let mut bytes = Vec::new();
+    if file.take(size - start).read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<String> = text
+        .rsplit_terminator('\n')
+        .take(TAIL_LINES)
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect();
+    lines.reverse();
+    lines
 }
 
 async fn write_lines(mut writer: impl AsyncWrite + Unpin, mut rx: mpsc::UnboundedReceiver<String>) {
@@ -904,6 +934,52 @@ mod tests {
     use super::*;
 
     struct Channel(mpsc::UnboundedSender<(String, Value)>);
+
+    #[test]
+    fn slow_mutations_have_time_to_report_their_result() {
+        assert!(call_timeout("servers.resolve") > Duration::from_secs(180));
+        assert!(call_timeout("warp.register") > Duration::from_secs(60));
+        assert_eq!(call_timeout("app.info"), CALL_TIMEOUT);
+    }
+
+    #[test]
+    fn crash_log_tail_is_bounded_even_for_one_long_line() {
+        let data_dir =
+            std::env::temp_dir().join(format!("poros-log-test-{}", random_hex(4).unwrap()));
+        std::fs::create_dir_all(data_dir.join("logs")).unwrap();
+        let mut bytes = vec![b'x'; TAIL_BYTES as usize * 2];
+        bytes.extend(b"\nlast line\n");
+        std::fs::write(data_dir.join("logs/core.log"), bytes).unwrap();
+        let tail = log_tail(&data_dir);
+        std::fs::remove_dir_all(&data_dir).unwrap();
+        assert_eq!(tail.last().map(String::as_str), Some("last line"));
+        assert!(tail.iter().map(String::len).sum::<usize>() <= TAIL_BYTES as usize);
+    }
+
+    #[tokio::test]
+    async fn shutdown_persists_before_the_supervisor_subscribes() {
+        let (events, _) = mpsc::unbounded_channel();
+        let (requests, _) = mpsc::unbounded_channel();
+        let core = Core {
+            shared: Arc::new(Shared {
+                link: Mutex::new(None),
+                status: Mutex::new(CoreStatus {
+                    state: CoreState::Starting,
+                    elevated: false,
+                    error: None,
+                    reason: None,
+                }),
+                next_id: AtomicU64::new(1),
+                sink: Box::new(Channel(events)),
+                stop: watch::channel(false).0,
+                requests,
+                supervisor: Mutex::new(None),
+            }),
+            data_dir: PathBuf::new(),
+        };
+        core.shutdown().await;
+        assert!(*core.shared.stop.subscribe().borrow());
+    }
 
     impl Sink for Channel {
         fn event(&self, method: &str, params: Value) {

@@ -1345,8 +1345,9 @@ const (
 	MethodAppDebugInfo = "app.debugInfo"
 	// MethodAppHandOver tells the core that the shell replaces it with another core: it leaves the system proxy
 	// and what the kill switch holds to the next one.
-	MethodAppHandOver  = "app.handOver"
-	MethodSettingsGet  = "settings.get"
+	MethodAppHandOver = "app.handOver"
+	MethodSettingsGet = "settings.get"
+	// MethodSettingsSet applies the supplied fields to current settings and returns the complete result.
 	MethodSettingsSet  = "settings.set"
 	MethodGroupsList   = "groups.list"
 	MethodGroupsAdd    = "groups.add"
@@ -1516,11 +1517,12 @@ const (
 
 // Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
 const (
-	ReasonInvalidURL    = "invalid_url"
-	ReasonDuplicate     = "duplicate"
-	ReasonNotFound      = "not_found"
-	ReasonUnknownPreset = "unknown_preset"
-	ReasonInvalidValue  = "invalid_value"
+	ReasonInvalidURL          = "invalid_url"
+	ReasonDuplicate           = "duplicate"
+	ReasonNotFound            = "not_found"
+	ReasonUnknownPreset       = "unknown_preset"
+	ReasonInvalidValue        = "invalid_value"
+	ReasonSubscriptionChanged = "subscription_changed"
 	// ReasonSingleServer is a link to one server where a subscription was asked for.
 	ReasonSingleServer = "single_server"
 	// ReasonFetchFailed is a subscription that did not download: no network, an error page, a timeout.

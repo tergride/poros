@@ -189,7 +189,7 @@ export interface CoreMethods {
   [MethodAppInfo]: { params: undefined; result: AppInfo }
   [MethodAppDebugInfo]: { params: undefined; result: string }
   [MethodSettingsGet]: { params: undefined; result: Settings }
-  [MethodSettingsSet]: { params: Settings; result: Settings }
+  [MethodSettingsSet]: { params: Partial<Settings>; result: Settings }
   [MethodGroupsList]: { params: undefined; result: Group[] }
   [MethodGroupsAdd]: { params: AddGroup; result: Group }
   [MethodGroupsConfigure]: { params: ConfigureGroup; result: Group }

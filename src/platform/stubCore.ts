@@ -955,7 +955,8 @@ export function createStubCore(): CoreClient {
     [MethodAppInfo]: () => ({ singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated }),
     [MethodAppDebugInfo]: () => `Poros stub\nsing-box stub, Xray stub\nSettings: ${JSON.stringify({ ...settings, proxyPassword: '' }, null, 2)}\n`,
     [MethodSettingsGet]: () => ({ ...settings }),
-    [MethodSettingsSet]: (next) => {
+    [MethodSettingsSet]: (patch) => {
+      const next = { ...settings, ...patch }
       if (!presetList().some((p) => p.id === next.preset)) throw failed(ReasonUnknownPreset, `there is no preset "${next.preset}"`)
       if (next.server && !servers.some((s) => s.id === next.server)) throw failed(ReasonNotFound, `there is no server "${next.server}"`)
       if (![KillSwitchOff, KillSwitchConnected, KillSwitchAlways].includes(next.killSwitch)) {

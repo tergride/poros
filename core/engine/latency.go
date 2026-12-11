@@ -47,6 +47,7 @@ const (
 // testRuns holds the tests that run, one of each kind.
 type testRuns struct {
 	mu      sync.Mutex
+	current [testKinds]context.Context
 	cancel  [testKinds]context.CancelFunc
 	running sync.WaitGroup
 }
@@ -59,6 +60,7 @@ func (t *testRuns) start(kind int, budget time.Duration) (context.Context, func(
 		t.cancel[kind]()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	t.current[kind] = ctx
 	t.cancel[kind] = cancel
 	t.running.Add(1)
 	return ctx, func() {
@@ -75,8 +77,17 @@ func (t *testRuns) stopAll() {
 			cancel()
 		}
 	}
+	clear(t.current[:])
 	t.mu.Unlock()
 	t.running.Wait()
+}
+
+func (t *testRuns) publish(kind int, ctx context.Context, report func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.current[kind] == ctx {
+		report()
+	}
 }
 
 func (e *Engine) latencyOf(id string) int {

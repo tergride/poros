@@ -118,15 +118,18 @@ func (c *Conn) write(v any) error {
 // Nothing but hello with the right token is answered first; anything else ends the connection.
 func (c *Conn) Serve(ctx context.Context, token string, handlers map[string]Handler) error {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	defer c.rw.Close()
+	var running sync.WaitGroup
+	defer func() {
+		cancel()
+		// A peer that closed only its write side can still read replies to earlier requests.
+		running.Wait()
+		c.rw.Close()
+	}()
 
 	scanner := bufio.NewScanner(c.rw)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxMessage)
 
 	authenticated := false
-	var running sync.WaitGroup
-	defer running.Wait()
 
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())

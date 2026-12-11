@@ -8,6 +8,8 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,9 +37,10 @@ type backend interface {
 }
 
 type saved struct {
-	Name   string `json:"name"`
-	Flags  uint32 `json:"flags"`
-	Server string `json:"server"`
+	Name    string   `json:"name"`
+	Flags   uint32   `json:"flags"`
+	Server  string   `json:"server"`
+	Targets []string `json:"targets,omitempty"`
 }
 
 type stateFile struct {
@@ -83,7 +86,26 @@ func (p *Proxy) Served() bool {
 		return false
 	}
 	var state stateFile
-	return json.Unmarshal(data, &state) == nil && state.Applied != "" && p.serves(state.Applied)
+	if json.Unmarshal(data, &state) != nil || state.Applied == "" {
+		return false
+	}
+	if p.backend == nil {
+		return p.serves(state.Applied)
+	}
+	for _, connection := range state.Connections {
+		current := p.backend.server(connection.Name)
+		if owns(connection, state.Applied, current) && p.backend.flags(connection.Name)&flagProxy != 0 && p.serves(current) {
+			return true
+		}
+	}
+	return false
+}
+
+func owns(connection saved, applied, current string) bool {
+	if len(connection.Targets) == 0 {
+		return current == applied
+	}
+	return slices.Contains(connection.Targets, current)
 }
 
 // Apply points every connection at host:port, remembering what each had the first time.
@@ -94,22 +116,42 @@ func (p *Proxy) Apply(host string, port uint16) error {
 		return ErrUnsupported
 	}
 	server := net.JoinHostPort(host, strconv.Itoa(int(port)))
-	p.applied = server
 	names, err := p.backend.connections()
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)
 	}
-	for _, name := range names {
-		// Only the first Apply still sees the user's settings; a later one would record Poros's own.
-		if _, ok := p.saved[name]; !ok {
-			p.saved[name] = saved{Name: name, Flags: p.backend.flags(name), Server: p.backend.server(name)}
+	previous, previousTarget := p.saved, p.applied
+	next := make(map[string]saved, len(previous)+len(names))
+	for name, connection := range previous {
+		if len(connection.Targets) == 0 {
+			connection.Targets = []string{previousTarget}
 		}
+		next[name] = connection
+	}
+	for _, name := range names {
+		flags, current := p.backend.flags(name), p.backend.server(name)
+		connection, known := next[name]
+		if !known || flags&flagProxy == 0 || !owns(connection, previousTarget, current) {
+			connection = saved{Name: name, Flags: flags, Server: current, Targets: []string{server}}
+		} else if current == server {
+			connection.Targets = []string{server}
+		} else {
+			connection.Targets = []string{current, server}
+		}
+		next[name] = connection
+	}
+	// Either the previous or intended address can be live if the process stops partway through.
+	p.saved, p.applied = next, server
+	if err := p.save(); err != nil {
+		p.saved, p.applied = previous, previousTarget
+		return errors.Join(append(errs, err)...)
+	}
+	for _, name := range names {
 		if err := p.backend.set(name, flagDirect|flagProxy, server); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	errs = append(errs, p.save())
 	p.backend.announce()
 	return errors.Join(errs...)
 }
@@ -184,7 +226,7 @@ func (p *Proxy) clear() error {
 	var errs []error
 	for name, connection := range p.saved {
 		// Another client or the user changed it since Apply: what is there now is theirs.
-		if current := p.backend.server(name); (current != "" && current != p.applied) || p.backend.flags(name)&flagProxy == 0 {
+		if current := p.backend.server(name); !owns(connection, p.applied, current) || p.backend.flags(name)&flagProxy == 0 {
 			delete(p.saved, name)
 			continue
 		}
@@ -206,12 +248,12 @@ func (p *Proxy) clear() error {
 
 // save writes the state, so that a start after a crash can still give the settings back.
 func (p *Proxy) save() error {
-	if p.pending != nil {
-		p.pending(len(p.saved) > 0)
-	}
 	if len(p.saved) == 0 {
 		if err := os.Remove(p.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
+		}
+		if p.pending != nil {
+			p.pending(false)
 		}
 		return nil
 	}
@@ -223,11 +265,26 @@ func (p *Proxy) save() error {
 	if err != nil {
 		return err
 	}
-	temp := p.path + ".tmp"
-	if err = os.WriteFile(temp, data, 0o600); err != nil {
+	file, err := os.CreateTemp(filepath.Dir(p.path), "system-proxy-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(temp, p.path)
+	temp := file.Name()
+	defer os.Remove(temp)
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if err = replaceRecoveryFile(temp, p.path); err != nil {
+		return err
+	}
+	if p.pending != nil {
+		p.pending(true)
+	}
+	return nil
 }
 
 // stillServes checks the loopback servers of a proxy list ("host:port" or "http=host:port;https=host:port"):

@@ -1969,7 +1969,7 @@ export const MethodAppHandOver = "app.handOver";
  */
 export const MethodSettingsGet = "settings.get";
 /**
- * Methods the core answers.
+ * MethodSettingsSet applies the supplied fields to current settings and returns the complete result.
  */
 export const MethodSettingsSet = "settings.set";
 /**
@@ -2391,6 +2391,10 @@ export const ReasonUnknownPreset = "unknown_preset";
  * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
  */
 export const ReasonInvalidValue = "invalid_value";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonSubscriptionChanged = "subscription_changed";
 /**
  * ReasonSingleServer is a link to one server where a subscription was asked for.
  */
