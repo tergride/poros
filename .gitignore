@@ -28,6 +28,8 @@ core
 .idea
 .vs
 .claude
+.codex
+.agents
 *~
 .*.swp
 .DS_Store
