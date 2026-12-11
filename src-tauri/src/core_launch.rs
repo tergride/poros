@@ -8,12 +8,14 @@ use std::path::Path;
 use tokio::process::{Child, Command};
 
 /// The arguments of the core: its channel, the token the shell greets it with, the data folder, the app's version,
-/// the shell's process and account, the core it replaces, which it waits for, and a test's release feed.
+/// the shell's process and account, the core it replaces, which it waits for, the window that installed the update
+/// this shell started after, and a test's release feed.
 pub struct Arguments<'a> {
     pub channel: &'a str,
     pub token: &'a str,
     pub data_dir: &'a Path,
     pub wait_pid: Option<u32>,
+    pub previous_window: Option<u32>,
 }
 
 impl Arguments<'_> {
@@ -39,6 +41,11 @@ impl Arguments<'_> {
         }
         if let Some(pid) = self.wait_pid {
             args.push("--wait-pid".to_string());
+            args.push(pid.to_string());
+        }
+        // What the kill switch of that window held goes on in this one.
+        if let Some(pid) = self.previous_window {
+            args.push("--previous-window".to_string());
             args.push(pid.to_string());
         }
         // A test points the update check at its own release feed.
@@ -359,6 +366,18 @@ mod elevated {
 /// kill switch, could not watch the window and would take it for gone.
 #[cfg(windows)]
 pub fn open_to_administrators() -> std::io::Result<()> {
+    // SAFETY: the pseudo handle of this process is always valid and needs no closing.
+    open_process_to_administrators(unsafe {
+        windows_sys::Win32::System::Threading::GetCurrentProcess()
+    })
+}
+
+/// Lets administrators wait for the process and read its program; `process` is a handle that may change its access
+/// list, as that of this process or of a child the shell started.
+#[cfg(windows)]
+pub fn open_process_to_administrators(
+    process: windows_sys::Win32::Foundation::HANDLE,
+) -> std::io::Result<()> {
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
@@ -371,7 +390,7 @@ pub fn open_to_administrators() -> std::io::Result<()> {
         ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
 
     let administrators_name: Vec<u16> = "S-1-5-32-544\0".encode_utf16().collect();
@@ -382,7 +401,6 @@ pub fn open_to_administrators() -> std::io::Result<()> {
         if ConvertStringSidToSidW(administrators_name.as_ptr(), &mut administrators) == 0 {
             return Err(std::io::Error::last_os_error());
         }
-        let process = GetCurrentProcess();
         let mut current: *mut ACL = null_mut();
         let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
         let mut status = GetSecurityInfo(

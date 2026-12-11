@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0
+
+<!-- ru -->
+- **Kill switch на время обновления:** пока Poros ставит обновление, Kill switch больше не снимается, и трафик VPN не уходит напрямую. С System прокси Windows остаётся на Poros, а с TUN Windows на это время закрывает весь интернет, кроме локальной сети. Новая версия после запуска забирает защиту себе. Окно «Перезапустить и обновить?» говорит об этом. Это работает для обновлений, начатых из 0.8.0 и новее: обновление с 0.7.0 до 0.8.0 ещё снимает Kill switch.
+- **Редактор простого пресета** с несохранёнными изменениями перед уходом — через «Пресеты», «Отмена» или любой другой переход — спрашивает: сохранить и выбрать пресет, уйти без сохранения или остаться. Если сохранённый пресет не удалось выбрать, редактор говорит об этом и остаётся открытым.
+- **Вид правила «Сайт» теперь называется «Домен»:** такое правило подходит к домену и всем его поддоменам.
+- **Удаление следов Poros** находит его ярлыки на рабочем столе и в меню «Пуск», даже если Poros запущен по короткому пути вида `C:\PROGRA~1\…`.
+
+<!-- en -->
+- **The kill switch through an update:** while Poros installs an update, the kill switch is no longer lifted, and VPN traffic does not go out directly. With System the Windows proxy stays on Poros, and with TUN Windows closes the whole internet except the local network meanwhile. The new version takes the protection over once it starts. The "Restart and update?" dialog says so. This works for updates started from 0.8.0 on: the update from 0.7.0 to 0.8.0 still lifts the kill switch.
+- **The simple preset editor** with unsaved changes asks before leaving — through "Presets", "Cancel" or any other way: save and choose the preset, leave without saving, or stay. If the saved preset could not be chosen, the editor says so and stays open.
+- **The "Site" rule kind is now "Domain":** such a rule matches a domain and all its subdomains.
+- **Cleanup of Poros traces** finds its desktop and Start menu shortcuts even when Poros runs from a short 8.3 path such as `C:\PROGRA~1\…`.
+
 ## 0.7.0
 
 <!-- ru -->

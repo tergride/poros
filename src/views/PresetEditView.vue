@@ -1,21 +1,23 @@
 <script setup lang="ts">
-import { ArrowLeft, Layers, Lock, TextAlignStart } from '@lucide/vue'
-import { computed, onMounted } from 'vue'
+import { ArrowLeft, Check, Layers, Lock, TextAlignStart } from '@lucide/vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 
 import PresetEditor from '@/components/presets/PresetEditor.vue'
-import { Banner, Button, Input } from '@/components/ui'
+import { Banner, Button, Dialog, Input } from '@/components/ui'
+import { useAttempt } from '@/composables/useAttempt'
 import { providePresetDraft } from '@/composables/usePresetDraft'
 import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import { useCoreStore } from '@/stores/core'
 
-// The editor of a preset in the simple mode, a page of its own. It works on a draft: leaving without saving drops it
-// (note 5), and the next visit starts from what the core holds. Saving applies the preset too.
+// The editor of a preset in the simple mode, a page of its own. It works on a draft: leaving with changes, «Cancel»
+// too, asks first, and the next visit starts from what the core holds. Saving applies the preset too.
 const core = useCoreStore()
 const restart = useRestartNeeded()
 const route = useRoute()
 const router = useRouter()
+const attempt = useAttempt()
 const { t } = useI18n()
 const editor = providePresetDraft()
 const { draft, failure, listsOpen, toAdvancedOpen } = editor
@@ -25,13 +27,37 @@ onMounted(() => void editor.load(String(route.params.id)))
 const baseName = computed(() => editor.shownName(core.presets.find((p) => p.id === draft.value?.basedOn)))
 const back = () => router.push('/settings/presets')
 
-async function save(): Promise<void> {
+async function store(): Promise<boolean> {
   const saved = await editor.save()
-  if (!saved) return
+  if (!saved) return false
   restart.presetSaved(saved.id)
-  // The preset in use changes; a running connection takes it when the user restarts it from the chip.
-  await core.updateSettings({ preset: saved.id })
-  await back()
+  try {
+    // The preset in use changes; a running connection takes it when the user restarts it from the chip.
+    await core.updateSettings({ preset: saved.id })
+    return true
+  } catch (error) {
+    await attempt(() => Promise.reject(error))
+    return false
+  }
+}
+
+async function save(): Promise<void> {
+  if (await store()) await back()
+}
+
+// The question before leaving with changes: the answer resolves the navigation it holds.
+const asking = ref<((go: boolean) => void) | null>(null)
+onBeforeRouteLeave(() => (editor.dirty.value ? new Promise<boolean>((resolve) => (asking.value = resolve)) : true))
+function answer(choice: 'save' | 'leave' | 'stay'): void {
+  const resolve = asking.value
+  asking.value = null
+  if (!resolve) return
+  if (choice === 'leave') {
+    editor.discard()
+    resolve(true)
+  } else if (choice === 'save') {
+    void store().then(resolve)
+  } else resolve(false)
 }
 </script>
 
@@ -66,8 +92,15 @@ async function save(): Promise<void> {
       </template>
     </div>
     <div class="flex items-center gap-2 border-t border-line px-5 py-3">
-      <Button variant="ghost" class="mr-auto" @click="back">{{ t('common.cancel') }}</Button>
+      <Button variant="ghost" class="mr-auto" data-testid="preset-cancel" @click="back">{{ t('common.cancel') }}</Button>
       <Button variant="primary" :disabled="!draft || draft.builtin" data-testid="preset-save" @click="save">{{ t('presetEdit.save') }}</Button>
     </div>
+    <Dialog :open="asking !== null" :title="t('adv.unsaved.title')" @update:open="(o) => !o && answer('stay')">
+      <p class="text-t2">{{ t('adv.unsaved.text') }}</p>
+      <template #footer>
+        <Button variant="ghost" class="sp" data-testid="unsaved-leave" @click="answer('leave')">{{ t('adv.unsaved.leave') }}</Button>
+        <Button variant="primary" data-testid="unsaved-save" @click="answer('save')"><Check />{{ t('common.save') }}</Button>
+      </template>
+    </Dialog>
   </div>
 </template>

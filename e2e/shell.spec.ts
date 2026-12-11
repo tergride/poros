@@ -303,7 +303,7 @@ test('a preset copy is made, saved and chosen', async ({ page }) => {
   await expect(page.getByTestId('rule-value').first()).toHaveValue('ads.example.org')
   await page.getByTestId('rule-new-value').fill('not a site')
   await page.getByTestId('rule-add').click()
-  await expect(page.getByTestId('preset-failure')).toHaveText('«not a site» — не сайт.')
+  await expect(page.getByTestId('preset-failure')).toHaveText('«not a site» — не домен.')
   await expect(page.getByTestId('rule-value')).toHaveCount(2)
   await page.getByTestId('rule-new-kind').click()
   await page.getByRole('option', { name: 'Программа', exact: true }).click()
@@ -333,7 +333,7 @@ test('a preset copy is made, saved and chosen', async ({ page }) => {
   await shot(page, 'preset-program-path')
   await page.getByTestId('rule-new-value').fill('')
   await page.getByTestId('rule-new-kind').click()
-  await page.getByRole('option', { name: 'Сайт', exact: true }).click()
+  await page.getByRole('option', { name: 'Домен', exact: true }).click()
   await expect(page.getByTestId('rule-new-program')).toHaveCount(0)
   // Down does not take a narrower rule under a wider one.
   await page.getByTestId('rule-row').first().getByRole('button', { name: 'Вниз' }).click()
@@ -393,6 +393,37 @@ test('a preset copy is made, saved and chosen', async ({ page }) => {
   await page.getByTestId('preset-save').click()
   await expect(page.getByText('Свой пресет: нет правил.')).toHaveCount(2)
 
+  // Leaving the editor with changes, by «Presets» or «Cancel», asks first: Esc stays, «Leave without saving» drops them,
+  // «Save» saves and chooses the preset. Without changes it leaves at once.
+  const unsaved = page.getByRole('dialog', { name: 'Сохранить изменения?' })
+  const back = page.getByRole('button', { name: 'Пресеты', exact: true })
+  const edit = async (name: string) => {
+    await page.getByTestId('preset').filter({ has: page.getByRole('radio', { name, exact: true }) }).getByRole('button', { name: 'Изменить' }).click()
+    await expect(page.getByTestId('preset-name')).toHaveValue(name)
+  }
+  await edit('Дом — копия')
+  await page.getByTestId('preset-cancel').click()
+  await expect(page.getByRole('radio', { name: 'Дом — копия', exact: true })).toBeVisible()
+  await expect(unsaved).toBeHidden()
+  await edit('Дом — копия')
+  await page.getByTestId('preset-name').fill('Дача')
+  await back.click()
+  await expect(unsaved).toBeVisible()
+  await shot(page, 'preset-unsaved')
+  await page.keyboard.press('Escape')
+  await expect(unsaved).toBeHidden()
+  await expect(page.getByTestId('preset-name')).toHaveValue('Дача')
+  await page.getByTestId('preset-cancel').click()
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByTestId('unsaved-leave').click()
+  await expect(page.getByRole('radio', { name: 'Дом — копия', exact: true })).toBeVisible()
+  await edit('Дом — копия')
+  await page.getByTestId('preset-name').fill('Дача')
+  await back.click()
+  await unsaved.getByTestId('unsaved-save').click()
+  await expect(page.getByRole('radio', { name: 'Дача', exact: true })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Дом — копия', exact: true })).toHaveCount(0)
+
   for (const [link, heading] of [
     ['Подключение', 'Подключение'],
     ['Подписки', 'Подписки'],
@@ -435,7 +466,7 @@ test('the lists of a preset take a pasted list, name bad lines and save with the
   await text.press('Control+End')
   await expect(prefixes).toHaveCount(0)
   await text.press('Enter')
-  await expect(prefixes).toHaveText(['suffix:Сайт', 'ip:IP или подсеть', 'processName:Программа', 'processPath:Путь к программе'])
+  await expect(prefixes).toHaveText(['suffix:Домен', 'ip:IP или подсеть', 'processName:Программа', 'processPath:Путь к программе'])
   await text.pressSequentially('pro')
   await expect(prefixes).toHaveText(['processName:Программа', 'processPath:Путь к программе'])
   await shot(page, 'preset-lists-prefixes')
@@ -475,7 +506,7 @@ test('the lists of a preset take a pasted list, name bad lines and save with the
 
   await text.fill('suffix:example.org\nsuffix:video.example.com\n# работа\nmail.example.net\nsuffix:*.\nport:443')
   await expect(lists.getByTestId('lists-invalid')).toHaveText(
-    'Не распознаны 3 строки: 4 «mail.example.net» — нет приставки, 5 «suffix:*.» — не сайт, 6 «port:443» — этот вид — в расширенном пресете. Исправьте или удалите их.',
+    'Не распознаны 3 строки: 4 «mail.example.net» — нет приставки, 5 «suffix:*.» — не домен, 6 «port:443» — этот вид — в расширенном пресете. Исправьте или удалите их.',
   )
   await expect(lists.getByTestId('lists-apply')).toBeDisabled()
   await shot(page, 'preset-lists-invalid')
@@ -935,13 +966,15 @@ test('an update is checked from the menu, downloaded and offered over the server
   await page.getByTestId('system').click()
   await page.getByTestId('start').click()
   await expect(page.getByTestId('update-ready')).toContainText('Подключение вернётся само.')
+  // The kill switch is on by default and holds VPN traffic through the restart too.
+  await expect(page.getByTestId('update-ready')).toContainText('Пока Poros перезапускается, Kill switch не выпустит трафик VPN напрямую.')
   await shot(page, 'main-update-ready')
   // A running connection drops for the restart: Poros asks first, and Cancel leaves everything as it was.
   await page.getByTestId('update-ready').getByRole('button', { name: 'Перезапустить и обновить' }).click()
   const confirm = page.getByRole('dialog', { name: 'Перезапустить и обновить?' })
-  await expect(confirm).toContainText('подключение к VPN прервётся, и трафик пойдёт напрямую')
-  // The kill switch is on by default, and the restart lets it go too.
-  await expect(confirm).toContainText('Kill switch на время перезапуска тоже снимается.')
+  await expect(confirm).toContainText('подключение к VPN прервётся, но Kill switch не выпустит его трафик напрямую')
+  // Only TUN closes the whole internet meanwhile; this connection is System alone.
+  await expect(confirm).not.toContainText('С TUN')
   await shot(page, 'main-update-confirm')
   await confirm.getByRole('button', { name: 'Отмена' }).click()
   await expect(confirm).toBeHidden()

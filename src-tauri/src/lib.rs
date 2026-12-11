@@ -78,6 +78,7 @@ fn app_take_reconnect(shell: tauri::State<'_, Shell>) -> bool {
 
 /// Installs the downloaded release: the updater waits for this process to exit, swaps the files and starts Poros
 /// again, connected when `reconnect` says so. It runs as a copy, so that the release may replace updater.exe too.
+/// What the kill switch holds stays meanwhile and goes on in the Poros it starts.
 #[tauri::command]
 async fn app_update(
     app: AppHandle,
@@ -98,7 +99,7 @@ async fn app_update(
     let dir = exe.parent().unwrap_or(std::path::Path::new("."));
     let updater = dir.join("updater.old");
     std::fs::copy(dir.join("updater.exe"), &updater).map_err(failed)?;
-    std::process::Command::new(&updater)
+    let child = std::process::Command::new(&updater)
         .args(updater_arguments(
             std::process::id(),
             archive,
@@ -112,11 +113,32 @@ async fn app_update(
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(failed)?;
+    // The guard of the kill switch follows the updater, and may run under another administrator's account.
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        if let Err(error) = core_launch::open_process_to_administrators(child.as_raw_handle()) {
+            applog::write(&format!(
+                "shell: the guard of another administrator cannot follow the updater: {error}"
+            ));
+        }
+    }
+    // The updater waits for this process to exit, so the core has the time to leave it what the kill switch holds.
+    if let Err(err) = core
+        .call("updates.handOver", json!({ "updater": child.id() }))
+        .await
+    {
+        applog::write(&format!(
+            "shell: the kill switch was not handed over to the update: {}",
+            err.message
+        ));
+    }
     app.exit(0);
     Ok(())
 }
 
-/// The updater's arguments, and after `--` those of the Poros it starts.
+/// The updater's arguments, and after `--` those of the Poros it starts, which goes on with what the kill switch of
+/// this one held.
 fn updater_arguments(
     pid: u32,
     archive: &str,
@@ -132,6 +154,8 @@ fn updater_arguments(
         "-dir".to_string(),
         dir.display().to_string(),
         "--".to_string(),
+        "--previous-window".to_string(),
+        pid.to_string(),
     ];
     if reconnect {
         args.push("--reconnect".to_string());
@@ -478,6 +502,14 @@ fn window_size(work_area: Option<(f64, f64)>) -> (f64, f64) {
 const MIN_WIDTH: f64 = 900.0;
 const MIN_HEIGHT: f64 = 600.0;
 
+/// The Poros window that installed the update this one started after, from `--previous-window <PID>`.
+fn previous_window(args: &[String]) -> Option<u32> {
+    args.iter()
+        .position(|arg| arg == "--previous-window")
+        .and_then(|at| args.get(at + 1))
+        .and_then(|pid| pid.parse().ok())
+}
+
 /// The core sits next to the program; POROS_CORE_PATH points elsewhere, for `tauri dev`.
 fn core_program() -> PathBuf {
     if let Some(path) = std::env::var_os("POROS_CORE_PATH") {
@@ -526,6 +558,7 @@ pub fn run() {
     };
     let minimized = args.iter().any(|arg| arg == "--minimized");
     let reconnect = args.iter().any(|arg| arg == "--reconnect");
+    let previous_window = previous_window(&args);
 
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -617,6 +650,7 @@ pub fn run() {
                 CoreConfig {
                     program: core_program(),
                     data_dir: data_dir.clone(),
+                    previous_window,
                 },
                 WindowSink(app.handle().clone()),
             );
@@ -692,5 +726,26 @@ mod tests {
         // 1920×1008 physical pixels above the taskbar at 150%.
         assert_eq!(window_size(Some((1280.0, 672.0))), (1180.0, 672.0));
         assert_eq!(window_size(Some((800.0, 500.0))), (MIN_WIDTH, MIN_HEIGHT));
+    }
+
+    #[test]
+    fn the_poros_after_an_update_knows_the_window_before() {
+        let args = updater_arguments(
+            42,
+            "update.zip",
+            std::path::Path::new("C:\\Poros"),
+            true,
+            false,
+        );
+        let poros: Vec<String> = args
+            .iter()
+            .skip_while(|arg| *arg != "--")
+            .skip(1)
+            .cloned()
+            .collect();
+        assert_eq!(previous_window(&poros), Some(42));
+        assert!(poros.iter().any(|arg| arg == "--reconnect"));
+        assert_eq!(previous_window(&["--previous-window".to_string()]), None);
+        assert_eq!(previous_window(&["--minimized".to_string()]), None);
     }
 }

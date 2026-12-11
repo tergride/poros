@@ -131,6 +131,8 @@ func shortcutsTrace(program string) trace {
 
 // shortcutsIn lists the shortcut files in dir and its folders down to depth that start program.
 func shortcutsIn(dir string, depth int, program string) ([]string, error) {
+	// A shortcut gives the long names of its program's path, and Poros may run by a path with 8.3 names.
+	program = filepath.Clean(longPath(program))
 	var found []string
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -149,7 +151,7 @@ func shortcutsIn(dir string, depth int, program string) ([]string, error) {
 		if !strings.EqualFold(filepath.Ext(path), ".lnk") {
 			return nil
 		}
-		if link, err := wincom.ReadShortcut(path); err == nil && strings.EqualFold(filepath.Clean(link.Target), filepath.Clean(program)) {
+		if link, err := wincom.ReadShortcut(path); err == nil && strings.EqualFold(filepath.Clean(link.Target), program) {
 			found = append(found, path)
 		}
 		return nil
@@ -158,6 +160,16 @@ func shortcutsIn(dir string, depth int, program string) ([]string, error) {
 		return nil, nil
 	}
 	return found, err
+}
+
+// longPath gives path with the long names of its folders and file, or path itself when Windows cannot find it.
+func longPath(path string) string {
+	buffer := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(wincom.Wide(path), &buffer[0], uint32(len(buffer)))
+	if err != nil || n == 0 || n > uint32(len(buffer)) {
+		return path
+	}
+	return windows.UTF16ToString(buffer[:n])
 }
 
 // withCOM runs f on a thread of its own with COM initialized. A thread that a library of the core already set up for

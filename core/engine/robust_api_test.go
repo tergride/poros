@@ -361,10 +361,12 @@ func contractMethods() map[string]contractMethod {
 		// The engine has no version: it neither looks for nor installs a release.
 		MethodUpdatesCheck:   none,
 		MethodUpdatesInstall: none,
-		MethodOTPList:        none,
-		MethodOTPGet:         {params: ByID{}, base: byID(codes)},
-		MethodOTPParse:       {params: OTPText{}, base: otpText},
-		MethodOTPImport:      {params: OTPText{}, base: otpText},
+		// Without a kill switch that holds anything it only leaves Poros to exit as usual.
+		MethodUpdatesHandOver: {params: UpdateHandOver{}},
+		MethodOTPList:         none,
+		MethodOTPGet:          {params: ByID{}, base: byID(codes)},
+		MethodOTPParse:        {params: OTPText{}, base: otpText},
+		MethodOTPImport:       {params: OTPText{}, base: otpText},
 		MethodOTPSave: {params: OTPEntry{}, base: func(f *contractFuzz) any {
 			if entry, err := f.store.OTPEntry(f.pickID(f.pool.otp)); err == nil && f.chance(0.6) {
 				return entry

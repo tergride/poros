@@ -91,8 +91,19 @@ func TestCleanupFindsTheShortcutsOfThisPoros(t *testing.T) {
 			return err
 		}
 		slices.Sort(all)
-		if want := []string{filepath.Join(menu, "Poros.lnk"), filepath.Join(menu, "Tools", "VPN.lnk")}; !slices.Equal(all, want) {
+		want := []string{filepath.Join(menu, "Poros.lnk"), filepath.Join(menu, "Tools", "VPN.lnk")}
+		if !slices.Equal(all, want) {
 			t.Errorf("the Start menu holds %v", all)
+		}
+		// A shortcut gives the long names of the path; Poros started by its 8.3 names finds the same.
+		short := shortPath(t, program)
+		started, err := shortcutsIn(menu, shortcutDepth, short)
+		if err != nil {
+			return err
+		}
+		slices.Sort(started)
+		if !slices.Equal(started, want) {
+			t.Errorf("by %s the Start menu holds %v", short, started)
 		}
 		missing, err := shortcutsIn(filepath.Join(menu, "none"), shortcutDepth, program)
 		if err != nil || missing != nil {
@@ -103,6 +114,17 @@ func TestCleanupFindsTheShortcutsOfThisPoros(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// shortPath gives path with the 8.3 names of its folders and file, where the disk keeps them.
+func shortPath(t *testing.T, path string) string {
+	t.Helper()
+	buffer := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetShortPathName(wincom.Wide(path), &buffer[0], uint32(len(buffer)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return windows.UTF16ToString(buffer[:n])
 }
 
 // Looking takes no rights and changes nothing: the networks of Windows and the rules of its firewall.
