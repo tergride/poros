@@ -16,6 +16,33 @@ type auditTransport func(*http.Request) (*http.Response, error)
 
 func (f auditTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestDoHSkipsUnusableRecordsInTheSameAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		kind int
+		body string
+		want string
+	}{
+		{1, `[{"type":1,"data":"198.18.0.1"},{"type":1,"data":"192.0.2.7"}]`, "192.0.2.7"},
+		{1, `[{"type":1,"data":"192.0.2.7"},{"type":1,"data":"198.18.0.1"}]`, "192.0.2.7"},
+		{1, `[{"type":1,"data":"invalid"},{"type":1,"data":"::ffff:198.18.0.1"}]`, ""},
+		{28, `[{"type":28,"data":"fc00::1"},{"type":28,"data":"2001:db8::1"}]`, "2001:db8::1"},
+		{28, `[{"type":1,"data":"192.0.2.7"},{"type":28,"data":"fc00::1"}]`, ""},
+	} {
+		client := &http.Client{Transport: auditTransport(func(*http.Request) (*http.Response, error) {
+			body := `{"Answer":` + tc.body + `}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		answer := askDoH(t.Context(), client, "https://resolver.invalid/dns", "host.invalid", tc.kind)
+		if tc.want == "" {
+			if answer.err == nil || answer.addr.IsValid() {
+				t.Errorf("accepted unusable answer %s", tc.body)
+			}
+		} else if answer.err != nil || answer.addr.String() != tc.want {
+			t.Errorf("want %s, got %v, %v", tc.want, answer.addr, answer.err)
+		}
+	}
+}
+
 func TestAuditIPv6OnlyWithOneUnavailableResolver(t *testing.T) {
 	oldClient, oldServers := dohClient, dohServers
 	defer func() { dohClient, dohServers = oldClient, oldServers }()

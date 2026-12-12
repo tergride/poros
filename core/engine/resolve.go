@@ -139,7 +139,7 @@ func lookupDoH(ctx context.Context, host string, ipv4Only bool) (netip.Addr, err
 		}
 		if answer.err != nil {
 			errs = append(errs, answer.err)
-		} else if !isFake(answer.addr) {
+		} else {
 			if answer.addr.Is4() {
 				return answer.addr, nil
 			}
@@ -188,8 +188,13 @@ func askDoH(ctx context.Context, client *http.Client, server, host string, kind 
 		if answer.Type != kind {
 			continue
 		}
-		if addr, err := netip.ParseAddr(answer.Data); err == nil && (kind == 1) == addr.Unmap().Is4() {
-			return dohAnswer{addr: addr.Unmap()}
+		addr, err := netip.ParseAddr(answer.Data)
+		if err != nil {
+			continue
+		}
+		addr = addr.Unmap()
+		if (kind == 1) == addr.Is4() && !isFake(addr) {
+			return dohAnswer{addr: addr}
 		}
 	}
 	return dohAnswer{err: fmt.Errorf("%s has no address for %s", server, host)}
