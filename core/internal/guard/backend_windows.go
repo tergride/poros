@@ -88,6 +88,56 @@ func newBackend() (backend, error) {
 	return &wfpBackend{stop: make(chan struct{})}, nil
 }
 
+// LocalBlock holds a second dynamic session in the elevated core. Windows removes
+// the guard's session when that process dies, before the core can restart it.
+type LocalBlock struct {
+	stop chan struct{}
+	done chan struct{}
+	once sync.Once
+}
+
+func ArmLocal(c Config) (*LocalBlock, error) {
+	cfg, err := newConfig(c)
+	if err != nil {
+		return nil, err
+	}
+	active, err := newBackend()
+	if err != nil {
+		return nil, err
+	}
+	events := make(chan Event, 16)
+	if err = active.Arm(cfg, events); err != nil {
+		active.Disarm()
+		return nil, err
+	}
+	b := &LocalBlock{stop: make(chan struct{}), done: make(chan struct{})}
+	go b.watch(active, events)
+	return b, nil
+}
+
+func (b *LocalBlock) watch(active backend, events <-chan Event) {
+	defer close(b.done)
+	defer active.Disarm()
+	for {
+		select {
+		case <-b.stop:
+			return
+		case event := <-events:
+			if event.Fatal {
+				log.Printf("kill switch: local block failed: %s", event.Message)
+				return
+			}
+		}
+	}
+}
+
+func (b *LocalBlock) Lost() <-chan struct{} { return b.done }
+
+func (b *LocalBlock) Disarm() {
+	b.once.Do(func() { close(b.stop) })
+	<-b.done
+}
+
 func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
 	appID, err := selfAppID()
 	if err != nil {

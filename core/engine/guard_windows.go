@@ -79,6 +79,17 @@ func (g windowsGuard) config() guard.Config {
 	return guard.Config{AllowLAN: true, TunName: config.TunName}
 }
 
+func (g windowsGuard) ArmLocal() (LocalBlock, error) {
+	if !elevated() {
+		return nil, nil
+	}
+	block, err := guard.ArmLocal(g.config())
+	if err != nil {
+		return nil, err
+	}
+	return block, nil
+}
+
 func (g windowsGuard) Arm() (GuardLink, error) {
 	if link, err := g.Find(); link != nil || err != nil {
 		return link, err

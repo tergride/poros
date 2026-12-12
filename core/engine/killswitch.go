@@ -35,6 +35,14 @@ type Guard interface {
 	// Arm turns the block on, or joins the one that is on; without administrator rights it fails with
 	// errGuardRights, and with the block of another Poros on the computer with errGuardTaken.
 	Arm() (GuardLink, error)
+	// ArmLocal mirrors the guard's rules in this core, or returns nil without rights.
+	ArmLocal() (LocalBlock, error)
+}
+
+// LocalBlock covers a guard restart. Only the guard can protect a core restart or an update.
+type LocalBlock interface {
+	Lost() <-chan struct{}
+	Disarm()
 }
 
 // GuardLink is the core's line to a block that is on.
@@ -72,8 +80,9 @@ const markFile = "kill-switch.json"
 type killSwitch struct {
 	// mu guards the fields below. Arming and disarming happen under the connection's lifecycle, one at a time;
 	// only a block that went away is let go without it.
-	mu   sync.Mutex
-	link GuardLink
+	mu    sync.Mutex
+	link  GuardLink
+	local LocalBlock
 	// guarding is a connection or a refusal that runs under the kill switch; tun, that it has Poros's TUN up.
 	guarding, tun bool
 	// failure is why the kill switch does not hold what its mode asks for, with the details in English.
@@ -102,9 +111,10 @@ func (e *Engine) KillSwitchState() KillSwitchState {
 // announceKillSwitch tells what the kill switch holds; the caller holds ks.mu, so that events leave in the order of
 // the changes.
 func (e *Engine) announceKillSwitch() {
+	block := e.ks.link != nil || e.ks.local != nil
 	state := KillSwitchState{
-		On:         e.ks.guarding || e.ks.link != nil,
-		Full:       e.ks.link != nil && !e.ks.tun,
+		On:         e.ks.guarding || block,
+		Full:       block && !e.ks.tun,
 		Compatible: e.ks.link != nil && e.ks.link.Compatible(),
 		Error:      e.ks.failure,
 		ErrorText:  e.ks.failureText,
@@ -184,7 +194,7 @@ func (e *Engine) armBlock() error {
 	on, closed := e.ks.link != nil, e.ks.closed
 	e.ks.mu.Unlock()
 	if on {
-		return nil
+		return e.armLocalBlock()
 	}
 	var link GuardLink
 	err := errors.New("the kill switch works on Windows only")
@@ -206,9 +216,53 @@ func (e *Engine) armBlock() error {
 		return failure(reason, "%v", err)
 	}
 	e.ks.mu.Lock()
-	defer e.ks.mu.Unlock()
 	e.holdLink(link)
+	e.ks.mu.Unlock()
+	return e.armLocalBlock()
+}
+
+// The guard must own the block first, so another Poros cannot acquire it while
+// this core is starting. Keep the same local session across guard restarts.
+func (e *Engine) armLocalBlock() error {
+	e.ks.mu.Lock()
+	on := e.ks.local != nil
+	e.ks.mu.Unlock()
+	if on {
+		return nil
+	}
+	local, err := e.guard.ArmLocal()
+	if err != nil {
+		e.failKillSwitch(ReasonKillSwitchFailed, fmt.Errorf("local block: %w", err))
+		e.ks.mu.Lock()
+		e.scheduleRearm()
+		e.ks.mu.Unlock()
+		return failure(ReasonKillSwitchFailed, "local block: %v", err)
+	}
+	if local == nil {
+		return nil
+	}
+	e.ks.mu.Lock()
+	e.ks.local = local
+	if e.ks.link != nil {
+		e.ks.failure, e.ks.failureText = "", ""
+	}
+	e.announceKillSwitch()
+	e.ks.mu.Unlock()
+	go e.watchLocalBlock(local)
 	return nil
+}
+
+func (e *Engine) watchLocalBlock(local LocalBlock) {
+	<-local.Lost()
+	e.ks.mu.Lock()
+	defer e.ks.mu.Unlock()
+	if e.ks.local != local {
+		return
+	}
+	e.ks.local = nil
+	e.ks.failure, e.ks.failureText = ReasonKillSwitchFailed, "the local block of Windows went away"
+	e.announceKillSwitch()
+	e.scheduleRearm()
 }
 
 // holdLink makes link the block of this core and follows it; the caller holds ks.mu.
@@ -282,7 +336,13 @@ func (e *Engine) rearmBlock() bool {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
 	settings, err := e.Settings()
-	if err != nil || settings.KillSwitch == KillSwitchOff || !settings.Tun || e.conn.running == nil {
+	running := e.conn.running
+	if err != nil || settings.KillSwitch == KillSwitchOff || running == nil {
+		return false
+	}
+	// A pending TUN setting takes effect on reconnect. A refusal without rights
+	// still needs the block while it waits for its TUN.
+	if !running.tun && !(running.refusing && settings.Tun) {
 		return false
 	}
 	return e.armBlock() != nil
@@ -293,12 +353,20 @@ func (e *Engine) disarmBlock() {
 	e.ks.mu.Lock()
 	link := e.ks.link
 	e.ks.link = nil
+	local := e.ks.local
+	e.ks.local = nil
 	e.ks.mu.Unlock()
-	if link == nil {
+	if link == nil && local == nil {
 		return
 	}
 	log.Print("kill switch: turning the block of Windows off")
-	err := link.Disarm()
+	if local != nil {
+		local.Disarm()
+	}
+	var err error
+	if link != nil {
+		err = link.Disarm()
+	}
 	if err != nil {
 		log.Printf("kill switch: %v", err)
 	}
@@ -505,9 +573,9 @@ func (e *Engine) refusalFailed(settings Settings, err error) {
 	}
 	e.failKillSwitch(ReasonKillSwitchFailed, fmt.Errorf("the refusal did not start: %w", err))
 	e.ks.mu.Lock()
-	link := e.ks.link != nil
+	block := e.ks.link != nil || e.ks.local != nil
 	e.ks.mu.Unlock()
-	e.setGuarding(link && settings.Tun, false)
+	e.setGuarding(block && settings.Tun, false)
 }
 
 // closeKillSwitch lets go of the block as the core exits: it stays on until the window goes, or the next core
@@ -525,6 +593,10 @@ func (e *Engine) closeKillSwitch() {
 	if e.ks.link != nil {
 		e.ks.link.Close()
 		e.ks.link = nil
+	}
+	if e.ks.local != nil {
+		e.ks.local.Disarm()
+		e.ks.local = nil
 	}
 	if !e.ks.handover.Load() && e.ks.window != 0 {
 		e.writeMark(false)
@@ -549,16 +621,16 @@ func (e *Engine) HandOverUpdate(updater int) error {
 		return nil
 	}
 	e.ks.mu.Lock()
-	guarding, tun, link := e.ks.guarding, e.ks.tun, e.ks.link
+	guarding, tun, link, local := e.ks.guarding, e.ks.tun, e.ks.link, e.ks.local
 	e.ks.mu.Unlock()
-	if !guarding && link == nil {
+	if !guarding && link == nil && local == nil {
 		return nil
 	}
 	if link != nil {
 		if err := link.KeepFor(updater); err != nil {
 			return jsonrpc.Failed(ReasonUpdateProtection, "cannot keep the block during the update: %v", err)
 		}
-	} else if tun {
+	} else if tun || local != nil {
 		return jsonrpc.Failed(ReasonUpdateProtection, "the block of Windows is missing")
 	}
 	e.HandOver()

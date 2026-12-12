@@ -56,6 +56,29 @@ func (b *fakeBackend) count() int {
 	return b.disarms
 }
 
+func TestLocalBlockStopsOnce(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		active := &fakeBackend{}
+		events := make(chan Event, 2)
+		b := &LocalBlock{stop: make(chan struct{}), done: make(chan struct{})}
+		go b.watch(active, events)
+		events <- Event{Code: CodeCompatible}
+		if fail {
+			events <- Event{Fatal: true, Code: CodeTampered}
+			select {
+			case <-b.Lost():
+			case <-time.After(5 * time.Second):
+				t.Fatal("the core was not told the rules went away")
+			}
+		}
+		b.Disarm()
+		b.Disarm()
+		if active.count() != 1 {
+			t.Fatalf("local block disarmed %d times", active.count())
+		}
+	}
+}
+
 type served struct {
 	name    string
 	backend *fakeBackend

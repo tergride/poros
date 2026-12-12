@@ -20,6 +20,7 @@ type fakeGuard struct {
 	mu     sync.Mutex
 	rights bool
 	block  *fakeLink
+	local  *fakeLocalBlock
 	// taken is the block of another Poros on the computer.
 	taken    bool
 	arms     int
@@ -37,6 +38,24 @@ type fakeLink struct {
 	reason     string
 	compatible atomic.Bool
 	changed    chan struct{}
+}
+
+type fakeLocalBlock struct {
+	lost chan struct{}
+	once sync.Once
+}
+
+func (b *fakeLocalBlock) Lost() <-chan struct{} { return b.lost }
+func (b *fakeLocalBlock) Disarm()               { b.once.Do(func() { close(b.lost) }) }
+
+func (g *fakeGuard) ArmLocal() (LocalBlock, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.rights {
+		return nil, nil
+	}
+	g.local = &fakeLocalBlock{lost: make(chan struct{})}
+	return g.local, nil
 }
 
 func (g *fakeGuard) Find() (GuardLink, error) {
@@ -547,6 +566,85 @@ func TestKillSwitchGoesOnAfterAnUpdate(t *testing.T) {
 	waitState(t, again.states)
 	if refusing(again.Engine) || again.KillSwitchState().On {
 		t.Fatalf("Stop lets it go: %+v", again.KillSwitchState())
+	}
+}
+
+func TestKillSwitchLocalBlockOutlivesTheGuard(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	arm := func() {
+		t.Helper()
+		k.conn.lifecycle.Lock()
+		defer k.conn.lifecycle.Unlock()
+		if err := k.armBlock(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	arm()
+	local := g.local
+	if local == nil {
+		t.Fatal("the core has no block of its own")
+	}
+	g.current().fail("guard stopped")
+	for deadline := time.Now().Add(5 * time.Second); k.KillSwitchState().Error == ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the core missed the guard failure")
+		}
+	}
+	if !k.KillSwitchState().Full || reason(k.HandOverUpdate(7)) != ReasonUpdateProtection {
+		t.Fatal("the local block must hold but cannot protect an update")
+	}
+	arm()
+	if g.local != local || k.KillSwitchState().Error != "" {
+		t.Fatal("the new guard must join the existing local block")
+	}
+	select {
+	case <-local.Lost():
+		t.Fatal("the local block went away during the guard restart")
+	default:
+	}
+	g.current().fail("guard stopped again")
+	k.conn.lifecycle.Lock()
+	k.disarmBlock()
+	k.conn.lifecycle.Unlock()
+	select {
+	case <-local.Lost():
+	default:
+		t.Fatal("Stop left the local block on")
+	}
+}
+
+func TestKillSwitchRestoresTheLocalBlock(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchOff)
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
+	setMode(t, k.Engine, KillSwitchAlways)
+	waitBlock(t, k.Engine, true)
+	if !refusing(k.Engine) {
+		t.Fatal("the refusal did not start")
+	}
+	primary := g.current()
+	local := g.local
+	local.Disarm()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		k.ks.mu.Lock()
+		replacement := k.ks.local
+		k.ks.mu.Unlock()
+		if replacement != nil && replacement != local {
+			k.close()
+			select {
+			case <-replacement.Lost():
+			default:
+				t.Fatal("the local block outlived its core")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the local block was not restored")
+		}
+	}
+	if g.current() != primary {
+		t.Fatal("the independent guard must stay on")
 	}
 }
 
