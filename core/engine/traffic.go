@@ -19,6 +19,24 @@ import (
 type trafficCounter struct {
 	upload   atomic.Int64
 	download atomic.Int64
+	serverID string
+	// The part of this session already saved or discarded by ResetTraffic, under serverTraffic.mu.
+	saved trafficTotal
+}
+
+func (c *trafficCounter) total() trafficTotal {
+	return trafficTotal{Upload: c.upload.Load(), Download: c.download.Load()}
+}
+
+func (s *serverTraffic) collect(c *trafficCounter, final bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := c.total()
+	s.add(c.serverID, now.Upload-c.saved.Upload, now.Download-c.saved.Download)
+	c.saved = now
+	if final {
+		s.active = nil
+	}
 }
 
 var _ adapter.ConnectionTracker = (*trafficCounter)(nil)
@@ -50,23 +68,20 @@ func (t *trafficCounter) RoutedFlow(context.Context, adapter.InboundContext, ada
 const trafficSaveTicks = 60
 
 // reportTraffic sends the speed every second until ctx ends, and counts it to the server in use.
-func (e *Engine) reportTraffic(ctx context.Context, counter *trafficCounter, serverID string) {
+func (e *Engine) reportTraffic(ctx context.Context, counter *trafficCounter) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	var lastUpload, lastDownload int64
 	ticks := 0
-	save := func() {
-		upload, download := counter.upload.Load(), counter.download.Load()
-		e.addTraffic(serverID, upload-lastUpload, download-lastDownload)
-		lastUpload, lastDownload = upload, download
+	save := func(final bool) {
+		e.traffic.collect(counter, final)
 		e.saveTraffic()
-		if groups, err := e.queryGroups(ServersQuery{IDs: []string{serverID}}); err == nil {
+		if groups, err := e.queryGroups(ServersQuery{IDs: []string{counter.serverID}}); err == nil {
 			for groupID := range groups {
 				e.notify(EventServersChanged, ServersChanged{GroupID: groupID})
 			}
 		}
 	}
-	defer save()
+	defer save(true)
 	var shownUpload, shownDownload int64
 	for {
 		select {
@@ -79,7 +94,7 @@ func (e *Engine) reportTraffic(ctx context.Context, counter *trafficCounter, ser
 			})
 			shownUpload, shownDownload = upload, download
 			if ticks++; ticks%trafficSaveTicks == 0 {
-				save()
+				save(false)
 			}
 		}
 	}

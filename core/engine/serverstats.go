@@ -19,8 +19,10 @@ type trafficTotal struct {
 // serverTraffic counts the bytes of each server in memory and keeps them in bucketTraffic now and then.
 type serverTraffic struct {
 	mu     sync.Mutex
+	flush  sync.Mutex
 	totals map[string]trafficTotal
 	dirty  map[string]bool
+	active *trafficCounter
 }
 
 func (e *Engine) loadTraffic() error {
@@ -39,16 +41,20 @@ func (e *Engine) loadTraffic() error {
 
 // addTraffic counts bytes that went through a server; saveTraffic keeps them.
 func (e *Engine) addTraffic(id string, upload, download int64) {
+	e.traffic.mu.Lock()
+	defer e.traffic.mu.Unlock()
+	e.traffic.add(id, upload, download)
+}
+
+func (s *serverTraffic) add(id string, upload, download int64) {
 	if upload <= 0 && download <= 0 {
 		return
 	}
-	e.traffic.mu.Lock()
-	defer e.traffic.mu.Unlock()
-	total := e.traffic.totals[id]
+	total := s.totals[id]
 	total.Upload += max(upload, 0)
 	total.Download += max(download, 0)
-	e.traffic.totals[id] = total
-	e.traffic.dirty[id] = true
+	s.totals[id] = total
+	s.dirty[id] = true
 }
 
 func (e *Engine) trafficOf(id string) trafficTotal {
@@ -59,6 +65,9 @@ func (e *Engine) trafficOf(id string) trafficTotal {
 
 // saveTraffic writes the totals that changed since the last save.
 func (e *Engine) saveTraffic() {
+	// An older snapshot must not reach disk after a reset.
+	e.traffic.flush.Lock()
+	defer e.traffic.flush.Unlock()
 	e.traffic.mu.Lock()
 	changed := map[string]trafficTotal{}
 	for id := range e.traffic.dirty {
@@ -84,6 +93,11 @@ func (e *Engine) saveTraffic() {
 		return nil
 	})
 	if err != nil {
+		e.traffic.mu.Lock()
+		for id := range changed {
+			e.traffic.dirty[id] = true
+		}
+		e.traffic.mu.Unlock()
 		log.Printf("traffic of the servers: %v", err)
 	}
 }
@@ -97,6 +111,9 @@ func (e *Engine) ResetTraffic(query ServersQuery) error {
 	e.traffic.mu.Lock()
 	for _, ids := range groups {
 		for _, id := range ids {
+			if c := e.traffic.active; c != nil && c.serverID == id {
+				c.saved = c.total()
+			}
 			if _, ok := e.traffic.totals[id]; ok {
 				e.traffic.totals[id] = trafficTotal{}
 				e.traffic.dirty[id] = true

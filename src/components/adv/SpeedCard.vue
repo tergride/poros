@@ -18,13 +18,13 @@ const { t, locale } = useI18n()
 const server = computed(() => core.server)
 const running = ref(false)
 const result = ref<(ServerSpeed & { at: number }) | null>(null)
-let measuring = ''
+const measuring = ref<{ id: string; name: string; country: string } | null>(null)
 let off: (() => void) | undefined
 
 onMounted(() => {
   off = core.core().on(EventServersSpeedTested, (report) => {
     if (!running.value) return
-    const own = report.results.find((r) => r.serverId === measuring)
+    const own = report.results.find((r) => r.serverId === measuring.value?.id)
     if (own) result.value = { ...own, at: Date.now() }
     if (report.done) running.value = false
   })
@@ -34,7 +34,7 @@ onBeforeUnmount(() => off?.())
 async function start(): Promise<void> {
   const s = server.value
   if (!s) return
-  measuring = s.id
+  measuring.value = { id: s.id, name: serverTitle(s.name, s.country), country: s.country }
   result.value = null
   running.value = true
   await attempt(async () => {
@@ -62,12 +62,12 @@ const none = '—'
   <section class="rounded-xl border border-line bg-s2 px-4 py-3" data-testid="speed-card">
     <h3 class="text-[13px] font-semibold">{{ t('adv.tools.speedTitle') }}</h3>
     <div v-if="running" class="mt-2 mb-3 flex items-center gap-2.5 rounded-[10px] border border-line bg-s1 px-3.5 py-2.5 text-[13px]" data-testid="speed-running">
-      <Zap class="size-4 flex-none animate-pulse text-blue" />{{ t('adv.tools.speedRunning', { name: server ? serverTitle(server.name, server.country) : '' }) }}
+      <Zap class="size-4 flex-none animate-pulse text-blue" />{{ t('adv.tools.speedRunning', { name: measuring?.name ?? '' }) }}
     </div>
     <template v-else-if="result">
       <dl class="mt-2 mb-3 grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-1 text-[13px]" data-testid="speed-result">
         <dt class="text-t3">{{ t('adv.tools.speedServer') }}</dt>
-        <dd class="flex items-center justify-end gap-1.5 truncate font-mono text-xs"><Flag v-if="server?.country" :code="server.country" />{{ server ? serverTitle(server.name, server.country) : none }}</dd>
+        <dd class="flex items-center justify-end gap-1.5 truncate font-mono text-xs"><Flag v-if="measuring?.country" :code="measuring.country" />{{ measuring?.name ?? none }}</dd>
         <template v-if="result.error">
           <dt class="text-t3">{{ t('adv.tools.speedError') }}</dt>
           <dd class="truncate text-right text-xs text-warn" data-testid="speed-error">{{ result.error }}</dd>

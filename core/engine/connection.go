@@ -471,7 +471,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	}
 	// The counters join before the box starts, so that they see the first connection too. Without the statistics
 	// there are none: no speed, no traffic of the server and no list of connections.
-	counter := &trafficCounter{}
+	counter := &trafficCounter{serverID: settings.Server}
 	var tracker *trafficcontrol.Manager
 	var history *historyTracker
 	trackTraffic := func(box *boxbox.Box) {
@@ -520,7 +520,18 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	trafficCtx, stopTraffic := context.WithCancel(context.Background())
 	running.stopTraffic = stopTraffic
 	if settings.Stats {
-		go e.reportTraffic(trafficCtx, counter, settings.Server)
+		e.traffic.mu.Lock()
+		e.traffic.active = counter
+		e.traffic.mu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			e.reportTraffic(trafficCtx, counter)
+		}()
+		running.stopTraffic = func() {
+			stopTraffic()
+			<-done
+		}
 	}
 	if history != nil {
 		go e.keepHistory(trafficCtx, history)

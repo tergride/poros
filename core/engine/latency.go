@@ -322,13 +322,15 @@ func openTestBox(in config.TestInput) (*testBox, error) {
 func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer, settings Settings, live *liveServer) map[string]int {
 	all := map[string]int{}
 	report := func(results []ServerLatency, done bool) {
-		e.latency.mu.Lock()
-		for _, result := range results {
-			e.latency.results[result.ServerID] = result.Latency
-			all[result.ServerID] = result.Latency
-		}
-		e.latency.mu.Unlock()
-		e.notify(EventServersTested, ServersTested{Results: results, Done: done})
+		e.tests.publish(testLatency, ctx, func() {
+			e.latency.mu.Lock()
+			for _, result := range results {
+				e.latency.results[result.ServerID] = result.Latency
+				all[result.ServerID] = result.Latency
+			}
+			e.latency.mu.Unlock()
+			e.notify(EventServersTested, ServersTested{Results: results, Done: done})
+		})
 	}
 	if live != nil {
 		if latency, measured := e.latencyThrough(ctx, live.box); measured {

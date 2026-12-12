@@ -62,12 +62,14 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 	go func() {
 		defer done()
 		report := func(results []ServerSpeed, last bool) {
-			e.results.mu.Lock()
-			for _, result := range results {
-				e.results.speed[result.ServerID] = result
-			}
-			e.results.mu.Unlock()
-			e.notify(EventServersSpeedTested, ServersSpeedTested{Results: results, Done: last})
+			e.tests.publish(testSpeed, ctx, func() {
+				e.results.mu.Lock()
+				for _, result := range results {
+					e.results.speed[result.ServerID] = result
+				}
+				e.results.mu.Unlock()
+				e.notify(EventServersSpeedTested, ServersSpeedTested{Results: results, Done: last})
+			})
 		}
 		mode := settings.SpeedTestMode
 		download := mode == SpeedTestFull || mode == SpeedTestDownload
