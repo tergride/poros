@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.9.0
+
+<!-- ru -->
+- **Профили VLESS через Xray** теперь сохраняют при импорте и редактировании ключ проверки REALITY (`pqv`) и список допустимых имён в сертификате TLS (`vcn`). В настройках безопасности профиля можно включить «Доверять корням Windows». По умолчанию эта настройка выключена.
+- **Проверка задержки** сохраняет успешные измерения, если во время проверки сменилась сеть. При неполной проверке Poros объясняет причину и пропускает автоматическое удаление и сортировку серверов. Если Xray не запустился, Poros всё равно проверяет серверы, которым достаточно sing-box.
+- **Подписки** сохраняют прежний список серверов, если провайдер отклонил обновление из-за ограничения по устройствам. Poros показывает причину отказа.
+- **Импорт Shadowsocks** распознаёт названия шифров `chacha20-poly1305` и `xchacha20-poly1305` в ссылках, Clash и Xray JSON.
+- **Сетевые ядра** обновлены до sing-box 1.15.0-alpha.18 и Xray-core 26.11.9.
+
+<!-- en -->
+- **VLESS profiles using Xray** now retain the REALITY verification key (`pqv`) and the list of accepted TLS certificate names (`vcn`) when imported or edited. You can turn on “Trust Windows roots” in the profile’s security settings. It is off by default.
+- **Latency tests** keep successful measurements if the network changes during a test. When a test is incomplete, Poros explains why and skips automatic server removal and sorting. If Xray fails to start, Poros still tests servers that can use sing-box alone.
+- **Subscriptions** keep the existing server list when a provider rejects an update because of a device restriction. Poros shows the reason for the rejection.
+- **Shadowsocks imports** recognize the cipher names `chacha20-poly1305` and `xchacha20-poly1305` in links, Clash configurations, and Xray JSON.
+- **The network cores** have been updated to sing-box 1.15.0-alpha.18 and Xray-core 26.11.9.
+
 ## 0.8.1
 
 <!-- ru -->
