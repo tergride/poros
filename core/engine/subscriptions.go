@@ -47,7 +47,7 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 	}
 	now := e.now().UnixMilli()
 	rec := groupRecord{ID: newID(), Kind: GroupSubscription, URL: link, Name: strings.TrimSpace(req.Name), AddedAt: now}
-	servers, update := rec.apply(doc, info, nil, now)
+	servers, update := e.applySubscription(&rec, doc, info, nil, now)
 	if err := e.storeGroup(rec, servers); err != nil {
 		return SubscriptionUpdate{}, err
 	}
@@ -119,9 +119,9 @@ func (e *Engine) download(ctx context.Context, rec groupRecord) (profile.Documen
 	return doc, result.Info, nil
 }
 
-// apply takes a downloaded subscription into the record and returns the servers to store and what changed.
-func (r *groupRecord) apply(doc profile.Document, info subfetch.Info, old []serverRecord, now int64) ([]serverRecord, SubscriptionUpdate) {
-	servers, update := reconcile(old, doc.Profiles)
+// applySubscription takes a downloaded subscription into the record and returns the servers to store and what changed.
+func (e *Engine) applySubscription(r *groupRecord, doc profile.Document, info subfetch.Info, old []serverRecord, now int64) ([]serverRecord, SubscriptionUpdate) {
+	servers, update := e.reconcile(r.Settings, old, doc.Profiles)
 	r.Info = info
 	r.UpdatedAt, r.CheckedAt = now, now
 	r.Servers, r.Skipped = len(servers), doc.SkippedCount
@@ -200,8 +200,7 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 	if err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	servers, update := rec.apply(doc, info, old, now)
-	servers = e.keepWorking(rec.Settings, old, servers)
+	servers, update := e.applySubscription(&rec, doc, info, old, now)
 	if err = e.storeGroup(rec, servers); err != nil {
 		return SubscriptionUpdate{}, err
 	}

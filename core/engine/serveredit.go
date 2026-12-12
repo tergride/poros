@@ -302,7 +302,8 @@ func (e *Engine) CloneServers(req ServerIDs) (ServerIDs, error) {
 				return serverNotFound(id)
 			}
 			groupID := s.groups[g].ID
-			clone := serverRecord{ID: newID(), Profile: s.servers[groupID][i].Profile}
+			clone := s.servers[groupID][i]
+			clone.ID, clone.Lost = newID(), slices.Clone(clone.Lost)
 			s.servers[groupID] = slices.Insert(s.servers[groupID], i+1, clone)
 			s.changed[groupID] = true
 			copies.IDs = append(copies.IDs, clone.ID)

@@ -299,36 +299,25 @@ func afterDownload(gs GroupSettings, profiles []profile.Profile) []profile.Profi
 	kept := make([]profile.Profile, 0, len(profiles))
 	seen := map[string]bool{}
 	for _, p := range profiles {
-		if gs.RemoveInsecure && p.Security() != profile.SecurityOK {
-			continue
+		if acceptsProfile(gs, p, seen) {
+			kept = append(kept, p)
 		}
-		if gs.RemoveDuplicates {
-			key := sameServerKey(p)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-		}
-		kept = append(kept, p)
 	}
 	return kept
 }
 
-// keepWorking adds to the servers of an update those the provider dropped whose last delay test worked.
-func (e *Engine) keepWorking(gs GroupSettings, old, servers []serverRecord) []serverRecord {
-	if !gs.KeepWorking {
-		return servers
+func acceptsProfile(gs GroupSettings, p profile.Profile, seen map[string]bool) bool {
+	if gs.RemoveInsecure && p.Security() != profile.SecurityOK {
+		return false
 	}
-	present := map[string]bool{}
-	for _, r := range servers {
-		present[r.ID] = true
-	}
-	for _, r := range old {
-		if !present[r.ID] && e.latencyOf(r.ID) > 0 {
-			servers = append(servers, r)
+	if gs.RemoveDuplicates {
+		key := sameServerKey(p)
+		if seen[key] {
+			return false
 		}
+		seen[key] = true
 	}
-	return servers
+	return true
 }
 
 // afterTest removes the servers of a group that did not answer, or puts the fastest first, by a test's results.

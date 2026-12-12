@@ -98,8 +98,12 @@ func TestUpdateActions(t *testing.T) {
 	e.latency.mu.Unlock()
 	p.serve(http.StatusOK, trojanLink("a.example.com", "A"), trojanLink("a.example.com", "A again"),
 		"trojan://secret@plain.example.com:80?security=none#Plain", trojanLink("c.example.com", "C"))
-	if _, err = e.UpdateSubscription(t.Context(), sub.Group.ID); err != nil {
+	update, err := e.UpdateSubscription(t.Context(), sub.Group.ID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if update.Group.Servers != 3 || update.Removed != 0 || len(update.RemovedNames) != 0 || update.Added != 1 {
+		t.Fatalf("the retained server must remain in the summary: %+v", update)
 	}
 	after, _ := e.Servers(ServersQuery{GroupID: sub.Group.ID})
 	if got := names(after); !reflect.DeepEqual(got, []string{"A", "C", "B"}) {
@@ -121,6 +125,41 @@ func TestUpdateActions(t *testing.T) {
 	sorted, _ := e.Servers(ServersQuery{GroupID: sub.Group.ID})
 	if got := names(sorted); !reflect.DeepEqual(got, []string{"B", "A"}) {
 		t.Errorf("after the test: %q", got)
+	}
+}
+
+func TestRetainedServersRespectGroupFilters(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	p := newProvider(t)
+	a, b := trojanLink("a.example.com", "A"), trojanLink("a.example.com", "B")
+	p.serve(http.StatusOK, a, b, "trojan://secret@plain.example.com:80?security=none#Plain")
+	sub, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.Servers(ServersQuery{GroupID: sub.Group.ID})
+	if err != nil || len(before) != 3 {
+		t.Fatalf("expected three servers: %v", err)
+	}
+	e.latency.mu.Lock()
+	for _, s := range before {
+		e.latency.results[s.ID] = 42
+	}
+	e.latency.mu.Unlock()
+	gs := GroupSettings{KeepWorking: true, RemoveDuplicates: true, RemoveInsecure: true}
+	if _, err := e.ConfigureGroup(ConfigureGroup{ID: sub.Group.ID, Settings: gs}); err != nil {
+		t.Fatal(err)
+	}
+	p.serve(http.StatusOK, a, b)
+	for _, removed := range []int{2, 0} {
+		update, err := e.UpdateSubscription(t.Context(), sub.Group.ID)
+		if err != nil || update.Group.Servers != 1 || update.Removed != removed || len(update.RemovedNames) != removed {
+			t.Fatalf("unexpected summary: %+v, %v", update, err)
+		}
+		after, err := e.Servers(ServersQuery{GroupID: sub.Group.ID})
+		if err != nil || len(after) != 1 || after[0].ID != before[0].ID {
+			t.Fatalf("the original A must be the only server: %v", err)
+		}
 	}
 }
 

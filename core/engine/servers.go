@@ -86,7 +86,7 @@ const maxChangeNames = 50
 // reconcile gives the incoming servers the IDs of the stored ones they continue, so that a chosen server survives
 // an update. A server identical to a stored one keeps its ID; then one with the same address and credentials does,
 // counted as changed only when the remaining match is unique on both sides.
-func reconcile(old []serverRecord, incoming []profile.Profile) ([]serverRecord, SubscriptionUpdate) {
+func (e *Engine) reconcile(gs GroupSettings, old []serverRecord, incoming []profile.Profile) ([]serverRecord, SubscriptionUpdate) {
 	update := SubscriptionUpdate{AddedNames: []string{}, RemovedNames: []string{}}
 	servers := make([]serverRecord, len(incoming))
 	claimed := make([]bool, len(old))
@@ -135,8 +135,19 @@ func reconcile(old []serverRecord, incoming []profile.Profile) ([]serverRecord, 
 			update.AddedNames = append(update.AddedNames, servers[i].view("").Name)
 		}
 	}
+	// The provider's current profiles have priority over retained ones.
+	seen := map[string]bool{}
+	if gs.KeepWorking && gs.RemoveDuplicates {
+		for _, p := range incoming {
+			seen[sameServerKey(p)] = true
+		}
+	}
 	for i, r := range old {
 		if claimed[i] {
+			continue
+		}
+		if gs.KeepWorking && e.latencyOf(r.ID) > 0 && acceptsProfile(gs, r.Profile, seen) {
+			servers = append(servers, r)
 			continue
 		}
 		update.Removed++

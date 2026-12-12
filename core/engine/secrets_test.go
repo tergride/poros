@@ -329,6 +329,10 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 	if copied, err := e.Servers(ServersQuery{IDs: moved.IDs}); err != nil || len(copied) != 1 || !slices.Equal(copied[0].Need, []string{"trojan.password"}) {
 		t.Errorf("a copy of a server that waits: %+v, %v", copied, err)
 	}
+	clones, err := e.CloneServers(ServerIDs{IDs: []string{f.server, f.custom}})
+	if err != nil || len(clones.IDs) != 2 {
+		t.Fatalf("clone incomplete profiles: %v", err)
+	}
 	server, err := e.Server(ByID{ID: f.server})
 	if err != nil {
 		t.Fatal(err)
@@ -336,6 +340,10 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 	server.Profile.Trojan.Password = mineSecret
 	if saved, err := e.SaveServer(SaveServer{ID: f.server, Profile: server.Profile}); err != nil || len(saved.Need) != 0 {
 		t.Fatalf("a secret typed in again: %+v, %v", saved, err)
+	}
+	if copies, err := e.Servers(ServersQuery{IDs: clones.IDs}); err != nil || len(copies) != 2 ||
+		!slices.Equal(copies[0].Need, []string{"trojan.password"}) || !slices.Equal(copies[1].Need, []string{customSecret}) {
+		t.Errorf("clones must keep their own missing fields: %+v, %v", copies, err)
 	}
 	group, err := e.ConfigureGroup(ConfigureGroup{ID: f.sub, URL: f.provider.url, Settings: groups[0].Settings})
 	if err != nil || len(group.Need) != 0 {
