@@ -76,7 +76,7 @@ func (e *goEngine) answerNoFlow(parsed *forwardPacket) {
 	if !ok {
 		return
 	}
-	err := e.platformIO.writeFrame(e.singleFrame(reply), ForwardFrameMeta{})
+	err := e.platformIO.writePacket(reply, ForwardFrameMeta{})
 	if err != nil {
 		e.stack.logger.Trace(E.Cause(err, "go: write reset"))
 	}
@@ -140,6 +140,7 @@ func (e *goEngine) handleTCPSyn(parsed *forwardPacket) {
 	source := M.SocksaddrFromNetIP(parsed.source)
 	destination := M.SocksaddrFromNetIP(parsed.destination)
 	conn.initialize(e, key, source, destination)
+	conn.inspection.attach(&parsed.verdict)
 	conn.ipVersion = parsed.ipVersion
 	conn.clientISN = clientISN
 	conn.sendISN = e.initialSequence(key, now)
@@ -172,7 +173,7 @@ func (e *goEngine) handleTCPSyn(parsed *forwardPacket) {
 }
 
 func (e *goEngine) initializeSession(conn *GoConn, now int64, peerWindow uint16) {
-	conn.receiveCapacity = min(goReceiveCapacityBase, conn.receiveWindowBound())
+	conn.receiveCapacity = min(e.stack.profile.receiveBase, conn.receiveWindowBound())
 	conn.receiveNext = 1
 	conn.lastAckSent = 1
 	conn.lastActivity = now
@@ -617,12 +618,19 @@ func (e *goEngine) deliverSegment(conn *GoConn, segOffset int64, payload []byte,
 	}
 	data := payload[start-segOffset : end-segOffset]
 	if start == receiveNext {
+		if !conn.discardReceive && !conn.inspection.inspect(data, false) {
+			e.abortConn(conn, errGoInspectRejected)
+			return
+		}
 		e.deliverInOrder(conn, data)
 		if fin && finOffset == int64(conn.receiveNext) {
 			e.acceptFin(conn)
 			return
 		}
 		e.mergeOutOfOrder(conn)
+		if conn.dead {
+			return
+		}
 		e.measureReceiveRoundTrip(conn)
 		conn.ackPending += uint64(len(data))
 		conn.ackCovered += uint64(len(data))
@@ -696,6 +704,10 @@ func (e *goEngine) mergeOutOfOrder(conn *GoConn) {
 			return
 		}
 		if front.end > conn.receiveNext {
+			if !conn.discardReceive && conn.inspection.active() && !e.inspectChain(conn, &conn.receiveChain, conn.receiveNext, int(front.end-conn.receiveNext), false) {
+				e.abortConn(conn, errGoInspectRejected)
+				return
+			}
 			conn.receiveNext = front.end
 			conn.receiveNextAck.Store(conn.receiveNext)
 			if !conn.discardReceive {
@@ -859,9 +871,9 @@ func (e *goEngine) receiveCapacityLimit(conn *GoConn) uint64 {
 	}
 	transmitHeld := conn.transmitStore.chain.heldBytes()
 	if share <= transmitHeld {
-		return min(goReceiveCapacityBase, bound)
+		return min(e.stack.profile.receiveBase, bound)
 	}
-	return min(max(share-transmitHeld, goReceiveCapacityBase), bound)
+	return min(max(share-transmitHeld, e.stack.profile.receiveBase), bound)
 }
 
 func (e *goEngine) markAck(conn *GoConn, forced bool) {

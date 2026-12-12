@@ -32,6 +32,32 @@ func freePort(t *testing.T) int {
 	return 0
 }
 
+func TestInvalidRoutesDoNotKeepTheProxyPort(t *testing.T) {
+	listener := fmt.Sprintf(`"inbounds":[{"type":"mixed","tag":"in","listen":"127.0.0.1","listen_port":%d}]`, freePort(t))
+	for _, bad := range []string{
+		`"route":{"final":"missing"}`,
+		`"route":{"rules":[{"network":"tcp","action":"route","outbound":"missing"}]}`,
+		`"dns":{"final":"missing"}`,
+		`"dns":{"rules":[{"domain":"example.com","action":"route","server":"missing"}]}`,
+	} {
+		config := []byte("{" + listener + "," + bad + "}")
+		if err := Check(config); err == nil {
+			t.Errorf("validation accepted %s", bad)
+		}
+		if box, cancel, err := Create(config, nil); err == nil {
+			cancel()
+			box.Close()
+			t.Errorf("started with %s", bad)
+		}
+	}
+	box, cancel, err := Create([]byte("{"+listener+"}"), nil)
+	if err != nil {
+		t.Fatalf("restart with valid defaults: %v", err)
+	}
+	cancel()
+	box.Close()
+}
+
 // A program that keeps its connection to the proxy gets the next box after a reconnect, not 502 from the closed one.
 func TestKeptAliveProxyConnectionsGoWithTheBox(t *testing.T) {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") }))

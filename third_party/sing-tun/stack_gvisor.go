@@ -86,6 +86,8 @@ func NewGVisor(
 			Filtering:       options.UDPFiltering,
 			MaxSize:         options.UDPNATMax,
 			InterfaceFinder: options.InterfaceFinder,
+			Logger:          options.Logger,
+			MemoryPressure:  options.MemoryPressure,
 		},
 		broadcastAddr: BroadcastAddr(options.TunOptions.Inet4Address),
 		handler:       options.Handler,
@@ -100,7 +102,7 @@ func (t *GVisor) Start() error {
 		return err
 	}
 	if t.handler != nil {
-		t.dispatcher = NewForwardDispatcher(t.handler, &gvisorWriteback{tun: t.tun}, t.logger, t.udpNATOptions, t.icmpTimeout)
+		t.dispatcher = NewForwardDispatcher(t.handler, &gvisorWriteback{tun: t.tun}, t.logger, 0, t.udpNATOptions, t.icmpTimeout)
 	}
 	linkEndpoint = &LinkEndpointFilter{
 		LinkEndpoint:         linkEndpoint,

@@ -21,7 +21,10 @@ import (
 	"testing"
 	"time"
 
+	openvpn "github.com/sagernet/sing-openvpn"
+
 	"PorosCore/internal/boxmain"
+	"PorosCore/internal/stb/belt"
 	"PorosCore/internal/stb/bign"
 	"PorosCore/internal/stb/stbkey"
 	"PorosCore/internal/stb/stbtest"
@@ -31,12 +34,15 @@ import (
 // a belt data cipher, HMAC on bash512 and tls-crypt-v2, and fetches a page through the tunnel. sing-openvpn without
 // the points of the copy has neither BTLS nor belt nor bash.
 func TestOpenVPNOverBTLS(t *testing.T) {
+	// The provider registers CBC and CFB. Exercise the remaining extension mode only in this test binary.
+	openvpn.RegisterDataCipher("test-belt-ofb", openvpn.DataCipher{Mode: openvpn.DataCipherOFB, KeySize: 32, NewBlock: belt.NewCipher, Chained: true})
 	for _, c := range []struct {
 		name, suites, cipher string
 		curve                *bign.Curve
 	}{
 		{"cbc", "DHE-BIGN-WITH-BELT-DWP-HBELT", "belt-cbc256", bign.Curve256},
 		{"cfb", "DHT-BIGN-WITH-BELT-CTR-MAC-HBELT:DHE-BIGN-WITH-BELT-DWP-HBELT", "belt-cfb256", bign.Curve384},
+		{"ofb", "DHE-BIGN-WITH-BELT-DWP-HBELT", "test-belt-ofb", bign.Curve512},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

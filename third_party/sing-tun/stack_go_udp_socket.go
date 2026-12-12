@@ -20,12 +20,8 @@ import (
 	"github.com/sagernet/sing/common/pipe"
 )
 
-// SK_RMEM_MAX in include/net/sock.h is the initial receive budget of every socket, and
-// SOCK_MIN_RCVBUF the floor SO_RCVBUF is clamped to.
-const (
-	goUDPReceiveCapacity = 212992
-	goUDPReceiveMinimum  = 2304
-)
+// SOCK_MIN_RCVBUF in include/net/sock.h is the floor SO_RCVBUF is clamped to.
+const goUDPReceiveMinimum = 2304
 
 type goUDPDatagram struct {
 	buffer *buf.Buffer
@@ -88,7 +84,7 @@ func (s *Go) openUDP(local netip.AddrPort, destination netip.AddrPort) (*GoUDPCo
 		remote:          destination,
 		ipVersion:       goIPVersion(local.Addr()),
 		connected:       destination.IsValid(),
-		receiveCapacity: min(goUDPReceiveCapacity, goReceiveCapacityMax),
+		receiveCapacity: min(udpReceiveCapacity, int(s.profile.receiveMax)),
 		openSignal:      make(chan struct{}),
 		closeSignal:     make(chan struct{}),
 		closeDone:       make(chan struct{}),
@@ -445,7 +441,7 @@ func (c *GoUDPConn) SetReadDeadline(t time.Time) error {
 
 func (c *GoUDPConn) SetReadBuffer(size int) error {
 	c.access.Lock()
-	c.receiveCapacity = min(max(size, goUDPReceiveMinimum), goReceiveCapacityMax)
+	c.receiveCapacity = min(max(size, goUDPReceiveMinimum), int(c.engine.stack.profile.receiveMax))
 	c.access.Unlock()
 	return nil
 }

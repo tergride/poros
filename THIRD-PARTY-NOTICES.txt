@@ -52,9 +52,7 @@ sing-box
     GPL-3.0-or-later. Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>.
 
 sing, the library of sing-box
-    GPL-3.0-or-later. Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>. Poros builds it from a copy in
-    third_party/sing with one change: DialParallel in common/network/multi.go lets go of the context of the attempt
-    that won, which otherwise stayed in memory for every connection.
+    GPL-3.0-or-later. Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>.
 
 sing-tun, the TUN library of sing-box
     GPL-3.0-or-later. Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>. Poros builds it from a copy in

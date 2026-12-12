@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 OUT="$PWD/res/schema/sing-box.json"
 
 pushd core
-go run -tags "$TAGS" ./cmd/schemagen -o "$OUT"
+go run -tags "$TAGS" -ldflags=-checklinkname=0 ./cmd/schemagen -o "$OUT"
 popd
 
 echo "wrote $OUT"
