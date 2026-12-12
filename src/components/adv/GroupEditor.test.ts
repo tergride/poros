@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { Input } from '@/components/ui'
 import { createAppI18n } from '@/i18n'
 import * as platform from '@/platform'
 import { type Group, MethodGroupsList, MethodSubscriptionsAdd } from '@/platform/core-types'
@@ -61,6 +62,8 @@ it('keeps the custom interval editable while typing 18 hours', async () => {
     await input().setValue('1')
     expect(input().exists()).toBe(true)
     await input().setValue('18')
+    const hours = wrapper.findAllComponents(Input).find((field) => field.attributes('type') === 'number')
+    expect(hours?.props('modelValue')).toBe('18')
     await wrapper.get('[data-testid="group-save"]').trigger('click')
     await vi.waitFor(() => expect(core.groups[0]?.settings.updateHours).toBe(18))
   } finally {

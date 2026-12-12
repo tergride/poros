@@ -231,7 +231,7 @@ const changed = () => {
             </label>
             <label v-if="frequency === 'custom'" class="grid w-[140px] gap-1.5">
               <span class="text-xs text-t3">{{ t('groupEditor.frequency.hours') }}</span>
-              <Input v-model="customHours" type="number" min="1" max="168" />
+              <Input :model-value="customHours" type="number" min="1" max="168" @update:model-value="customHours = String($event)" />
             </label>
           </div>
           <p class="pt-1 text-xs text-t3">{{ t('groupEditor.afterUpdate') }}</p>
