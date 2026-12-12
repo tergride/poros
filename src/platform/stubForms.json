@@ -418,6 +418,62 @@
           ]
         },
         {
+          "path": "vless.tls.reality.mldsa65_verify",
+          "label": "tls.mldsa65Verify",
+          "kind": "text",
+          "tab": "security",
+          "when": [
+            {
+              "path": "vless.tls.reality.enabled",
+              "in": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "path": "vless.tls.verify_peer_cert_by_name",
+          "label": "tls.verifyPeerCertByName",
+          "kind": "list",
+          "tab": "security",
+          "when": [
+            {
+              "path": "vless.tls.enabled",
+              "in": [
+                "true"
+              ]
+            },
+            {
+              "path": "vless.tls.reality.enabled",
+              "in": [
+                "true"
+              ],
+              "not": true
+            }
+          ]
+        },
+        {
+          "path": "vless.tls.use_system_ca",
+          "label": "tls.useSystemCA",
+          "kind": "bool",
+          "tab": "security",
+          "when": [
+            {
+              "path": "vless.tls.enabled",
+              "in": [
+                "true"
+              ]
+            },
+            {
+              "path": "vless.tls.reality.enabled",
+              "in": [
+                "true"
+              ],
+              "not": true
+            }
+          ]
+        },
+        {
           "path": "vless.tls.alpn",
           "label": "tls.alpn",
           "kind": "list",

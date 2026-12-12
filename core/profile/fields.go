@@ -177,6 +177,13 @@ func tlsFields(prefix string, mode tlsMode, reality bool) []Field {
 			fields = append(fields, f.when(prefix+".reality.enabled"))
 		}
 	}
+	if prefix == "vless.tls" {
+		fields = append(fields,
+			field(prefix+".reality.mldsa65_verify", "tls.mldsa65Verify", FieldText, TabSecurity).when(prefix+".reality.enabled", "true"),
+			field(prefix+".verify_peer_cert_by_name", "tls.verifyPeerCertByName", FieldList, TabSecurity).when(prefix+".enabled", "true").unless(prefix+".reality.enabled", "true"),
+			field(prefix+".use_system_ca", "tls.useSystemCA", FieldBool, TabSecurity).when(prefix+".enabled", "true").unless(prefix+".reality.enabled", "true"),
+		)
+	}
 	return append(fields,
 		on(field(prefix+".alpn", "tls.alpn", FieldList, TabSecurity)),
 		plain(on(field(prefix+".insecure", "tls.insecure", FieldBool, TabSecurity))),

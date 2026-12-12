@@ -147,8 +147,9 @@ func unescapeLinkText(text string) string {
 
 // linkQuery keeps the first value of each key, as QUrlQuery returned it.
 type linkQuery struct {
-	values map[string]string
-	raw    map[string]string
+	conflictingVerification string
+	values                  map[string]string
+	raw                     map[string]string
 }
 
 func parseLinkQuery(rawQuery string) linkQuery {
@@ -159,7 +160,10 @@ func parseLinkQuery(rawQuery string) linkQuery {
 		}
 		key, value, _ := strings.Cut(item, "=")
 		key = unescapeLinkText(key)
-		if _, seen := q.values[key]; seen {
+		if previous, seen := q.values[key]; seen {
+			if (key == "vcn" || key == "pqv") && previous != unescapeLinkText(value) {
+				q.conflictingVerification = key
+			}
 			continue
 		}
 		q.values[key] = unescapeLinkText(value)
@@ -230,6 +234,14 @@ func goDuration(value string) string {
 	return value
 }
 
+func peerNames(value string) ([]string, error) {
+	names := linkList(value)
+	if len(names) == 0 && strings.TrimSpace(value) != "" {
+		return nil, invalidPeerNames()
+	}
+	return names, nil
+}
+
 // linkList splits a comma list, trimmed and without empty items: an empty ALPN entry makes Go abort every handshake.
 func linkList(value string) []string {
 	var items []string
@@ -292,6 +304,19 @@ const echPEMBegin, echPEMEnd = "-----BEGIN ECH CONFIGS-----", "-----END ECH CONF
 // linkTLS reads the TLS keys of a link. TLS is on when forced by the protocol, for security=tls or reality, or for
 // an sni unless security turns it off. Off returns the zero TLS: the other keys mean nothing then.
 func linkTLS(q linkQuery, forced bool) (TLS, error) {
+	if q.conflictingVerification != "" || q.trimmed("vcn") != "" || q.trimmed("pqv") != "" {
+		return TLS{}, NewProblem(ProblemVerificationMode, "additional certificate checks require VLESS").AsUnsupported()
+	}
+	return parseLinkTLS(q, forced)
+}
+
+func parseLinkTLS(q linkQuery, forced bool) (TLS, error) {
+	switch q.conflictingVerification {
+	case "pqv":
+		return TLS{}, NewProblem(ProblemVerificationConflict, "conflicting pqv values").In("tls.mldsa65Verify")
+	case "vcn":
+		return TLS{}, NewProblem(ProblemVerificationConflict, "conflicting vcn values").In("tls.verifyPeerCertByName")
+	}
 	var t TLS
 	security := strings.ToLower(q.trimmed("security"))
 	off := security == "none" || security == "false" || security == "0"
@@ -308,6 +333,12 @@ func linkTLS(q linkQuery, forced bool) (TLS, error) {
 	}
 	if !off && t.ServerName != "" {
 		t.Enabled = true
+	}
+	if q.trimmed("pqv") != "" && security != "reality" {
+		return TLS{}, NewProblem(ProblemVerificationMode, "ML-DSA-65 verification requires REALITY").In("tls.mldsa65Verify")
+	}
+	if q.trimmed("vcn") != "" && !t.Enabled {
+		return TLS{}, NewProblem(ProblemVerificationMode, "checking certificate names requires TLS").In("tls.verifyPeerCertByName")
 	}
 	// Without the key REALITY would silently become plain TLS.
 	if security == "reality" && !q.has("pbk") {
@@ -335,12 +366,16 @@ func linkTLS(q linkQuery, forced bool) (TLS, error) {
 		return TLS{}, err
 	}
 	t.CertificateSHA256 = pins
+	if t.VerifyPeerCertByName, err = peerNames(q.get("vcn")); err != nil {
+		return TLS{}, err
+	}
 
 	if fingerprint := strings.ToLower(q.trimmed("fp")); slices.Contains(linkFingerprints, fingerprint) {
 		t.UTLS = UTLS{Enabled: true, Fingerprint: fingerprint}
 	}
 	if q.has("pbk") {
 		t.Reality = Reality{Enabled: true, PublicKey: linkRealityKey(q.get("pbk")), ShortID: q.trimmed("sid")}
+		t.Reality.MLDSA65Verify = q.trimmed("pqv")
 		if spiderX := q.get("spx"); strings.TrimSpace(spiderX) == "" || strings.HasPrefix(strings.TrimSpace(spiderX), "/") {
 			t.Reality.SpiderX = spiderX
 		}

@@ -282,6 +282,22 @@ export const ProblemRealityKey = "reality_key";
 /**
  * Reasons of a Problem.
  */
+export const ProblemRealityMLDSA = "reality_mldsa";
+/**
+ * Reasons of a Problem.
+ */
+export const ProblemPeerNames = "peer_names";
+/**
+ * Reasons of a Problem.
+ */
+export const ProblemVerificationMode = "verification_mode";
+/**
+ * Reasons of a Problem.
+ */
+export const ProblemVerificationConflict = "verification_conflict";
+/**
+ * Reasons of a Problem.
+ */
 export const ProblemRealityShortID = "reality_short_id";
 /**
  * Reasons of a Problem.
@@ -967,8 +983,16 @@ export interface TLS {
   min_version?: string;
   max_version?: string;
   /**
-   * CertificateSHA256 pins the server certificate, base64 SHA-256 of its DER form. A pin replaces the CA check,
-   * so it holds with Insecure too.
+   * UseSystemCA selects the system root store instead of Xray's built-in roots.
+   */
+  use_system_ca?: boolean;
+  /**
+   * VerifyPeerCertByName checks these names instead of SNI on VLESS with Xray.
+   */
+  verify_peer_cert_by_name?: string[];
+  /**
+   * CertificateSHA256 pins a certificate by its DER digest. Xray accepts a matching leaf immediately,
+   * but still verifies the name when the pin identifies an issuing CA.
    */
   certificate_sha256?: string[];
   /**
@@ -1003,6 +1027,7 @@ export interface UTLS {
   fingerprint?: string;
 }
 export interface Reality {
+  mldsa65_verify?: string;
   enabled?: boolean;
   public_key?: string;
   short_id?: string;

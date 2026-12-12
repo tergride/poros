@@ -152,24 +152,28 @@ type xrayStreamJSON struct {
 }
 
 type xrayTLSJSON struct {
-	ServerName           string         `json:"serverName"`
-	AllowInsecure        xrayFlag       `json:"allowInsecure"`
-	ALPN                 xrayStringList `json:"alpn"`
-	Fingerprint          string         `json:"fingerprint"`
-	MinVersion           string         `json:"minVersion"`
-	MaxVersion           string         `json:"maxVersion"`
-	PinnedPeerCertSha256 string         `json:"pinnedPeerCertSha256"`
-	VerifyPeerCertByName string         `json:"verifyPeerCertByName"`
-	ECHConfigList        string         `json:"echConfigList"`
+	ServerName           string            `json:"serverName"`
+	AllowInsecure        xrayFlag          `json:"allowInsecure"`
+	ALPN                 xrayStringList    `json:"alpn"`
+	Fingerprint          string            `json:"fingerprint"`
+	MinVersion           string            `json:"minVersion"`
+	MaxVersion           string            `json:"maxVersion"`
+	PinnedPeerCertSha256 string            `json:"pinnedPeerCertSha256"`
+	VerifyPeerCertByName string            `json:"verifyPeerCertByName"`
+	UseSystemCA          bool              `json:"useSystemCA"`
+	DisableSystemRoot    bool              `json:"disableSystemRoot"`
+	Certificates         []json.RawMessage `json:"certificates"`
+	ECHConfigList        string            `json:"echConfigList"`
 }
 
 type xrayRealityJSON struct {
-	ServerName  string `json:"serverName"`
-	Fingerprint string `json:"fingerprint"`
-	Password    string `json:"password"`
-	PublicKey   string `json:"publicKey"`
-	ShortID     string `json:"shortId"`
-	SpiderX     string `json:"spiderX"`
+	MLDSA65Verify string `json:"mldsa65Verify"`
+	ServerName    string `json:"serverName"`
+	Fingerprint   string `json:"fingerprint"`
+	Password      string `json:"password"`
+	PublicKey     string `json:"publicKey"`
+	ShortID       string `json:"shortId"`
+	SpiderX       string `json:"spiderX"`
 }
 
 type xrayRawJSON struct {
@@ -260,7 +264,7 @@ func xrayServer(protocol string, raw json.RawMessage, direct []string) (Profile,
 	p := Profile{Server: server, ServerPort: port.number}
 
 	if protocol == "hysteria" {
-		if p.Hysteria2, err = xrayHysteria2(&s, stream, server); err != nil {
+		if p.Hysteria2, err = xrayHysteria2(&s, stream); err != nil {
 			return Profile{}, err
 		}
 		p.Type = TypeHysteria2
@@ -278,7 +282,7 @@ func xrayServer(protocol string, raw json.RawMessage, direct []string) (Profile,
 	if err != nil {
 		return Profile{}, err
 	}
-	tls, err := xrayTLS(stream, server, false)
+	tls, err := xrayTLS(stream, false)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -578,6 +582,38 @@ func xrayMembers(raw json.RawMessage) []xrayMember {
 	return members
 }
 
+// The download leg is stored as raw JSON, including security settings independent of the upload.
+func validateDownloadVerification(x XHTTP) error {
+	if len(x.Extra) == 0 || x.Mode == "stream-one" {
+		return nil
+	}
+	var extra struct {
+		Download *struct {
+			Security string `json:"security"`
+			TLS      struct {
+				Names string `json:"verifyPeerCertByName"`
+			} `json:"tlsSettings"`
+			Reality struct {
+				Key string `json:"mldsa65Verify"`
+			} `json:"realitySettings"`
+		} `json:"downloadSettings"`
+	}
+	if err := json.Unmarshal(x.Extra, &extra); err != nil {
+		return NewProblem(ProblemNotJSONObject, "invalid XHTTP download settings").In("transport.xhttpExtra")
+	}
+	leg := extra.Download
+	if leg == nil {
+		return nil
+	}
+	names, err := peerNames(leg.TLS.Names)
+	if err != nil {
+		return err
+	}
+	reality := strings.EqualFold(leg.Security, "reality")
+	t := TLS{Enabled: reality || strings.EqualFold(leg.Security, "tls"), VerifyPeerCertByName: names, Reality: Reality{Enabled: reality, MLDSA65Verify: leg.Reality.Key}}
+	return t.validateVerification()
+}
+
 // xrayDownloadChain refuses an XHTTP download leg that dials through another outbound.
 func xrayDownloadChain(extra json.RawMessage) error {
 	var leg struct {
@@ -596,16 +632,20 @@ func xrayDownloadChain(extra json.RawMessage) error {
 
 // xrayTLS reads the security block that security selects, as Xray does. forced is for a protocol that always runs
 // over TLS.
-func xrayTLS(stream *xrayStreamJSON, server string, forced bool) (TLS, error) {
+func xrayTLS(stream *xrayStreamJSON, forced bool) (TLS, error) {
 	security := strings.ToLower(strings.TrimSpace(stream.Security))
 	if forced && (security == "" || security == "none") {
 		security = "tls"
+	}
+	if (stream.RealitySettings != nil && strings.TrimSpace(stream.RealitySettings.MLDSA65Verify) != "" && security != "reality") ||
+		(stream.TLSSettings != nil && (stream.TLSSettings.UseSystemCA || strings.TrimSpace(stream.TLSSettings.VerifyPeerCertByName) != "") && security != "tls") {
+		return TLS{}, NewProblem(ProblemVerificationMode, "wrong security mode for VLESS verification")
 	}
 	switch security {
 	case "", "none":
 		return TLS{}, nil
 	case "tls":
-		return xrayTLSSettings(stream.TLSSettings, server)
+		return xrayTLSSettings(stream.TLSSettings)
 	case "reality":
 		return xrayReality(stream.RealitySettings)
 	case "xtls":
@@ -615,11 +655,15 @@ func xrayTLS(stream *xrayStreamJSON, server string, forced bool) (TLS, error) {
 	}
 }
 
-func xrayTLSSettings(c *xrayTLSJSON, server string) (TLS, error) {
+func xrayTLSSettings(c *xrayTLSJSON) (TLS, error) {
 	t := TLS{Enabled: true}
 	if c == nil {
 		return t, nil
 	}
+	if c.DisableSystemRoot || len(c.Certificates) != 0 {
+		return TLS{}, unsupported("custom TLS certificate stores are not supported")
+	}
+	t.UseSystemCA = c.UseSystemCA
 	t.ServerName = c.ServerName
 	t.Insecure = bool(c.AllowInsecure)
 	// Xray takes a list or one comma-separated string; list items are split on commas too.
@@ -637,16 +681,8 @@ func xrayTLSSettings(c *xrayTLSJSON, server string) (TLS, error) {
 		return TLS{}, err
 	}
 	t.CertificateSHA256 = pins
-	// Xray then checks the certificate against these names instead of the server name. Without a pin, which
-	// replaces the check, dropping them would refuse a server whose certificate is not for the name it is sent.
-	if names := linkList(c.VerifyPeerCertByName); len(names) > 0 && len(pins) == 0 {
-		name := t.ServerName
-		if name == "" {
-			name = server
-		}
-		if len(names) != 1 || !strings.EqualFold(names[0], name) {
-			return TLS{}, unsupported("verifyPeerCertByName is not supported: the certificate can only be checked against the server name")
-		}
+	if t.VerifyPeerCertByName, err = peerNames(c.VerifyPeerCertByName); err != nil {
+		return TLS{}, err
 	}
 	if fingerprint := strings.ToLower(strings.TrimSpace(c.Fingerprint)); slices.Contains(linkFingerprints, fingerprint) {
 		t.UTLS = UTLS{Enabled: true, Fingerprint: fingerprint}
@@ -688,6 +724,7 @@ func xrayReality(c *xrayRealityJSON) (TLS, error) {
 	}
 	t := TLS{Enabled: true, ServerName: c.ServerName, Reality: Reality{
 		Enabled: true, PublicKey: key, ShortID: strings.TrimSpace(c.ShortID),
+		MLDSA65Verify: strings.TrimSpace(c.MLDSA65Verify),
 	}}
 	if fingerprint := strings.ToLower(strings.TrimSpace(c.Fingerprint)); slices.Contains(linkFingerprints, fingerprint) {
 		t.UTLS = UTLS{Enabled: true, Fingerprint: fingerprint}
@@ -701,7 +738,7 @@ func xrayReality(c *xrayRealityJSON) (TLS, error) {
 
 // xrayHysteria2 reads Xray's Hysteria2: version 2 in settings, the password in hysteriaSettings, and the obfuscation,
 // port hopping and bandwidth in finalmask.
-func xrayHysteria2(s *xraySettingsJSON, stream *xrayStreamJSON, server string) (*Hysteria2, error) {
+func xrayHysteria2(s *xraySettingsJSON, stream *xrayStreamJSON) (*Hysteria2, error) {
 	h := &Hysteria2{}
 	versions := []xrayInt{s.Version}
 	if c := stream.HysteriaSettings; c != nil {
@@ -720,9 +757,12 @@ func xrayHysteria2(s *xraySettingsJSON, stream *xrayStreamJSON, server string) (
 	if err := xrayFinalMask(stream.FinalMask, h); err != nil {
 		return nil, err
 	}
-	tls, err := xrayTLS(stream, server, true)
+	tls, err := xrayTLS(stream, true)
 	if err != nil {
 		return nil, err
+	}
+	if tls.needsXrayVerification() {
+		return nil, unsupported("extra verification needs VLESS")
 	}
 	h.TLS = quicLinkTLS(tls)
 	return h, nil

@@ -142,6 +142,7 @@ func TestClashProxies(t *testing.T) {
     uuid: b831381d-6324-4d53-ad4f-8cda48b30811
     tls: true
     servername: x2.example.com
+    name-cert-verify: up.example.com
     alpn: [h2]
     network: xhttp
     xhttp-opts:
@@ -149,18 +150,19 @@ func TestClashProxies(t *testing.T) {
       download-settings:
         server: 2001:DB8::9
         servername: dl.example.com
+        name-cert-verify: down.example.com
         client-fingerprint: none
         fingerprint: 00:01:02:03:04:05:06:07:08:09:0A:0B:0C:0D:0E:0F:10:11:12:13:14:15:16:17:18:19:1a:1b:1c:1d:1e:1f
         host: dl.example.com
 `,
 			want: Profile{Type: TypeVLESS, Name: "XHTTP TLS", Server: "x2.example.com", ServerPort: 443, VLESS: &VLESS{
 				UUID: testUUID,
-				TLS:  TLS{Enabled: true, ServerName: "x2.example.com", ALPN: []string{"h2"}},
+				TLS:  TLS{Enabled: true, ServerName: "x2.example.com", ALPN: []string{"h2"}, VerifyPeerCertByName: []string{"up.example.com"}},
 				Transport: Transport{Type: TransportXHTTP, Path: "/up", XHTTP: XHTTP{Mode: "auto",
 					Extra: json.RawMessage(`{"downloadSettings":{"address":"2001:db8::9","network":"xhttp","port":443,` +
 						`"security":"tls","tlsSettings":{"alpn":["h2"],"fingerprint":"unsafe",` +
 						`"pinnedPeerCertSha256":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",` +
-						`"serverName":"dl.example.com"},"xhttpSettings":{"host":"dl.example.com","mode":"auto","path":"/up"}}}`)}},
+						`"serverName":"dl.example.com","verifyPeerCertByName":"down.example.com"},"xhttpSettings":{"host":"dl.example.com","mode":"auto","path":"/up"}}}`)}},
 			}},
 		},
 		{

@@ -435,6 +435,48 @@ func TestParseLinkRejects(t *testing.T) {
 	}
 }
 
+func TestVLESSVerification(t *testing.T) {
+	const root = "vless://" + testUUID + "@example.com:443?sni=front.example.com&security="
+	const reality = "reality&pbk=" + testPBK
+	key := base64.RawURLEncoding.EncodeToString(make([]byte, 1952))
+	for _, query := range []string{"tls&vcn=a.example.com%2Cb.example.com", reality + "&pqv=" + key} {
+		p, err := ParseLink(root + query)
+		if err != nil || !p.VLESS.NeedsXray() {
+			t.Fatalf("expected Xray: %v", err)
+		}
+		if p.VLESS.TLS.ServerName != "front.example.com" {
+			t.Fatal("the certificate name replaced SNI")
+		}
+		for _, link := range []string{ShareLink(p), PorosLink(p)} {
+			got, err := ParseLink(link)
+			if err != nil || !reflect.DeepEqual(got, p) {
+				t.Fatalf("verification lost on round trip: %v", err)
+			}
+		}
+		if !strings.HasPrefix(ShareLink(p), "vless://") {
+			t.Fatal("unexpected fallback to a private link")
+		}
+	}
+	for _, q := range []string{
+		"tls&vcn=,", "tls&vcn=bad..name", "tls&vcn=host:443", "tls&vcn=*.example",
+		"tls&vcn=front.example&vcn=other.example", "none&vcn=a.example", reality + "&vcn=a.example",
+		reality + "&pqv=invalid", reality + "&pqv=" + key + "&pqv=other", "tls&pqv=" + key,
+		"reality&pqv=" + key, reality + "&pqv=" + key + "=", "tls&vcn=abc.example&allowInsecure=1",
+	} {
+		if _, err := ParseLink(root + q); err == nil || strings.Contains(err.Error(), key) {
+			t.Fatal("accepted invalid verification or disclosed the key")
+		}
+	}
+	p, err := ParseLink(root + "tls&vcn=&pqv=")
+	if err != nil || p.VLESS.NeedsXray() {
+		t.Fatal("empty parameters changed the selected core")
+	}
+	d := mustParseDocument(t, "proxies:\n  - {name: V, type: vless, server: v.example.com, port: 443, uuid: "+testUUID+", tls: true, servername: front.example.com, name-cert-verify: cert.example.com}")
+	if len(d.Profiles) != 1 || !reflect.DeepEqual(d.Profiles[0].VLESS.TLS.VerifyPeerCertByName, []string{"cert.example.com"}) {
+		t.Fatalf("Clash certificate name: %+v", d.Skipped)
+	}
+}
+
 func TestShadowsocksCipherAliases(t *testing.T) {
 	for _, prefix := range []string{"chacha20", "xchacha20"} {
 		method := prefix + "-poly1305"

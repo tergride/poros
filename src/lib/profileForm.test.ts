@@ -40,6 +40,10 @@ describe('the profile editor', () => {
     const reality = { type: 'vless', vless: { tls: { enabled: true, reality: { enabled: true } } } }
     expect(fieldState(field('vless.tls.ech.enabled'), reality)).toBe('inactive')
     expect(fieldState(field('vless.tls.reality.public_key'), reality)).toBe('active')
+    expect(fieldState(field('vless.tls.reality.mldsa65_verify'), reality)).toBe('active')
+    expect(fieldState(field('vless.tls.verify_peer_cert_by_name'), reality)).toBe('hidden')
+    expect(fieldState(field('vless.tls.reality.mldsa65_verify'), ws)).toBe('hidden')
+    expect(fieldState(field('vless.tls.verify_peer_cert_by_name'), ws)).toBe('active')
   })
 
   it('saves no value of a field that does not apply, and keeps a path another field uses', () => {

@@ -291,6 +291,7 @@ type clashProxy struct {
 	ServerName        clashString                `yaml:"servername"`
 	SNI               clashString                `yaml:"sni"`
 	SkipCertVerify    clashBool                  `yaml:"skip-cert-verify"`
+	NameCertVerify    clashString                `yaml:"name-cert-verify"`
 	DisableSNI        clashBool                  `yaml:"disable-sni"`
 	ALPN              clashList                  `yaml:"alpn"`
 	ClientFingerprint clashString                `yaml:"client-fingerprint"`
@@ -458,6 +459,7 @@ type clashXHTTPDownload struct {
 	ServerName        *clashString                `yaml:"servername"`
 	ClientFingerprint *clashString                `yaml:"client-fingerprint"`
 	Fingerprint       *clashString                `yaml:"fingerprint"`
+	NameCertVerify    *clashString                `yaml:"name-cert-verify"`
 	RealityOpts       *clashMap[clashRealityOpts] `yaml:"reality-opts"`
 	Padding           clashXHTTPPadding           `yaml:",inline"`
 	ReuseSettings     clashMap[clashXHTTPReuse]   `yaml:"reuse-settings"`
@@ -894,6 +896,9 @@ func (p *clashProxy) serverName() string {
 // tls reads the TLS keys when on. mihomo's fingerprint is the certificate pin in hex, client-fingerprint the uTLS
 // hello, where none turns uTLS off.
 func (p *clashProxy) tls(on bool) (TLS, error) {
+	if !on && strings.TrimSpace(string(p.NameCertVerify)) != "" {
+		return TLS{}, NewProblem(ProblemVerificationMode, "checking certificate names requires TLS")
+	}
 	if !on {
 		return TLS{}, nil
 	}
@@ -912,6 +917,9 @@ func (p *clashProxy) tls(on bool) (TLS, error) {
 	}
 	var err error
 	if t.CertificateSHA256, err = linkCertificatePins(string(p.Fingerprint)); err != nil {
+		return TLS{}, err
+	}
+	if t.VerifyPeerCertByName, err = peerNames(string(p.NameCertVerify)); err != nil {
 		return TLS{}, err
 	}
 	if p.RealityOpts.set {
@@ -1178,6 +1186,13 @@ func (p *clashProxy) xhttpDownload(s clashXHTTPDownload) (map[string]any, error)
 	fingerprint := strings.ToLower(pick(s.ClientFingerprint, string(p.ClientFingerprint)))
 	known := slices.Contains(linkFingerprints, fingerprint)
 
+	names, err := peerNames(pick(s.NameCertVerify, string(p.NameCertVerify)))
+	if err != nil {
+		return nil, err
+	}
+	if len(names) > 0 && (!tlsOn || strings.TrimSpace(string(reality.PublicKey)) != "") {
+		return nil, NewProblem(ProblemVerificationMode, "the download leg needs TLS to verify certificate names")
+	}
 	if key := strings.TrimSpace(string(reality.PublicKey)); key != "" {
 		settings := map[string]any{"show": false, "publicKey": linkRealityKey(key)}
 		if serverName != "" {
@@ -1218,6 +1233,9 @@ func (p *clashProxy) xhttpDownload(s clashXHTTPDownload) (map[string]any, error)
 		}
 		if len(pins) > 0 {
 			settings["pinnedPeerCertSha256"] = clashHexPins(pins)
+		}
+		if len(names) > 0 {
+			settings["verifyPeerCertByName"] = strings.Join(names, ",")
 		}
 		leg["security"], leg["tlsSettings"] = "tls", settings
 	}

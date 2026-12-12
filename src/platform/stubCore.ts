@@ -543,10 +543,11 @@ function validProfile(p: Profile): boolean {
 /** The forms of core/profile/fields.go, which TestStubForms in core/engine keeps the same. */
 const forms = stubForms as ServerForms
 
-/** The rules of servers.check as far as screens need them: Xray for XHTTP and VLESS encryption, the link once valid. */
+/** The rules of servers.check as far as screens need them. */
 function checkProfile(p: Profile): ServerCheck {
   const vless = p.vless
-  const core = vless && (vless.encryption || vless.transport?.type === 'xhttp') ? CoreXray : CoreSingBox
+  const verification = vless?.tls?.use_system_ca || vless?.tls?.reality?.mldsa65_verify || vless?.tls?.verify_peer_cert_by_name?.length
+  const core = vless && (verification || vless.encryption || vless.transport?.type === 'xhttp') ? CoreXray : CoreSingBox
   if (!forms.forms.some((f) => f.type === p.type)) {
     return { core, problem: { reason: ProblemUnknownType, value: p.type, text: `unknown server type "${p.type}"` }, link: '' }
   }
@@ -593,6 +594,19 @@ function readThroneLink(data: string): Profile | null {
 function writeShareLink(p: Profile): string {
   const scheme = Object.keys(shareSchemes).find((key) => shareSchemes[key] === p.type)!
   const host = p.server.includes(':') ? `[${p.server}]` : p.server
+  const tls = p.vless?.tls
+  if (tls?.use_system_ca) return 'poros://add/' + encodeBase64(JSON.stringify(p))
+  if (p.vless && (tls?.verify_peer_cert_by_name?.length || tls?.reality?.mldsa65_verify)) {
+    const url = new URL(`vless://${host}:${p.server_port}`)
+    url.username = p.vless.uuid
+    url.hash = p.name ?? ''
+    url.searchParams.set('security', tls.reality?.enabled ? 'reality' : 'tls')
+    if (tls.server_name) url.searchParams.set('sni', tls.server_name)
+    if (tls.reality?.public_key) url.searchParams.set('pbk', tls.reality.public_key)
+    if (tls.reality?.mldsa65_verify) url.searchParams.set('pqv', tls.reality.mldsa65_verify)
+    if (tls.verify_peer_cert_by_name?.length) url.searchParams.set('vcn', tls.verify_peer_cert_by_name.join(','))
+    return url.href
+  }
   return `${scheme}://${host}:${p.server_port}` + (p.name ? '#' + encodeURIComponent(p.name) : '')
 }
 
@@ -605,6 +619,22 @@ function readShareLink(line: string): Profile | null {
     const type = shareSchemes[url.protocol.slice(0, -1).toLowerCase()]
     if (!type || !url.hostname || !url.port) return null
     const name = decodeURIComponent(url.hash.slice(1))
+    const q = url.searchParams
+    if (type === 'vless' && (q.get('pqv') || q.get('vcn'))) {
+      const reality = q.get('security') === 'reality'
+      return {
+        type, name, server: url.hostname, server_port: Number(url.port),
+        vless: {
+          uuid: url.username,
+          tls: {
+            enabled: true,
+            server_name: q.get('sni') || undefined,
+            verify_peer_cert_by_name: q.get('vcn')?.split(',').map((s) => s.trim()).filter(Boolean),
+            reality: reality ? { enabled: true, public_key: q.get('pbk') || '', mldsa65_verify: q.get('pqv') || '' } : undefined,
+          },
+        },
+      }
+    }
     return { type, name, server: url.hostname, server_port: Number(url.port), [type]: {} }
   } catch {
     return null

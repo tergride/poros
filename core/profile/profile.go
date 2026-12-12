@@ -357,8 +357,12 @@ type TLS struct {
 	// MinVersion and MaxVersion are "1.0" to "1.3".
 	MinVersion string `json:"min_version,omitempty"`
 	MaxVersion string `json:"max_version,omitempty"`
-	// CertificateSHA256 pins the server certificate, base64 SHA-256 of its DER form. A pin replaces the CA check,
-	// so it holds with Insecure too.
+	// UseSystemCA selects the system root store instead of Xray's built-in roots.
+	UseSystemCA bool `json:"use_system_ca,omitempty"`
+	// VerifyPeerCertByName checks these names instead of SNI on VLESS with Xray.
+	VerifyPeerCertByName []string `json:"verify_peer_cert_by_name,omitempty"`
+	// CertificateSHA256 pins a certificate by its DER digest. Xray accepts a matching leaf immediately,
+	// but still verifies the name when the pin identifies an issuing CA.
 	CertificateSHA256 []string `json:"certificate_sha256,omitempty"`
 	// CertificatePublicKeySHA256 pins the server key, base64 SHA-256 of the SubjectPublicKeyInfo.
 	CertificatePublicKeySHA256 []string `json:"certificate_public_key_sha256,omitempty"`
@@ -386,9 +390,10 @@ type UTLS struct {
 }
 
 type Reality struct {
-	Enabled   bool   `json:"enabled,omitempty"`
-	PublicKey string `json:"public_key,omitempty"`
-	ShortID   string `json:"short_id,omitempty"`
+	MLDSA65Verify string `json:"mldsa65_verify,omitempty"`
+	Enabled       bool   `json:"enabled,omitempty"`
+	PublicKey     string `json:"public_key,omitempty"`
+	ShortID       string `json:"short_id,omitempty"`
 	// SpiderX is the path Xray's REALITY client crawls; sing-box ignores it.
 	SpiderX string `json:"spider_x,omitempty"`
 }

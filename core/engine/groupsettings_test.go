@@ -2,6 +2,7 @@ package engine
 
 import (
 	"crypto/tls"
+	"encoding/base64"
 	"net/http"
 	"reflect"
 	"testing"
@@ -12,6 +13,26 @@ import (
 
 func trojanLink(host, name string) string {
 	return "trojan://secret@" + host + ":443?security=tls&type=ws&path=%2Fws#" + name
+}
+
+func TestSubscriptionKeepsDistinctVLESSVerification(t *testing.T) {
+	const root = "vless://" + testUUID + "@edge.example:443?sni=front.example&security="
+	const signed = "reality&pbk=Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAw&pqv="
+	key := make([]byte, 1952)
+	first := base64.RawURLEncoding.EncodeToString(key)
+	key[0] = 1
+	second := base64.RawURLEncoding.EncodeToString(key)
+	var profiles []profile.Profile
+	for _, query := range []string{"tls&vcn=a.example", "tls&vcn=b.example", signed + first, signed + second, signed + first} {
+		p, err := profile.ParseLink(root + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profiles = append(profiles, p)
+	}
+	if got := afterDownload(GroupSettings{RemoveDuplicates: true}, profiles); !reflect.DeepEqual(got, profiles[:4]) {
+		t.Fatal("only identical verification settings should merge")
+	}
 }
 
 func TestConfigureGroup(t *testing.T) {

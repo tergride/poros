@@ -7,6 +7,7 @@ import {
   ConnectionRunning,
   ConnectionStarting,
   CoreSingBox,
+  CoreXray,
   EventConnectionChanged,
   EventKillSwitchChanged,
   EventNetworkChanged,
@@ -54,6 +55,7 @@ import {
   MethodServersDeepLinks,
   MethodServersExport,
   MethodServersLinks,
+  MethodServersCheck,
   MethodServersGet,
   MethodServersList,
   MethodServersMove,
@@ -226,6 +228,17 @@ ${vless('se.example.com', 'Sweden')}` })
     expect((await core.call(MethodLinksParse, { link: throne })).server).toEqual(
       expect.objectContaining({ name: 'Throne', protocol: 'trojan', host: 'th.example.com', port: 8443 }),
     )
+  })
+
+  it('keeps certificate names separate from SNI when sharing a VLESS profile', async () => {
+    const core = createStubCore()
+    const text = 'vless://id@edge.example:443?security=tls&sni=front.example&vcn=a.example%2Cb.example'
+    const added = await core.call(MethodServersAdd, { groupId: '', newGroup: 'Mine', text })
+    const id = added.ids[0]!
+    const { profile } = await core.call(MethodServersGet, { id })
+    expect(profile.vless?.tls?.verify_peer_cert_by_name).toEqual(['a.example', 'b.example'])
+    expect((await core.call(MethodServersCheck, { id, groupId: added.group.id, profile })).core).toBe(CoreXray)
+    expect((await core.call(MethodServersLinks, { ids: [id] })).links).toEqual([text])
   })
 
   it('gives servers back as links and as an outbound', async () => {

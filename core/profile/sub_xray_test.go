@@ -9,6 +9,7 @@ import (
 )
 
 func TestXrayOutbound(t *testing.T) {
+	pqv := strings.Repeat("A", 2603)
 	tests := []struct {
 		name string
 		json string
@@ -95,7 +96,7 @@ func TestXrayOutbound(t *testing.T) {
 			want: Profile{Type: TypeVLESS, Server: "ws.example.com", ServerPort: 443, VLESS: &VLESS{
 				UUID: testUUID, PacketEncoding: "xudp",
 				TLS: TLS{Enabled: true, ServerName: "ws.example.com", Insecure: true, ALPN: []string{"h2", "http/1.1"},
-					MinVersion: "1.2", CertificateSHA256: []string{testSS2022Key}, UTLS: UTLS{Enabled: true, Fingerprint: "chrome"},
+					MinVersion: "1.2", CertificateSHA256: []string{testSS2022Key}, VerifyPeerCertByName: []string{"other.example.com"}, UTLS: UTLS{Enabled: true, Fingerprint: "chrome"},
 					ECH: ECH{Enabled: true, Config: []string{echPEMBegin, "AEX+DQBBpQAgACB", echPEMEnd}}},
 				Transport: Transport{Type: TransportWebSocket, Host: "cdn.example.com", Path: "/ray",
 					Headers: map[string]string{"User-Agent": "curl"}, MaxEarlyData: 2048, EarlyDataHeaderName: "Sec-WebSocket-Protocol"},
@@ -110,7 +111,7 @@ func TestXrayOutbound(t *testing.T) {
 					"grpcSettings": {"serviceName": "gun/svc", "multiMode": true, "authority": "a.example.com", "user_agent": "x"}}}`,
 			want: Profile{Type: TypeVLESS, Server: "grpc.example.com", ServerPort: 443, VLESS: &VLESS{
 				UUID: testUUID, PacketEncoding: "xudp",
-				TLS:       TLS{Enabled: true, ServerName: "grpc.example.com"},
+				TLS:       TLS{Enabled: true, ServerName: "grpc.example.com", VerifyPeerCertByName: []string{"GRPC.example.com"}},
 				Transport: Transport{Type: TransportGRPC, ServiceName: "gun/svc"},
 			}},
 		},
@@ -133,11 +134,11 @@ func TestXrayOutbound(t *testing.T) {
 					"encryption": "none", "flow": "xtls-rprx-vision"},
 				"streamSettings": {"network": "grpc", "security": "Reality", "grpcSettings": {"serviceName": "svc"},
 					"realitySettings": {"serverName": "r.example.com", "fingerprint": "unsafe", "publicKey": "` + testPBK + `",
-						"spiderX": "abc", "mldsa65Verify": "verify-key"}}}`,
+						"spiderX": "abc", "mldsa65Verify": "` + pqv + `"}}}`,
 			want: Profile{Type: TypeVLESS, Server: "r.example.com", ServerPort: 443, VLESS: &VLESS{
 				UUID: testUUID, PacketEncoding: "xudp",
 				TLS: TLS{Enabled: true, ServerName: "r.example.com",
-					Reality: Reality{Enabled: true, PublicKey: testPBK}},
+					Reality: Reality{Enabled: true, PublicKey: testPBK, MLDSA65Verify: pqv}},
 				Transport: Transport{Type: TransportGRPC, ServiceName: "svc"},
 			}},
 		},
@@ -348,8 +349,9 @@ func TestXrayOutboundRejects(t *testing.T) {
 			`through the outbound "relay"`, true},
 		{"bad pin", vless(`{"security": "tls", "tlsSettings": {"allowInsecure": true, "pinnedPeerCertSha256": "deadbeef"}}`),
 			`pin "deadbeef"`, false},
-		{"verifyPeerCertByName without a pin", vless(`{"security": "tls", "tlsSettings": {"serverName": "fake.example.com",
-			"verifyPeerCertByName": "real.example.com"}}`), "verifyPeerCertByName", true},
+		{"custom roots cannot be dropped", vless(`{"security":"tls","tlsSettings":{"disableSystemRoot":true,"useSystemCA":true}}`), "custom TLS certificate stores", true},
+		{"invalid verifyPeerCertByName", vless(`{"security": "tls", "tlsSettings": {"serverName": "fake.example.com",
+			"verifyPeerCertByName": ", "}}`), "certificate names", false},
 		{"shadowsocks over ws", `{"protocol": "shadowsocks", "tag": "t", "settings": {"address": "s.example.com", "port": 443,
 			"method": "aes-256-gcm", "password": "secret"}, "streamSettings": {"network": "ws"}}`, "Shadowsocks over the ws transport", true},
 		{"shadowsocks with the http header", `{"protocol": "shadowsocks", "tag": "t", "settings": {"address": "s.example.com",

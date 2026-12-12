@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"golang.org/x/net/idna"
 )
 
 var shadowsocksMethods = []string{
@@ -56,7 +58,15 @@ func (p Profile) Validate() error {
 		if err := requiredField(p.VLESS.UUID, "uuid", "the VLESS UUID"); err != nil {
 			return err
 		}
-		if err := p.VLESS.TLS.validate(p.VLESS.Transport.Type); err != nil {
+		if p.VLESS.Transport.Type == TransportXHTTP {
+			if err := validateDownloadVerification(p.VLESS.Transport.XHTTP); err != nil {
+				return err
+			}
+		}
+		if err := p.VLESS.TLS.validateVerification(); err != nil {
+			return err
+		}
+		if err := p.VLESS.TLS.validateTLS(p.VLESS.Transport.Type); err != nil {
 			return err
 		}
 		if p.VLESS.NeedsXray() {
@@ -286,9 +296,55 @@ func (m *MASQUE) validate() error {
 	return m.TLS.validate("")
 }
 
-// validate refuses TLS settings a core would not start with, or would start and then fail every connection on.
-// transport is the transport type TLS runs over.
 func (t TLS) validate(transport string) error {
+	if t.needsXrayVerification() {
+		return NewProblem(ProblemVerificationMode, "additional certificate checks require VLESS with Xray").AsUnsupported()
+	}
+	return t.validateTLS(transport)
+}
+
+func (t TLS) needsXrayVerification() bool {
+	return t.UseSystemCA || t.Reality.MLDSA65Verify != "" || len(t.VerifyPeerCertByName) > 0
+}
+
+func (t TLS) validateVerification() error {
+	if t.UseSystemCA && (!t.Enabled || t.Reality.Enabled) {
+		return NewProblem(ProblemVerificationMode, "system roots require TLS without REALITY").In("tls.useSystemCA")
+	}
+	if key := t.Reality.MLDSA65Verify; key != "" {
+		if !t.Enabled || !t.Reality.Enabled {
+			return NewProblem(ProblemVerificationMode, "ML-DSA-65 verification requires REALITY").In("tls.mldsa65Verify")
+		}
+		if len(key) != base64.RawURLEncoding.EncodedLen(1952) {
+			return invalidMLDSAKey()
+		}
+		if raw, err := base64.RawURLEncoding.Strict().DecodeString(key); err != nil || len(raw) != 1952 {
+			return invalidMLDSAKey()
+		}
+	}
+	if len(t.VerifyPeerCertByName) != 0 {
+		if !t.Enabled || t.Reality.Enabled {
+			return NewProblem(ProblemVerificationMode, "checking certificate names requires TLS without REALITY").In("tls.verifyPeerCertByName")
+		}
+		for _, name := range t.VerifyPeerCertByName {
+			if addr, err := netip.ParseAddr(name); err == nil && addr.Zone() == "" {
+				continue
+			}
+			ascii, err := idna.Lookup.ToASCII(name)
+			if err != nil || ascii == "" || len(strings.TrimSuffix(ascii, ".")) > 253 || strings.HasPrefix(ascii, ".") || strings.Contains(ascii, "..") {
+				return invalidPeerNames()
+			}
+			for _, label := range strings.Split(strings.TrimSuffix(ascii, "."), ".") {
+				if len(label) > 63 {
+					return invalidPeerNames()
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (t TLS) validateTLS(transport string) error {
 	if transport == TransportQUIC {
 		if !t.Enabled {
 			return NewProblem(ProblemNeedsTLS, "the QUIC transport needs TLS").In("transport.type").About("QUIC")
@@ -330,10 +386,17 @@ func (t TLS) validate(transport string) error {
 	return nil
 }
 
-// NeedsXray tells whether only Xray runs the profile: VLESS encryption, XHTTP, or Xray's HTTP header obfuscation
-// under TLS, which sing-box would send as HTTP/2.
+func invalidMLDSAKey() error {
+	return NewProblem(ProblemRealityMLDSA, "the REALITY ML-DSA-65 public key must be 1952 bytes in unpadded URL-safe base64").In("tls.mldsa65Verify")
+}
+
+func invalidPeerNames() error {
+	return NewProblem(ProblemPeerNames, "expected certificate names or IP addresses").In("tls.verifyPeerCertByName")
+}
+
+// NeedsXray keeps VLESS-specific verification intact even if REALITY would ordinarily run on sing-box.
 func (v *VLESS) NeedsXray() bool {
-	return v.Encryption != "" || v.Transport.Type == TransportXHTTP || (v.Transport.HeaderType == "http" && v.TLS.Enabled)
+	return v.TLS.needsXrayVerification() || v.Encryption != "" || v.Transport.Type == TransportXHTTP || (v.Transport.HeaderType == "http" && v.TLS.Enabled)
 }
 
 // validateSingBox refuses the Xray transports of a protocol only sing-box runs.
@@ -473,7 +536,7 @@ func (n *Naive) validate() error {
 	switch {
 	case !t.Enabled:
 		return NewProblem(ProblemNeedsTLS, "NaiveProxy needs TLS").About("NaiveProxy")
-	case t.Insecure || len(t.CertificateSHA256) > 0 || len(t.CertificatePublicKeySHA256) > 0:
+	case t.needsXrayVerification() || t.Insecure || len(t.CertificateSHA256) > 0 || len(t.CertificatePublicKeySHA256) > 0:
 		return NewProblem(ProblemNaiveCertificate, "NaiveProxy checks the server certificate as a browser does: it cannot skip the check or pin a certificate").AsUnsupported()
 	case t.DisableSNI || len(t.ALPN) > 0 || t.MinVersion != "" || t.MaxVersion != "" || t.UTLS.Enabled || t.Reality.Enabled:
 		return NewProblem(ProblemNaiveTLS, "NaiveProxy takes only the server name and ECH of the TLS settings").AsUnsupported()

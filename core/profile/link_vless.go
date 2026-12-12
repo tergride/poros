@@ -33,7 +33,7 @@ func parseVLESSLink(link string) (Profile, error) {
 	if v.Transport, err = linkTransport(q); err != nil {
 		return Profile{}, err
 	}
-	if v.TLS, err = linkTLS(q, false); err != nil {
+	if v.TLS, err = parseLinkTLS(q, false); err != nil {
 		return Profile{}, err
 	}
 	fitVisionFlow(v)

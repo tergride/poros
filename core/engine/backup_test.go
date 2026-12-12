@@ -31,6 +31,79 @@ func backupSource(t *testing.T) (*Engine, string, string, string) {
 	return e, added.IDs[0], preset.ID, code.ID
 }
 
+func TestVLESSVerificationMigration(t *testing.T) {
+	dir := tempDir(t)
+	e, err := Open(Config{DataDir: dir, Version: "0.8.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newProvider(t)
+	link := "vless://" + testUUID + "@old.example.com:443?security=tls&sni=front.example"
+	p.serve(200, link)
+	sub, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		e.Close()
+		t.Fatal(err)
+	}
+	old, err := e.Servers(ServersQuery{})
+	if err != nil || len(old) != 1 {
+		e.Close()
+		t.Fatal("legacy profile missing")
+	}
+	id := old[0].ID
+	mine, err := e.AddServers(AddServers{NewGroup: "Mine", Text: vless("exit.example", "Exit")})
+	if err != nil {
+		e.Close()
+		t.Fatal(err)
+	}
+	chain, err := e.SaveServer(SaveServer{GroupID: mine.Group.ID, Profile: chainProfile(id, mine.IDs[0])})
+	if err != nil {
+		e.Close()
+		t.Fatal(err)
+	}
+	settings, _ := e.Settings()
+	settings.Server = id
+	if _, err = e.SetSettings(settings); err != nil {
+		e.Close()
+		t.Fatal(err)
+	}
+	e.Close()
+	e, _ = openTest(t, dir)
+	for _, names := range []string{"", "first.example,second.example"} {
+		if names != "" {
+			p.serve(200, link+"&vcn="+names)
+			if _, err = e.UpdateSubscription(t.Context(), sub.Group.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, password := range []string{"", "test password"} {
+			file, err := e.CreateBackup(BackupParts{Parts: []string{BackupProfiles, BackupSettings}, Password: password})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if names == "" && password == "" && strings.Contains(file.Text, "verify_peer_cert_by_name") {
+				t.Fatal("old profile should omit verification names")
+			}
+			target, _ := openTest(t, tempDir(t))
+			if _, err = target.RestoreBackup(BackupRestore{Text: file.Text, Password: password}); err != nil {
+				t.Fatal(err)
+			}
+			settings, err := target.Settings()
+			if err != nil || settings.Server != id {
+				t.Fatal("the selected server changed")
+			}
+			restored, err := target.Server(ByID{ID: chain.ID})
+			if err != nil || restored.Profile.Chain == nil || strings.Join(restored.Profile.Chain.Servers, ",") != id+","+mine.IDs[0] {
+				t.Fatal("chain order changed")
+			}
+			s, err := target.Server(ByID{ID: id})
+			if err != nil || s.Profile.VLESS == nil || s.Profile.VLESS.UUID != testUUID || s.Profile.VLESS.NeedsXray() != (names != "") || strings.Join(s.Profile.VLESS.TLS.VerifyPeerCertByName, ",") != names {
+				t.Fatalf("restored VLESS profile: %v", err)
+			}
+		}
+	}
+}
+
 func TestBackupThereAndBack(t *testing.T) {
 	source, serverID, presetID, codeID := backupSource(t)
 	file, err := source.CreateBackup(BackupParts{Parts: []string{BackupOTP, BackupProfiles, BackupSettings, BackupRouting}})

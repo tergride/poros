@@ -171,6 +171,7 @@ func (w *linkWriter) writeTLS(t TLS, forced bool) {
 		}
 	}
 	w.setIf("sni", t.ServerName)
+	w.setIf("vcn", strings.Join(t.VerifyPeerCertByName, ","))
 	w.setIf("disable_sni", linkBool(t.DisableSNI))
 	w.setIf("allowInsecure", linkBool(t.Insecure))
 	w.setIf("alpn", strings.Join(t.ALPN, ","))
@@ -187,6 +188,7 @@ func (w *linkWriter) writeTLS(t TLS, forced bool) {
 		w.set("pbk", t.Reality.PublicKey)
 		w.setIf("sid", t.Reality.ShortID)
 		w.setIf("spx", t.Reality.SpiderX)
+		w.setIf("pqv", t.Reality.MLDSA65Verify)
 	}
 	w.writeECH(t.ECH)
 }

@@ -204,6 +204,9 @@ func xrayStream(t profile.TLS, tr profile.Transport, host string, replaced bool,
 			"password":    t.Reality.PublicKey,
 			"shortId":     t.Reality.ShortID,
 		}
+		if t.Reality.MLDSA65Verify != "" {
+			reality["mldsa65Verify"] = t.Reality.MLDSA65Verify
+		}
 		if spider := t.Reality.SpiderX; spider != "" {
 			if !strings.HasPrefix(spider, "/") {
 				spider = "/" + spider
@@ -307,6 +310,9 @@ func earlyDataPath(path string, earlyData int) string {
 
 func xrayTLS(t profile.TLS, serverName string) (map[string]any, error) {
 	tls := map[string]any{"serverName": serverName}
+	if t.UseSystemCA {
+		tls["useSystemCA"] = true
+	}
 	if len(t.ALPN) > 0 {
 		tls["alpn"] = t.ALPN
 	}
@@ -318,6 +324,9 @@ func xrayTLS(t profile.TLS, serverName string) (map[string]any, error) {
 	}
 	if t.MaxVersion != "" {
 		tls["maxVersion"] = t.MaxVersion
+	}
+	if len(t.VerifyPeerCertByName) > 0 {
+		tls["verifyPeerCertByName"] = strings.Join(aceList(t.VerifyPeerCertByName), ",")
 	}
 	if len(t.CertificateSHA256) > 0 {
 		pins := make([]string, len(t.CertificateSHA256))
