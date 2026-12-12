@@ -231,6 +231,8 @@ func checkBackupServers(file backupFile) error {
 			return invalidBackup("a group has no ID or the ID of another")
 		case g.Kind != GroupSubscription && g.Kind != GroupManual:
 			return invalidBackup("the group %q is of no known kind", g.ID)
+		case g.Servers != len(file.Servers[g.ID]):
+			return invalidBackup("the profile count of group %q does not match its list", g.ID)
 		case g.Kind == GroupSubscription && (g.URL != "" || len(g.Lost) == 0) && !strings.HasPrefix(g.URL, "http://") && !strings.HasPrefix(g.URL, "https://"):
 			return invalidBackup("the subscription %q has no link", g.ID)
 		}

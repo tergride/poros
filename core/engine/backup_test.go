@@ -134,6 +134,39 @@ func TestBackupOfAnEarlierVersionWithRightsAtSignIn(t *testing.T) {
 	}
 }
 
+func TestBackupRequiresCompleteGroups(t *testing.T) {
+	e, id, _, _ := backupSource(t)
+	export, err := e.CreateBackup(BackupParts{Parts: []string{BackupProfiles}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file backupFile
+	if err := json.Unmarshal([]byte(export.Text), &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []int{0, 2, 1} {
+		file.Groups[0].Servers = count
+		if count == 1 {
+			file.Servers = nil
+		}
+		data, _ := json.Marshal(file)
+		if _, err := e.InspectBackup(BackupText{Text: string(data)}); reason(err) != ReasonInvalidBackup {
+			t.Errorf("inspection with count %d: %v", count, err)
+		}
+		if _, err := e.RestoreBackup(BackupRestore{Text: string(data)}); reason(err) != ReasonInvalidBackup {
+			t.Errorf("restore with count %d: %v", count, err)
+		}
+		if _, found, err := e.serverProfile(id); err != nil || !found {
+			t.Fatalf("original profile lost: %v", err)
+		}
+	}
+	file.Groups[0].Servers = 0
+	data, _ := json.Marshal(file)
+	if info, err := e.RestoreBackup(BackupRestore{Text: string(data)}); err != nil || info.Servers != 0 || info.Groups != 1 {
+		t.Fatalf("empty group: %+v, %v", info, err)
+	}
+}
+
 func TestBackupWithAWrongPartChangesNothing(t *testing.T) {
 	source, _, _, _ := backupSource(t)
 	file, err := source.CreateBackup(BackupParts{Parts: []string{BackupProfiles, BackupOTP}})
