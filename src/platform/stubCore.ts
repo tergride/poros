@@ -951,6 +951,19 @@ export function createStubCore(): CoreClient {
     return structuredClone({ ...copy, default: copy.default || ActionProxy })
   }
 
+  function subscriptionHost(link: string): string {
+    try {
+      const parsed = new URL(link)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error()
+      return parsed.hostname
+    } catch {
+      if (/^[a-z][a-z0-9+.-]*:\/\/\S/i.test(link)) {
+        throw failed(ReasonSingleServer, 'this is a link to one server, not a subscription')
+      }
+      throw failed(ReasonInvalidURL, 'a subscription link starts with http:// or https://')
+    }
+  }
+
   const methods: { [M in CoreMethod]: (params: CoreMethods[M]['params']) => CoreMethods[M]['result'] } = {
     [MethodAppInfo]: () => ({ singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated }),
     [MethodAppDebugInfo]: () => `Poros stub\nsing-box stub, Xray stub\nSettings: ${JSON.stringify({ ...settings, proxyPassword: '' }, null, 2)}\n`,
@@ -985,8 +998,9 @@ export function createStubCore(): CoreClient {
       changed()
       return groupList().find((g) => g.id === id)!
     },
-    [MethodGroupsConfigure]: ({ id, url, settings }) => {
+    [MethodGroupsConfigure]: ({ id, name, url, settings }) => {
       const group = find(id)
+      if (name !== undefined && !name.trim() && group.kind === GroupManual) throw failed(ReasonInvalidValue, 'a group needs a name')
       if (group.kind === GroupManual && url) throw failed(ReasonInvalidValue, "a group of the user's has no URL")
       if (settings.frontProxy && settings.frontProxy === settings.landingProxy) {
         throw failed(ReasonInvalidValue, 'the front and the landing proxy are two servers')
@@ -994,9 +1008,15 @@ export function createStubCore(): CoreClient {
       if ((settings.removeUnavailable || settings.sortByLatency) && !settings.test) {
         throw failed(ReasonInvalidValue, 'removing unavailable servers and sorting by delay go by the test after the update')
       }
+      const link = url.trim()
+      if (link && link !== group.url) {
+        subscriptionHost(link)
+        if (groups.some((g) => g.url === link)) throw failed(ReasonDuplicate, 'this subscription is already added')
+      }
       // A link typed in again is no longer lost.
       const { need, ...kept } = group
-      const configured = url.trim() ? { ...kept, url: url.trim(), settings: { ...settings } } : { ...kept, ...(need && { need }), settings: { ...settings } }
+      const configured = { ...kept, ...(link ? { url: link } : { need }), settings: { ...settings } }
+      if (name !== undefined) configured.name = name.trim() || (configured.url ? subscriptionHost(configured.url) : group.name)
       groups = groups.map((g) => (g.id === id ? configured : g))
       changed(id)
       return groupList().find((g) => g.id === id)!
@@ -1011,17 +1031,7 @@ export function createStubCore(): CoreClient {
     },
     [MethodSubscriptionsAdd]: ({ url, name }) => {
       const link = url.trim()
-      let host: string
-      try {
-        const parsed = new URL(link)
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error()
-        host = parsed.hostname
-      } catch {
-        if (/^[a-z][a-z0-9+.-]*:\/\/\S/i.test(link)) {
-          throw failed(ReasonSingleServer, 'this is a link to one server, not a subscription')
-        }
-        throw failed(ReasonInvalidURL, 'a subscription link starts with http:// or https://')
-      }
+      const host = subscriptionHost(link)
       if (groups.some((g) => g.url === link)) throw failed(ReasonDuplicate, 'this subscription is already added')
       const now = Date.now()
       const sub: Group = {

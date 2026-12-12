@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 
 import { createAppI18n } from '@/i18n'
@@ -10,6 +10,46 @@ import { type SettingsBlock, type SettingsPage, provideSettingsPage, useSettings
 
 describe('the blocks of a settings page', () => {
   beforeEach(() => setActivePinia(createPinia()))
+
+  it.each([0, 12091])('keeps a second edit to %i while the first save is pending', async (value) => {
+    const core = useCoreStore()
+    await core.start()
+    await core.updateSettings({ proxyPort: 0 })
+    let block!: SettingsBlock
+    const wrapper = mount(
+      defineComponent({
+        setup() {
+          block = useSettingsBlock()
+          return () => h('div')
+        },
+      }),
+      { global: { plugins: [createAppI18n(['en'])] } },
+    )
+    const save = core.updateSettings.bind(core)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const pending = vi.spyOn(core, 'updateSettings').mockImplementationOnce(async (patch) => {
+      await gate
+      return save(patch)
+    })
+    try {
+      const port = block.setting('proxyPort')
+      port.value = 12090
+      const first = block.apply()
+      port.value = value
+      release()
+      expect(await first).toBe(false)
+      expect(core.settings!.proxyPort).toBe(12090)
+      expect(port.value).toBe(value)
+      expect(block.dirty).toBe(true)
+      expect(await block.apply()).toBe(true)
+      expect(core.settings!.proxyPort).toBe(value)
+    } finally {
+      release()
+      pending.mockRestore()
+      wrapper.unmount()
+    }
+  })
 
   it('hold their changes until Apply and send them together', async () => {
     const core = useCoreStore()

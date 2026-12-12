@@ -77,6 +77,42 @@ func TestConfigureGroup(t *testing.T) {
 	}
 }
 
+func TestConfigureGroupSavesNameAndSettingsTogether(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	p := newProvider(t)
+	p.serve(http.StatusOK, trojanLink("a.example.com", "A"))
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url, Name: "Original"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "Renamed"
+	req := ConfigureGroup{ID: added.Group.ID, Name: &name, URL: "invalid", Settings: GroupSettings{KeepWorking: true}}
+	if _, err := e.ConfigureGroup(req); err == nil {
+		t.Fatal("expected invalid URL")
+	}
+	if rec, err := e.subscription(req.ID); err != nil || rec.Name != "Original" || rec.Settings.KeepWorking || rec.URL != p.url {
+		t.Fatalf("partial edit: %v", err)
+	}
+	req.URL = ""
+	if g, err := e.ConfigureGroup(req); err != nil || g.Name != name || !g.Settings.KeepWorking {
+		t.Fatalf("valid edit: %v", err)
+	}
+	if g, err := e.ConfigureGroup(ConfigureGroup{ID: req.ID}); err != nil || g.Name != name {
+		t.Fatalf("omitted name: %v", err)
+	}
+	name = ""
+	if g, err := e.ConfigureGroup(req); err != nil || g.Name == "Renamed" || g.Name == "" {
+		t.Fatalf("provider title: %v", err)
+	}
+	manual, err := e.AddGroup(AddGroup{Name: "Mine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ConfigureGroup(ConfigureGroup{ID: manual.ID, Name: &name}); reason(err) != ReasonInvalidValue {
+		t.Fatalf("empty manual name: %v", err)
+	}
+}
+
 func TestUpdateActions(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	p := newProvider(t)

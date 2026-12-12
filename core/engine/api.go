@@ -308,9 +308,11 @@ const (
 	GroupUpdateNever    = "never"
 )
 
-// ConfigureGroup changes the settings of a group and, for a subscription, its URL; an empty URL keeps it.
+// ConfigureGroup saves a group's settings, optional name and subscription URL together.
+// An omitted name and an empty URL keep the current values. An empty name restores the provider's title.
 type ConfigureGroup struct {
 	ID       string        `json:"id"`
+	Name     *string       `json:"name,omitempty"`
 	URL      string        `json:"url"`
 	Settings GroupSettings `json:"settings"`
 }
@@ -1358,7 +1360,7 @@ const (
 	MethodGroupsAdd    = "groups.add"
 	MethodGroupsRename = "groups.rename"
 	MethodGroupsRemove = "groups.remove"
-	// MethodGroupsConfigure changes the settings of a group and the URL of a subscription.
+	// MethodGroupsConfigure changes a group and its subscription URL atomically.
 	MethodGroupsConfigure     = "groups.configure"
 	MethodSubscriptionsAdd    = "subscriptions.add"
 	MethodSubscriptionsUpdate = "subscriptions.update"

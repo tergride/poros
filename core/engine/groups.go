@@ -160,6 +160,15 @@ func (e *Engine) AddGroup(req AddGroup) (Group, error) {
 	return rec.view(), nil
 }
 
+func (r *groupRecord) rename(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" && r.manual() {
+		return jsonrpc.Failed(ReasonInvalidValue, "a group needs a name")
+	}
+	r.Name = name
+	return nil
+}
+
 // RenameGroup gives a group the user's name; an empty one takes a subscription back to the provider's title.
 func (e *Engine) RenameGroup(req RenameGroup) (Group, error) {
 	e.writeMu.Lock()
@@ -170,11 +179,9 @@ func (e *Engine) RenameGroup(req RenameGroup) (Group, error) {
 		if found, err = getJSON(tx, bucketGroups, []byte(req.ID), &rec); err != nil || !found {
 			return err
 		}
-		name := strings.TrimSpace(req.Name)
-		if name == "" && rec.manual() {
-			return jsonrpc.Failed(ReasonInvalidValue, "a group needs a name")
+		if err = rec.rename(req.Name); err != nil {
+			return err
 		}
-		rec.Name = name
 		return putJSON(tx, bucketGroups, []byte(req.ID), rec)
 	})
 	e.writeMu.Unlock()

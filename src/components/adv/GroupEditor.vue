@@ -9,7 +9,7 @@ import { useProfileActions } from '@/composables/useProfileActions'
 import { useReason } from '@/composables/useReason'
 import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import type { Group, GroupSettings } from '@/platform/core-types'
-import { GroupManual, MethodGroupsConfigure, MethodGroupsRename } from '@/platform/core-types'
+import { GroupManual, MethodGroupsConfigure } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // A group as a whole: its name and link, the proxies around its servers, how a subscription asks and updates.
@@ -22,6 +22,9 @@ const reason = useReason()
 const restart = useRestartNeeded()
 const { t } = useI18n()
 
+const fixedHours = [1, 6, 24]
+const frequency = ref('')
+const customHours = ref('12')
 const tab = ref('base')
 const name = ref('')
 const url = ref('')
@@ -36,6 +39,9 @@ watch(
     name.value = group.name
     url.value = group.url
     settings.value = { ...group.settings }
+    const { update, updateHours } = group.settings
+    frequency.value = update !== 'hours' ? update : fixedHours.includes(updateHours) ? String(updateHours) : 'custom'
+    customHours.value = frequency.value === 'custom' ? String(updateHours) : '12'
     failure.value = ''
   },
   { immediate: true },
@@ -62,7 +68,6 @@ const deviceChoices = computed(() => [
 
 // How often, as one choice: the settings of all subscriptions, the provider, a few fixed intervals, one of the
 // user's, or never.
-const fixedHours = [1, 6, 24]
 const frequencies = computed(() => [
   { value: '', label: t('groupEditor.frequency.default') },
   { value: 'provider', label: t('groupEditor.frequency.provider') },
@@ -70,29 +75,16 @@ const frequencies = computed(() => [
   { value: 'custom', label: t('groupEditor.frequency.custom') },
   { value: 'never', label: t('groupEditor.frequency.never') },
 ])
-const customHours = ref('12')
-const hoursOf = (text: string) => Math.min(168, Math.max(1, Math.round(Number(text)) || 1))
-const frequency = computed({
-  get: () => {
-    const s = settings.value
-    if (!s || s.update === '') return ''
-    if (s.update !== 'hours') return s.update
-    return fixedHours.includes(s.updateHours) ? String(s.updateHours) : 'custom'
-  },
-  set: (choice: string) => {
-    const s = settings.value
-    if (!s) return
-    if (choice === '' || choice === 'provider' || choice === 'never') {
-      s.update = choice
-      s.updateHours = 0
-    } else {
-      s.update = 'hours'
-      s.updateHours = choice === 'custom' ? hoursOf(customHours.value) : Number(choice)
-    }
-  },
-})
-watch(customHours, (hours) => {
-  if (frequency.value === 'custom' && settings.value) settings.value.updateHours = hoursOf(hours)
+watch([frequency, customHours], ([choice, hours]) => {
+  const s = settings.value
+  if (!s) return
+  if (choice === '' || choice === 'provider' || choice === 'never') {
+    s.update = choice
+    s.updateHours = 0
+  } else {
+    s.update = 'hours'
+    s.updateHours = Number(choice === 'custom' ? hours : choice)
+  }
 })
 // The actions by a test's results need the test.
 watch(
@@ -107,16 +99,20 @@ const groupIds = computed(() => core.servers.filter((s) => s.groupId === props.g
 async function save(): Promise<void> {
   const group = props.group
   const next = settings.value
-  if (!group || !next) return
+  if (!group || !next || !canSave.value) return
   saving.value = true
   failure.value = ''
   try {
-    if (name.value.trim() !== group.name) await core.core().call(MethodGroupsRename, { id: group.id, name: name.value })
     // A group of the user's takes only the address and the proxies.
     const sent = manual.value
       ? { ...group.settings, serverAddress: next.serverAddress, frontProxy: next.frontProxy, landingProxy: next.landingProxy }
       : next
-    await core.core().call(MethodGroupsConfigure, { id: group.id, url: manual.value ? '' : url.value.trim(), settings: sent })
+    await core.core().call(MethodGroupsConfigure, {
+      id: group.id,
+      ...(name.value.trim() !== group.name && { name: name.value.trim() }),
+      url: manual.value ? '' : url.value.trim(),
+      settings: sent,
+    })
     // The address and the proxies of a group are part of a connection through its servers.
     const before = group.settings
     if (next.serverAddress !== before.serverAddress || next.frontProxy !== before.frontProxy || next.landingProxy !== before.landingProxy) {
@@ -130,7 +126,12 @@ async function save(): Promise<void> {
   }
 }
 
-const canSave = computed(() => !saving.value && !(manual.value && !name.value.trim()))
+const canSave = computed(() => {
+  if (saving.value) return false
+  if (manual.value) return !!name.value.trim()
+  const hours = Number(customHours.value)
+  return frequency.value !== 'custom' || (Number.isInteger(hours) && hours >= 1 && hours <= 168)
+})
 const changed = () => {
   const group = props.group
   if (!group || !settings.value) return false

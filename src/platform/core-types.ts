@@ -452,10 +452,12 @@ export const GroupUpdateHours = "hours";
  */
 export const GroupUpdateNever = "never";
 /**
- * ConfigureGroup changes the settings of a group and, for a subscription, its URL; an empty URL keeps it.
+ * ConfigureGroup saves a group's settings, optional name and subscription URL together.
+ * An omitted name and an empty URL keep the current values. An empty name restores the provider's title.
  */
 export interface ConfigureGroup {
   id: string;
+  name?: string;
   url: string;
   settings: GroupSettings;
 }
@@ -1995,7 +1997,7 @@ export const MethodGroupsRename = "groups.rename";
  */
 export const MethodGroupsRemove = "groups.remove";
 /**
- * MethodGroupsConfigure changes the settings of a group and the URL of a subscription.
+ * MethodGroupsConfigure changes a group and its subscription URL atomically.
  */
 export const MethodGroupsConfigure = "groups.configure";
 /**

@@ -96,7 +96,7 @@ func validHostName(host string) bool {
 	return true
 }
 
-// ConfigureGroup changes the settings of a group and the URL of a subscription.
+// ConfigureGroup applies the editor's changes in one transaction.
 func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 	req.Settings.ServerAddress = strings.TrimSpace(req.Settings.ServerAddress)
 	url := strings.TrimSpace(req.URL)
@@ -112,6 +112,11 @@ func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 			return groupNotFound(req.ID)
 		}
 		rec = store.groups[g]
+		if req.Name != nil {
+			if err = rec.rename(*req.Name); err != nil {
+				return err
+			}
+		}
 		if err = validateGroupSettings(store, rec, req.Settings); err != nil {
 			return err
 		}

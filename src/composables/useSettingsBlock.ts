@@ -94,7 +94,7 @@ export function useSettingsBlock(): SettingsBlock {
   }
 
   const block: SettingsBlock = reactive({
-    dirty: computed(() => Object.entries(changes.value).some(([key, value]) => !same(value, core.settings?.[key as keyof Settings]))),
+    dirty: computed(() => applying.value || Object.entries(changes.value).some(([key, value]) => !same(value, core.settings?.[key as keyof Settings]))),
     applying,
     problem,
     setting<K extends keyof Settings>(key: K): WritableComputedRef<Settings[K]> {
@@ -103,11 +103,13 @@ export function useSettingsBlock(): SettingsBlock {
         set: (value: Settings[K]) => {
           changes.value = { ...changes.value, [key]: value }
           problem.value = ''
-          prune()
+          // The old value can itself be a new edit while another value is in flight.
+          if (!applying.value) prune()
         },
       })
     },
     async apply() {
+      if (applying.value) return false
       prune()
       const sent = { ...changes.value }
       if (Object.keys(sent).length === 0) return true
@@ -115,15 +117,15 @@ export function useSettingsBlock(): SettingsBlock {
       problem.value = ''
       try {
         await core.updateSettings(sent)
-        prune()
-        return true
       } catch (error) {
         logError('settings refused', error)
         problem.value = failure(error)
         return false
       } finally {
         applying.value = false
+        prune()
       }
+      return !block.dirty
     },
     discard() {
       changes.value = {}
