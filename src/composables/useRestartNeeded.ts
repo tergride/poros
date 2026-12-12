@@ -85,25 +85,24 @@ export const useRestartNeeded = defineStore('restartNeeded', () => {
   const endpointEdited = ref(false)
   const dialogOpen = ref(false)
 
-  watch(
-    () => core.connection.state === ConnectionRunning,
-    (running) => {
-      if (running && core.settings) {
-        applied.value = builtWith({ ...core.settings, preset: core.connection.preset ?? core.settings.preset })
-        serverEdited.value = false
-        endpointEdited.value = false
-      }
-    },
-    { immediate: true },
-  )
-
-  // Synchronously: a quick start tells its preset and comes up within one tick.
+  // A fast start can read its settings and finish within the same tick.
+  let startingWith = ''
   watch(
     () => core.connection,
-    (now) => {
-      if (now.state === ConnectionStarting && now.preset) savedPresets.value = []
+    (now, before) => {
+      if (now.state === ConnectionStarting) {
+        startingWith = now.preset && core.settings ? builtWith({ ...core.settings, preset: now.preset }) : ''
+        if (now.preset) savedPresets.value = []
+      } else {
+        if (now.state === ConnectionRunning && before?.state !== ConnectionRunning && core.settings) {
+          applied.value = startingWith || builtWith({ ...core.settings, preset: now.preset ?? core.settings.preset })
+          serverEdited.value = false
+          endpointEdited.value = false
+        }
+        startingWith = ''
+      }
     },
-    { flush: 'sync' },
+    { immediate: true, flush: 'sync' },
   )
 
   const needed = computed(

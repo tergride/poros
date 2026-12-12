@@ -79,11 +79,7 @@ export function useProfileActions() {
       }),
     clearResults: (ids: string[]) => attempt(() => call().call(MethodServersClearResults, { groupId: '', ids })),
     resetTraffic: (ids: string[]) => attempt(() => call().call(MethodServersResetTraffic, { groupId: '', ids })),
-    start: (id: string) =>
-      attempt(async () => {
-        await connect.chooseServer(id)
-        if (!core.running) await connect.start()
-      }),
+    start: (id: string) => attempt(() => connect.chooseServer(id, true)),
     /**
      * Adds the servers of a text: to a new group of newGroup's name, to the group if it is the user's, else to the
      * first group of the user's, else to a new «My servers». What did not become servers is told beside the count.

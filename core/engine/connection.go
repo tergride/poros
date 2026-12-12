@@ -283,7 +283,13 @@ func (e *Engine) isLatest(serial uint64) bool {
 // startRunning brings a connection up; the caller holds the lifecycle and nothing runs. Cancelling ctx stops it at
 // the next step: sing-box opening the TUN cannot be interrupted, so what it opened is closed again.
 func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
+	// Keep the settings snapshot and its event ordered with settings.changed.
+	e.writeMu.Lock()
 	settings, err := e.Settings()
+	if err == nil && settings.Server != "" {
+		e.tellPreset(ctx, settings.Preset)
+	}
+	e.writeMu.Unlock()
 	if err != nil {
 		return ConnectionState{}, err
 	}
@@ -304,8 +310,6 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if !found {
 		return ConnectionState{}, failure(ReasonNoServer, "the chosen server is no longer in its subscription")
 	}
-	// Told before it is read: a save between the two asks for a restart too many rather than for none.
-	e.tellPreset(ctx, settings.Preset)
 	preset, endpointsOn, found, err := e.connectionPreset(settings.Preset)
 	if err != nil {
 		return ConnectionState{}, err

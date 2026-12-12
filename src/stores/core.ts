@@ -185,72 +185,107 @@ export const useCoreStore = defineStore('core', () => {
     synchronized.value = true
   }
 
+  const loadFailed = ref(false)
   let started: Promise<void> | undefined
+  let pending: { epoch: number; read: Promise<void> } | undefined
+  let statusVersion = 0
 
-  /** Connects to the core once; later calls wait for the same start. */
-  function start(): Promise<void> {
-    started ??= (async () => {
-      const c = await useCore()
-      client.value = c
-      c.on(EventSettingsChanged, (next) => (settings.value = next))
-      c.on(EventGroupsChanged, (next) => (groups.value = next))
-      c.on(EventServersChanged, () => void loadServers().catch(() => undefined))
-      c.on(EventPresetsChanged, (next) => (presets.value = next))
-      c.on(EventOTPChanged, (next) => (otp.value = next))
-      c.on(EventEndpointsChanged, (next) => (endpoints.value = next))
-      c.on(EventConnectionChanged, (next) => {
-        connection.value = next
-        if (next.state !== ConnectionRunning) {
-          traffic.value = null
-          speedHistory.value = []
-        }
+  function synchronize(): Promise<void> {
+    const epoch = generation.value
+    if (pending?.epoch === epoch) return pending.read
+    loadFailed.value = false
+    const read = load()
+      .catch((error: unknown) => {
+        if (generation.value === epoch) loadFailed.value = true
+        throw error
       })
-      c.on(EventConnectionTraffic, (next) => {
-        traffic.value = next
-        speedHistory.value = [...speedHistory.value.slice(-speedSeconds), next]
+      .finally(() => {
+        if (pending?.read === read) pending = undefined
       })
-      c.on(EventNetworkChanged, (next) => (network.value = next))
-      c.on(EventKillSwitchChanged, (next) => (killSwitch.value = next))
-      c.on(EventUpdatesChanged, (next) => (updates.value = next))
-      c.on(EventServersTested, (report) => {
-        const results = new Map(report.results.map((r) => [r.serverId, r.latency]))
-        servers.value = servers.value.map((s) => (results.has(s.id) ? { ...s, latency: results.get(s.id)! } : s))
-        if (report.done) testing.value = false
-      })
-      c.on(EventServersSpeedTested, (report) => {
-        const results = new Map(report.results.map((r) => [r.serverId, r]))
-        servers.value = servers.value.map((s) => {
-          const result = results.get(s.id)
-          return result ? { ...s, speedDown: result.download, speedUp: result.upload } : s
-        })
-        if (report.done) speedTesting.value = false
-      })
-      c.on(EventServersIPTested, (report) => {
-        const results = new Map(report.results.map((r) => [r.serverId, r]))
-        servers.value = servers.value.map((s) => {
-          const result = results.get(s.id)
-          return result ? { ...s, exitIp: result.ip, exitCountry: result.country } : s
-        })
-        if (report.done) ipTesting.value = false
-      })
-      let heardStatus = false
-      c.onStatus((next) => {
-        heardStatus = true
-        const wasReady = ready.value
-        if (next.state !== 'ready') {
-          if (next.state !== status.value.state) generation.value++
-          synchronized.value = false
-          testing.value = speedTesting.value = ipTesting.value = false
-        }
-        status.value = next
-        if (ready.value && !wasReady && !synchronized.value) void load().catch(() => undefined)
-      })
-      const initial = await c.status()
-      if (!heardStatus) {
-        status.value = initial
-        if (ready.value) await load()
+    pending = { epoch, read }
+    return read
+  }
+
+  function subscribe(c: CoreClient): void {
+    c.on(EventSettingsChanged, (next) => (settings.value = next))
+    c.on(EventGroupsChanged, (next) => (groups.value = next))
+    c.on(EventServersChanged, () => void loadServers().catch(() => undefined))
+    c.on(EventPresetsChanged, (next) => (presets.value = next))
+    c.on(EventOTPChanged, (next) => (otp.value = next))
+    c.on(EventEndpointsChanged, (next) => (endpoints.value = next))
+    c.on(EventConnectionChanged, (next) => {
+      connection.value = next
+      if (next.state !== ConnectionRunning) {
+        traffic.value = null
+        speedHistory.value = []
       }
-    })()
+    })
+    c.on(EventConnectionTraffic, (next) => {
+      traffic.value = next
+      speedHistory.value = [...speedHistory.value.slice(-speedSeconds), next]
+    })
+    c.on(EventNetworkChanged, (next) => (network.value = next))
+    c.on(EventKillSwitchChanged, (next) => (killSwitch.value = next))
+    c.on(EventUpdatesChanged, (next) => (updates.value = next))
+    c.on(EventServersTested, (report) => {
+      const results = new Map(report.results.map((r) => [r.serverId, r.latency]))
+      servers.value = servers.value.map((s) => (results.has(s.id) ? { ...s, latency: results.get(s.id)! } : s))
+      if (report.done) testing.value = false
+    })
+    c.on(EventServersSpeedTested, (report) => {
+      const results = new Map(report.results.map((r) => [r.serverId, r]))
+      servers.value = servers.value.map((s) => {
+        const result = results.get(s.id)
+        return result ? { ...s, speedDown: result.download, speedUp: result.upload } : s
+      })
+      if (report.done) speedTesting.value = false
+    })
+    c.on(EventServersIPTested, (report) => {
+      const results = new Map(report.results.map((r) => [r.serverId, r]))
+      servers.value = servers.value.map((s) => {
+        const result = results.get(s.id)
+        return result ? { ...s, exitIp: result.ip, exitCountry: result.country } : s
+      })
+      if (report.done) ipTesting.value = false
+    })
+    c.onStatus((next) => {
+      statusVersion++
+      const wasReady = ready.value
+      if (next.state !== 'ready') {
+        if (next.state !== status.value.state) generation.value++
+        loadFailed.value = false
+        synchronized.value = false
+        testing.value = speedTesting.value = ipTesting.value = false
+      }
+      status.value = next
+      if (ready.value && !wasReady && !synchronized.value) void synchronize().catch(() => undefined)
+    })
+  }
+
+  /** Subscribe once, but let a failed status or initial read be retried. */
+  function start(): Promise<void> {
+    if (synchronized.value) return Promise.resolve()
+    if (started) return started
+    loadFailed.value = false
+    started = (async () => {
+      const version = statusVersion
+      try {
+        if (!client.value) {
+          client.value = await useCore()
+          subscribe(client.value)
+        }
+        const initial = await client.value.status()
+        if (version === statusVersion) status.value = initial
+      } catch (error) {
+        if (version === statusVersion) {
+          loadFailed.value = true
+          throw error
+        }
+      }
+      if (ready.value && !synchronized.value && !loadFailed.value) await synchronize()
+    })().finally(() => {
+      started = undefined
+    })
     return started
   }
 
@@ -340,6 +375,7 @@ export const useCoreStore = defineStore('core', () => {
     speedTesting,
     ipTesting,
     loaded,
+    loadFailed,
     running,
     ready,
     server,

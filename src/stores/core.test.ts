@@ -35,6 +35,34 @@ describe('the core store over a new core', () => {
     expect(core.network.direct.ip).toBe('192.0.2.1')
   })
 
+  it.each([false, true])('retries an initial read without duplicating listeners, ready event = %s', async (event) => {
+    const client = await platform.useCore()
+    const listen = vi.spyOn(client, 'onStatus')
+    if (event) {
+      vi.spyOn(client, 'status').mockImplementationOnce(async () => {
+        listen.mock.calls[0]![0]({ state: 'ready', elevated: false })
+        return { state: 'starting', elevated: false }
+      })
+    }
+    const call = client.call.bind(client)
+    let attempts = 0
+    vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      if (method === MethodOTPList && ++attempts < 3) throw new Error('transient failure')
+      return call(method, ...params)
+    })
+    const core = useCoreStore()
+    await core.start().catch(() => undefined)
+    expect(core.ready).toBe(true)
+    expect(core.loadFailed).toBe(true)
+    expect(core.loaded).toBe(false)
+    await expect(core.start()).rejects.toThrow('transient failure')
+    await Promise.all([core.start(), core.start()])
+    expect(core.loaded).toBe(true)
+    expect(core.loadFailed).toBe(false)
+    expect(attempts).toBe(3)
+    expect(listen).toHaveBeenCalledOnce()
+  })
+
   it('keeps both settings after overlapping writes', async () => {
     const core = useCoreStore()
     await core.start()

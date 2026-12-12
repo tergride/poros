@@ -42,7 +42,7 @@ const { locale } = useI18n()
 
 onMounted(() => {
   refuseStrayDrops()
-  void core.start()
+  void core.start().catch(() => undefined)
 })
 useTray()
 useLinks()

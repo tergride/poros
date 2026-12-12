@@ -47,6 +47,19 @@ describe('settings saved under a running connection', () => {
     expect(restart.needed).toBe(false)
   })
 
+  it('remembers the settings read during startup and accepts an undo', async () => {
+    const core = await running()
+    const restart = useRestartNeeded()
+    const runningState = core.connection
+    const original = core.settings!.allowLan
+    core.connection = { ...runningState, state: ConnectionStarting, preset: core.settings!.preset }
+    await core.updateSettings({ allowLan: !original })
+    core.connection = runningState
+    expect(restart.needed).toBe(true)
+    await core.updateSettings({ allowLan: original })
+    expect(restart.needed).toBe(false)
+  })
+
   it('count a preset saved while it runs, and leave nothing to apply once the connection stops', async () => {
     const core = await running()
     const restart = useRestartNeeded()

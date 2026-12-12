@@ -17,7 +17,10 @@ let corePromise: Promise<CoreClient> | undefined
 
 /** The one client of the core for the whole interface: the real core in Tauri, the in-memory one elsewhere. */
 export function useCore(): Promise<CoreClient> {
-  corePromise ??= inTauri ? createTauriCore() : Promise.resolve(createStubCore())
+  corePromise ??= (inTauri ? createTauriCore() : Promise.resolve(createStubCore())).catch((error: unknown) => {
+    corePromise = undefined
+    throw error
+  })
   return corePromise
 }
 

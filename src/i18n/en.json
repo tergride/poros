@@ -72,6 +72,8 @@
     "otpHint": "A click copies the code"
   },
   "boot": {
+    "loadFailed": "Could not load data from the core.",
+    "retry": "Retry",
     "starting": "Starting the core…",
     "down": "The Poros core has stopped.",
     "restart": "Restart the core",

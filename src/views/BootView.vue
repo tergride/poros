@@ -44,7 +44,15 @@ async function run(action: () => Promise<unknown>): Promise<void> {
   <section class="grid flex-1 place-items-center p-8">
     <div class="flex max-w-xl flex-col items-center gap-4 text-center">
       <img :src="mark" alt="" class="h-16 w-auto opacity-90" />
-      <p v-if="core.status.state !== 'down'" class="text-t2" data-testid="boot-state">{{ t('boot.starting') }}</p>
+      <template v-if="core.loadFailed && core.status.state !== 'down'">
+        <p class="text-t2" data-testid="boot-state">{{ t('boot.loadFailed') }}</p>
+        <div class="flex flex-wrap justify-center gap-2">
+          <Button :disabled="busy" data-testid="retry-load" @click="run(() => core.start())"><RefreshCw />{{ t('boot.retry') }}</Button>
+          <Button variant="ghost" @click="quit()"><LogOut />{{ t('boot.exit') }}</Button>
+        </div>
+        <p v-if="failed" class="text-sm text-warn">{{ failed }}</p>
+      </template>
+      <p v-else-if="core.status.state !== 'down'" class="text-t2" data-testid="boot-state">{{ t('boot.starting') }}</p>
       <template v-else>
         <p class="text-t2" data-testid="boot-state">{{ damaged ? t('boot.damaged') : t('boot.down') }}</p>
         <div class="flex flex-wrap justify-center gap-2">
