@@ -95,7 +95,14 @@ func (e *Engine) download(ctx context.Context, rec groupRecord) (profile.Documen
 	defer done()
 	result, err := subfetch.Fetch(ctx, request.client(client), rec.URL, request.userAgent, request.device)
 	if err != nil {
-		if errors.Is(err, subfetch.ErrEmpty) {
+		switch {
+		case errors.Is(err, subfetch.ErrDeviceRequired):
+			return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonDeviceRequired, err.Error()}
+		case errors.Is(err, subfetch.ErrDeviceLimit):
+			return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonDeviceLimit, err.Error()}
+		case errors.Is(err, subfetch.ErrDeviceBlocked):
+			return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonDeviceBlocked, err.Error()}
+		case errors.Is(err, subfetch.ErrEmpty):
 			return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonNoServers, err.Error()}
 		}
 		var urlErr *url.Error

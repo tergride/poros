@@ -435,6 +435,27 @@ func TestParseLinkRejects(t *testing.T) {
 	}
 }
 
+func TestShadowsocksCipherAliases(t *testing.T) {
+	for _, prefix := range []string{"chacha20", "xchacha20"} {
+		method := prefix + "-poly1305"
+		login := method + ":pw"
+		for _, raw := range []string{
+			"ss://" + base64.RawURLEncoding.EncodeToString([]byte(login)) + "@ss.example.com:8388",
+			"ss://" + base64.StdEncoding.EncodeToString([]byte(login+"@ss.example.com:8388")),
+			"proxies:\n  - {name: SS, type: ss, server: ss.example.com, port: 8388, password: pw, cipher: " + strings.ToUpper(method) + "}",
+		} {
+			d := mustParseDocument(t, raw)
+			if len(d.Profiles) != 1 || d.Profiles[0].Shadowsocks.Method != prefix+"-ietf-poly1305" {
+				t.Fatalf("unexpected Shadowsocks profile for %s: %+v", method, d.Skipped)
+			}
+			shared := ShareLink(d.Profiles[0])
+			if got, err := ParseLink(shared); err != nil || !reflect.DeepEqual(got, d.Profiles[0]) {
+				t.Fatalf("round trip of %s: %v", method, err)
+			}
+		}
+	}
+}
+
 func TestPorosLink(t *testing.T) {
 	want, err := ParseLink("trojan://secret@de.example.com:443?sni=cdn.example.com&type=ws&path=%2Fws#Germany")
 	if err != nil {

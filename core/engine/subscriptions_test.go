@@ -292,6 +292,81 @@ func TestFailedUpdateKeepsServers(t *testing.T) {
 	}
 }
 
+func TestDeviceRefusalOnAddAndRefresh(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	now := time.UnixMilli(1_000_000)
+	e.now = func() time.Time { return now }
+	settings := DefaultSettings()
+	settings.SendDeviceInfo = false
+	e.SetSettings(settings)
+	p := newProvider(t)
+	p.serve(http.StatusOK, vless("a.example.com", "A"))
+	p.headers["X-Hwid-Not-Supported"] = "true"
+	if _, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url}); reason(err) != ReasonDeviceRequired || p.requests() != 1 {
+		t.Fatalf("add: %v", err)
+	}
+	p.mu.Lock()
+	p.headers["X-Hwid-Not-Supported"] = "false"
+	p.mu.Unlock()
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(8 * time.Hour)
+	p.mu.Lock()
+	p.headers["X-Hwid-Not-Supported"] = "true"
+	p.mu.Unlock()
+	e.updateDue(t.Context())
+	group, err := e.subscription(added.Group.ID)
+	if err != nil || group.Error != ReasonDeviceRequired || !reflect.DeepEqual(p.hwids, []string{"", "", ""}) {
+		t.Fatalf("background refresh: %v", err)
+	}
+}
+
+func TestDeviceRefusalKeepsSubscription(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	p := newProvider(t)
+	p.serve(http.StatusOK, vless("a.example.com", "A"), vless("b.example.com", "B"))
+	p.headers["X-Hwid-Active"] = "true"
+	p.headers["X-Hwid-Blocked"] = "false"
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := e.Servers(ServersQuery{})
+	for _, tc := range []struct {
+		header, want string
+		status       int
+	}{
+		{"X-Hwid-Not-Supported", ReasonDeviceRequired, 200},
+		{"X-Hwid-Max-Devices-Reached", ReasonDeviceLimit, 200},
+		{"X-Hwid-Limit", ReasonDeviceLimit, 403},
+		{"X-Hwid-Blocked", ReasonDeviceBlocked, 403},
+	} {
+		p.serve(tc.status, vless("placeholder.example.com", "Placeholder"))
+		p.mu.Lock()
+		p.headers = map[string]string{tc.header: "True", "Profile-Title": "Placeholder"}
+		p.mu.Unlock()
+		requests := p.requests()
+		if _, err := e.UpdateSubscription(t.Context(), added.Group.ID); reason(err) != tc.want {
+			t.Fatalf("%s: %v", tc.header, err)
+		}
+		after, _ := e.Servers(ServersQuery{})
+		group, err := e.subscription(added.Group.ID)
+		if err != nil || group.Error != tc.want || group.UpdatedAt != added.Group.UpdatedAt || group.Info.Title == "Placeholder" || !reflect.DeepEqual(before, after) || p.requests() != requests+1 {
+			t.Fatalf("%s: retried or replaced the subscription", tc.header)
+		}
+	}
+	p.mu.Lock()
+	p.headers = nil
+	p.mu.Unlock()
+	p.serve(http.StatusOK, vless("c.example.com", "C"))
+	update, err := e.UpdateSubscription(t.Context(), added.Group.ID)
+	if err != nil || update.Group.Error != "" || update.Group.Servers != 1 {
+		t.Fatalf("recovery: %v", err)
+	}
+}
+
 func TestRemoveGroupAndRestart(t *testing.T) {
 	dir := tempDir(t)
 	e, _ := openTest(t, dir)

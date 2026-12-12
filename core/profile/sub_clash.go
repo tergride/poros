@@ -578,7 +578,7 @@ func (p *clashProxy) trojan(out *Profile) (err error) {
 
 func (p *clashProxy) shadowsocks(out *Profile) (err error) {
 	s := &Shadowsocks{
-		Method:     strings.ToLower(strings.TrimSpace(string(p.Cipher))),
+		Method:     shadowsocksMethod(string(p.Cipher)),
 		Password:   string(p.Password),
 		UDPOverTCP: bool(p.UDPOverTCP),
 	}

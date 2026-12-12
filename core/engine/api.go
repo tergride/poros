@@ -1536,7 +1536,10 @@ const (
 	// ReasonSingleServer is a link to one server where a subscription was asked for.
 	ReasonSingleServer = "single_server"
 	// ReasonFetchFailed is a subscription that did not download: no network, an error page, a timeout.
-	ReasonFetchFailed = "fetch_failed"
+	ReasonFetchFailed    = "fetch_failed"
+	ReasonDeviceRequired = "device_required"
+	ReasonDeviceLimit    = "device_limit"
+	ReasonDeviceBlocked  = "device_blocked"
 	// ReasonWARPFailed is a registration of WARP that Cloudflare did not complete; ErrorText says why.
 	ReasonWARPFailed = "warp_failed"
 	// ReasonInvalidSubscription is a download that is no subscription format Poros reads.

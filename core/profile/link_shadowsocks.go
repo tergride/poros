@@ -6,6 +6,17 @@ import (
 	"strings"
 )
 
+func shadowsocksMethod(raw string) string {
+	method := strings.ToLower(strings.TrimSpace(raw))
+	switch method {
+	case "chacha20-poly1305":
+		return "chacha20-ietf-poly1305"
+	case "xchacha20-poly1305":
+		return "xchacha20-ietf-poly1305"
+	}
+	return method
+}
+
 // parseShadowsocksLink reads SIP002 (ss://base64(method:password)@host:port/?plugin=...#name, or the userinfo as
 // plain method:password) and the legacy ss://base64(method:password@host:port)#name. The port has no default.
 func parseShadowsocksLink(link string) (Profile, error) {
@@ -45,8 +56,7 @@ func parseShadowsocksLink(link string) (Profile, error) {
 
 	q := l.query
 	s := &Shadowsocks{
-		// The core matches method names exactly; links and subscriptions often upper-case them.
-		Method:    strings.ToLower(strings.TrimSpace(method)),
+		Method:    shadowsocksMethod(method),
 		Password:  password,
 		Multiplex: linkMultiplex(q),
 	}

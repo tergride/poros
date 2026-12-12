@@ -2417,6 +2417,18 @@ export const ReasonSingleServer = "single_server";
  */
 export const ReasonFetchFailed = "fetch_failed";
 /**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonDeviceRequired = "device_required";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonDeviceLimit = "device_limit";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonDeviceBlocked = "device_blocked";
+/**
  * ReasonWARPFailed is a registration of WARP that Cloudflare did not complete; ErrorText says why.
  */
 export const ReasonWARPFailed = "warp_failed";

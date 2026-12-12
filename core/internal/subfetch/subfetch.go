@@ -51,8 +51,11 @@ type Result struct {
 }
 
 var (
-	ErrTooLarge = fmt.Errorf("the subscription is larger than %d MiB", MaxBody>>20)
-	ErrEmpty    = errors.New("the subscription is empty")
+	ErrTooLarge       = fmt.Errorf("the subscription is larger than %d MiB", MaxBody>>20)
+	ErrEmpty          = errors.New("the subscription is empty")
+	ErrDeviceRequired = errors.New("the provider requires a device ID")
+	ErrDeviceLimit    = errors.New("the device limit has been reached")
+	ErrDeviceBlocked  = errors.New("the provider blocked this device")
 )
 
 // Fetch downloads rawURL through client, with the extra headers the user agreed to send.
@@ -71,6 +74,23 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 		return Result{}, err
 	}
 	defer resp.Body.Close()
+	// A provider may return a valid placeholder profile even on a refusal.
+	flag := func(name string) bool {
+		for _, value := range resp.Header.Values(name) {
+			if strings.EqualFold(strings.TrimSpace(value), "true") {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case flag("X-Hwid-Blocked"):
+		return Result{}, ErrDeviceBlocked
+	case flag("X-Hwid-Max-Devices-Reached") || flag("X-Hwid-Limit"):
+		return Result{}, ErrDeviceLimit
+	case flag("X-Hwid-Not-Supported"):
+		return Result{}, ErrDeviceRequired
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return Result{}, fmt.Errorf("the server answered %s", resp.Status)
 	}
