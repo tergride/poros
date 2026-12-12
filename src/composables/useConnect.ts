@@ -277,9 +277,8 @@ export const useConnect = defineStore('connect', () => {
 
   /** Another server: a running connection moves to it. */
   async function chooseServer(id: string): Promise<void> {
-    if (core.settings?.server === id) return
-    await core.updateSettings({ server: id })
-    if (core.connection.state === ConnectionRunning) await connect()
+    if (core.settings?.server !== id) await core.updateSettings({ server: id })
+    if (core.running && core.connection.serverId !== id) await connect()
   }
 
   /** Another preset: a running connection takes it at once, as a choice from the tray or the connection bar. */

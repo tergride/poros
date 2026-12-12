@@ -145,7 +145,7 @@ watch(
           :data-group-id="group.group.id"
           :group="group.group"
           :servers="group.servers"
-          :selected="core.settings?.server ?? ''"
+          :selected="core.running ? core.connection.serverId : (core.settings?.server ?? '')"
           :open="!closed.has(group.group.id) || query !== ''"
           :updating="updating.has(group.group.id)"
           @toggle="toggle(group.group.id)"

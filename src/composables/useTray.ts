@@ -25,7 +25,7 @@ export function useTray(): void {
     preset.builtin && te(`presets.name.${preset.id}`) ? t(`presets.name.${preset.id}`) : preset.name
 
   const words: TrayWords = {
-    connected: (server) => t('tray.connected', { server }),
+    connected: (server) => t('tray.connected', { server: server || t('portal.removedServer') }),
     connecting: () => t('tray.connecting'),
     disconnected: () => t('tray.disconnected'),
     blocked: (full) => t(full ? 'tray.blockedFull' : 'tray.blocked'),

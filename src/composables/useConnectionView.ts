@@ -25,7 +25,8 @@ export function useConnectionView() {
   const state = computed(() => core.connection.state)
   const on = computed(() => state.value === ConnectionRunning)
   const busy = computed(() => state.value === ConnectionStarting || state.value === ConnectionStopping)
-  const group = computed(() => core.groups.find((g) => g.id === core.server?.groupId))
+  const server = computed(() => (on.value ? core.servers.find((s) => s.id === core.connection.serverId) : core.server))
+  const group = computed(() => core.groups.find((g) => g.id === server.value?.groupId))
   const empty = computed(() => core.servers.length === 0)
   // The kill switch keeps the traffic of the server from going out directly; after a lost connection it holds until
   // Stop. Full is Windows blocking everything while Poros's TUN is down.
@@ -80,13 +81,16 @@ export function useConnectionView() {
     get: () => core.settings?.systemProxy ?? false,
     set: (value: boolean) => void attempt(() => connect.setSystemProxy(value)),
   })
-  const exitCountry = computed(() => core.network.proxy.countryCode || core.server?.country || '')
-  const serverName = computed(() => (core.server ? serverTitle(core.server.name, core.server.country) : t('portal.noServer')))
+  const exitCountry = computed(() => core.network.proxy.countryCode || server.value?.country || '')
+  const serverName = computed(() =>
+    server.value ? serverTitle(server.value.name, server.value.country) : t(on.value ? 'portal.removedServer' : 'portal.noServer'),
+  )
 
   return {
     state,
     on,
     busy,
+    server,
     group,
     empty,
     blocked,

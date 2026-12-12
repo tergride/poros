@@ -1,0 +1,57 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+
+import { useConnect } from '@/composables/useConnect'
+import { useConnectionView } from '@/composables/useConnectionView'
+import { createAppI18n } from '@/i18n'
+import { serverTitle } from '@/lib/format'
+import * as platform from '@/platform'
+import { MethodServersRemove, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { createStubCore } from '@/platform/stubCore'
+import { useCoreStore } from '@/stores/core'
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())
+})
+afterEach(() => vi.restoreAllMocks())
+
+async function prepare() {
+  const core = useCoreStore()
+  await core.start()
+  await core.core().call(MethodSubscriptionsAdd, { url: 'https://example.invalid/list', name: 'Group' })
+  await core.load()
+  const [a, b] = core.servers
+  if (!a || !b || a.name === b.name) throw new Error('need two different servers')
+  await core.updateSettings({ server: a.id, tun: false, systemProxy: true })
+  return { core, a, b }
+}
+
+it('shows a removed active profile until the replacement actually connects', async () => {
+  const { core, a, b } = await prepare()
+  const connect = useConnect()
+  let view!: ReturnType<typeof useConnectionView>
+  const wrapper = mount(defineComponent({
+    setup() {
+      view = useConnectionView()
+      return () => h('div')
+    },
+  }), { global: { plugins: [createAppI18n(['en'])] } })
+  try {
+    await connect.connect()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    await core.core().call(MethodServersRemove, { ids: [a.id] })
+    await vi.waitFor(() => expect(core.server?.id).toBe(b.id))
+    expect(core.connection.serverId).toBe(a.id)
+    expect(view.serverName.value).toBe('Active profile removed')
+    expect(view.group.value).toBeUndefined()
+    expect(view.server.value).toBeUndefined()
+    await connect.chooseServer(b.id)
+    await vi.waitFor(() => expect(core.connection.serverId).toBe(b.id))
+    expect(view.serverName.value).toBe(serverTitle(b.name, b.country))
+  } finally {
+    wrapper.unmount()
+  }
+})

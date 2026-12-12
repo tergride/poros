@@ -128,7 +128,7 @@ const picked = computed(() => rows.value.filter((s) => selection.isSelected(s.id
 const one = computed(() => (picked.value.length === 1 ? picked.value[0]! : null))
 watch(groupId, () => selection.clear())
 
-const running = (s: Server) => core.running && core.settings?.server === s.id
+const running = (s: Server) => core.running && core.connection.serverId === s.id
 const bytes = (value: number) => formatBytes(value, locale.value, (unit) => t(`units.${unit}`))
 const toneClass = { good: 'text-ok', mid: 'text-warn', bad: 'text-bad', none: 'text-t3' }
 function result(s: Server): string {

@@ -171,6 +171,7 @@
     "blocked": "Connection lost — VPN traffic closed",
     "blockedFull": "Connection lost — internet closed",
     "on": "Connected · {time}",
+    "removedServer": "Active profile removed",
     "noServer": "No server chosen",
     "addFirst": "Add a subscription to begin",
     "start": "Start",

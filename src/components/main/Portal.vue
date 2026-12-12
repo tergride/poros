@@ -25,6 +25,7 @@ const {
   state,
   on,
   busy,
+  server,
   group,
   empty,
   blocked,
@@ -59,7 +60,7 @@ const hint = computed(() => {
 })
 const proxyAddress = computed(() => `${localProxyHost}:${core.proxyPort}`)
 // The WireGuard endpoint of sing-box makes Windows Firewall ask about PorosCore once; the VPN works whatever the answer.
-const wireGuard = computed(() => core.server?.protocol === TypeWireGuard)
+const wireGuard = computed(() => server.value?.protocol === TypeWireGuard)
 </script>
 
 <template>
@@ -103,7 +104,7 @@ const wireGuard = computed(() => core.server?.protocol === TypeWireGuard)
         {{ serverName }}
       </h1>
       <span class="text-xs text-t3">
-        <template v-if="empty">{{ t('portal.addFirst') }}</template>
+        <template v-if="empty && !on">{{ t('portal.addFirst') }}</template>
         <template v-else>
           <button
             v-if="ipText"
@@ -118,9 +119,9 @@ const wireGuard = computed(() => core.server?.protocol === TypeWireGuard)
             · <Flag :code="address.countryCode" class="text-[13px]" />
           </template>
           <template v-if="!on && group"><template v-if="ipText"> · </template>{{ group.name }}</template>
-          <template v-if="core.server && latencyText(core.server.latency)">
+          <template v-if="server && latencyText(server.latency)">
             ·
-            <span :class="{ 'text-ok': latencyTone(core.server.latency) === 'good' }">{{ latencyText(core.server.latency) }}</span>
+            <span :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
           </template>
         </template>
       </span>

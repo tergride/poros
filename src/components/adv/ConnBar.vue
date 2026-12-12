@@ -21,7 +21,7 @@ const connect = useConnect()
 const attempt = useAttempt()
 const router = useRouter()
 const { t, te } = useI18n()
-const { state, on, busy, group, blocked, full, held, blockedIdle, cancellable, stateText, address, shownIp, ipText, latencyText, speed, tun, system, serverName } =
+const { state, on, busy, server, group, blocked, full, held, blockedIdle, cancellable, stateText, address, shownIp, ipText, latencyText, speed, tun, system, serverName } =
   useConnectionView()
 // Start, Cancel and Stop take each other's place: Enter on the keyboard goes on from the one that comes.
 const actions = ref<HTMLElement | null>(null)
@@ -99,9 +99,9 @@ const lockTitle = computed(() =>
           </button>
           <template v-if="shownIp && address.countryCode"> · <Flag :code="address.countryCode" /></template>
         </span>
-        <span v-if="on && core.server && latencyText(core.server.latency)" class="flex-none">
+        <span v-if="on && server && latencyText(server.latency)" class="flex-none">
           ·
-          <span :class="{ 'text-ok': latencyTone(core.server.latency) === 'good' }">{{ latencyText(core.server.latency) }}</span>
+          <span :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
         </span>
       </small>
     </div>
