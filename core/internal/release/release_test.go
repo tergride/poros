@@ -84,7 +84,7 @@ func TestInstallReplacesTheProgramAndLeavesTheData(t *testing.T) {
 		if got := readFile(t, filepath.Join(dir, name)); got != want {
 			t.Errorf("%s is %q", name, got)
 		}
-		if _, err := os.Stat(filepath.Join(dir, name+".previous")); !os.IsNotExist(err) {
+		if _, err := os.Stat(PreviousPath(filepath.Join(dir, name))); !os.IsNotExist(err) {
 			t.Errorf("the backup of %s stayed: %v", name, err)
 		}
 	}

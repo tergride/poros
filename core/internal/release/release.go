@@ -23,6 +23,11 @@ const (
 	committedFile = "committed"
 )
 
+// PreviousPath is where a replaced executable remains while Windows still runs it.
+func PreviousPath(target string) string {
+	return filepath.Join(filepath.Dir(target), stageName, backupDir, filepath.Base(target))
+}
+
 var (
 	// ErrDamaged is an archive that is no release of Poros.
 	ErrDamaged = errors.New("the archive is no release of Poros")

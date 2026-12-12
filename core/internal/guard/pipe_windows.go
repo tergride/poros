@@ -18,6 +18,8 @@ import (
 
 	"github.com/tailscale/go-winio"
 	"golang.org/x/sys/windows"
+
+	"PorosCore/internal/release"
 )
 
 const (
@@ -180,8 +182,7 @@ func dial(name string) (*Link, error) {
 	return l, nil
 }
 
-// previousSuffix is what the updater adds to the name of a program file it replaces; a file that still runs, as
-// that of a guard which keeps its block across the update, stays under that name until the next update.
+// Older updaters kept a running guard beside its replacement.
 const previousSuffix = ".previous"
 
 // verifyServer makes sure the pipe is held by this very program, or by the one an update replaced and whose guard
@@ -203,12 +204,16 @@ func verifyServer(conn net.Conn) (outdated bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	return verifyImage(self, image)
+}
+
+func verifyImage(self, image string) (outdated bool, err error) {
 	// Windows names the image of a process after where its file is now.
 	image, self = filepath.Clean(image), filepath.Clean(self)
 	switch {
 	case strings.EqualFold(image, self):
 		return false, nil
-	case strings.EqualFold(image, self+previousSuffix):
+	case strings.EqualFold(image, release.PreviousPath(self)), strings.EqualFold(image, self+previousSuffix):
 		return true, nil
 	}
 	return false, fmt.Errorf("the kill switch pipe is held by %s, not by Poros", image)

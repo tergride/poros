@@ -12,6 +12,29 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestGuardImageAfterUpdate(t *testing.T) {
+	const self = `C:\Poros\PorosCore.exe`
+	for _, tt := range []struct {
+		image    string
+		outdated bool
+		valid    bool
+	}{
+		{self, false, true},
+		{self + ".previous", true, true},
+		{`C:\Poros\update-stage\previous\PorosCore.exe`, true, true},
+		{`c:\poros\UPDATE-STAGE\previous\poroscore.exe`, true, true},
+		{`C:\Other\update-stage\previous\PorosCore.exe`, false, false},
+		{`C:\Poros\update-stage\incoming\PorosCore.exe`, false, false},
+		{`C:\Poros\update-stage\previous\other.exe`, false, false},
+		{self + ".previous.exe", false, false},
+	} {
+		outdated, err := verifyImage(self, tt.image)
+		if (err == nil) != tt.valid || outdated != tt.outdated {
+			t.Errorf("%s: outdated %v, error %v", tt.image, outdated, err)
+		}
+	}
+}
+
 func TestOptions(t *testing.T) {
 	want := options{
 		hostPID: 42, hostUser: "S-1-5-21-1-2-3-1001", logPath: `C:\Poros Data\logs\guard.log`,
