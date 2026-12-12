@@ -111,6 +111,7 @@ export const useCoreStore = defineStore('core', () => {
   // The speed of the last minute of the connection, for the charts of «Connections» and «Statistics».
   const speedHistory = ref<Traffic[]>([])
   const testing = ref(false)
+  const testIssue = ref<{ reason: string } | null>(null)
   // Speed and IP tests run on their own, beside the delay test.
   const speedTesting = ref(false)
   const ipTesting = ref(false)
@@ -146,7 +147,7 @@ export const useCoreStore = defineStore('core', () => {
       if (!recent) return server
       return {
         ...server,
-        latency: recent.latency !== old?.latency || (keepLatency && server.latency === 0) ? recent.latency : server.latency,
+        latency: recent.latency !== old?.latency || (keepLatency && recent.latency > 0 && server.latency === 0) ? recent.latency : server.latency,
         speedDown: recent.speedDown !== old?.speedDown ? recent.speedDown : server.speedDown,
         speedUp: recent.speedUp !== old?.speedUp ? recent.speedUp : server.speedUp,
         exitIp: recent.exitIp !== old?.exitIp ? recent.exitIp : server.exitIp,
@@ -230,7 +231,10 @@ export const useCoreStore = defineStore('core', () => {
     c.on(EventServersTested, (report) => {
       const results = new Map(report.results.map((r) => [r.serverId, r.latency]))
       servers.value = servers.value.map((s) => (results.has(s.id) ? { ...s, latency: results.get(s.id)! } : s))
-      if (report.done) testing.value = false
+      if (report.done) {
+        testing.value = false
+        testIssue.value = report.reason ? { reason: report.reason } : null
+      }
     })
     c.on(EventServersSpeedTested, (report) => {
       const results = new Map(report.results.map((r) => [r.serverId, r]))
@@ -372,6 +376,7 @@ export const useCoreStore = defineStore('core', () => {
     traffic,
     speedHistory,
     testing,
+    testIssue,
     speedTesting,
     ipTesting,
     loaded,

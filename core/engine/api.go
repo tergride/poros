@@ -372,7 +372,7 @@ type Server struct {
 	Need []string `json:"need,omitempty"`
 }
 
-// ServerLatency is a delay test result: Latency in milliseconds, -1 when the server did not answer.
+// ServerLatency is a delay test result: Latency in milliseconds, -1 for a failed probe, 0 for no reliable result.
 type ServerLatency struct {
 	ServerID string `json:"serverId"`
 	Latency  int    `json:"latency"`
@@ -381,6 +381,8 @@ type ServerLatency struct {
 // ServersTested brings delay test results as they come; Done is the last report of a test. The delay of the server
 // in use comes now and then too while the connection runs, without Done.
 type ServersTested struct {
+	// Reason explains why the final report could not confirm all results.
+	Reason  string          `json:"reason,omitempty"`
 	Results []ServerLatency `json:"results"`
 	Done    bool            `json:"done"`
 }
@@ -1534,7 +1536,9 @@ const (
 	ReasonInvalidValue        = "invalid_value"
 	ReasonSubscriptionChanged = "subscription_changed"
 	// ReasonSingleServer is a link to one server where a subscription was asked for.
-	ReasonSingleServer = "single_server"
+	ReasonSingleServer       = "single_server"
+	ReasonTestNetworkChanged = "test_network_changed"
+	ReasonTestIncomplete     = "test_incomplete"
 	// ReasonFetchFailed is a subscription that did not download: no network, an error page, a timeout.
 	ReasonFetchFailed    = "fetch_failed"
 	ReasonDeviceRequired = "device_required"

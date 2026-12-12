@@ -35,15 +35,16 @@ func init() {
 		fmt.Println("Could not create DefaultInterfaceMonitor")
 		return
 	}
-	monitor, finder = defaultMonitor, interfaceFinder
 	if err = updMonitor.Start(); err != nil {
 		fmt.Println("Could not start updMonitor")
 		return
 	}
 	if err = defaultMonitor.Start(); err != nil {
+		updMonitor.Close()
 		fmt.Println("Could not start monitor")
 		return
 	}
+	monitor, finder = defaultMonitor, interfaceFinder
 }
 
 func Monitor() tun.DefaultInterfaceMonitor {
@@ -52,6 +53,11 @@ func Monitor() tun.DefaultInterfaceMonitor {
 
 func Finder() control.InterfaceFinder {
 	return finder
+}
+
+// Offline requires a running monitor. A missing monitor cannot confirm a lost route.
+func Offline() bool {
+	return monitor != nil && monitor.DefaultInterface() == nil
 }
 
 // nil when the monitor is unavailable; TUN and loopback are excluded, so the result is safe to bind egress to while poros-net is up.

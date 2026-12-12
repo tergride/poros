@@ -542,7 +542,7 @@ export interface Server {
   need?: string[];
 }
 /**
- * ServerLatency is a delay test result: Latency in milliseconds, -1 when the server did not answer.
+ * ServerLatency is a delay test result: Latency in milliseconds, -1 for a failed probe, 0 for no reliable result.
  */
 export interface ServerLatency {
   serverId: string;
@@ -553,6 +553,10 @@ export interface ServerLatency {
  * in use comes now and then too while the connection runs, without Done.
  */
 export interface ServersTested {
+  /**
+   * Reason explains why the final report could not confirm all results.
+   */
+  reason?: string;
   results: ServerLatency[];
   done: boolean;
 }
@@ -2412,6 +2416,14 @@ export const ReasonSubscriptionChanged = "subscription_changed";
  * ReasonSingleServer is a link to one server where a subscription was asked for.
  */
 export const ReasonSingleServer = "single_server";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonTestNetworkChanged = "test_network_changed";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonTestIncomplete = "test_incomplete";
 /**
  * ReasonFetchFailed is a subscription that did not download: no network, an error page, a timeout.
  */

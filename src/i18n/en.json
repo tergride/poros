@@ -1097,6 +1097,8 @@
     "kill_switch_needs_elevation": "the kill switch needs administrator rights",
     "kill_switch_failed": "the kill switch did not turn on",
     "stop_timeout": "the connection did not close in time; reset it in Help",
+    "test_network_changed": "The network changed during the server test. Poros skipped removal and sorting.",
+    "test_incomplete": "Some servers could not be tested. Poros skipped removal and sorting.",
     "fetch_failed": "the subscription did not download",
     "device_required": "the provider requires a device ID (HWID) for this subscription",
     "device_limit": "the subscription has reached its device limit",

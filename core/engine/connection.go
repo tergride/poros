@@ -655,6 +655,7 @@ func (e *Engine) syncSystemProxy() {
 // onDefaultInterface reconnects a connection on Xray when the network changes: its sockets are bound to the old
 // interface. sing-box follows the network on its own.
 func (e *Engine) onDefaultInterface(iface *control.Interface, _ int) {
+	e.latency.network.Add(1)
 	// Without a network the addresses found before are no longer the user's: they go until it comes back.
 	if iface == nil {
 		e.clearNetworkCheck()

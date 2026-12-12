@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"net/http"
@@ -178,7 +179,22 @@ func TestUpdateActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.afterTest(sub.Group.ID, map[string]int{after[0].ID: 300, after[1].ID: -1, after[2].ID: 80})
+	tested, err := e.serverRecords(sub.Group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := map[string]int{after[0].ID: 300, after[1].ID: -1, after[2].ID: 80}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	e.afterTest(canceled, sub.Group.ID, tested, results)
+	stale := append([]serverRecord(nil), tested...)
+	stale[1].Profile.Server = "other.example.org"
+	e.afterTest(t.Context(), sub.Group.ID, stale, results)
+	unchanged, _ := e.Servers(ServersQuery{GroupID: sub.Group.ID})
+	if !reflect.DeepEqual(names(unchanged), names(after)) {
+		t.Fatalf("stale test changed group: %v", names(unchanged))
+	}
+	e.afterTest(t.Context(), sub.Group.ID, tested, results)
 	sorted, _ := e.Servers(ServersQuery{GroupID: sub.Group.ID})
 	if got := names(sorted); !reflect.DeepEqual(got, []string{"B", "A"}) {
 		t.Errorf("after the test: %q", got)

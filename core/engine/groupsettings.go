@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"net/http"
@@ -326,13 +327,21 @@ func acceptsProfile(gs GroupSettings, p profile.Profile, seen map[string]bool) b
 }
 
 // afterTest removes the servers of a group that did not answer, or puts the fastest first, by a test's results.
-func (e *Engine) afterTest(groupID string, results map[string]int) {
-	rec, found, err := e.group(groupID)
-	if err != nil || !found || (!rec.Settings.RemoveUnavailable && !rec.Settings.SortByLatency) {
-		return
-	}
+func (e *Engine) afterTest(ctx context.Context, groupID string, tested []serverRecord, results map[string]int) {
 	_ = e.changeServers(func(s *serverStore) error {
+		i := slices.IndexFunc(s.groups, func(g groupRecord) bool { return g.ID == groupID })
+		if i < 0 || ctx.Err() != nil {
+			return nil
+		}
+		rec := s.groups[i]
+		if !rec.Settings.Test || (!rec.Settings.RemoveUnavailable && !rec.Settings.SortByLatency) {
+			return nil
+		}
 		servers := s.servers[groupID]
+		// A subscription update can reuse the same IDs for different profiles.
+		if !slices.EqualFunc(servers, tested, func(a, b serverRecord) bool { return a.ID == b.ID && contentKey(a.Profile) == contentKey(b.Profile) }) {
+			return nil
+		}
 		if rec.Settings.RemoveUnavailable {
 			kept := servers[:0:0]
 			for _, r := range servers {

@@ -161,6 +161,7 @@ import {
   ReasonKillSwitchNeedsElevation,
   ReasonNeedsElevation,
   ReasonSpoofNeedsElevation,
+  ReasonTestNetworkChanged,
   ReasonNoServer,
   ReasonNoServers,
   ReasonNotFound,
@@ -734,6 +735,7 @@ export function createStubCore(): CoreClient {
   ]
   let status: CoreStatus = { state: 'ready', elevated: false }
   let traffic: ReturnType<typeof setInterval> | undefined
+  let latencyRun = 0
   let nextId = 1
   const handlers = new Map<string, Set<(params: never) => void>>()
   const statusHandlers = new Set<(status: CoreStatus) => void>()
@@ -1191,14 +1193,15 @@ export function createStubCore(): CoreClient {
     },
     [MethodServersTest]: ({ groupId, ids }) => {
       const tested = servers.filter((s) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId))
-      tested.forEach((server, i) => {
-        setTimeout(() => {
-          const measured = stubServers.find((s) => s.host === server.host)?.measured ?? -1
-          servers = servers.map((s) => (s.id === server.id ? { ...s, latency: measured } : s))
-          emit(EventServersTested, { results: [{ serverId: server.id, latency: measured }], done: i === tested.length - 1 })
-        }, 0)
-      })
-      if (tested.length === 0) setTimeout(() => emit(EventServersTested, { results: [], done: true }), 0)
+      const run = ++latencyRun
+      setTimeout(() => {
+        if (run !== latencyRun) return
+        const offline = globalThis.navigator?.onLine === false
+        const measurements = new Map(tested.map((s) => [s.id, offline ? 0 : (stubServers.find((item) => item.host === s.host)?.measured ?? -1)]))
+        servers = servers.map((s) => ({ ...s, latency: measurements.get(s.id) ?? s.latency }))
+        const results = [...measurements].map(([serverId, latency]) => ({ serverId, latency }))
+        emit(EventServersTested, { results, done: true, ...(offline && { reason: ReasonTestNetworkChanged }) })
+      }, 0)
       return null
     },
     [MethodServersSpeedTest]: ({ groupId, ids }) => {
@@ -1526,6 +1529,7 @@ export function createStubCore(): CoreClient {
       }, 0)
     },
     async restart() {
+      latencyRun++
       setStatus({ state: 'starting', elevated: false })
       setConnection({ ...idle })
       // As in the core, the block is settled before the new core answers.

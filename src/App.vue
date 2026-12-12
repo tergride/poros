@@ -38,7 +38,7 @@ const killSwitchBlocking = computed(() => {
 const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 
 onMounted(() => {
   refuseStrayDrops()
@@ -51,6 +51,13 @@ useLinks()
 watch(
   () => route.path,
   () => (ui.notice = null),
+)
+
+watch(
+  () => core.testIssue,
+  (issue) => {
+    if (issue) ui.notice = { tone: 'warn', text: t(`reason.${issue.reason}`) }
+  },
 )
 
 // Once per launch: a core restarted later for rights must not connect on its own.

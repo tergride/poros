@@ -2,10 +2,17 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"PorosCore/config"
+	"PorosCore/profile"
 )
 
 func TestLatencyOnlyPublishesTheCurrentRun(t *testing.T) {
@@ -28,9 +35,112 @@ func TestLatencyOnlyPublishesTheCurrentRun(t *testing.T) {
 		t.Errorf("superseded run changed latency to %d and delivered %v", e.latencyOf("a"), events)
 	}
 	<-current.Done()
-	e.runLatencyTest(current, nil, DefaultSettings(), nil)
-	if len(events) != 1 || !events[0].Done {
+	e.runLatencyTest(current, []config.TestServer{{Tag: "a"}}, DefaultSettings(), nil)
+	if len(events) != 1 || !events[0].Done || events[0].Reason != ReasonTestIncomplete || e.latencyOf("a") != 0 {
 		t.Fatalf("the current deadline must still end the test: %v", events)
+	}
+}
+
+func TestLatencyAfterNetworkLoss(t *testing.T) {
+	done := make(chan ServersTested, 3)
+	e, _ := openConnectionTestWith(t, func(method string, payload any) {
+		if method == EventServersTested && payload.(ServersTested).Done {
+			done <- payload.(ServersTested)
+		}
+	})
+	var cut atomic.Bool
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if cut.CompareAndSwap(true, false) {
+			e.onDefaultInterface(nil, 0)
+			// The route is back before the batch finishes.
+			e.latency.network.Add(1)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer page.Close()
+	e.latencyURL = page.URL
+	link, _ := startTrojanServer(t)
+	dead := fmt.Sprintf("trojan://secret@127.0.0.1:%d?security=none#dead", freePort(t))
+	p := newProvider(t)
+	p.serve(http.StatusOK, dead, link)
+	sub, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := sub.Group.ID
+	q := ServersQuery{GroupID: group}
+	initial, _ := e.Servers(q)
+	failed, alive := initial[0].ID, initial[1].ID
+	wait := func(reason string) {
+		t.Helper()
+		select {
+		case report := <-done:
+			if report.Reason != reason {
+				t.Fatalf("expected %q, got %+v", reason, report)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("missing completion")
+		}
+	}
+	if _, err = e.TestServers(q); err != nil {
+		t.Fatal(err)
+	}
+	wait("")
+	if e.latencyOf(failed) != -1 {
+		t.Fatal("server failure missing")
+	}
+	if _, err = e.ConfigureGroup(ConfigureGroup{ID: group, Settings: GroupSettings{Test: true, RemoveUnavailable: true, SortByLatency: true}}); err != nil {
+		t.Fatal(err)
+	}
+	cut.Store(true)
+	if _, err = e.UpdateSubscription(t.Context(), group); err != nil {
+		t.Fatal(err)
+	}
+	wait(ReasonTestNetworkChanged)
+	e.tests.running.Wait()
+	if e.latencyOf(failed) != 0 || e.latencyOf(alive) <= 0 {
+		t.Fatal("the failed probe must be cleared and the measurement kept")
+	}
+	if removed, err := e.CleanServers(CleanServers{GroupID: group, Unavailable: true}); err != nil || len(removed.IDs) != 0 {
+		t.Fatalf("manual cleanup: %v, %v", removed, err)
+	}
+	current, _ := e.Servers(q)
+	if !slices.Equal(names(current), names(initial)) {
+		t.Fatal("an incomplete test changed the group")
+	}
+	if _, err = e.UpdateSubscription(t.Context(), group); err != nil {
+		t.Fatal(err)
+	}
+	wait("")
+	e.tests.running.Wait()
+	current, _ = e.Servers(q)
+	if len(current) != 1 || current[0].ID != alive {
+		t.Fatal("ordinary cleanup did not resume")
+	}
+}
+
+func TestLatencyFallbackAfterXrayStartFailure(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	bridge := config.Bridge{Port: uint16(listener.Addr().(*net.TCPAddr).Port), Username: "test", Password: "test"}
+	vless, err := profile.ParseLink(fmt.Sprintf("vless://%s@127.0.0.1:443?type=xhttp&path=%%2Fx&security=none", testUUID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trojan, err := profile.ParseLink("trojan://secret@127.0.0.1:443?security=none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := config.TestInput{Servers: []config.TestServer{
+		{Tag: "x", Server: vless, Bridge: bridge}, {Tag: "other", Server: trojan}, {Tag: "invalid"},
+	}}
+	box, complete := openLatencyBox(t.Context(), in)
+	defer box.close()
+	if complete || box.box == nil || !slices.Equal(box.tags, []string{"other"}) || !slices.Equal(box.failed, []string{"invalid"}) {
+		t.Fatalf("fallback after a busy bridge: complete=%v tags=%v failed=%v", complete, box.tags, box.failed)
 	}
 }
 

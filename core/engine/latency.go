@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/bbolt"
@@ -32,6 +33,7 @@ const (
 )
 
 type latencyTest struct {
+	network atomic.Uint64
 	mu      sync.Mutex
 	results map[string]int
 }
@@ -103,7 +105,7 @@ func (e *Engine) TestServers(query ServersQuery) (any, error) {
 }
 
 // testServers starts a test; onDone, unless nil, gets every result of a test that ran to its end.
-func (e *Engine) testServers(query ServersQuery, onDone func(results map[string]int)) (any, error) {
+func (e *Engine) testServers(query ServersQuery, onDone func(context.Context, map[string]int)) (any, error) {
 	servers, err := e.testServersOf(query)
 	if err != nil {
 		return nil, err
@@ -117,8 +119,8 @@ func (e *Engine) testServers(query ServersQuery, onDone func(results map[string]
 		defer done()
 		servers, live := e.takeLive(servers)
 		results := e.runLatencyTest(ctx, servers, settings, live)
-		if onDone != nil && ctx.Err() == nil {
-			onDone(results)
+		if onDone != nil && results != nil && ctx.Err() == nil {
+			onDone(ctx, results)
 		}
 	}()
 	return nil, nil
@@ -258,14 +260,14 @@ func resolveEach(ctx context.Context, resolver *net.Resolver, hosts []string, ip
 // testBox runs the servers of a test: sing-box and, for the servers on it, Xray. tags are the servers it runs,
 // failed those that could not be built.
 type testBox struct {
-	box    *boxbox.Box
-	tags   []string
-	failed []string
-	close  func()
+	xrayFailed bool
+	box        *boxbox.Box
+	tags       []string
+	failed     []string
+	close      func()
 }
 
-// openTestBox starts the cores of a test. With an error, every server failed; failed alone names the servers that
-// did, the rest run.
+// openTestBox separates invalid profiles from errors starting a shared core.
 func openTestBox(in config.TestInput) (*testBox, error) {
 	t := &testBox{close: func() {}}
 	configs, err := config.BuildTest(in)
@@ -297,6 +299,7 @@ func openTestBox(in config.TestInput) (*testBox, error) {
 			}
 		}
 		if err != nil {
+			t.xrayFailed = true
 			return t, err
 		}
 		instance = created
@@ -319,52 +322,117 @@ func openTestBox(in config.TestInput) (*testBox, error) {
 	return t, nil
 }
 
+// A failed shared startup says nothing about reachability. If Xray failed,
+// give the independent sing-box servers one attempt in the same time budget.
+func openLatencyBox(ctx context.Context, in config.TestInput) (*testBox, bool) {
+	box, err := openTestBox(in)
+	if err == nil {
+		return box, true
+	}
+	// openTestBox has already closed any partially started Xray instance.
+	if ctx.Err() != nil || !box.xrayFailed {
+		return box, false
+	}
+	retry := in
+	retry.Servers = nil
+	for _, s := range in.Servers {
+		if !config.RunsOnXray(config.Entry(s.Server, s.Links), in.RealityOnXray) {
+			retry.Servers = append(retry.Servers, s)
+		}
+	}
+	if len(retry.Servers) == 0 {
+		return box, false
+	}
+	// Keep individual build errors, including those from Xray profiles.
+	fallback, err := openTestBox(retry)
+	if err != nil {
+		fallback.close()
+		return box, false
+	}
+	fallback.failed = box.failed
+	return fallback, false
+}
+
 func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer, settings Settings, live *liveServer) map[string]int {
-	all := map[string]int{}
-	report := func(results []ServerLatency, done bool) {
-		e.tests.publish(testLatency, ctx, func() {
-			e.latency.mu.Lock()
-			for _, result := range results {
-				e.latency.results[result.ServerID] = result.Latency
-				all[result.ServerID] = result.Latency
-			}
-			e.latency.mu.Unlock()
-			e.notify(EventServersTested, ServersTested{Results: results, Done: done})
-		})
+	generation := e.latency.network.Load()
+	offline := netmon.Offline()
+	unreliable := func() bool { return offline || generation != e.latency.network.Load() || netmon.Offline() }
+	all := make(map[string]int, len(servers)+1)
+	for _, s := range servers {
+		all[s.Tag] = 0
 	}
 	if live != nil {
-		if latency, measured := e.latencyThrough(ctx, live.box); measured {
-			report([]ServerLatency{{ServerID: live.id, Latency: latency}}, false)
+		all[live.id] = 0
+	}
+	// Delay failures until the network has been checked at the end. Publishing
+	// them sooner would let manual cleanup remove servers after a disconnect.
+	publish := func(id string, ms int) {
+		e.tests.publish(testLatency, ctx, func() {
+			all[id] = ms
+			if ms <= 0 {
+				return
+			}
+			e.latency.mu.Lock()
+			e.latency.results[id] = ms
+			e.latency.mu.Unlock()
+			e.notify(EventServersTested, ServersTested{Results: []ServerLatency{{ServerID: id, Latency: ms}}})
+		})
+	}
+	if !offline && live != nil {
+		if ms, measured := e.latencyThrough(ctx, live.box); measured {
+			publish(live.id, ms)
 		}
 	}
-	if len(servers) == 0 {
-		report([]ServerLatency{}, true)
-		return all
-	}
-	in := e.testInput(ctx, servers, settings)
-	t, err := openTestBox(in)
-	defer t.close()
-	if err != nil {
-		report(failedAll(in.Servers), true)
-		return all
-	}
-	if len(t.failed) > 0 {
-		report(failedTags(t.failed), false)
-	}
-	if t.box == nil {
-		report([]ServerLatency{}, true)
-		return all
-	}
-	url, timeout, concurrency := e.latencyTest()
-	probe.BatchURLTestTo(ctx, t.box, t.tags, url, concurrency, false, timeout, func(result *probe.URLTestResult) {
-		latency := -1
-		if result.Error == nil {
-			latency = max(1, int(result.Duration.Milliseconds()))
+	complete := true
+	if len(servers) > 0 && ctx.Err() == nil && !unreliable() {
+		in := e.testInput(ctx, servers, settings)
+		box, ok := openLatencyBox(ctx, in)
+		complete = ok && len(in.Servers) == len(servers)
+		defer box.close()
+		for _, tag := range box.failed {
+			publish(tag, -1)
 		}
-		report([]ServerLatency{{ServerID: result.Tag, Latency: latency}}, false)
+		if box.box != nil {
+			url, timeout, concurrency := e.latencyTest()
+			probe.BatchURLTestTo(ctx, box.box, box.tags, url, concurrency, false, timeout, func(result *probe.URLTestResult) {
+				ms := -1
+				if result.Error == nil {
+					ms = max(1, int(result.Duration.Milliseconds()))
+				}
+				publish(result.Tag, ms)
+			})
+		}
+	}
+	var confirmed map[string]int
+	e.tests.publish(testLatency, ctx, func() {
+		report := ServersTested{Done: true, Results: []ServerLatency{}}
+		switch {
+		case unreliable():
+			report.Reason = ReasonTestNetworkChanged
+		case !complete || ctx.Err() != nil:
+			report.Reason = ReasonTestIncomplete
+		}
+		e.latency.mu.Lock()
+		for id, ms := range all {
+			if ms > 0 {
+				continue
+			}
+			if report.Reason == ReasonTestNetworkChanged || ctx.Err() != nil {
+				ms = 0
+			}
+			if ms == 0 && report.Reason == "" {
+				report.Reason = ReasonTestIncomplete
+			}
+			e.latency.results[id] = ms
+			report.Results = append(report.Results, ServerLatency{ServerID: id, Latency: ms})
+		}
+		e.latency.mu.Unlock()
+		if report.Reason == "" {
+			confirmed = all
+		}
+		e.notify(EventServersTested, report)
 	})
-	report([]ServerLatency{}, true)
-	return all
+	return confirmed
 }
 
 // latencyThrough measures the delay through the running connection, the way a delay test measures through each
@@ -391,9 +459,14 @@ func (e *Engine) pingConnection(ctx context.Context, box *boxbox.Box, serverID s
 			return
 		case <-timer.C:
 		}
+		generation := e.latency.network.Load()
+		offline := netmon.Offline()
 		latency, measured := e.latencyThrough(ctx, box)
 		if !measured {
 			return
+		}
+		if latency < 0 && (offline || netmon.Offline() || generation != e.latency.network.Load()) {
+			latency = 0
 		}
 		e.latency.mu.Lock()
 		e.latency.results[serverID] = latency
@@ -401,22 +474,6 @@ func (e *Engine) pingConnection(ctx context.Context, box *boxbox.Box, serverID s
 		e.notify(EventServersTested, ServersTested{Results: []ServerLatency{{ServerID: serverID, Latency: latency}}})
 		timer.Reset(pingInterval)
 	}
-}
-
-func failedTags(tags []string) []ServerLatency {
-	results := make([]ServerLatency, len(tags))
-	for i, tag := range tags {
-		results[i] = ServerLatency{ServerID: tag, Latency: -1}
-	}
-	return results
-}
-
-func failedAll(servers []config.TestServer) []ServerLatency {
-	results := []ServerLatency{}
-	for _, server := range servers {
-		results = append(results, ServerLatency{ServerID: server.Tag, Latency: -1})
-	}
-	return results
 }
 
 func (e *Engine) closeLatencyTests() {

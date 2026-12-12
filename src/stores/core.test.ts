@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as platform from '@/platform'
-import { MethodOTPList, MethodSettingsGet, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { MethodOTPList, MethodSettingsGet, MethodSubscriptionsAdd, ReasonTestNetworkChanged } from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 
 import { useCoreStore } from './core'
@@ -14,7 +14,10 @@ describe('the core store over a new core', () => {
     setActivePinia(createPinia())
     vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   it('ends a test the old core ran and keeps what was measured until the new one measures again', async () => {
     const core = useCoreStore()
@@ -23,7 +26,7 @@ describe('the core store over a new core', () => {
     await core.load()
     expect(core.servers.length).toBeGreaterThan(0)
     // What the old core measured, and a test it never finished.
-    core.servers = core.servers.map((server, i) => ({ ...server, latency: 40 + i }))
+    core.servers = core.servers.map((server, i) => ({ ...server, latency: i === 0 ? -1 : 40 + i }))
     core.network = { ...core.network, checkedAt: 1, direct: { ip: '192.0.2.1', ipv6: '', countryCode: 'DE', city: '', isp: '', asn: 0 } }
     core.testing = true
 
@@ -31,8 +34,31 @@ describe('the core store over a new core', () => {
     await settle()
     expect(core.status.state).toBe('ready')
     expect(core.testing).toBe(false)
-    expect(core.servers.every((server, i) => server.latency === 40 + i)).toBe(true)
+    expect(core.servers.every((server, i) => server.latency === (i === 0 ? 0 : 40 + i))).toBe(true)
     expect(core.network.direct.ip).toBe('192.0.2.1')
+  })
+
+  it('clears failures when offline and ends the warning after a reliable test', async () => {
+    const core = useCoreStore()
+    await core.start()
+    await core.core().call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' })
+    await core.load()
+    const network = { onLine: true }
+    vi.stubGlobal('navigator', network)
+    await core.testServers()
+    await settle()
+    expect(core.servers.some((s) => s.latency === -1)).toBe(true)
+    network.onLine = false
+    await core.testServers()
+    await settle()
+    expect(core.testing).toBe(false)
+    expect(core.testIssue?.reason).toBe(ReasonTestNetworkChanged)
+    expect(core.servers.every((s) => s.latency === 0)).toBe(true)
+    network.onLine = true
+    await core.testServers()
+    await settle()
+    expect(core.testIssue).toBeNull()
+    expect(core.servers.some((s) => s.latency > 0)).toBe(true)
   })
 
   it.each([false, true])('retries an initial read without duplicating listeners, ready event = %s', async (event) => {

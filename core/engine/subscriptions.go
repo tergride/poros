@@ -215,7 +215,9 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 	e.keepServerChosen(id)
 	if rec.Settings.Test {
 		// The test runs on its own: it reports through servers.tested, and what it decides lands when it ends.
-		if _, err := e.testServers(ServersQuery{GroupID: id}, func(results map[string]int) { e.afterTest(id, results) }); err != nil {
+		if _, err := e.testServers(ServersQuery{GroupID: id}, func(ctx context.Context, results map[string]int) {
+			e.afterTest(ctx, id, servers, results)
+		}); err != nil {
 			log.Printf("subscription %s: the test after the update did not start: %v", id, err)
 		}
 	}
