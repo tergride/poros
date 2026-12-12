@@ -856,7 +856,7 @@ export interface UpdateInstall {
   archive: string;
 }
 /**
- * UpdateHandOver is the updater the shell started and exits for.
+ * UpdateHandOver names the updater the shell started. Zero cancels a pending handover.
  */
 export interface UpdateHandOver {
   updater: number /* int */;
@@ -2558,6 +2558,10 @@ export const ReasonUpdateFailed = "update_failed";
  * ReasonUpdateUnavailable is a build that does not update itself: it has no version or no updater.exe.
  */
 export const ReasonUpdateUnavailable = "update_unavailable";
+/**
+ * ReasonUpdateProtection is an update that cannot keep the kill switch on.
+ */
+export const ReasonUpdateProtection = "update_protection";
 /**
  * ReasonUpdateNotReady is an install asked for before a release was downloaded, or after its archive changed.
  */

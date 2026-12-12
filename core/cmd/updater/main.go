@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,7 +51,9 @@ func main() {
 		os.Exit(2)
 	}
 
-	waitForExit(*pid)
+	if *pid <= 0 || !approved(os.Stdin, time.Minute) || !waitForExit(*pid) {
+		os.Exit(1)
+	}
 	if err := release.InstallFile(*archive, *dir, lockWait); err != nil {
 		report := reasonOf(err) + "\n" + err.Error()
 		path := filepath.Join(filepath.Dir(*archive), errorFile)
@@ -70,18 +73,36 @@ func main() {
 	}
 }
 
-func waitForExit(pid int) {
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return
-	}
-	done := make(chan struct{})
+func approved(input io.Reader, timeout time.Duration) bool {
+	result := make(chan bool, 1)
 	go func() {
-		_, _ = process.Wait()
-		close(done)
+		var command [8]byte
+		_, err := io.ReadFull(input, command[:])
+		result <- err == nil && string(command[:]) == "install\n"
 	}()
 	select {
-	case <-done:
+	case ok := <-result:
+		return ok
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+func waitForExit(pid int) bool {
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		// The shell may already have exited after approving the install.
+		return true
+	}
+	done := make(chan bool, 1)
+	go func() {
+		_, err := process.Wait()
+		done <- err == nil
+	}()
+	select {
+	case ok := <-done:
+		return ok
 	case <-time.After(exitWait):
+		return false
 	}
 }

@@ -83,7 +83,7 @@ func (e *Engine) Handlers() map[string]jsonrpc.Handler {
 		MethodUpdatesState:        noParams(func() (UpdateState, error) { return e.UpdatesState(), nil }),
 		MethodUpdatesCheck:        noParams(e.CheckUpdates),
 		MethodUpdatesInstall:      noParams(e.InstallUpdate),
-		MethodUpdatesHandOver:     withParams(func(p UpdateHandOver) (any, error) { e.HandOverUpdate(p.Updater); return nil, nil }),
+		MethodUpdatesHandOver:     withParams(func(p UpdateHandOver) (any, error) { return nil, e.HandOverUpdate(p.Updater) }),
 		MethodOTPList:             noParams(e.OTPCodes),
 		MethodOTPGet:              withParams(func(p ByID) (OTPEntry, error) { return e.OTPEntry(p.ID) }),
 		MethodOTPParse:            withParams(e.ParseOTP),

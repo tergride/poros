@@ -582,7 +582,7 @@ type UpdateInstall struct {
 	Archive string `json:"archive"`
 }
 
-// UpdateHandOver is the updater the shell started and exits for.
+// UpdateHandOver names the updater the shell started. Zero cancels a pending handover.
 type UpdateHandOver struct {
 	Updater int `json:"updater"`
 }
@@ -1610,6 +1610,8 @@ const (
 	ReasonUpdateFailed = "update_failed"
 	// ReasonUpdateUnavailable is a build that does not update itself: it has no version or no updater.exe.
 	ReasonUpdateUnavailable = "update_unavailable"
+	// ReasonUpdateProtection is an update that cannot keep the kill switch on.
+	ReasonUpdateProtection = "update_protection"
 	// ReasonUpdateNotReady is an install asked for before a release was downloaded, or after its archive changed.
 	ReasonUpdateNotReady = "update_not_ready"
 	// ReasonPresetNameTaken is a preset saved under the name of another one: the tray and the lists would not tell

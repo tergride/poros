@@ -99,7 +99,8 @@ async fn app_update(
     let dir = exe.parent().unwrap_or(std::path::Path::new("."));
     let updater = dir.join("updater.old");
     std::fs::copy(dir.join("updater.exe"), &updater).map_err(failed)?;
-    let child = std::process::Command::new(&updater)
+    use std::io::Write;
+    let mut child = std::process::Command::new(&updater)
         .args(updater_arguments(
             std::process::id(),
             archive,
@@ -108,7 +109,7 @@ async fn app_update(
             hidden,
         ))
         .current_dir(dir)
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -123,15 +124,18 @@ async fn app_update(
             ));
         }
     }
-    // The updater waits for this process to exit, so the core has the time to leave it what the kill switch holds.
-    if let Err(err) = core
+    // EOF without approval cancels installation, even if the shell crashes or the RPC times out.
+    let mut approval = child.stdin.take().expect("piped updater input");
+    let result = core
         .call("updates.handOver", json!({ "updater": child.id() }))
         .await
-    {
-        applog::write(&format!(
-            "shell: the kill switch was not handed over to the update: {}",
-            err.message
-        ));
+        .and_then(|_| approval.write_all(b"install\n").map_err(failed));
+    drop(approval);
+    if let Err(err) = result {
+        applog::write(&format!("shell: update canceled: {}", err.message));
+        // A lost reply or broken pipe can leave the core prepared for an exit that will not happen.
+        let _ = core.call("updates.handOver", json!({ "updater": 0 })).await;
+        return Err(err);
     }
     app.exit(0);
     Ok(())

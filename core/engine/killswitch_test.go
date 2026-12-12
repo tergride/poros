@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -475,6 +476,29 @@ func TestKillSwitchGoesOnWithTheNextCoreOfTheWindow(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, markFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mark of another window must go: %v", err)
+	}
+}
+
+type unavailableUpdateGuard struct{ GuardLink }
+
+func (unavailableUpdateGuard) KeepFor(int) error { return errors.New("guard refused update") }
+
+func TestKillSwitchRejectsUnprotectedUpdate(t *testing.T) {
+	e := &Engine{}
+	e.ks.guarding, e.ks.tun = true, true
+	for _, link := range []GuardLink{nil, unavailableUpdateGuard{}} {
+		e.ks.link = link
+		_, err := e.Handlers()[MethodUpdatesHandOver](t.Context(), json.RawMessage(`{"updater":7}`))
+		if reason(err) != ReasonUpdateProtection || e.ks.handover.Load() {
+			t.Fatalf("failed transfer must leave the session intact: %v", err)
+		}
+	}
+	e.ks.link, e.ks.tun = nil, false
+	if err := e.HandOverUpdate(7); err != nil || !e.ks.handover.Load() {
+		t.Fatalf("proxy without TUN: %v", err)
+	}
+	if err := e.HandOverUpdate(0); err != nil || e.ks.handover.Load() {
+		t.Fatalf("canceled update: %v", err)
 	}
 }
 

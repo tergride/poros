@@ -17,6 +17,7 @@ import (
 
 	"PorosCore/config"
 	"PorosCore/internal/boxmain"
+	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/marker"
 )
 
@@ -540,23 +541,26 @@ func (e *Engine) HandOver() {
 // HandOverUpdate leaves what the kill switch holds to the Poros the updater starts: the system proxy and the mark,
 // as for the next core of the window, and the block of Windows, which stays on while the updater runs and then for
 // the next window. With nothing held Poros goes as it does on exit.
-func (e *Engine) HandOverUpdate(updater int) {
+func (e *Engine) HandOverUpdate(updater int) error {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
+	if updater == 0 {
+		e.ks.handover.Store(false)
+		return nil
+	}
 	e.ks.mu.Lock()
-	guarding, link := e.ks.guarding, e.ks.link
+	guarding, tun, link := e.ks.guarding, e.ks.tun, e.ks.link
 	e.ks.mu.Unlock()
-	if !guarding {
-		return
+	if !guarding && link == nil {
+		return nil
 	}
-	log.Print("kill switch: holding the traffic of the server while the update installs")
+	if link != nil {
+		if err := link.KeepFor(updater); err != nil {
+			return jsonrpc.Failed(ReasonUpdateProtection, "cannot keep the block during the update: %v", err)
+		}
+	} else if tun {
+		return jsonrpc.Failed(ReasonUpdateProtection, "the block of Windows is missing")
+	}
 	e.HandOver()
-	if link == nil {
-		return
-	}
-	if err := link.KeepFor(updater); err != nil {
-		log.Printf("kill switch: the block of Windows goes with this window: %v", err)
-		return
-	}
-	log.Printf("kill switch: the block of Windows stays while the updater %d runs", updater)
+	return nil
 }
