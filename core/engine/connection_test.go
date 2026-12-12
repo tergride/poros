@@ -218,6 +218,29 @@ func TestConnectionTellsItsPreset(t *testing.T) {
 	}
 }
 
+func TestXrayRestartsAfterPartialStart(t *testing.T) {
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	socks := func(port int) string {
+		return fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"noauth"}}`, port)
+	}
+	first := socks(int(freePort(t)))
+	for i, inbounds := range []string{first + "," + socks(busy.Addr().(*net.TCPAddr).Port), first} {
+		instance, err := xray.CreateXrayInstance(`{"inbounds":[` + inbounds + `],"outbounds":[{"protocol":"freedom"}]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = instance.Start()
+		instance.Close()
+		if (i == 0) != (err != nil) {
+			t.Fatalf("start %d: %v", i, err)
+		}
+	}
+}
+
 func TestConnectionThroughXray(t *testing.T) {
 	e, states := openConnectionTest(t)
 	page := webPage(t)
