@@ -233,8 +233,8 @@ func checkBackupServers(file backupFile) error {
 			return invalidBackup("the group %q is of no known kind", g.ID)
 		case g.Servers != len(file.Servers[g.ID]):
 			return invalidBackup("the profile count of group %q does not match its list", g.ID)
-		case g.Kind == GroupSubscription && (g.URL != "" || len(g.Lost) == 0) && !strings.HasPrefix(g.URL, "http://") && !strings.HasPrefix(g.URL, "https://"):
-			return invalidBackup("the subscription %q has no link", g.ID)
+		case g.Kind == GroupSubscription && (g.URL != "" || len(g.Lost) == 0) && checkSubscriptionURL(g.URL) != nil:
+			return invalidBackup("the subscription %q has no valid link", g.ID)
 		}
 		groups[g.ID] = true
 	}
@@ -261,26 +261,27 @@ func checkBackupServers(file backupFile) error {
 
 func (e *Engine) checkBackupPresets(presets []copyRecord) error {
 	ids, names := map[string]bool{}, map[string]bool{}
-	for _, record := range presets {
+	for i, record := range presets {
 		name := strings.ToLower(strings.TrimSpace(record.Name))
 		switch {
 		case record.ID == "" || ids[record.ID]:
 			return invalidBackup("a preset has no ID or the ID of another")
 		case name == "" || names[name]:
 			return invalidBackup("a preset has no name or the name of another")
-		case !slices.Contains([]string{"", ActionProxy, ActionDirect, ActionBlock}, record.Default):
-			return invalidBackup("the preset %q sends the rest of the traffic nowhere known", record.Name)
 		}
 		if _, ok := e.builtin(record.ID); ok {
 			return invalidBackup("the preset %q has the ID of a built-in one", record.Name)
 		}
 		ids[record.ID], names[name] = true, true
-		if _, err := checkRules(ruleSetOf(record.Advanced, false), record.Rules); err != nil {
+		checked, err := e.checkedCopy(PresetCopy{
+			ID: record.ID, Name: record.Name, BasedOn: record.BasedOn, Advanced: record.Advanced,
+			Rules: record.Rules, DNS: record.DNS, DirectDNS: record.DirectDNS, Default: record.Default,
+		})
+		if err != nil {
 			return invalidBackup("the preset %q: %v", record.Name, err)
 		}
-		if _, err := e.compose(record); err != nil {
-			return invalidBackup("the preset %q: %v", record.Name, err)
-		}
+		checked.AddedAt = record.AddedAt
+		presets[i] = checked
 	}
 	return nil
 }

@@ -167,6 +167,55 @@ func TestBackupRequiresCompleteGroups(t *testing.T) {
 	}
 }
 
+func TestBackupRestoresNormalizedRules(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	record := copyRecord{ID: "custom", Name: "Work", AddedAt: 123, Rules: []PresetRule{
+		rule(CondSuffix, "example.org", ActionDirect), rule(CondSuffix, "a.example.org", ActionProxy),
+		rule(CondIP, "192.0.2.0/24", ActionDirect), rule(CondIP, "192.0.2.7/32", ActionProxy),
+	}}
+	file := backupFile{Kind: backupKind, V: backupVersion, Parts: []string{BackupRouting}, Presets: []copyRecord{record}}
+	data, _ := json.Marshal(file)
+	if _, err := e.RestoreBackup(BackupRestore{Text: string(data)}); err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := e.copyRecord(record.ID)
+	if err != nil || !found || got.AddedAt != record.AddedAt || len(got.Rules) != 4 ||
+		got.Rules[0].Action != ActionProxy || got.Rules[2].Action != ActionProxy {
+		t.Fatalf("restored rules: %+v, %v", got, err)
+	}
+	file.Presets[0].Rules = append(record.Rules, record.Rules[0])
+	data, _ = json.Marshal(file)
+	if _, err := e.InspectBackup(BackupText{Text: string(data)}); reason(err) != ReasonInvalidBackup {
+		t.Errorf("duplicate rules: %v", err)
+	}
+}
+
+func TestBackupSubscriptionURL(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	p := newProvider(t)
+	p.serve(200, vless("example.org", "A"))
+	url := strings.Replace(p.url, "http:", "HtTp:", 1) + "/Case?Name=Value"
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, password := range []string{"", "test"} {
+		file, err := e.CreateBackup(BackupParts{Parts: []string{BackupProfiles}, Password: password})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = e.RestoreBackup(BackupRestore{Text: file.Text, Password: password}); err != nil {
+			t.Fatal(err)
+		}
+		if group, err := e.subscription(added.Group.ID); err != nil || group.URL != url {
+			t.Fatalf("subscription URL changed: %v", err)
+		}
+	}
+	if err := checkBackupServers(backupFile{Groups: []groupRecord{{ID: "g", Kind: GroupSubscription, URL: "https://"}}}); err == nil {
+		t.Fatal("accepted a URL without a host")
+	}
+}
+
 func TestBackupWithAWrongPartChangesNothing(t *testing.T) {
 	source, _, _, _ := backupSource(t)
 	file, err := source.CreateBackup(BackupParts{Parts: []string{BackupProfiles, BackupOTP}})

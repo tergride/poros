@@ -393,6 +393,48 @@ func TestPresetLinkIsShort(t *testing.T) {
 	}
 }
 
+func TestLargePresetFileRoundTrip(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	copy := PresetCopy{Name: "Список", Advanced: true, Default: ActionProxy}
+	label := strings.Repeat("a", 46)
+	for i := range 32 {
+		condition := RuleCondition{Kind: CondSuffix}
+		for j := range 200 {
+			condition.Values = append(condition.Values, fmt.Sprintf("h%02d-%03d.%s.%s.%s.example", i, j, label, label, label))
+		}
+		copy.Rules = append(copy.Rules, PresetRule{Conditions: []RuleCondition{condition}, Action: ActionDirect})
+	}
+	saved, err := e.SavePreset(copy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := e.ExportPresetFile(saved.ID)
+	if err != nil || len(file.Text) > maxPresetJSON {
+		t.Fatalf("exported %d bytes: %v", len(file.Text), err)
+	}
+	imported, err := e.ImportPreset(PresetLink{Link: file.Text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.PresetCopy(imported.ID)
+	if err != nil || !reflect.DeepEqual(got.Rules, copy.Rules) {
+		t.Fatalf("rules changed on import: %v", err)
+	}
+}
+
+func TestPresetLinkSizeLimit(t *testing.T) {
+	link := presetLink{Kind: presetLinkKind, Version: 1}
+	data, _ := json.Marshal(link)
+	link.Name = strings.Repeat("x", maxPresetJSON-len(data))
+	if _, err := encodePresetLink(link); err != nil {
+		t.Fatalf("at limit: %v", err)
+	}
+	link.Name += "x"
+	if _, err := encodePresetLink(link); reason(err) != ReasonInvalidValue {
+		t.Fatalf("over limit: %v", err)
+	}
+}
+
 // A preset goes to a file as the JSON its link holds, under a name Windows takes, and the file's text imports as the
 // link does.
 func TestPresetFile(t *testing.T) {

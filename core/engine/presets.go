@@ -439,7 +439,16 @@ func (e *Engine) ExportPresetFile(id string) (PresetFile, error) {
 	if err != nil {
 		return PresetFile{}, err
 	}
-	return PresetFile{Name: fileName(link.Name) + ".json", Text: string(data) + "\n"}, nil
+	if len(data) >= maxPresetJSON {
+		data, err = json.Marshal(link)
+		if err != nil {
+			return PresetFile{}, err
+		}
+	}
+	if len(data) < maxPresetJSON {
+		data = append(data, '\n')
+	}
+	return PresetFile{Name: fileName(link.Name) + ".json", Text: string(data)}, nil
 }
 
 // fileName makes a name fit for a file on every system: the characters Windows refuses become «_», and the dots and
@@ -462,6 +471,9 @@ func encodePresetLink(link presetLink) (string, error) {
 	data, err := json.Marshal(link)
 	if err != nil {
 		return "", err
+	}
+	if len(data) > maxPresetJSON {
+		return "", jsonrpc.Failed(ReasonInvalidValue, "the preset exceeds %d KB", maxPresetJSON>>10)
 	}
 	var packed bytes.Buffer
 	w, err := zlib.NewWriterLevel(&packed, zlib.BestCompression)
