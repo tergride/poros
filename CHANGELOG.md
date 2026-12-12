@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.1
+
+<!-- ru -->
+- **Kill switch в режиме TUN** сохраняет блокировку трафика при перезапуске защитного процесса. Начиная с 0.8.1 Poros отменяет установку обновления, если не удаётся сохранить защиту.
+- **Активный профиль** остаётся виден в окне и трее, даже если в списке выбран другой сервер. Если профиль удалён, Poros сообщает об этом и позволяет подключиться к другому серверу.
+- **При запуске Poros** можно повторить загрузку данных после ошибки. Повторное нажатие «Старт» во время подключения больше не запускает второе подключение.
+- **Настройки группы** сохраняются целиком вместе с названием и ссылкой подписки. Исправлен ввод своего интервала обновления.
+- **При обновлении подписки** Poros точнее различает учётные записи на одном сервере. Запоздалый ответ больше не заменяет список серверов, если подписка уже изменилась.
+- **Резервные копии** с неполными группами серверов Poros отклоняет до восстановления. Исправлен повторный импорт больших пресетов из файлов.
+- **Счётчики трафика** после сброса во время подключения учитывают только новый трафик. Результаты тестов скорости и задержки больше не путаются при смене сервера или повторном запуске теста.
+- **При поиске адреса через DNS over HTTPS** Poros пропускает фиктивные адреса и проверяет остальные записи в том же ответе.
+
+<!-- en -->
+- **The kill switch in TUN mode** keeps traffic blocked while the protection process restarts. Starting with 0.8.1, Poros cancels an update if it cannot keep the kill switch active during installation.
+- **The active profile** stays visible in the window and system tray even when you select another server. If you delete the active profile, Poros tells you and lets you connect to another server.
+- **At startup**, you can retry loading data after an error. Clicking "Start" again while connecting no longer starts a second connection.
+- **Group settings** are saved together with the group name and subscription link. You can now edit a custom update interval reliably.
+- **Subscription updates** distinguish accounts on the same server more accurately. A delayed response no longer replaces the server list if the subscription has changed.
+- **Backups** with incomplete server groups are rejected before restoration. Large presets exported to files can be imported again.
+- **Traffic counters** now count only new traffic after a reset during an active connection. Switching servers or restarting a test no longer mixes up speed and latency results.
+- **DNS over HTTPS lookups** now skip fake addresses and check the remaining records in the same response.
+
 ## 0.8.0
 
 <!-- ru -->
