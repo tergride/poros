@@ -85,7 +85,7 @@ const maxChangeNames = 50
 
 // reconcile gives the incoming servers the IDs of the stored ones they continue, so that a chosen server survives
 // an update. A server identical to a stored one keeps its ID; then one with the same address and credentials does,
-// counted as changed. Each stored server is claimed once, in order.
+// counted as changed only when the remaining match is unique on both sides.
 func reconcile(old []serverRecord, incoming []profile.Profile) ([]serverRecord, SubscriptionUpdate) {
 	update := SubscriptionUpdate{AddedNames: []string{}, RemovedNames: []string{}}
 	servers := make([]serverRecord, len(incoming))
@@ -106,11 +106,17 @@ func reconcile(old []serverRecord, incoming []profile.Profile) ([]serverRecord, 
 		}
 	}
 
-	byIdentity := map[string][]int{}
+	byIdentity := map[serverIdentity][]int{}
 	for i, r := range old {
 		if !claimed[i] {
 			key := identityKey(r.Profile)
 			byIdentity[key] = append(byIdentity[key], i)
+		}
+	}
+	incomingCounts := map[serverIdentity]int{}
+	for i, p := range incoming {
+		if !matched[i] {
+			incomingCounts[identityKey(p)]++
 		}
 	}
 	for i, p := range incoming {
@@ -118,9 +124,8 @@ func reconcile(old []serverRecord, incoming []profile.Profile) ([]serverRecord, 
 			continue
 		}
 		key := identityKey(p)
-		if candidates := byIdentity[key]; len(candidates) > 0 {
+		if candidates := byIdentity[key]; len(candidates) == 1 && incomingCounts[key] == 1 {
 			servers[i].ID, claimed[candidates[0]] = old[candidates[0]].ID, true
-			byIdentity[key] = candidates[1:]
 			update.Changed++
 			continue
 		}
@@ -147,30 +152,55 @@ func contentKey(p profile.Profile) string {
 	return string(data)
 }
 
-// identityKey is the server a profile reaches and the account it uses there.
-func identityKey(p profile.Profile) string {
-	var account string
+type serverIdentity struct {
+	kind, host string
+	port       int
+	account    [3]string
+}
+
+// identityKey keeps account fields separate even when a username or password contains a colon.
+func identityKey(p profile.Profile) serverIdentity {
+	var account [3]string
 	switch {
 	case p.VLESS != nil:
-		account = p.VLESS.UUID
+		account[0] = p.VLESS.UUID
 	case p.VMess != nil:
-		account = p.VMess.UUID
+		account[0] = p.VMess.UUID
 	case p.Trojan != nil:
-		account = p.Trojan.Password
+		account[0] = p.Trojan.Password
 	case p.Shadowsocks != nil:
-		account = p.Shadowsocks.Method + ":" + p.Shadowsocks.Password
+		account = [3]string{p.Shadowsocks.Method, p.Shadowsocks.Password}
 	case p.Hysteria2 != nil:
-		account = p.Hysteria2.Password
+		account[0] = p.Hysteria2.Password
 	case p.TUIC != nil:
-		account = p.TUIC.UUID + ":" + p.TUIC.Password
+		account = [3]string{p.TUIC.UUID, p.TUIC.Password}
 	case p.SOCKS != nil:
-		account = p.SOCKS.Username + ":" + p.SOCKS.Password
+		account = [3]string{p.SOCKS.Username, p.SOCKS.Password}
 	case p.HTTP != nil:
-		account = p.HTTP.Username + ":" + p.HTTP.Password
+		account = [3]string{p.HTTP.Username, p.HTTP.Password}
 	case p.AnyTLS != nil:
-		account = p.AnyTLS.Password
+		account[0] = p.AnyTLS.Password
+	case p.SSH != nil:
+		account = [3]string{p.SSH.User, p.SSH.Password, p.SSH.PrivateKey}
+	case p.WireGuard != nil:
+		account = [3]string{p.WireGuard.PrivateKey, p.WireGuard.PeerPublicKey}
+	case p.Hysteria != nil:
+		account[0] = p.Hysteria.Auth
+	case p.Naive != nil:
+		account = [3]string{p.Naive.Username, p.Naive.Password}
+	case p.Snell != nil:
+		account = [3]string{p.Snell.PSK, p.Snell.UserKey}
+	case p.OpenVPN != nil:
+		account = [3]string{p.OpenVPN.Username, p.OpenVPN.Password, p.OpenVPN.Cert}
+	case p.OpenConnect != nil:
+		account = [3]string{p.OpenConnect.Username, p.OpenConnect.AuthGroup, p.OpenConnect.Cert}
+	case p.MASQUE != nil:
+		account = [3]string{p.MASQUE.Username, p.MASQUE.Password}
+	default:
+		p.Name = ""
+		account[0] = contentKey(p)
 	}
-	return strings.Join([]string{p.Type, p.Server, strconv.Itoa(p.ServerPort), account}, "\x00")
+	return serverIdentity{p.Type, p.Server, p.ServerPort, account}
 }
 
 // flagCountry reads the first flag in a name, two regional indicator letters, as an ISO 3166 code.

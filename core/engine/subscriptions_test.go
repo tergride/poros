@@ -231,6 +231,38 @@ func TestUpdateSubscriptionKeepsServerIDs(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsSSHAccountsDistinct(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	p := newProvider(t)
+	const first = "ssh://one:pw@ssh.example.com:22#"
+	const second = "ssh://two:pw@ssh.example.com:22#"
+	p.serve(http.StatusOK, first+"A", second+"B")
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.Servers(ServersQuery{})
+	if err != nil || len(before) != 2 {
+		t.Fatalf("expected two profiles: %v", err)
+	}
+	setSettings(t, e, func(s *Settings) { s.Server = before[0].ID })
+	p.serve(http.StatusOK, second+"B2", first+"A2")
+	if _, err := e.UpdateSubscription(t.Context(), added.Group.ID); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := e.Servers(ServersQuery{})
+	settings, _ := e.Settings()
+	if len(after) != 2 || after[0].ID != before[1].ID || after[1].ID != before[0].ID || settings.Server != after[1].ID {
+		t.Fatal("the selected ID must follow its SSH account across a rename and reorder")
+	}
+
+	p.serve(http.StatusOK, first+"C", first+"D")
+	update, err := e.UpdateSubscription(t.Context(), added.Group.ID)
+	if err != nil || update.Added != 2 || update.Removed != 2 {
+		t.Fatalf("ambiguous replacements must not inherit an arbitrary ID: %+v, %v", update, err)
+	}
+}
+
 func TestFailedUpdateKeepsServers(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	clock := time.UnixMilli(1_000_000)
