@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.1
+
+<!-- ru -->
+- **Меню в трее** больше не перестаёт реагировать на команды, включая «Выход», после длительной работы Poros.
+
+<!-- en -->
+- **The system tray menu** now keeps responding to commands, including “Exit,” even after Poros has been running for days.
+
 ## 0.9.0
 
 <!-- ru -->
