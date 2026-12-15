@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 
 import { type TrayActions, type TrayState, type TrayWords, presetMenu, statusText, trayFallback, trayMenu } from '@/lib/trayMenu'
 import { useAttempt } from '@/composables/useAttempt'
-import { appControls, hotkeys, popupMenu, setTray } from '@/platform'
+import { appControls, hotkeys, onTrayMenu, popupMenu, setTrayTooltip } from '@/platform'
 import { ConnectionIdle, KillSwitchConnected, MethodOTPCode, type OTPCode, type Preset } from '@/platform/core-types'
 import { useConnect } from '@/composables/useConnect'
 import { useCoreStore } from '@/stores/core'
@@ -19,7 +19,7 @@ export function useTray(): void {
   const connect = useConnect()
   const router = useRouter()
   const attempt = useAttempt()
-  const { t, te, locale } = useI18n()
+  const { t, te } = useI18n()
 
   const presetName = (preset: Preset) =>
     preset.builtin && te(`presets.name.${preset.id}`) ? t(`presets.name.${preset.id}`) : preset.name
@@ -111,16 +111,18 @@ export function useTray(): void {
     }
   })
 
+  void onTrayMenu(() => {
+    const state = trayState()
+    const items = state ? trayMenu(state, actions, words) : trayFallback(core.status.state === 'down', actions, words)
+    void popupMenu(items).catch(() => undefined)
+  })
+
   watchDebounced(
-    () => [core.loaded, core.settings, core.connection, core.servers, core.presets, core.otp, core.killSwitch, core.status, locale.value],
     () => {
       const state = trayState()
-      if (!state) {
-        void setTray(trayFallback(core.status.state === 'down', actions, words), 'Poros').catch(() => undefined)
-        return
-      }
-      void setTray(trayMenu(state, actions, words), `Poros · ${statusText(state, words)}`).catch(() => undefined)
+      return state ? `Poros · ${statusText(state, words)}` : 'Poros'
     },
-    { debounce: 150, immediate: true, deep: true },
+    (tooltip) => void setTrayTooltip(tooltip).catch(() => undefined),
+    { debounce: 150, immediate: true },
   )
 }

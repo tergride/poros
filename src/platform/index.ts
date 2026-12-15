@@ -136,10 +136,14 @@ export async function popupMenu(items: TrayItem[]): Promise<void> {
   await popupTrayMenu(items)
 }
 
-export async function setTray(items: TrayItem[], tooltip: string): Promise<void> {
+export async function onTrayMenu(handler: () => void): Promise<void> {
+  if (inTauri) await listen('tray-menu', handler)
+}
+
+export async function setTrayTooltip(tooltip: string): Promise<void> {
   if (!inTauri) return
-  const { setTrayMenu } = await import('./tray')
-  await setTrayMenu(items, tooltip)
+  const { setTooltip } = await import('./tray')
+  await setTooltip(tooltip)
 }
 
 /**

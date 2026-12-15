@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 
 pub const ID: &str = "main";
 
@@ -50,12 +50,20 @@ pub fn create<R: Runtime>(
         .show_menu_on_left_click(false)
         .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::Click {
-                button: MouseButton::Left,
+                button,
                 button_state: MouseButtonState::Up,
                 ..
             } = event
             {
-                on_click(tray.app_handle());
+                match button {
+                    MouseButton::Left => on_click(tray.app_handle()),
+                    MouseButton::Right => {
+                        // The attached Windows tray menu routes commands through the low 16 bits
+                        // of WM_COMMAND. A popup returns the full item ID even after many menus.
+                        let _ = tray.app_handle().emit("tray-menu", ());
+                    }
+                    _ => {}
+                }
             }
         })
         .build(app)?;

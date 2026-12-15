@@ -20,7 +20,7 @@ function entry(item: TrayItem): MenuEntry {
 
 let popup: Menu | undefined
 
-/** Opens a menu at the pointer, for a shortcut of Windows; the window may be hidden. */
+/** Keep the menu alive for its selection event, even when the window is hidden. */
 export async function popupTrayMenu(items: TrayItem[]): Promise<void> {
   const menu = await Menu.new({ items: items.map(entry) })
   const previous = popup
@@ -30,17 +30,9 @@ export async function popupTrayMenu(items: TrayItem[]): Promise<void> {
 }
 
 let icon: Promise<TrayIcon | null> | undefined
-let shown: Menu | undefined
 
-/** Replaces the menu of the tray icon the shell created, and frees the previous one. */
-export async function setTrayMenu(items: TrayItem[], tooltip: string): Promise<void> {
+export async function setTooltip(tooltip: string): Promise<void> {
   icon ??= TrayIcon.getById('main')
   const tray = await icon
-  if (!tray) return
-  const menu = await Menu.new({ items: items.map(entry) })
-  await tray.setMenu(menu)
-  await tray.setTooltip(tooltip)
-  const previous = shown
-  shown = menu
-  await previous?.close()
+  await tray?.setTooltip(tooltip)
 }
