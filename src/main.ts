@@ -5,9 +5,11 @@ import App from './App.vue'
 import { createAppI18n } from './i18n'
 import { keepBrowserOut } from './lib/browserKeys'
 import { logError } from './lib/logError'
+import { observeStartup } from './lib/startup'
 import { router } from './router'
 import './styles/main.css'
 
+observeStartup()
 keepBrowserOut(window, import.meta.env.DEV)
 const i18n = createAppI18n(navigator.languages)
 document.documentElement.lang = i18n.global.locale.value

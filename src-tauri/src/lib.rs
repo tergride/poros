@@ -8,6 +8,7 @@ mod hotkeys;
 mod instance;
 mod savefile;
 mod screen;
+mod startup;
 mod system;
 mod tray;
 mod weblink;
@@ -303,21 +304,11 @@ fn core_status(core: tauri::State<'_, Core>) -> CoreStatus {
     core.status()
 }
 
-/// Restarts the core with administrator rights for TUN; the UAC prompt shows over the window.
+/// Restarts the core with administrator rights for TUN.
 #[tauri::command]
-async fn core_elevate(
-    core: tauri::State<'_, Core>,
-    window: tauri::WebviewWindow,
-) -> Result<(), CoreError> {
-    #[cfg(windows)]
-    let handle = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
-    #[cfg(not(windows))]
-    let handle = {
-        let _ = window;
-        None
-    };
+async fn core_elevate(core: tauri::State<'_, Core>) -> Result<(), CoreError> {
     applog::write("shell: asking for administrator rights");
-    let result = core.elevate(handle).await;
+    let result = core.elevate().await;
     if let Err(error) = &result {
         applog::write(&format!(
             "shell: the core did not get the rights: {}",
@@ -684,7 +675,10 @@ pub fn run() {
             // The portable build keeps the WebView2 profile in its own folder instead of %LOCALAPPDATA%.
             #[cfg(windows)]
             let builder = builder.data_directory(data_dir.join("webview"));
-            builder.build()?;
+            let window = builder.build()?;
+            if !minimized {
+                startup::observe(window);
+            }
             watch_page(app.handle().clone());
 
             if let Some(incoming) = incoming {

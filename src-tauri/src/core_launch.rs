@@ -151,23 +151,14 @@ pub enum ElevationError {
     Failed(String),
 }
 
-/// Starts the core with administrator rights: Windows shows the UAC prompt over `window`, and the call waits for the
-/// answer. It must run on a thread that may block.
+/// Starts the core with administrator rights. Waiting for UAC requires a thread that may block.
 #[cfg(windows)]
-pub fn spawn_elevated(
-    program: &Path,
-    args: &Arguments,
-    window: Option<isize>,
-) -> Result<Process, ElevationError> {
-    elevated::spawn(program, &args.list(), window).map(Process::Elevated)
+pub fn spawn_elevated(program: &Path, args: &Arguments) -> Result<Process, ElevationError> {
+    elevated::spawn(program, &args.list()).map(Process::Elevated)
 }
 
 #[cfg(not(windows))]
-pub fn spawn_elevated(
-    _program: &Path,
-    _args: &Arguments,
-    _window: Option<isize>,
-) -> Result<Process, ElevationError> {
+pub fn spawn_elevated(_program: &Path, _args: &Arguments) -> Result<Process, ElevationError> {
     Err(ElevationError::Failed(
         "starting the core with administrator rights is done on Windows only".to_string(),
     ))
@@ -269,11 +260,7 @@ mod elevated {
         quoted
     }
 
-    pub fn spawn(
-        program: &Path,
-        args: &[String],
-        window: Option<isize>,
-    ) -> Result<Process, ElevationError> {
+    pub fn spawn(program: &Path, args: &[String]) -> Result<Process, ElevationError> {
         let verb = wide("runas");
         let file: Vec<u16> = program
             .as_os_str()
@@ -298,7 +285,9 @@ mod elevated {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             // No error dialogs of the shell: a failure comes back here and the window tells it.
             fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-            hwnd: window.unwrap_or_default() as _,
+            // ShellExecuteEx disables its owner during launch, even when UAC needs no user input.
+            // Keep the main window interactive while Windows starts the new core.
+            hwnd: std::ptr::null_mut(),
             lpVerb: verb.as_ptr(),
             lpFile: file.as_ptr(),
             lpParameters: parameters.as_ptr(),
@@ -306,8 +295,10 @@ mod elevated {
             nShow: SW_HIDE,
             ..Default::default()
         };
-        // SAFETY: every pointer in info points into a buffer that lives until the call returns.
-        if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let start = std::time::Instant::now();
+        // SAFETY: every string in info points into a buffer that lives until the call returns.
+        let launched = unsafe { ShellExecuteExW(&mut info) };
+        if launched == 0 {
             // SAFETY: reads the error of the call just made on this thread.
             let error = unsafe { GetLastError() };
             // A standard user under a policy that refuses rights without asking gets the error of the policy.
@@ -318,6 +309,10 @@ mod elevated {
                 ElevationError::Failed(std::io::Error::from_raw_os_error(error as i32).to_string())
             });
         }
+        crate::applog::write(&format!(
+            "shell: started the elevated core in {} ms including UAC",
+            start.elapsed().as_millis()
+        ));
         if info.hProcess.is_null() {
             return Err(ElevationError::Failed(
                 "Windows started the core without a process handle".to_string(),

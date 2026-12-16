@@ -120,7 +120,6 @@ struct Link {
 /// A request to replace the core: with rights for TUN, or without them.
 struct Request {
     elevated: bool,
-    window: Option<isize>,
     reply: oneshot::Sender<Result<(), CoreError>>,
 }
 
@@ -222,16 +221,16 @@ impl Core {
         }
     }
 
-    /// Replaces the core with one that has administrator rights, after the UAC prompt over `window`. When the user
+    /// Replaces the core with one that has administrator rights after the UAC prompt. When the user
     /// declines, the error has `CODE_ELEVATION_CANCELLED` and the running core stays. The status tells when the
     /// new core is ready.
-    pub async fn elevate(&self, window: Option<isize>) -> Result<(), CoreError> {
-        self.replace(true, window).await
+    pub async fn elevate(&self) -> Result<(), CoreError> {
+        self.replace(true).await
     }
 
     /// Replaces the core with one without rights; it also brings back a core that gave up after failing.
     pub async fn restart(&self) -> Result<(), CoreError> {
-        self.replace(false, None).await
+        self.replace(false).await
     }
 
     /// Puts a data file the core cannot read aside, as poros.db.damaged-<seconds>, and starts a core on clean data.
@@ -258,13 +257,9 @@ impl Core {
         self.restart().await
     }
 
-    async fn replace(&self, elevated: bool, window: Option<isize>) -> Result<(), CoreError> {
+    async fn replace(&self, elevated: bool) -> Result<(), CoreError> {
         let (reply, answer) = oneshot::channel();
-        let request = Request {
-            elevated,
-            window,
-            reply,
-        };
+        let request = Request { elevated, reply };
         if self.shared.requests.send(request).is_err() {
             return Err(CoreError::local(CODE_NOT_RUNNING, "the core is stopped"));
         }
@@ -373,7 +368,7 @@ async fn supervise(
         }
         let prepared = match next.take() {
             Some(prepared) => prepared,
-            None => match prepare(&config, false, None, None).await {
+            None => match prepare(&config, false, None).await {
                 Ok(prepared) => prepared,
                 Err(err) => {
                     shared.set_status(CoreState::Down, false, Some(err.message));
@@ -479,7 +474,7 @@ async fn wait_for_request(
 
 /// Starts the core a request asks for, with none running, and replies how it went.
 async fn answer(config: &CoreConfig, request: Request) -> Option<Prepared> {
-    match prepare(config, request.elevated, None, request.window).await {
+    match prepare(config, request.elevated, None).await {
         Ok(prepared) => {
             let _ = request.reply.send(Ok(()));
             Some(prepared)
@@ -501,7 +496,6 @@ async fn prepare(
     config: &CoreConfig,
     elevated: bool,
     replaces: Option<u32>,
-    window: Option<isize>,
 ) -> Result<Prepared, CoreError> {
     let (name, token) = match (channel_name(), random_hex(16)) {
         (Ok(name), Ok(token)) => (name, token),
@@ -535,7 +529,7 @@ async fn prepare(
                 wait_pid: replaces,
                 previous_window,
             };
-            core_launch::spawn_elevated(&program, &args, window)
+            core_launch::spawn_elevated(&program, &args)
         })
         .await
         .map_err(|err| CoreError::local(CODE_START_FAILED, err.to_string()))?;
@@ -662,7 +656,7 @@ async fn run_once(
                     _ = &mut reader_task => break "the core closed its channel".to_string().into(),
                     _ = stopped(stop) => break "stopped".to_string().into(),
                     Some(request) = requests.recv() => {
-                        match prepare(config, request.elevated, process.pid(), request.window).await {
+                        match prepare(config, request.elevated, process.pid()).await {
                             Ok(next) => {
                                 // The old core leaves the system proxy and what the kill switch holds to the new
                                 // one: nothing goes out directly in between.
@@ -1117,7 +1111,7 @@ mod tests {
         let info = core.call("app.info", Value::Null).await.expect("app.info");
         assert_eq!(info["elevated"], Value::Bool(false));
 
-        core.elevate(None).await.expect("elevate");
+        core.elevate().await.expect("elevate");
         wait_ready(&core, true, HANDOVER_TIMEOUT).await;
         let info = core.call("app.info", Value::Null).await.expect("app.info");
         assert_eq!(info["elevated"], Value::Bool(true), "{info}");
