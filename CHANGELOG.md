@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.2
+
+<!-- ru -->
+- **Окно Poros** больше не теряет нажатия и перетаскивания при запуске ядра с правами администратора, в том числе после обновления.
+
+<!-- en -->
+- **The Poros window** no longer misses clicks or drags while the core starts with administrator privileges, including after an update.
+
 ## 0.9.1
 
 <!-- ru -->
