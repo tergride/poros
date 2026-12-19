@@ -254,6 +254,9 @@ const defaultSettings: Settings = {
   dnsDirect: '',
   dnsRouting: DNSRoutingAuto,
   fakeIp: false,
+  fakeIpExceptions: '',
+  fakeIpCustomDns: false,
+  fakeIpDnsServers: '',
   dnsHosts: true,
   dnsAnswers: '',
   dnsCache: true,
@@ -998,7 +1001,10 @@ export function createStubCore(): CoreClient {
 
   const methods: { [M in CoreMethod]: (params: CoreMethods[M]['params']) => CoreMethods[M]['result'] } = {
     [MethodAppInfo]: () => ({ singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated }),
-    [MethodAppDebugInfo]: () => `Poros stub\nsing-box stub, Xray stub\nSettings: ${JSON.stringify({ ...settings, proxyPassword: '' }, null, 2)}\n`,
+    [MethodAppDebugInfo]: () => {
+      const shown = { ...settings, proxyPassword: '', fakeIpExceptions: '', fakeIpDnsServers: '' }
+      return `Poros stub\nsing-box stub, Xray stub\nSettings: ${JSON.stringify(shown, null, 2)}\n`
+    },
     [MethodSettingsGet]: () => ({ ...settings }),
     [MethodSettingsSet]: (patch) => {
       const next = { ...settings, ...patch }
@@ -1381,7 +1387,7 @@ export function createStubCore(): CoreClient {
         endpoints.replace(file.endpoints ?? [])
       }
       if (chosen.includes('otp')) otp.replace(file.otp ?? [])
-      const next = chosen.includes('settings') && file.settings ? { ...file.settings } : { ...settings }
+      const next = chosen.includes('settings') && file.settings ? { ...defaultSettings, ...file.settings } : { ...settings }
       if (!presetList().some((p) => p.id === next.preset)) next.preset = 'all'
       if (next.server && !servers.some((s) => s.id === next.server)) next.server = ''
       settings = next

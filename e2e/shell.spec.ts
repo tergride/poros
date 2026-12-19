@@ -217,6 +217,7 @@ test('the DNS page saves the default servers and the way of names at once', asyn
   await page.getByTestId('fake-ip').click()
   await shot(page, 'settings-dns')
   // The hosts file, ready answers and the rest belong to the advanced mode.
+  await expect(page.getByTestId('fake-ip-exceptions')).toHaveCount(0)
   await expect(page.getByTestId('dns-answers')).toHaveCount(0)
 
   await page.getByRole('link', { name: 'Подключение', exact: true }).click()

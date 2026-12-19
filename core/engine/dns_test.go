@@ -1,11 +1,25 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"PorosCore/config"
+	"PorosCore/internal/boxmain"
+	"PorosCore/profile"
+
+	mDNS "github.com/miekg/dns"
+	"github.com/sagernet/bbolt"
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/service"
 )
 
 // The DNS page of the settings: what a data folder starts with, what is refused, and the servers presets take by
@@ -23,6 +37,8 @@ func TestDNSSettings(t *testing.T) {
 		"a way of names":           func(s *Settings) { s.DNSRouting = "both" },
 		"a family":                 func(s *Settings) { s.AddressFirst = "ipv5" },
 		"an answer":                func(s *Settings) { s.DNSAnswers = "nas.home" },
+		"a misplaced wildcard":     func(s *Settings) { s.FakeIPExceptions = "a.*.example" },
+		"no exception DNS server":  func(s *Settings) { s.FakeIPCustomDNS = true },
 		"a cache of nothing":       func(s *Settings) { s.DNSCacheSize = 0 },
 		"no wait":                  func(s *Settings) { s.DNSTimeout = 0 },
 		"a subnet":                 func(s *Settings) { s.DNSClientSubnet = "203.0.113.0/33" },
@@ -64,6 +80,202 @@ func TestDNSSettings(t *testing.T) {
 	}
 	if _, err := check(t.Context(), json.RawMessage(`{"object":"{\"final\":\"remote\"}"}`)); reason(err) != ReasonInvalidValue {
 		t.Errorf("a final server the object has not: %v", err)
+	}
+}
+
+// Earlier data and backups have no exception fields. Decoding them over the defaults must keep FakeIP as it was.
+func TestFakeIPExceptionSettings(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	current := DefaultSettings()
+	current.FakeIP = true
+	if err := e.db.Update(func(tx *bbolt.Tx) error {
+		return putJSON(tx, bucketSettings, keySettings, map[string]bool{"fakeIp": true})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.Settings(); err != nil || got != current {
+		t.Fatalf("settings before exceptions: %+v, %v", got, err)
+	}
+	current.FakeIPExceptions = "*.private.example\nexact.example"
+	current.FakeIPCustomDNS = true
+	current.FakeIPDNSServers = "192.0.2.53\n192.0.2.54"
+	if _, err := e.SetSettings(current); err != nil {
+		t.Fatal(err)
+	}
+	if got := dnsOf(current).Exceptions; len(got.Domains) != 1 || len(got.Suffixes) != 1 || len(got.Servers) != 2 {
+		t.Fatalf("exceptions: %+v", got)
+	}
+	debug, err := e.DebugInfo()
+	if err != nil || strings.Contains(debug, "private.example") || strings.Contains(debug, "192.0.2.53") {
+		t.Fatalf("exception details in debug info or error: %v", err)
+	}
+	file, err := e.CreateBackup(BackupParts{Parts: []string{BackupSettings}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old map[string]any
+	if err = json.Unmarshal([]byte(file.Text), &old); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"fakeIpExceptions", "fakeIpCustomDns", "fakeIpDnsServers"} {
+		delete(old["settings"].(map[string]any), field)
+	}
+	earlier, _ := json.Marshal(old)
+	if _, err = e.RestoreBackup(BackupRestore{Text: string(earlier)}); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := e.Settings()
+	if err != nil || !previous.FakeIP || previous.FakeIPExceptions != "" || previous.FakeIPCustomDNS || previous.FakeIPDNSServers != "" || !dnsChanged(current, previous) {
+		t.Fatalf("earlier settings: %+v, %v", previous, err)
+	}
+	if _, err = e.RestoreBackup(BackupRestore{Text: file.Text}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.Settings(); err != nil || got != current {
+		t.Fatalf("restored settings: %+v, %v", got, err)
+	}
+}
+
+// Run the actual DNS router without the TUN. Every upstream, including the fallback of the preset, is on loopback.
+func TestFakeIPExceptionResolvers(t *testing.T) {
+	var unexpected, secondary atomic.Int32
+	listen := func(index int) uint16 {
+		port := freePort(t)
+		socket, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { socket.Close() })
+		go func() {
+			buf := make([]byte, 4096)
+			for {
+				n, peer, err := socket.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				var msg mDNS.Msg
+				if msg.Unpack(buf[:n]) != nil || len(msg.Question) == 0 {
+					continue
+				}
+				q := msg.Question[0]
+				reply := new(mDNS.Msg).SetReply(&msg)
+				switch index {
+				case 0:
+					unexpected.Add(1)
+				case 1:
+					switch q.Name {
+					case "timeout.example.org.":
+						continue
+					case "empty.example.org.":
+						reply.Rcode = mDNS.RcodeSuccess
+					case "missing.example.org.":
+						reply.Rcode = mDNS.RcodeNameError
+					default:
+						reply.Rcode = mDNS.RcodeServerFailure
+					}
+				case 2:
+					secondary.Add(1)
+					if q.Name == "fail.example.org." {
+						reply.Rcode = mDNS.RcodeServerFailure
+					} else if q.Qtype == mDNS.TypeA {
+						reply.Answer = []mDNS.RR{&mDNS.A{
+							Hdr: mDNS.RR_Header{Name: q.Name, Rrtype: mDNS.TypeA, Class: mDNS.ClassINET, Ttl: 60},
+							A:   net.IPv4(192, 0, 2, 9),
+						}}
+					}
+				}
+				wire, _ := reply.Pack()
+				socket.WriteTo(wire, peer)
+			}
+		}()
+		return port
+	}
+	normal := fmt.Sprintf("127.0.0.1:%d", listen(0))
+	exceptions, problem := config.ParseFakeIPExceptions("*.example.org", true, "192.0.2.1\n2001:db8::1")
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	configs, err := config.Build(config.Input{
+		Server: profile.Profile{Type: profile.TypeSOCKS, Server: "127.0.0.1", ServerPort: int(freePort(t)), SOCKS: &profile.SOCKS{}},
+		Preset: config.Preset{Name: "Local", DefaultOutbound: config.OutboundDirect, DirectDNS: normal, DNS: normal,
+			Rules: []config.Rule{{Action: config.ActionReject, Domain: []string{"blocked.example.org"}}}},
+		Tun: true, DisableIPv6: true, MixedPort: 2090,
+		DNS: config.DNS{FakeIP: true, Exceptions: exceptions, Routing: config.RoutingProxy, Timeout: time.Second,
+			Answers: []config.Answer{{Name: "ready.example.org", Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.7")}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configs.SingBox.Inbounds = nil
+	configs.SingBox.Route.AutoDetectInterface = false
+	var count int
+	for _, server := range configs.SingBox.DNS.Servers {
+		if !strings.HasPrefix(server.Tag, "dns-exception-") {
+			continue
+		}
+		options := server.Options.(*option.RemoteDNSServerOptions)
+		if options.Server != exceptions.Servers[count].String() || options.Detour != "" {
+			t.Fatalf("wrong exception DNS: %+v", options)
+		}
+		count++
+		options.Server, options.ServerPort = "127.0.0.1", listen(count)
+	}
+	if count != 2 {
+		t.Fatalf("got %d exception servers", count)
+	}
+	data, err := configs.SingBoxJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, cancel, err := boxmain.Create(data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); box.Close() }()
+	router := service.FromContext[adapter.DNSRouter](box.Context())
+	for _, c := range []struct {
+		name  string
+		kind  uint16
+		rcode int
+		ip    string
+	}{
+		{"ready.example.org.", mDNS.TypeA, mDNS.RcodeSuccess, "192.0.2.7"},
+		{"example.org.", mDNS.TypeA, mDNS.RcodeSuccess, "192.0.2.9"},
+		{"example.org.", mDNS.TypeAAAA, mDNS.RcodeSuccess, ""},
+		{"timeout.example.org.", mDNS.TypeA, mDNS.RcodeSuccess, "192.0.2.9"},
+		{"_ldap._tcp.example.org.", mDNS.TypeSRV, mDNS.RcodeSuccess, ""},
+		{"empty.example.org.", mDNS.TypeA, mDNS.RcodeSuccess, ""},
+		{"missing.example.org.", mDNS.TypeA, mDNS.RcodeNameError, ""},
+		{"fail.example.org.", mDNS.TypeA, mDNS.RcodeServerFailure, ""},
+		{"blocked.example.org.", mDNS.TypeA, mDNS.RcodeSuccess, "fake"},
+		{"notexample.org.", mDNS.TypeA, mDNS.RcodeSuccess, "fake"},
+	} {
+		ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+		reply, err := router.Exchange(ctx, new(mDNS.Msg).SetQuestion(c.name, c.kind), adapter.DNSQueryOptions{})
+		stop()
+		if err != nil || reply.Rcode != c.rcode {
+			t.Fatalf("%s: %v, %v", c.name, reply, err)
+		}
+		if c.ip == "" && len(reply.Answer) != 0 {
+			t.Errorf("%s: unexpected answer %v", c.name, reply.Answer)
+		}
+		if c.ip != "" {
+			if len(reply.Answer) != 1 {
+				t.Fatalf("%s: %v", c.name, reply)
+			}
+			ip := reply.Answer[0].(*mDNS.A).A
+			if c.ip == "fake" {
+				addr, _ := netip.AddrFromSlice(ip)
+				if !netip.MustParsePrefix("198.18.0.0/15").Contains(addr.Unmap()) {
+					t.Errorf("%s: expected FakeIP, got %s", c.name, ip)
+				}
+			} else if ip.String() != c.ip {
+				t.Errorf("%s: %s, want %s", c.name, ip, c.ip)
+			}
+		}
+	}
+	if unexpected.Load() != 0 || secondary.Load() != 4 {
+		t.Errorf("queries to regular DNS: %d, to secondary: %d", unexpected.Load(), secondary.Load())
 	}
 }
 

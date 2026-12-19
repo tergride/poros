@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -39,6 +40,17 @@ func validateDNS(s Settings) error {
 	}
 	if _, err := config.ParseAnswers(s.DNSAnswers); err != nil {
 		return jsonrpc.Failed(ReasonInvalidValue, "dnsAnswers: %v", err)
+	}
+	if _, p := config.ParseFakeIPExceptions(s.FakeIPExceptions, s.FakeIPCustomDNS, s.FakeIPDNSServers); p != nil {
+		problem := FakeIPProblem{Reason: ReasonInvalidValue, Field: "fakeIpExceptions", Line: p.Line, Duplicate: p.Duplicate}
+		if p.Server {
+			problem.Field = "fakeIpDnsServers"
+		}
+		message := "fakeIpDnsServers: at least one DNS server is required"
+		if p.Line != 0 {
+			message = fmt.Sprintf("%s: invalid entry on line %d", problem.Field, p.Line)
+		}
+		return &jsonrpc.Error{Code: jsonrpc.CodeFailed, Message: message, Data: problem}
 	}
 	if s.DNSCacheSize < 1 || s.DNSCacheSize > maxDNSCacheSize {
 		return jsonrpc.Failed(ReasonInvalidValue, "dnsCacheSize must be from 1 to %d, not %d", maxDNSCacheSize, s.DNSCacheSize)
@@ -99,10 +111,12 @@ func checkDNSObject(text string) error {
 // dnsOf is how a connection resolves names by the settings, which validateDNS has checked.
 func dnsOf(s Settings) config.DNS {
 	answers, _ := config.ParseAnswers(s.DNSAnswers)
+	exceptions, _ := config.ParseFakeIPExceptions(s.FakeIPExceptions, s.FakeIPCustomDNS, s.FakeIPDNSServers)
 	subnet, _ := clientSubnet(s.DNSClientSubnet)
 	return config.DNS{
 		Routing:      s.DNSRouting,
 		FakeIP:       s.FakeIP,
+		Exceptions:   exceptions,
 		Hosts:        s.DNSHosts,
 		Answers:      answers,
 		NoCache:      !s.DNSCache,
@@ -130,6 +144,7 @@ func withDefaultDNS(preset config.Preset, s Settings) config.Preset {
 // dnsChanged tells whether two settings resolve names differently.
 func dnsChanged(a, b Settings) bool {
 	return a.DNSRemote != b.DNSRemote || a.DNSDirect != b.DNSDirect || a.DNSRouting != b.DNSRouting || a.FakeIP != b.FakeIP ||
+		a.FakeIPExceptions != b.FakeIPExceptions || a.FakeIPCustomDNS != b.FakeIPCustomDNS || a.FakeIPDNSServers != b.FakeIPDNSServers ||
 		a.DNSHosts != b.DNSHosts || a.DNSAnswers != b.DNSAnswers || a.DNSCache != b.DNSCache || a.DNSCacheSize != b.DNSCacheSize ||
 		a.DNSIgnoreTTL != b.DNSIgnoreTTL || a.DNSOptimistic != b.DNSOptimistic || a.DNSTimeout != b.DNSTimeout ||
 		a.DNSClientSubnet != b.DNSClientSubnet || a.DNSObject != b.DNSObject || a.AddressFirst != b.AddressFirst

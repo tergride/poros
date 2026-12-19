@@ -109,7 +109,8 @@ type DNS struct {
 	Routing string
 	// FakeIP answers the names programs ask through the TUN with addresses of 198.18.0.0/15, and with IPv6 of
 	// 2001:db8::/32 (the TUN keeps fc00::/7 out), and finds the names by them.
-	FakeIP bool
+	FakeIP     bool
+	Exceptions FakeIPExceptions
 	// Hosts answers the names of the hosts file of Windows from it.
 	Hosts bool
 	// Answers answer their names before the hosts file and every server.

@@ -101,6 +101,11 @@ type Settings struct {
 	DNSRouting string `json:"dnsRouting"`
 	// FakeIP answers the names programs ask through the TUN with fake addresses, by which Poros knows the site.
 	FakeIP bool `json:"fakeIp"`
+	// FakeIPExceptions takes one name per line. A leading "*." includes the name itself and all its subdomains.
+	FakeIPExceptions string `json:"fakeIpExceptions"`
+	// Exceptions always use direct DNS. FakeIPCustomDNS limits them to FakeIPDNSServers (one IP address per line).
+	FakeIPCustomDNS  bool   `json:"fakeIpCustomDns"`
+	FakeIPDNSServers string `json:"fakeIpDnsServers"`
 	// DNSHosts answers the names of the hosts file of Windows from it.
 	DNSHosts bool `json:"dnsHosts"`
 	// DNSAnswers answer names before the hosts file and the servers: a line each, a name and its addresses.
@@ -803,6 +808,15 @@ const (
 // WARPRegister asks Cloudflare for a new device of a mode.
 type WARPRegister struct {
 	Mode string `json:"mode"`
+}
+
+// FakeIPProblem describes an invalid entry of fakeIpExceptions or fakeIpDnsServers.
+// Line counts from 1, or is 0 for an empty list of custom servers.
+type FakeIPProblem struct {
+	Reason    string `json:"reason"`
+	Field     string `json:"field"`
+	Line      int    `json:"line"`
+	Duplicate bool   `json:"duplicate"`
 }
 
 // DNSObject is an own dns object of sing-box as JSON.

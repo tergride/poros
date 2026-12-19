@@ -567,6 +567,23 @@ ${vless('se.example.com', 'Sweden')}` })
     expect(await reasonOf(core.call(MethodDNSCheck, { object: '{"final":"remote"}' }))).toBe(ReasonInvalidValue)
   })
 
+  it('validates FakeIP exceptions and requires IP addresses only for custom DNS', async () => {
+    const core = createStubCore()
+    const settings = await core.call(MethodSettingsGet)
+    const save = (fakeIpExceptions: string, fakeIpCustomDns = false, fakeIpDnsServers = '') =>
+      core.call(MethodSettingsSet, { ...settings, fakeIpExceptions, fakeIpCustomDns, fakeIpDnsServers })
+    const list = 'only.example\n*.пример.рф'
+    for (const bad of ['a.*.example', 'only.example\nONLY.EXAMPLE.', '192.0.2.1', '*.bad..example']) {
+      expect(await reasonOf(save(bad))).toBe(ReasonInvalidValue)
+    }
+    for (const bad of ['', 'dns.example', '192.0.2.300', '192.0.2.3\n192.0.2.3']) {
+      expect(await reasonOf(save(list, true, bad))).toBe(ReasonInvalidValue)
+    }
+    const servers = '192.0.2.53\n2001:db8::53'
+    expect(await save(list, true, servers)).toMatchObject({ fakeIpExceptions: list, fakeIpCustomDns: true, fakeIpDnsServers: servers })
+    expect(await save(list, false, servers)).toMatchObject({ fakeIpCustomDns: false, fakeIpDnsServers: servers })
+  })
+
   it('reads poros:// links as the engine does and adds nothing', async () => {
     const core = createStubCore()
     const encode = (text: string) => btoa(text).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')

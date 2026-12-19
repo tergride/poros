@@ -145,6 +145,15 @@ export interface Settings {
    */
   fakeIp: boolean;
   /**
+   * FakeIPExceptions takes one name per line. A leading "*." includes the name itself and all its subdomains.
+   */
+  fakeIpExceptions: string;
+  /**
+   * Exceptions always use direct DNS. FakeIPCustomDNS limits them to FakeIPDNSServers (one IP address per line).
+   */
+  fakeIpCustomDns: boolean;
+  fakeIpDnsServers: string;
+  /**
    * DNSHosts answers the names of the hosts file of Windows from it.
    */
   dnsHosts: boolean;
@@ -1211,6 +1220,16 @@ export const WARPHTTP2 = "h2";
  */
 export interface WARPRegister {
   mode: string;
+}
+/**
+ * FakeIPProblem describes an invalid entry of fakeIpExceptions or fakeIpDnsServers.
+ * Line counts from 1, or is 0 for an empty list of custom servers.
+ */
+export interface FakeIPProblem {
+  reason: string;
+  field: string;
+  line: number /* int */;
+  duplicate: boolean;
 }
 /**
  * DNSObject is an own dns object of sing-box as JSON.

@@ -619,7 +619,7 @@ func prefixables(prefixes []netip.Prefix) badoption.Listable[*badoption.Prefixab
 // direct DNS, the system's unless the preset has its own, the names an endpoint's rules send to it with the DNS it was
 // given, and the rest with the remote DNS through the server, in the order of the rules, so that a name follows the
 // same rule as its connection. Before any rule, ready answers, the hosts file, the domains of the endpoints and
-// FakeIP answer what they have. An own dns object of the settings replaces all of it.
+// FakeIP with its exceptions answer what they have. An own dns object of the settings replaces all of it.
 func buildDNS(in Input, preset Preset, endpoints []profile.Profile) (*option.DNSOptions, error) {
 	if in.DNS.Object != "" {
 		options, err := parseDNSObject(in.DNS.Object)
@@ -668,6 +668,7 @@ func buildDNS(in Input, preset Preset, endpoints []profile.Profile) (*option.DNS
 	}
 	// Only the queries of programs get fake addresses: sing-box resolves its own connections with real ones.
 	if in.DNS.FakeIP && in.Tun {
+		servers, rules = addFakeIPExceptions(in, preset, servers, rules)
 		fake := &option.FakeIPDNSServerOptions{Inet4Range: (*badoption.Prefix)(&fakeIPRange4)}
 		if !in.DisableIPv6 {
 			fake.Inet6Range = (*badoption.Prefix)(&fakeIPRange6)

@@ -57,6 +57,10 @@ func TestDirectNamesWithoutIPv6InTheNetwork(t *testing.T) {
 
 	ipv4Only := []string{"192.168.1.5/24", "fe80::5/64", "fd00::5/64"}
 	withIPv6 := []string{"192.168.1.5/24", "fe80::5/64", "2001:db8::5/64"}
+	except := func(in *Input) {
+		in.DNS.FakeIP = true
+		in.DNS.Exceptions = FakeIPExceptions{Suffixes: []string{"site.example"}}
+	}
 	for _, c := range []struct {
 		what    string
 		preset  Preset
@@ -88,6 +92,11 @@ func TestDirectNamesWithoutIPv6InTheNetwork(t *testing.T) {
 		{"all names past it, one of the server", proxyByDefault, RoutingDirect, nil, ipv4Only, "far.direct.example", mDNS.TypeAAAA, "", TagDNSDirect},
 		{"all names past it, the rest", proxyByDefault, RoutingDirect, nil, ipv4Only, "site.example", mDNS.TypeAAAA, "", TagDNSDirect},
 		{"FakeIP", directByDefault, "", func(in *Input) { in.DNS.FakeIP = true }, ipv4Only, "site.example", mDNS.TypeAAAA, "", tagDNSFake},
+		{"exception with IPv6", proxyByDefault, RoutingProxy, except, withIPv6, "a.site.example", mDNS.TypeAAAA, "", TagDNSDirect},
+		{"exception without IPv6", proxyByDefault, RoutingProxy, except, ipv4Only, "site.example", mDNS.TypeAAAA, "", empty},
+		{"exception even with DNS through the server", proxyByDefault, RoutingProxy, except, ipv4Only, "site.example", mDNS.TypeA, "", TagDNSDirect},
+		{"exception SRV", proxyByDefault, RoutingProxy, except, ipv4Only, "_ldap._tcp.site.example", mDNS.TypeSRV, "", TagDNSDirect},
+		{"outside an exception", proxyByDefault, RoutingProxy, except, withIPv6, "othersite.example", mDNS.TypeAAAA, "", tagDNSFake},
 		{"without the TUN", directByDefault, "", func(in *Input) { in.Tun = false }, ipv4Only, "site.example", mDNS.TypeAAAA, "", TagDNSDirect},
 		{"a refusal", proxyByDefault, "", func(in *Input) { in.Refuse = true }, ipv4Only, "direct.example", mDNS.TypeAAAA, "", empty},
 	} {

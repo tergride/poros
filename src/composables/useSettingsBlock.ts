@@ -79,7 +79,7 @@ export function useSettingsPage(): SettingsPage | null {
   return inject(pageKey, null)?.page ?? null
 }
 
-export function useSettingsBlock(): SettingsBlock {
+export function useSettingsBlock(describeProblem?: (error: unknown) => string | undefined): SettingsBlock {
   const core = useCoreStore()
   const failure = useFailure()
   const context = inject(pageKey, null)
@@ -119,7 +119,7 @@ export function useSettingsBlock(): SettingsBlock {
         await core.updateSettings(sent)
       } catch (error) {
         logError('settings refused', error)
-        problem.value = failure(error)
+        problem.value = describeProblem?.(error) ?? failure(error)
         return false
       } finally {
         applying.value = false

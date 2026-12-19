@@ -11,6 +11,7 @@ import (
 // information says only whether they are set.
 var hiddenSettings = []string{
 	"proxyUsername", "proxyPassword", "dnsRemote", "dnsDirect", "dnsAnswers", "dnsClientSubnet", "dnsObject",
+	"fakeIpExceptions", "fakeIpDnsServers",
 	"warpWireGuard", "warpMasque", "warpHosts", "deviceData", "subscriptionUserAgent", "latencyUrl", "speedTestUrl",
 	"spoofSni", "ntpServer",
 }

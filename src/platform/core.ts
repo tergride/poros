@@ -27,6 +27,7 @@ import type {
   EndpointFile,
   EndpointMove,
   EndpointText,
+  FakeIPProblem,
   Group,
   KillSwitchState,
   LinkInfo,
@@ -312,8 +313,8 @@ export const StatusNotAnswering = 'not_answering'
 export interface CoreError {
   code: number
   message: string
-  /** A failure about a rule of a preset carries the whole RuleProblem, one about a code of OTP its OTPProblem. */
-  data?: { reason?: string; problem?: OTPProblem } & Partial<RuleProblem>
+  /** Rules, FakeIP exceptions and OTP entries carry details for the editor. */
+  data?: { reason?: string; problem?: OTPProblem } & Partial<RuleProblem & FakeIPProblem>
 }
 
 /** The local proxy of the core, HTTP and SOCKS5 on one port: DefaultMixedPort of core/engine/connection.go. */

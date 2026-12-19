@@ -40,6 +40,43 @@ function answersProblem(text: string): string {
   return ''
 }
 
+function checkExceptions(text: string, servers: boolean): void {
+  const field = servers ? 'fakeIpDnsServers' : 'fakeIpExceptions'
+  const problem = (line: number, duplicate = false): CoreError => ({
+    code: 1,
+    message: line ? `${field}: invalid entry on line ${line}` : 'fakeIpDnsServers: at least one DNS server is required',
+    data: { reason: ReasonInvalidValue, field, line, duplicate },
+  })
+  const seen = new Set<string>()
+  for (const [i, raw] of text.split('\n').entries()) {
+    const line = raw.trim()
+    if (!line) continue
+    const suffix = !servers && line.startsWith('*.')
+    let name = suffix ? line.slice(2) : line
+    if (servers) {
+      if (!ip.test(name)) throw problem(i + 1)
+      if (name.includes(':')) name = `[${name}]`
+    } else {
+      name = name.replace(/\.$/, '')
+      if (!host.test(name)) throw problem(i + 1)
+    }
+    try {
+      name = new URL(`http://${name}`).hostname
+    } catch {
+      throw problem(i + 1)
+    }
+    if (servers) {
+      if (!name.startsWith('[') && name !== line) throw problem(i + 1)
+    } else if (ip.test(name) || name.length > 253 || name.split('.').some((label) => !label || label.length > 63 || label.startsWith('-') || label.endsWith('-'))) {
+      throw problem(i + 1)
+    }
+    const key = suffix ? `*.${name}` : name
+    if (seen.has(key)) throw problem(i + 1, true)
+    seen.add(key)
+  }
+  if (servers && !seen.size) throw problem(0)
+}
+
 /** As checkDNSReferences in core/config/dns.go, after the JSON is read. */
 export function checkDnsObject(text: string): void {
   let object: { servers?: Record<string, unknown>[]; rules?: Record<string, unknown>[]; final?: string }
@@ -76,6 +113,8 @@ export function checkDnsSettings(s: Settings): void {
   if (!['', 'ipv4', 'ipv6'].includes(s.addressFirst)) throw invalid(`addressFirst must be empty, ipv4 or ipv6, not "${s.addressFirst}"`)
   const answers = answersProblem(s.dnsAnswers)
   if (answers) throw invalid(`dnsAnswers: ${answers}`)
+  checkExceptions(s.fakeIpExceptions, false)
+  if (s.fakeIpCustomDns) checkExceptions(s.fakeIpDnsServers, true)
   if (!Number.isInteger(s.dnsCacheSize) || s.dnsCacheSize < 1 || s.dnsCacheSize > 1 << 20) throw invalid('dnsCacheSize is out of range')
   if (s.dnsIgnoreTtl && s.dnsOptimistic) throw invalid('an optimistic cache needs answers that get outdated: not with dnsIgnoreTtl')
   if (!Number.isInteger(s.dnsTimeout) || s.dnsTimeout < 1 || s.dnsTimeout > 60) throw invalid('dnsTimeout must be from 1 to 60 seconds')
