@@ -17,10 +17,11 @@ import (
 // fakeGuard keeps a block that is only a flag, the way the guard process keeps it for a window: a new engine on the
 // same guard finds the block the previous one left.
 type fakeGuard struct {
-	mu     sync.Mutex
-	rights bool
-	block  *fakeLink
-	local  *fakeLocalBlock
+	mu      sync.Mutex
+	rights  bool
+	block   *fakeLink
+	local   *fakeLocalBlock
+	waiting atomic.Bool
 	// taken is the block of another Poros on the computer.
 	taken    bool
 	arms     int
@@ -67,6 +68,8 @@ func (g *fakeGuard) Find() (GuardLink, error) {
 	return g.block, nil
 }
 
+func (g *fakeGuard) setStandby(want bool) { g.waiting.Store(want && g.rights) }
+
 func (g *fakeGuard) Arm() (GuardLink, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -80,6 +83,7 @@ func (g *fakeGuard) Arm() (GuardLink, error) {
 		return nil, errGuardRights
 	}
 	g.arms++
+	g.waiting.Store(false)
 	// The block must be on before the connection: it is armed while nothing runs yet.
 	if g.engine != nil && g.engine.conn.box.Load() != nil {
 		g.whileRun = true
@@ -341,6 +345,43 @@ func TestKillSwitchFirstFailedStartHoldsNothing(t *testing.T) {
 	if refusing(k.Engine) || k.KillSwitchState().On {
 		t.Fatalf("a start that never ran has nothing to hold: %+v", k.KillSwitchState())
 	}
+}
+
+func TestKillSwitchStandbyOnlyBetweenTunConnections(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	waitIdle := func(want bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for g.waiting.Load() != want && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if g.waiting.Load() != want || k.KillSwitchState().On || g.on() {
+			t.Fatalf("want standby %t without a block, got %t, %+v", want, g.waiting.Load(), k.KillSwitchState())
+		}
+	}
+	k.StartKillSwitch()
+	waitIdle(false)
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
+	waitIdle(true)
+	k.conn.lifecycle.Lock()
+	err := k.armBlock()
+	k.conn.lifecycle.Unlock()
+	if err != nil || g.waiting.Load() || !g.on() || !k.KillSwitchState().Full {
+		t.Fatalf("activation: %+v, %v", k.KillSwitchState(), err)
+	}
+	k.StopConnection()
+	waitIdle(true)
+	setMode(t, k.Engine, KillSwitchOff)
+	waitIdle(false)
+	setMode(t, k.Engine, KillSwitchConnected)
+	waitIdle(true)
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
+	waitIdle(false)
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
+	waitIdle(true)
+	k.close()
+	waitIdle(false)
 }
 
 func TestKillSwitchAlways(t *testing.T) {

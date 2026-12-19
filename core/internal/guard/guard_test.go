@@ -4,7 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -48,7 +50,11 @@ func TestOptions(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("parseOptions(%q) = %+v, %v", args, got, err)
 	}
-	for _, bad := range [][]string{{}, {"--host-pid", "0"}, {"--host-pid", "x"}, {"--host-pid", "1", "--other"}} {
+	want.replace, want.standby = false, true
+	if got, err := parseOptions(want.args()[1:]); err != nil || got != want {
+		t.Fatalf("standby options: %+v, %v", got, err)
+	}
+	for _, bad := range [][]string{{}, {"--host-pid", "0"}, {"--host-pid", "x"}, {"--host-pid", "1", "--other"}, {"--host-pid", "1", "--replace", "--standby"}} {
 		if _, err := parseOptions(bad); ErrorCode(err) != CodeConfig {
 			t.Errorf("parseOptions(%q): %v, want a %s error", bad, err, CodeConfig)
 		}
@@ -57,6 +63,29 @@ func TestOptions(t *testing.T) {
 		if _, err := newConfig(Config{TunName: name}); ErrorCode(err) != CodeConfig {
 			t.Errorf("tun name %q: %v", name, err)
 		}
+	}
+}
+
+func TestStandbyNeedsItsCoreAndWindow(t *testing.T) {
+	for _, input := range []string{"", "?", "A"} {
+		if got := waitForArm(strings.NewReader(input), nil); got != (input == "A") {
+			t.Fatalf("standby input %q: armed %t", input, got)
+		}
+	}
+	r, w := io.Pipe()
+	defer w.Close()
+	defer r.Close()
+	window := make(chan struct{})
+	done := make(chan bool, 1)
+	go func() { done <- waitForArm(r, window) }()
+	close(window)
+	select {
+	case armed := <-done:
+		if armed {
+			t.Fatal("a closed window armed a standby guard")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the standby guard outlived its window")
 	}
 }
 

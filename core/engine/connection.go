@@ -254,11 +254,13 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	state := ConnectionState{State: ConnectionIdle}
 	// In the always mode the refusal takes the connection's place; otherwise everything goes.
 	var err error
-	if settings, _ := e.Settings(); settings.KillSwitch == KillSwitchAlways {
+	settings, _ := e.Settings()
+	if settings.KillSwitch == KillSwitchAlways {
 		err = e.stopRunning(true)
 		e.startRefusal(settings)
 	} else {
 		err = e.releaseKillSwitch()
+		e.syncStandby(settings)
 	}
 	if err != nil {
 		state.Error, state.ErrorText = ReasonStopTimeout, err.Error()
@@ -292,6 +294,16 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	e.writeMu.Unlock()
 	if err != nil {
 		return ConnectionState{}, err
+	}
+	// The connected mode has no block between Stop and Start. Confirm it before looking up
+	// the server or waiting for adapter cleanup, without blocking a different Poros's TUN.
+	if settings.Tun && settings.KillSwitch == KillSwitchConnected && elevated() {
+		if marker.Taken(marker.Tun) {
+			return ConnectionState{}, tunTaken()
+		}
+		if err = e.armBlock(); err != nil {
+			return ConnectionState{}, err
+		}
 	}
 	if settings.Server == "" {
 		return ConnectionState{}, failure(ReasonNoServer, "no server is chosen")
@@ -363,7 +375,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 			log.Print("connection: removed the TUN adapter an earlier run left behind")
 		}
 	}
-	// The block of Windows comes first: nothing may go out past the TUN while it comes up.
+	// Recheck after adapter cleanup, which can take seconds. An existing pair of blocks is reused.
 	guarded := settings.KillSwitch != KillSwitchOff
 	if guarded && settings.Tun {
 		if err = e.armBlock(); err != nil {

@@ -129,6 +129,7 @@ type options struct {
 	logPath  string
 	config   Config
 	replace  bool
+	standby  bool
 }
 
 func parseOptions(args []string) (options, error) {
@@ -141,11 +142,15 @@ func parseOptions(args []string) (options, error) {
 	flags.BoolVar(&opts.config.AllowLAN, "allow-lan", false, "")
 	flags.StringVar(&opts.config.TunName, "tun-name", "", "")
 	flags.BoolVar(&opts.replace, "replace", false, "")
+	flags.BoolVar(&opts.standby, "standby", false, "")
 	if err := flags.Parse(args); err != nil {
 		return opts, newError(CodeConfig, "arguments: %v", err)
 	}
 	if opts.hostPID <= 0 {
 		return opts, newError(CodeConfig, "--host-pid is required")
+	}
+	if opts.replace && opts.standby {
+		return opts, newError(CodeConfig, "a replacement guard cannot wait on standby")
 	}
 	return opts, nil
 }
@@ -167,6 +172,9 @@ func (o options) args() []string {
 	if o.replace {
 		args = append(args, "--replace")
 	}
+	if o.standby {
+		args = append(args, "--standby")
+	}
 	return args
 }
 
@@ -178,6 +186,7 @@ func (o options) args() []string {
 // runs, and "adopt <PID>" gives it to the window the updater started; the guard answers each with OK or ERROR. The
 // core of the next release talks to this guard then, so the lines stay as they are and new ones only come in addition.
 const (
+	armSignal      = 'A'
 	lineReady      = "READY"
 	lineError      = "ERROR"
 	lineOK         = "OK"
@@ -215,6 +224,23 @@ func openLog(path string) *os.File {
 	return f
 }
 
+// Only the core that launched a standby guard can arm it. Until then, losing that core or its
+// window ends the guard without taking the global marker or advertising a block on the pipe.
+func waitForArm(input io.Reader, window <-chan struct{}) bool {
+	armed := make(chan bool, 1)
+	go func() {
+		var signal [1]byte
+		_, err := io.ReadFull(input, signal[:])
+		armed <- err == nil && signal[0] == armSignal
+	}()
+	select {
+	case <-window:
+		return false
+	case ok := <-armed:
+		return ok
+	}
+}
+
 // Run never returns. Until the block is on, stdout carries one line: READY, or ERROR <code> <message>. From then on
 // the guard speaks only through its pipe, since the core that started it may be gone.
 func Run(args []string) {
@@ -249,15 +275,6 @@ func Run(args []string) {
 	if err = corehost.OpenTo(window.userSID); err != nil {
 		log.Printf("guard: open the guard to the account of its window: %v", err)
 	}
-
-	// The marker stays held until this process exits, and the process lives exactly as long as its block. A guard
-	// that replaces another takes it once that one is gone.
-	if !opts.replace {
-		if err = holdMarker(0); err != nil {
-			fail(err)
-		}
-	}
-
 	var active backend
 	defer func() {
 		if r := recover(); r != nil {
@@ -270,9 +287,21 @@ func Run(args []string) {
 	}()
 	events := make(chan Event, 16)
 	active, err = newBackend()
-	if err == nil {
-		err = active.Arm(cfg, events)
+	if err != nil {
+		fail(err)
 	}
+	if opts.standby && !waitForArm(os.Stdin, window.gone) {
+		active.Disarm()
+		os.Exit(0)
+	}
+	// Only an active guard owns the marker. A replacement takes it once the old guard is gone.
+	if !opts.replace {
+		if err = holdMarker(0); err != nil {
+			active.Disarm()
+			fail(err)
+		}
+	}
+	err = active.Arm(cfg, events)
 	wait := time.Duration(0)
 	if err == nil && opts.replace {
 		// This block is on next to the one of the release before, so nothing gets out while that one goes.
@@ -282,9 +311,7 @@ func Run(args []string) {
 		}
 	}
 	if err != nil {
-		if active != nil {
-			active.Disarm()
-		}
+		active.Disarm()
 		fail(err)
 	}
 	listener, err := listenWithin(PipeName(opts.hostPID), pipeSecurity(window.userSID), wait)

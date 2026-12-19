@@ -23,6 +23,7 @@ type windowsGuard struct {
 	// previous is the window that installed the update this one started after, 0 without one.
 	previous int
 	logPath  string
+	pending  *guard.Pending
 }
 
 // NewGuard is the kill switch of the Poros window hostPID of the account hostUser, "" when that is this core's, whose
@@ -32,14 +33,14 @@ func NewGuard(hostPID, previous int, hostUser, dataDir string) Guard {
 	if hostPID <= 0 {
 		return nil
 	}
-	return windowsGuard{
+	return &windowsGuard{
 		hostPID: hostPID, hostUser: hostUser, previous: previous, logPath: filepath.Join(dataDir, "logs", "guard.log"),
 	}
 }
 
 // Find joins the block of this window, or the one the window before an update left for it. A block of the release
 // before goes on until this release has rights to put its own in place.
-func (g windowsGuard) Find() (GuardLink, error) {
+func (g *windowsGuard) Find() (GuardLink, error) {
 	link, err := guard.Find(g.hostPID)
 	if link == nil && err == nil && g.previous > 0 {
 		if link, err = guard.Adopt(g.previous, g.hostPID); link != nil {
@@ -57,7 +58,7 @@ func (g windowsGuard) Find() (GuardLink, error) {
 
 // renew puts a block of this release in place of the outdated one: the rules are then this release's, and the
 // program file of the old one is free for the next update. Should that fail, the old block goes on.
-func (g windowsGuard) renew(outdated *guard.Link) (GuardLink, error) {
+func (g *windowsGuard) renew(outdated *guard.Link) (GuardLink, error) {
 	outdated.Close()
 	link, err := guard.Replace(g.hostPID, g.hostUser, g.logPath, g.config())
 	if err == nil {
@@ -75,11 +76,11 @@ func (g windowsGuard) renew(outdated *guard.Link) (GuardLink, error) {
 
 // config lets the local network through, all but its DNS: private addresses stay out of the TUN, and a printer or
 // a NAS would be cut off otherwise.
-func (g windowsGuard) config() guard.Config {
+func (g *windowsGuard) config() guard.Config {
 	return guard.Config{AllowLAN: true, TunName: config.TunName}
 }
 
-func (g windowsGuard) ArmLocal() (LocalBlock, error) {
+func (g *windowsGuard) ArmLocal() (LocalBlock, error) {
 	if !elevated() {
 		return nil, nil
 	}
@@ -90,8 +91,25 @@ func (g windowsGuard) ArmLocal() (LocalBlock, error) {
 	return block, nil
 }
 
-func (g windowsGuard) Arm() (GuardLink, error) {
+func (g *windowsGuard) setStandby(want bool) {
+	if !want && g.pending != nil {
+		g.pending.Close()
+		g.pending = nil
+	}
+	if want && g.pending == nil && elevated() {
+		pending, err := guard.Prepare(g.hostPID, g.hostUser, g.logPath, g.config())
+		if err != nil {
+			// A normal start still has to arm and confirm both blocks before connecting.
+			log.Printf("kill switch: could not prepare the guard: %v", err)
+			return
+		}
+		g.pending = pending
+	}
+}
+
+func (g *windowsGuard) Arm() (GuardLink, error) {
 	if link, err := g.Find(); link != nil || err != nil {
+		g.setStandby(false)
 		return link, err
 	}
 	// This window has no block of its own, so a block there is another Poros's: asking for rights would not help. The
@@ -105,7 +123,14 @@ func (g windowsGuard) Arm() (GuardLink, error) {
 	if !elevated() {
 		return nil, errGuardRights
 	}
-	link, err := guard.Start(g.hostPID, g.hostUser, g.logPath, g.config())
+	var link *guard.Link
+	var err error
+	if pending := g.pending; pending != nil {
+		g.pending = nil
+		link, err = pending.Arm()
+	} else {
+		link, err = guard.Start(g.hostPID, g.hostUser, g.logPath, g.config())
+	}
 	switch guard.ErrorCode(err) {
 	case guard.CodePrivilege:
 		return nil, fmt.Errorf("%w: %v", errGuardRights, err)

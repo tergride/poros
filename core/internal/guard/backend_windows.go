@@ -85,7 +85,23 @@ func newBackend() (backend, error) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return nil, newError(CodePrivilege, "the kill switch needs Poros to run as administrator")
 	}
-	return &wfpBackend{stop: make(chan struct{})}, nil
+	// A standby guard can open an empty session. No transaction or filters exist until Arm.
+	session := fwpmSession0{
+		displayData:          displayData("Poros kill switch"),
+		flags:                fwpmSessionFlagDynamic,
+		txnWaitTimeoutInMSec: 10 * 1000,
+	}
+	var engine uintptr
+	if err := fwpmEngineOpen0(&session, &engine); err != nil {
+		switch err {
+		case windows.ERROR_ACCESS_DENIED:
+			return nil, newError(CodePrivilege, "the filtering engine refused access: %v", err)
+		case errEndpointNotRegistered, errRPCServerUnavailable:
+			return nil, newError(CodeUnsupported, "the Base Filtering Engine (BFE) service is not running: %v", err)
+		}
+		return nil, fmt.Errorf("open the filtering engine: %w", err)
+	}
+	return &wfpBackend{engine: engine, stop: make(chan struct{})}, nil
 }
 
 // LocalBlock holds a second dynamic session in the elevated core. Windows removes
@@ -175,22 +191,7 @@ func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
 func (b *wfpBackend) arm(cfg *config, tuns []tunAdapter, appID *fwpByteBlob) error {
 	b.access.Lock()
 	defer b.access.Unlock()
-	session := fwpmSession0{
-		displayData:          displayData("Poros kill switch"),
-		flags:                fwpmSessionFlagDynamic,
-		txnWaitTimeoutInMSec: 10 * 1000,
-	}
-	var engine uintptr
-	if err := fwpmEngineOpen0(&session, &engine); err != nil {
-		switch err {
-		case windows.ERROR_ACCESS_DENIED:
-			return newError(CodePrivilege, "the filtering engine refused access: %v", err)
-		case errEndpointNotRegistered, errRPCServerUnavailable:
-			return newError(CodeUnsupported, "the Base Filtering Engine (BFE) service is not running: %v", err)
-		}
-		return fmt.Errorf("open the filtering engine: %w", err)
-	}
-	b.engine, b.tuns = engine, tuns
+	b.tuns = tuns
 	divert, err := divertLoaded()
 	if err != nil {
 		log.Printf("guard: %v", err)

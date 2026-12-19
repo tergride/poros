@@ -187,6 +187,20 @@ func (e *Engine) readMark() bool {
 	return false
 }
 
+// syncStandby runs under the connection lifecycle. An idle guard has no link and must never
+// count as protection, including when a core or an update takes over.
+func (e *Engine) syncStandby(settings Settings) {
+	g, ok := e.guard.(interface{ setStandby(bool) })
+	if !ok {
+		return
+	}
+	e.ks.mu.Lock()
+	free := !e.ks.closed && e.ks.link == nil && e.ks.local == nil
+	e.ks.mu.Unlock()
+	g.setStandby(free && settings.Tun && settings.KillSwitch == KillSwitchConnected &&
+		(e.conn.running == nil || !e.conn.running.tun))
+}
+
 // armBlock turns the block of Windows on, or keeps it on; its error is that of a failed start. The caller holds
 // the lifecycle.
 func (e *Engine) armBlock() error {
@@ -421,6 +435,8 @@ func (e *Engine) StartKillSwitch() {
 			log.Print("kill switch: the previous core of this window held the traffic of the server")
 		}
 		e.startRefusal(settings)
+	} else {
+		e.syncStandby(settings)
 	}
 }
 
@@ -433,6 +449,7 @@ func (e *Engine) syncKillSwitch(previous string) {
 	if err != nil {
 		return
 	}
+	defer e.syncStandby(settings)
 	running := e.conn.running
 	switch {
 	case settings.KillSwitch == KillSwitchOff:
@@ -470,6 +487,7 @@ func (e *Engine) afterFailedStart(held, cancelled bool) {
 		return
 	}
 	_ = e.releaseKillSwitch()
+	e.syncStandby(settings)
 }
 
 // startRefusal brings up the refusal of the kill switch on the TUN, the system proxy and the local proxy the
@@ -558,7 +576,11 @@ func (e *Engine) restartRefusal() {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
 	settings, err := e.Settings()
-	if err != nil || e.conn.running == nil || !e.conn.running.refusing {
+	if err != nil {
+		return
+	}
+	if e.conn.running == nil || !e.conn.running.refusing {
+		e.syncStandby(settings)
 		return
 	}
 	_ = e.stopRunning(true)
@@ -583,6 +605,7 @@ func (e *Engine) refusalFailed(settings Settings, err error) {
 func (e *Engine) closeKillSwitch() {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
+	e.syncStandby(Settings{})
 	e.ks.mu.Lock()
 	defer e.ks.mu.Unlock()
 	e.ks.closed = true

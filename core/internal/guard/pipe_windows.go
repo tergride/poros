@@ -364,7 +364,29 @@ func Replace(hostPID int, hostUser, logPath string, cfg Config) (*Link, error) {
 	return start(options{hostPID: hostPID, hostUser: hostUser, logPath: logPath, config: cfg, replace: true})
 }
 
+// Pending is a guard before its first READY. The caller must either arm it once or close it.
+type Pending struct {
+	cmd     *exec.Cmd
+	input   io.WriteCloser
+	output  io.ReadCloser
+	hostPID int
+	timeout time.Duration
+}
+
+// Prepare pays the process startup cost while the connection is idle. No filters are installed yet.
+func Prepare(hostPID int, hostUser, logPath string, cfg Config) (*Pending, error) {
+	return launch(options{hostPID: hostPID, hostUser: hostUser, logPath: logPath, config: cfg, standby: true})
+}
+
 func start(opts options) (*Link, error) {
+	pending, err := launch(opts)
+	if err != nil {
+		return nil, err
+	}
+	return pending.Arm()
+}
+
+func launch(opts options) (*Pending, error) {
 	if _, err := newConfig(opts.config); err != nil {
 		return nil, err
 	}
@@ -376,28 +398,58 @@ func start(opts options) (*Link, error) {
 	if opts.replace {
 		ready += disarmTimeout + 2*takeOverWait
 	}
-	hostPID := opts.hostPID
 	cmd := exec.Command(self, opts.args()...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	p := &Pending{cmd: cmd, hostPID: opts.hostPID, timeout: ready}
+	if opts.standby {
+		p.input, err = cmd.StdinPipe()
+		if err != nil {
+			return nil, newError(CodeInternal, "prepare the kill switch: %v", err)
+		}
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		if p.input != nil {
+			p.input.Close()
+		}
 		return nil, newError(CodeInternal, "start the kill switch: %v", err)
 	}
 	if err = cmd.Start(); err != nil {
 		return nil, newError(CodeInternal, "start the kill switch: %v", err)
 	}
+	p.output = stdout
+	return p, nil
+}
+
+// Close cancels an unused standby guard. Wait for it to release the program file before an update.
+func (p *Pending) Close() {
+	p.input.Close()
+	p.output.Close()
+	timer := time.AfterFunc(disarmTimeout, func() { _ = p.cmd.Process.Kill() })
+	defer timer.Stop()
+	_ = p.cmd.Wait()
+}
+
+// Arm waits for both the Windows block and the authenticated control pipe.
+func (p *Pending) Arm() (*Link, error) {
+	cmd := p.cmd
+	if p.input != nil {
+		// If setup already failed, read the guard's specific ERROR even on a broken pipe.
+		_, _ = p.input.Write([]byte{armSignal})
+		p.input.Close()
+	}
 	answer := make(chan string, 1)
 	go func() {
-		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		line, _ := bufio.NewReader(p.output).ReadString('\n')
 		answer <- strings.TrimSpace(line)
 	}()
 	var line string
 	select {
 	case line = <-answer:
-	case <-time.After(ready):
+	case <-time.After(p.timeout):
 		cmd.Process.Kill()
 		cmd.Wait()
-		return nil, newError(CodeInternal, "the kill switch did not answer in %v", ready)
+		return nil, newError(CodeInternal, "the kill switch did not answer in %v", p.timeout)
 	}
 	if line != lineReady {
 		waitErr := cmd.Wait()
@@ -409,9 +461,9 @@ func start(opts options) (*Link, error) {
 		return nil, newError(code, "%s", message)
 	}
 	// From here the guard lives on its own: the core neither waits for it nor reads its output.
-	stdout.Close()
+	p.output.Close()
 	cmd.Process.Release()
-	link, err := Find(hostPID)
+	link, err := Find(p.hostPID)
 	if err == nil && link == nil {
 		err = newError(CodeInternal, "the kill switch is on, but its pipe is missing")
 	}
