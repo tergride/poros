@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0
+
+<!-- ru -->
+- **Исключения FakeIP** в расширенных настройках DNS позволяют приложениям получать настоящие IP-адреса выбранных доменов. Укажите `example.com` для одного домена или `*.example.com` для домена и всех его поддоменов.
+- **DNS для исключений** можно задать отдельно. Запросы к этим серверам идут напрямую даже в режиме «Всё через сервер». По умолчанию Poros использует DNS для прямого трафика. Если правила пресета могут заблокировать соединение или направить его через прокси, Poros сохраняет FakeIP.
+- **Kill switch в режиме «При подключении»** быстрее включает защиту при старте TUN. До включения защиты часть трафика всё ещё может пройти напрямую. Если защита нужна до нажатия «Старт», выберите «Всегда» и запустите Poros с правами администратора.
+
+<!-- en -->
+- **FakeIP exceptions** in advanced DNS settings let apps receive real IP addresses for selected domains. Enter `example.com` for one domain or `*.example.com` for the domain and all its subdomains.
+- **DNS servers for exceptions** can be set separately. Queries go directly to these servers even when “All through the server” is selected. By default, Poros uses the DNS servers for direct traffic. If preset rules could block a connection or route it through a proxy, Poros keeps FakeIP enabled for that domain.
+- **The kill switch in “While connected” mode** activates sooner when TUN starts. Some traffic can still go directly before protection takes effect. If you need protection before pressing Start, select “Always” and run Poros as an administrator.
+
 ## 0.9.2
 
 <!-- ru -->
