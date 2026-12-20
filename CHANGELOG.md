@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.1
+
+<!-- ru -->
+- **sing-box** обновлён до 1.15.0-beta.4. Исправлено зацикливание при обработке TCP в режиме TUN. Тайм-аут одного DNS-запроса больше не прерывает другие запросы на том же соединении.
+- **Импорт профилей sing-box** распознаёт настройку фрагментации TLS и в новом формате `"fragment": "segment"`, и в прежнем `"fragment": true`.
+
+<!-- en -->
+- **sing-box** has been updated to 1.15.0-beta.4. This fixes a loop in TCP packet processing in TUN mode. A DNS query timeout no longer interrupts other queries on the same connection.
+- **Importing sing-box profiles** now supports both the new `"fragment": "segment"` setting for TLS fragmentation and the previous `"fragment": true` format.
+
 ## 0.10.0
 
 <!-- ru -->
