@@ -366,7 +366,9 @@ func singBoxTLS(t profile.TLS, server string, quic bool, tune Tuning) (*option.O
 		ALPN:       t.ALPN,
 		MinVersion: t.MinVersion,
 		MaxVersion: t.MaxVersion,
-		Fragment:   !quic && !t.Reality.Enabled && (tune.Hardened || t.Fragment == profile.SwitchOn || (t.Fragment == "" && tune.Fragment)),
+	}
+	if !quic && !t.Reality.Enabled && (tune.Hardened || t.Fragment == profile.SwitchOn || (t.Fragment == "" && tune.Fragment)) {
+		options.Fragment = C.TLSFragmentSegment
 	}
 	var err error
 	if !quic {

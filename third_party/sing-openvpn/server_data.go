@@ -39,6 +39,10 @@ func (s *Server) DroppedIncomingDataPackets() uint64 {
 	return s.droppedIncomingDataPackets.Load()
 }
 
+func (s *Server) AuthenticatedUsername(sourceAddress netip.Addr) string {
+	return s.routes.Username(sourceAddress)
+}
+
 func (s *Server) ReadDataPacket(ctx context.Context) (ServerDataPacket, error) {
 	packetBuffer, err := s.ReadDataPacketBuffer(ctx)
 	if err != nil {
@@ -182,30 +186,6 @@ func (s *Server) WriteDataPacketBuffersByDestination(packetBuffers []*buf.Buffer
 	return routeMisses, invalidErr
 }
 
-func (s *Server) pushIncomingDataPackets(packets []ServerDataPacket) {
-	if len(packets) == 0 {
-		return
-	}
-	packetBuffers := make([]ServerDataBuffer, 0, len(packets))
-	for _, packet := range packets {
-		if packet.PeerAddress == "" || len(packet.Payload) == 0 {
-			continue
-		}
-		packetBuffers = append(packetBuffers, ServerDataBuffer{
-			PeerAddress: packet.PeerAddress,
-			Buffer:      newDataPacketBuffer(s.options.IncomingPacketHeadroom(), packet.Payload),
-		})
-	}
-	dropped := s.incomingDataPackets.PushBatch(packetBuffers, func(packetBuffer ServerDataBuffer) {
-		if packetBuffer.Buffer != nil {
-			packetBuffer.Buffer.Release()
-		}
-	})
-	if dropped > 0 {
-		s.droppedIncomingDataPackets.Add(dropped)
-	}
-}
-
 func (s *Server) pushIncomingDataBuffers(packetBuffers []ServerDataBuffer) {
 	if len(packetBuffers) == 0 {
 		return
@@ -228,7 +208,7 @@ func (s *Server) prepareServerDataPlane() error {
 	if err != nil {
 		return err
 	}
-	if !pool.HasIPv4() && !pool.HasIPv6() {
+	if !pool.HasIPv4() && !pool.HasIPv6() && len(s.options.Tunnel.UserAddressPools) == 0 {
 		return nil
 	}
 	if pool.HasIPv4() {
@@ -248,6 +228,10 @@ func (s *Server) prepareServerDataPlane() error {
 				return err
 			}
 		}
+	}
+	err = pool.configureAddressRanges(s.options.Tunnel.UserAddressPools)
+	if err != nil {
+		return err
 	}
 	s.ipPool = pool
 	return nil
@@ -278,7 +262,9 @@ func (s *tlsServerSession) outgoingDataPayloads(payloads [][]byte, codec dataCod
 	)
 	outgoingPayloads := make([][][]byte, len(payloads))
 	for i, payload := range payloads {
-		outgoingPayloads[i] = [][]byte{append([]byte{}, clamp.Apply(payload)...)}
+		packet := bytes.Clone(payload)
+		clamp.ApplyInPlace(packet)
+		outgoingPayloads[i] = [][]byte{packet}
 	}
 	return outgoingPayloads
 }
@@ -329,31 +315,6 @@ func (s *tlsServerSession) acceptIncomingSources(payloads [][]byte) []bool {
 		}
 	}
 	return accepted
-}
-
-func (s *tlsServerSession) deliverIncomingPayloads(payloads [][]byte, codec dataCodec, packetHeaderSize int) {
-	parent := s.server.parent
-	dataChannelOptions := parent.options.DataChannel
-	clamp := calculateMSSClamp(
-		dataChannelOptions.MSSFix,
-		dataChannelOptions.MSSFixMode,
-		nil,
-		codec,
-		packetHeaderSize,
-		openVPNOuterTransportOverhead(parent.protocol, s.packetConnection.RemoteAddr()),
-	)
-	packets := make([]ServerDataPacket, 0, len(payloads))
-	accepted := s.acceptIncomingSources(payloads)
-	for i, payload := range payloads {
-		if !accepted[i] {
-			continue
-		}
-		packets = append(packets, ServerDataPacket{
-			PeerAddress: s.peerAddress,
-			Payload:     clamp.Apply(payload),
-		})
-	}
-	parent.pushIncomingDataPackets(packets)
 }
 
 func (s *tlsServerSession) deliverIncomingBuffers(payloadBuffers []*buf.Buffer, codec dataCodec, packetHeaderSize int) {

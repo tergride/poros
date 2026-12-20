@@ -201,7 +201,7 @@ type singBoxTLSOptions struct {
 	MaxVersion                 string                 `json:"max_version"`
 	CertificateSHA256          singBoxList            `json:"certificate_sha256"`
 	CertificatePublicKeySHA256 singBoxList            `json:"certificate_public_key_sha256"`
-	Fragment                   bool                   `json:"fragment"`
+	Fragment                   any                    `json:"fragment"`
 	Spoof                      string                 `json:"spoof"`
 	ECH                        *singBoxECHOptions     `json:"ech"`
 	UTLS                       *singBoxUTLSOptions    `json:"utls"`
@@ -245,8 +245,14 @@ func singBoxTLS(o *singBoxTLSOptions, forced bool) (TLS, error) {
 		MinVersion: singBoxTLSVersion(o.MinVersion),
 		MaxVersion: singBoxTLSVersion(o.MaxVersion),
 	}
-	if o.Fragment {
+	switch o.Fragment {
+	case true, "segment":
 		t.Fragment = SwitchOn
+	case nil, false, "":
+	case "record", "disorder":
+		return TLS{}, unsupported("only segment TLS fragmentation is supported")
+	default:
+		return TLS{}, errors.New("invalid sing-box TLS fragment option")
 	}
 	if spoof := strings.TrimSpace(o.Spoof); spoof != "" {
 		t.Spoof, t.SpoofSNI = SwitchOn, spoof

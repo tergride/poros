@@ -77,7 +77,7 @@
         "enabled": true,
         "server_name": "t.example.com",
         "insecure": true,
-        "fragment": true
+        "fragment": "segment"
       }
     },
     {

@@ -935,18 +935,18 @@ func TestTuning(t *testing.T) {
 		return parts.outbounds[0]
 	}
 	ws := build(mustParse(t, links["vless ws tls"])).Options.(*option.VLESSOutboundOptions)
-	if ws.Multiplex == nil || ws.Multiplex.Protocol != "smux" || ws.Multiplex.MaxStreams != 8 || !ws.TLS.Fragment ||
+	if ws.Multiplex == nil || ws.Multiplex.Protocol != "smux" || ws.Multiplex.MaxStreams != 8 || ws.TLS.Fragment != C.TLSFragmentSegment ||
 		ws.TLS.UTLS == nil || ws.TLS.Spoof != "www.example.com" || ws.TLS.SpoofMethod != "wrong-checksum" {
 		t.Errorf("a profile that leaves it all to the default: %+v %+v", ws.Multiplex, ws.TLS)
 	}
 	// XTLS Vision takes no multiplex, REALITY no forged or split handshake.
 	reality := build(mustParse(t, links["vless reality vision"])).Options.(*option.VLESSOutboundOptions)
-	if reality.Multiplex != nil || reality.TLS.Fragment || reality.TLS.Spoof != "" {
+	if reality.Multiplex != nil || reality.TLS.Fragment != "" || reality.TLS.Spoof != "" {
 		t.Errorf("REALITY with Vision: %+v %+v", reality.Multiplex, reality.TLS)
 	}
 	own := mustParse(t, links["trojan grpc"])
 	own.Trojan.Multiplex.Mode, own.Trojan.TLS.Fragment, own.Trojan.TLS.Spoof = profile.SwitchOff, profile.SwitchOff, profile.SwitchOff
-	if trojan := build(own).Options.(*option.TrojanOutboundOptions); trojan.Multiplex != nil || trojan.TLS.Fragment || trojan.TLS.Spoof != "" {
+	if trojan := build(own).Options.(*option.TrojanOutboundOptions); trojan.Multiplex != nil || trojan.TLS.Fragment != "" || trojan.TLS.Spoof != "" {
 		t.Errorf("a profile's own «off»: %+v %+v", trojan.Multiplex, trojan.TLS)
 	}
 	if hy := build(mustParse(t, links["hysteria2"])).Options.(*option.Hysteria2OutboundOptions); hy.InitialPacketSize != 1300 || !hy.DisablePathMTUDiscovery {
@@ -987,7 +987,7 @@ func TestTuning(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, o := range chained.outbounds {
-		if trojan, ok := o.Options.(*option.TrojanOutboundOptions); ok && trojan.TLS != nil && (trojan.TLS.Spoof != "" || trojan.TLS.Fragment) {
+		if trojan, ok := o.Options.(*option.TrojanOutboundOptions); ok && trojan.TLS != nil && (trojan.TLS.Spoof != "" || trojan.TLS.Fragment != "") {
 			t.Errorf("the second server of a chain: %+v", trojan.TLS)
 		}
 	}

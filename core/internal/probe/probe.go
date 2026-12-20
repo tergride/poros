@@ -324,46 +324,17 @@ func tunnelEndpoints(i Box, tag string) []adapter.Endpoint {
 	return tunnels
 }
 
-type tunnelHandshake struct {
-	updated  func() <-chan struct{}
-	snapshot func() (state string, failure string)
-}
-
-// OpenVPN and OpenConnect refuse dials until their handshake completes; other tunnels hold them instead.
-func handshakeOf(endpoint adapter.Endpoint) *tunnelHandshake {
-	switch typed := endpoint.(type) {
-	case adapter.OpenVPNEndpoint:
-		return &tunnelHandshake{
-			updated: typed.StatusUpdated,
-			snapshot: func() (string, string) {
-				status := typed.OpenVPNStatus()
-				return status.State, status.Error
-			},
-		}
-	case adapter.OpenConnectEndpoint:
-		return &tunnelHandshake{
-			updated: typed.StatusUpdated,
-			snapshot: func() (string, string) {
-				status := typed.OpenConnectStatus()
-				return status.State, status.Error
-			},
-		}
-	}
-	return nil
-}
-
-// Both protocols spell their states the same way.
-func (h *tunnelHandshake) await(ctx context.Context) error {
+func awaitHandshake(ctx context.Context, tunnel adapter.VPNEndpoint) error {
 	for {
 		// Subscribed before the snapshot, so a change in between still wakes us.
-		updated := h.updated()
-		state, failure := h.snapshot()
-		switch state {
-		case adapter.OpenVPNStateConnected:
+		updated := tunnel.StatusUpdated()
+		status := tunnel.VPNStatus()
+		switch status.State() {
+		case adapter.VPNStateConnected:
 			return nil
-		case adapter.OpenVPNStateError:
-			return errors.New(failure)
-		case adapter.OpenVPNStateAuthPending:
+		case adapter.VPNStateError:
+			return errors.New(status.Error)
+		case adapter.VPNStateAuthPending:
 			return errors.New("waiting for authentication")
 		}
 		select {
@@ -380,11 +351,11 @@ func AwaitTunnels(ctx context.Context, i Box, tag string) error {
 	ctx, cancel := context.WithTimeout(ctx, TunnelHandshakeTimeout)
 	defer cancel()
 	for _, endpoint := range tunnelEndpoints(i, tag) {
-		handshake := handshakeOf(endpoint)
-		if handshake == nil {
+		tunnel, ok := endpoint.(adapter.VPNEndpoint)
+		if !ok {
 			continue
 		}
-		if err := handshake.await(ctx); err != nil {
+		if err := awaitHandshake(ctx, tunnel); err != nil {
 			return fmt.Errorf("%s: %w", endpoint.Type(), err)
 		}
 	}
@@ -397,7 +368,7 @@ func firstRequestTimeout(i Box, tag string, cold bool, timeout time.Duration) ti
 	}
 	for _, endpoint := range tunnelEndpoints(i, tag) {
 		// An awaited tunnel is already up; only the others can still be holding the first dial.
-		if handshakeOf(endpoint) == nil {
+		if _, ok := endpoint.(adapter.VPNEndpoint); !ok {
 			return timeout + TunnelStartupTimeout
 		}
 	}
