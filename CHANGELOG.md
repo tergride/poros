@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+<!-- ru -->
+- **Что нового** в разделе «Настройки → Помощь» показывает историю версий на языке интерфейса. Читать её можно без интернета. После обновления окно само не открывается.
+- **Перед установкой обновления** нажмите «Что нового» в полосе обновления, чтобы узнать, что изменилось. Ссылка появляется, если у скачанной версии есть описание.
+
+<!-- en -->
+- **What's new** in Settings → Help shows the release history in your interface language. You can read it offline. The window stays closed after an update until you open it.
+- **Before installing an update**, select “What's new” in the update banner to see what changed. The link appears when the downloaded update includes release notes.
+
 ## 0.10.2
 
 <!-- ru -->
