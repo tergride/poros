@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref, watch } from 'vue'
 
 import AdminDialog from '@/components/main/AdminDialog.vue'
 import IpDialog from '@/components/main/IpDialog.vue'
@@ -16,11 +16,11 @@ const ipOpen = ref(false)
 
 // The core checks after connecting and disconnecting; the first look at the address is the window's to ask for.
 // Behind the kill switch's block the services are out of reach, and without a core there is no one to ask.
-onMounted(() => {
-  if (core.settings?.checkIp && core.network.checkedAt === 0 && !core.network.checking && !core.killSwitch.on && core.ready) {
+watch(() => core.loaded, (loaded) => {
+  if (loaded && core.settings?.checkIp && core.network.checkedAt === 0 && !core.network.checking && !core.killSwitch.on && core.ready) {
     void core.core().call(MethodNetworkCheck).catch(() => undefined)
   }
-})
+}, { immediate: true })
 </script>
 
 <template>

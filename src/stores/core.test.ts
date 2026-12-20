@@ -2,7 +2,17 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as platform from '@/platform'
-import { MethodOTPList, MethodSettingsGet, MethodSubscriptionsAdd, ReasonTestNetworkChanged } from '@/platform/core-types'
+import {
+  EventServersTested,
+  MethodOTPList,
+  MethodServersList,
+  MethodServersTest,
+  MethodSettingsGet,
+  MethodSubscriptionsAdd,
+  MethodUpdatesState,
+  ReasonTestNetworkChanged,
+  type ServersTested,
+} from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 
 import { useCoreStore } from './core'
@@ -87,6 +97,61 @@ describe('the core store over a new core', () => {
     expect(core.loadFailed).toBe(false)
     expect(attempts).toBe(3)
     expect(listen).toHaveBeenCalledOnce()
+  })
+
+  it('makes the home screen available while background status is pending', async () => {
+    const client = await platform.useCore()
+    const call = client.call.bind(client)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      if (method === MethodUpdatesState) await gate
+      return call(method, ...params)
+    })
+    const core = useCoreStore()
+    const starting = core.start()
+    await vi.waitFor(() => expect(core.homeReady).toBe(true))
+    expect(core.loaded).toBe(false)
+    release()
+    await starting
+    expect(core.loaded).toBe(true)
+  })
+
+  it('batches latency results by id, keeps the list stable and preserves measurements across a pending read', async () => {
+    const client = await platform.useCore()
+    const events = vi.spyOn(client, 'on')
+    const core = useCoreStore()
+    await core.start()
+    await client.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' })
+    await core.load()
+    const report = events.mock.calls.find(([event]) => event === EventServersTested)![1] as (value: ServersTested) => void
+    const rows = core.servers
+    const [a, b] = rows
+    if (!a || !b) throw new Error('need two servers')
+    const call = client.call.bind(client)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      if (method === MethodServersTest) return null
+      const value = await call(method, ...params)
+      if (method === MethodServersList) await gate
+      return value
+    })
+    await core.testServers('', [a.id, b.id])
+    const loading = core.load()
+    report({ results: [{ serverId: a.id, latency: 23 }], done: false })
+    report({ results: [{ serverId: a.id, latency: 27 }], done: false })
+    expect(core.testCompleted).toBe(0)
+    await vi.waitFor(() => expect(core.testCompleted).toBe(1))
+    expect(core.testTotal).toBe(2)
+    expect(core.servers).toBe(rows)
+    expect(a.latency).toBe(27)
+    report({ results: [{ serverId: b.id, latency: 38 }], done: true })
+    expect(b.latency).toBe(38)
+    expect(core.testing).toBe(false)
+    release()
+    await loading
+    expect(core.servers.slice(0, 2).map((s) => s.latency)).toEqual([27, 38])
   })
 
   it('keeps both settings after overlapping writes', async () => {

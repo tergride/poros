@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
 import SpeedChart from '@/components/adv/SpeedChart.vue'
 import TrafficHistory from '@/components/adv/TrafficHistory.vue'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui'
+import { LoadingState, Tabs, TabsList, TabsTrigger } from '@/components/ui'
+import { usePolling } from '@/composables/usePolling'
 import { flagOf, formatAgo, formatBytes, formatDuration, serverTitle } from '@/lib/format'
 import { ConnectionRunning, MethodStatsNow, type StatsNow } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -19,7 +20,6 @@ const router = useRouter()
 const { t, locale } = useI18n()
 const now = ref<StatsNow | null>(null)
 const clock = ref(Date.now())
-let timer: ReturnType<typeof setInterval> | undefined
 
 const tab = computed({
   get: () => String(route.params.tab ?? 'now'),
@@ -77,11 +77,8 @@ async function poll(): Promise<void> {
   now.value = await core.core().call(MethodStatsNow)
   clock.value = Date.now()
 }
-onMounted(() => {
-  void poll().catch(() => undefined)
-  timer = setInterval(() => void poll().catch(() => undefined), 2000)
-})
-onBeforeUnmount(() => clearInterval(timer))
+const { refresh, error } = usePolling(poll, 2000)
+watch(tab, () => void refresh())
 </script>
 
 <template>
@@ -93,7 +90,8 @@ onBeforeUnmount(() => clearInterval(timer))
       </TabsList>
     </Tabs>
     <div v-if="tab === 'now'" class="min-h-0 flex-1 overflow-auto px-3.5 py-3.5" data-testid="stats-now">
-      <div class="grid grid-cols-3 gap-2.5">
+      <LoadingState v-if="!now" :error="error" />
+      <div v-else class="grid grid-cols-3 gap-2.5">
         <section v-for="card in cards" :key="card.id" class="rounded-xl border border-line bg-s2 px-4 py-3" :data-testid="`stats-${card.id}`">
           <h3 class="mb-1.5 text-[13px] font-semibold">{{ t(`adv.stats.${card.id}`) }}</h3>
           <div v-for="[name, value] in card.rows" :key="name" class="flex items-baseline justify-between gap-3 py-[3px] text-[13px]">

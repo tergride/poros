@@ -82,10 +82,8 @@ export function useSelection(ids: Ref<string[]>) {
   }
 
   // In the order of the rows, whatever order they were picked in.
-  const ordered = computed(() => {
-    const picked = new Set(selected.value)
-    return ids.value.filter((id) => picked.has(id))
-  })
+  const picked = computed(() => new Set(selected.value))
+  const ordered = computed(() => ids.value.filter((id) => picked.value.has(id)))
 
-  return { selected: ordered, click, contextOn, step, selectAll, clear, isSelected: (id: string) => selected.value.includes(id) }
+  return { selected: ordered, click, contextOn, step, selectAll, clear, isSelected: (id: string) => picked.value.has(id) }
 }

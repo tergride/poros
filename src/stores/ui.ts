@@ -29,7 +29,7 @@ export interface ProfileTarget {
 /** A profile open in the editor: a server by its ID, or a new one with its target. */
 export interface ProfileEdit {
   id: string
-  profile: Profile
+  profile: Profile | null
   target: ProfileTarget
 }
 
@@ -50,6 +50,8 @@ export const useUiStore = defineStore('ui', () => {
   // The address and the links of the local proxy, from the app menu, the portal or the settings.
   const proxy = ref(false)
   const notice = ref<Notice | null>(null)
+  const updatingGroups = ref(new Set<string>())
+  const subscriptionBatch = ref<{ current: number; total: number } | null>(null)
   // The dialog that moves to the other mode of the interface, opened from the chip of the title bar.
   const modeDialog = ref(false)
   // A link to one server the advanced mode offers to add.
@@ -74,6 +76,8 @@ export const useUiStore = defineStore('ui', () => {
     logs,
     proxy,
     notice,
+    updatingGroups,
+    subscriptionBatch,
     modeDialog,
     linkServer,
     profilePicker,

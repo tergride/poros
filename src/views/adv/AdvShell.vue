@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Activity, ChartColumn, Route, ScrollText, Search, Server, Settings, Wrench } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
@@ -68,11 +68,11 @@ const sections = [
 const active = (id: string) => route.path.startsWith(`/adv/${id}`)
 
 // As on the main screen of the simple mode: the first look at the address is the window's to ask for.
-onMounted(() => {
-  if (core.settings?.checkIp && core.network.checkedAt === 0 && !core.network.checking && !core.killSwitch.on && core.ready) {
+watch(() => core.loaded, (loaded) => {
+  if (loaded && core.settings?.checkIp && core.network.checkedAt === 0 && !core.network.checking && !core.killSwitch.on && core.ready) {
     void core.core().call(MethodNetworkCheck).catch(() => undefined)
   }
-})
+}, { immediate: true })
 </script>
 
 <template>

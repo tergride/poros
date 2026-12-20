@@ -8,13 +8,13 @@ import CoreBanner from '@/components/main/CoreBanner.vue'
 import ServerGroup from '@/components/main/ServerGroup.vue'
 import StatusBanners from '@/components/main/StatusBanners.vue'
 import SubscriptionLink from '@/components/main/SubscriptionLink.vue'
-import { Button, Dialog, Input } from '@/components/ui'
+import { Button, Dialog, Input, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
-import { useReason } from '@/composables/useReason'
+import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
 import { appControls } from '@/platform'
 import type { Group } from '@/platform/core-types'
-import { GroupManual, MethodGroupsRemove, MethodGroupsRename, MethodSubscriptionsUpdate } from '@/platform/core-types'
+import { GroupManual, MethodGroupsRemove, MethodGroupsRename } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -24,37 +24,21 @@ withDefaults(defineProps<{ banners?: boolean }>(), { banners: true })
 const core = useCoreStore()
 const ui = useUiStore()
 const connect = useConnect()
-const reason = useReason()
+const { updateGroup } = useSubscriptionUpdates()
 const attempt = useAttempt()
 const { t } = useI18n()
 
 const query = ref('')
 const closed = reactive(new Set<string>())
-const updating = reactive(new Set<string>())
 const groups = computed(() => {
   const needle = query.value.trim().toLowerCase()
   return core.groups
-    .map((group) => ({
-      group,
-      servers: core.servers.filter((s) => s.groupId === group.id && (!needle || s.name.toLowerCase().includes(needle))),
-    }))
+    .map((group) => {
+      const list = core.byGroup.get(group.id) ?? []
+      return { group, servers: needle ? list.filter((s) => s.name.toLowerCase().includes(needle)) : list }
+    })
     .filter((group) => !needle || group.servers.length > 0)
 })
-
-async function update(subscription: Group): Promise<void> {
-  updating.add(subscription.id)
-  ui.notice = null
-  try {
-    const result = await core.core().call(MethodSubscriptionsUpdate, { id: subscription.id })
-    if (core.settings?.showChanges) {
-      ui.notice = { tone: 'info', text: t('list.updated', { added: result.added, removed: result.removed, changed: result.changed }) }
-    }
-  } catch (error) {
-    ui.notice = { tone: 'warn', text: t('list.failed', { name: subscription.name, reason: reason(error) }) }
-  } finally {
-    updating.delete(subscription.id)
-  }
-}
 
 // The site or the support of a provider, in the browser.
 const openUrl = (url: string) => attempt(() => appControls.openUrl(url))
@@ -129,43 +113,52 @@ watch(
           <Search class="absolute top-2.5 left-[11px] size-4 text-t3" />
           <Input v-model="query" class="pl-[33px]" :placeholder="t('list.search')" :aria-label="t('list.search')" />
         </div>
-        <Button :disabled="core.testing || !core.ready" @click="attempt(() => core.testServers())">
+        <Button
+          :disabled="!core.ready"
+          :aria-label="core.testing ? t('profiles.stopTests') : t('list.test')"
+          v-tooltip="core.testing ? t('profiles.stopTests') : undefined"
+          @click="attempt(() => core.testing ? core.stopTests() : core.testServers())"
+        >
           <LoaderCircle v-if="core.testing" class="animate-spin" /><Gauge v-else />
-          <span class="max-[1079px]:sr-only">{{ core.testing ? t('list.testing') : t('list.test') }}</span>
+          <span v-if="core.testing" class="tabular-nums">{{ core.testCompleted }}/{{ core.testTotal }}</span>
+          <span v-else class="max-[1079px]:sr-only">{{ t('list.test') }}</span>
         </Button>
         <Button @click="ui.addSubscription = true">
           <Plus /><span class="max-[1079px]:sr-only">{{ t('list.subscription') }}</span>
         </Button>
       </div>
-      <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 pt-3 pb-4">
-        <StatusBanners v-if="banners" />
-        <ServerGroup
-          v-for="group in groups"
-          :key="group.group.id"
-          :data-group-id="group.group.id"
-          :group="group.group"
-          :servers="group.servers"
-          :selected="core.running ? core.connection.serverId : (core.settings?.server ?? '')"
-          :open="!closed.has(group.group.id) || query !== ''"
-          :updating="updating.has(group.group.id)"
-          @toggle="toggle(group.group.id)"
-          @pick="(id) => attempt(() => connect.chooseServer(id))"
-          @update="update(group.group)"
-          @test="attempt(() => core.testServers(group.group.id))"
-          @copy-link="copyLink(group.group)"
-          @open-url="openUrl"
-          @link-again="ui.linkAgain = group.group.id"
-          @rename="startRename(group.group)"
-          @remove="removing = group.group"
-        />
-        <p v-if="groups.length === 0" class="py-6 text-center text-t3">{{ t('list.nothingFound') }}</p>
-        <button
-          type="button"
-          class="flex h-[42px] flex-none cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line2 text-t2 hover:border-blue hover:text-t1"
-          @click="ui.addSubscription = true"
-        >
-          <Plus class="size-4" />{{ t('list.addAnother') }}
-        </button>
+      <div data-row-viewport class="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
+        <div class="flex flex-col gap-3">
+          <StatusBanners v-if="banners" />
+          <ServerGroup
+            v-for="group in groups"
+            :key="group.group.id"
+            :data-group-id="group.group.id"
+            :group="group.group"
+            :servers="group.servers"
+            :picking="connect.picking"
+            :selected="core.running ? core.connection.serverId : (core.settings?.server ?? '')"
+            :open="!closed.has(group.group.id) || query !== ''"
+            :updating="ui.updatingGroups.has(group.group.id)"
+            @toggle="toggle(group.group.id)"
+            @pick="(id) => attempt(() => connect.chooseServer(id))"
+            @update="updateGroup(group.group)"
+            @test="attempt(() => core.testServers(group.group.id))"
+            @copy-link="copyLink(group.group)"
+            @open-url="openUrl"
+            @link-again="ui.linkAgain = group.group.id"
+            @rename="startRename(group.group)"
+            @remove="removing = group.group"
+          />
+          <p v-if="groups.length === 0" class="py-6 text-center text-t3">{{ t('list.nothingFound') }}</p>
+          <button
+            type="button"
+            class="flex h-[42px] flex-none cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-line2 text-t2 hover:border-blue hover:text-t1"
+            @click="ui.addSubscription = true"
+          >
+            <Plus class="size-4" />{{ t('list.addAnother') }}
+          </button>
+        </div>
       </div>
     </template>
 

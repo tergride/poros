@@ -86,6 +86,10 @@ const lostGroup = computed(() => {
 
 <template>
   <CoreBanner />
+  <Banner v-if="ui.subscriptionBatch" tone="info" data-testid="subscription-progress">
+    <template #icon><RefreshCw class="size-4 animate-spin" /></template>
+    {{ t('list.updating', ui.subscriptionBatch) }}
+  </Banner>
   <Banner v-if="connect.tunFailed" data-testid="tun-failed">
     {{ t('admin.failed') }}
     <template #actions>

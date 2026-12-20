@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, Layers, Lock, Play, Settings, ShieldAlert, Square, X } from '@lucide/vue'
+import { ChevronRight, Layers, LoaderCircle, Lock, Play, Settings, ShieldAlert, Square, X } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { I18nT, useI18n } from 'vue-i18n'
 
@@ -178,7 +178,7 @@ const wireGuard = computed(() => server.value?.protocol === TypeWireGuard)
         data-testid="start"
         @click="attempt(() => connect.start())"
       >
-        <Play class="size-4 fill-current" />{{
+        <LoaderCircle v-if="busy" class="size-4 animate-spin" /><Play v-else class="size-4 fill-current" />{{
           state === ConnectionStopping ? t('portal.disconnecting') : busy ? t('portal.connecting') : t('portal.start')
         }}
         <Lock v-if="blocked" class="size-3.5 opacity-75" data-testid="kill-switch-lock" />

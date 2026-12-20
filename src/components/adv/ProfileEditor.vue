@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { Copy, SquarePen } from '@lucide/vue'
+import { Copy, LoaderCircle, SquarePen } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import ProfileField from '@/components/adv/ProfileField.vue'
-import { Banner, Button, Dialog, Select, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, vTooltip } from '@/components/ui'
+import { Banner, Button, Dialog, LoadingState, Select, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, vTooltip } from '@/components/ui'
 import { useProfileActions } from '@/composables/useProfileActions'
 import { useProfileForms } from '@/composables/useProfileForms'
 import { useReason } from '@/composables/useReason'
@@ -13,7 +13,7 @@ import { protocolName } from '@/lib/format'
 import { cleanProfile, fieldState, getAt, holds, isSet, jsonErrorLine, sameProfile, securityOf } from '@/lib/profileForm'
 import { profileProblemText } from '@/lib/profileProblem'
 import type { ServerCheck } from '@/platform/core-types'
-import { CoreXray, MethodGroupsAdd, MethodServersCheck, MethodServersSave } from '@/platform/core-types'
+import { CoreXray, MethodGroupsAdd, MethodServersCheck, MethodServersGet, MethodServersSave } from '@/platform/core-types'
 import type { Field, FieldCondition, Profile } from '@/platform/profile-types'
 import { FieldSecurity, TabAdvanced, TabCommon, TabMux, TabSecurity, TabTransport } from '@/platform/profile-types'
 import { useCoreStore } from '@/stores/core'
@@ -43,17 +43,22 @@ const copyOf = (value: unknown): Draft => JSON.parse(JSON.stringify(value)) as D
 
 watch(
   () => ui.profileEdit,
-  async (edit) => {
-    if (!edit) return
-    opened = copyOf(edit.profile)
-    draft.value = copyOf(edit.profile)
-    tab.value = TabCommon
-    failure.value = jsonError.value = ''
+  async (edit, _, cleanup) => {
+    let stale = false
+    cleanup(() => (stale = true))
+    draft.value = null
     check.value = null
+    failure.value = jsonError.value = ''
+    if (!edit) return
+    tab.value = TabCommon
     try {
-      await load()
+      const [, saved] = await Promise.all([load(), edit.profile ? null : core.core().call(MethodServersGet, { id: edit.id })])
+      if (stale) return
+      if (saved) edit.target.groupId = saved.server.groupId
+      opened = copyOf(saved?.profile ?? edit.profile)
+      draft.value = copyOf(opened)
     } catch (error) {
-      failure.value = reason(error)
+      if (!stale) failure.value = reason(error)
     }
   },
   { immediate: true },
@@ -142,13 +147,13 @@ let asked = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(
   [draft, form],
-  () => {
-    clearTimeout(timer)
+  (_, __, cleanup) => {
+    const n = ++asked
+    cleanup(() => clearTimeout(timer))
     if (!draft.value || !form.value) return
     timer = setTimeout(async () => {
       const profile = clean()
       if (!profile) return
-      const n = ++asked
       try {
         const answer = await core.core().call(MethodServersCheck, { id: ui.profileEdit?.id ?? '', groupId: '', profile })
         if (n === asked) check.value = answer
@@ -210,7 +215,7 @@ async function save(): Promise<void> {
 // JSON that does not read yet is a change too; what saving would drop, as the values of fields that do not apply, is not.
 const canSave = computed(() => !saving.value && !!draft.value && !(tab.value === 'json' && !!jsonError.value))
 const changed = () =>
-  (tab.value === 'json' && jsonError.value !== '') || !sameProfile(clean(), cleanProfile(form.value, opened as unknown as Profile))
+  !!draft.value && ((tab.value === 'json' && jsonError.value !== '') || !sameProfile(clean(), cleanProfile(form.value, opened as unknown as Profile)))
 </script>
 
 <template>
@@ -226,7 +231,7 @@ const changed = () =>
     >
       <template #icon><SquarePen /></template>
       <template #actions>
-        <span class="inline-flex h-[22px] items-center rounded-md bg-s4 px-2 text-[11.5px] whitespace-nowrap text-t2" data-testid="profile-chip">{{ chip }}</span>
+        <span v-if="draft" class="inline-flex h-[22px] items-center rounded-md bg-s4 px-2 text-[11.5px] whitespace-nowrap text-t2" data-testid="profile-chip">{{ chip }}</span>
         <span
           v-if="coreName"
           class="inline-flex h-[22px] items-center rounded-md bg-s4 px-2 text-[11.5px] whitespace-nowrap text-t2"
@@ -242,6 +247,7 @@ const changed = () =>
           <TabsTrigger v-for="id in tabs" :key="id" :value="id">{{ t(`profileEditor.tab.${id}`) }}</TabsTrigger>
         </TabsList>
       </template>
+      <LoadingState v-if="!draft && !failure" />
       <template v-if="draft && form">
         <TabsContent v-for="id in tabs.filter((x) => x !== 'json')" :key="id" :value="id" class="grid grid-cols-2 items-start gap-x-4 gap-y-3 pt-3">
           <template v-for="(f, i) in fieldsOf(id)" :key="`${type}-${f.index}`">
@@ -275,7 +281,7 @@ const changed = () =>
         </Button>
         <Button variant="ghost" data-testid="profile-cancel" @click="close()">{{ t('common.cancel') }}</Button>
         <Button variant="primary" :disabled="!canSave" data-testid="profile-save" @click="save()">
-          {{ t('common.save') }}
+          <LoaderCircle v-if="saving" class="animate-spin" />{{ t('common.save') }}
         </Button>
       </template>
     </Dialog>

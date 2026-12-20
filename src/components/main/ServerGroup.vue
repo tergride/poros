@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronRight, Copy, Gauge, Globe, KeyRound, LifeBuoy, Megaphone, MoreHorizontal, Pencil, RefreshCw, Trash2 } from '@lucide/vue'
-import { computed } from 'vue'
+import { ChevronDown, ChevronRight, Copy, Gauge, Globe, KeyRound, LifeBuoy, LoaderCircle, Megaphone, MoreHorizontal, Pencil, RefreshCw, Trash2 } from '@lucide/vue'
+import { computed, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import SubscriptionQuota from '@/components/main/SubscriptionQuota.vue'
 import { useClock } from '@/composables/useClock'
+import { useVirtualRows } from '@/composables/useVirtualRows'
 import { Button, Flag, Menu, MenuItem, MenuSeparator, vTooltip } from '@/components/ui'
 import { formatAgo, latencyTone, serverTitle } from '@/lib/format'
 import { webLink } from '@/lib/provider'
 import type { Group, Server } from '@/platform/core-types'
 import { GroupManual } from '@/platform/core-types'
 
-const props = defineProps<{ group: Group; servers: Server[]; selected: string; open: boolean; updating: boolean }>()
+const props = defineProps<{ group: Group; servers: Server[]; selected: string; picking?: string; open: boolean; updating: boolean }>()
 const emit = defineEmits<{
   toggle: []
   pick: [id: string]
@@ -44,6 +45,7 @@ const summary = computed(() => {
   return t('list.group', { servers, when: formatAgo(props.group.updatedAt, now.value, locale.value) })
 })
 
+const { visible, before, after, start } = useVirtualRows(useTemplateRef<HTMLElement>('rowsRoot'), computed(() => props.servers), 42)
 const toneClass = { good: 'text-ok', mid: 'text-warn', bad: 'text-bad', none: 'text-t3' }
 function latencyText(latency: number): string {
   if (latency === 0) return t('ping.untested')
@@ -84,7 +86,7 @@ function latencyText(latency: number): string {
           <Button variant="ghost" size="icon-sm" :aria-label="t(manual ? 'list.groupActions' : 'list.actions')"><MoreHorizontal /></Button>
         </template>
         <MenuItem v-if="lost" @select="emit('linkAgain')"><KeyRound />{{ t('list.linkAgain') }}</MenuItem>
-        <MenuItem v-else-if="!manual" @select="emit('update')"><RefreshCw />{{ t('list.update') }}</MenuItem>
+        <MenuItem v-else-if="!manual" :disabled="updating" @select="emit('update')"><RefreshCw />{{ t('list.update') }}</MenuItem>
         <MenuItem @select="emit('test')"><Gauge />{{ t('list.test') }}</MenuItem>
         <MenuItem v-if="!manual && !lost" @select="emit('copyLink')"><Copy />{{ t('list.copyLink') }}</MenuItem>
         <MenuItem @select="emit('rename')"><Pencil />{{ t('list.rename') }}</MenuItem>
@@ -101,14 +103,17 @@ function latencyText(latency: number): string {
       <Megaphone class="mt-px size-3.5 flex-none text-act" :aria-label="t('list.announce')" />
       <span v-tooltip.cut="announce" class="line-clamp-3 whitespace-pre-line">{{ announce }}</span>
     </p>
-    <template v-if="open">
+    <div v-if="open" ref="rowsRoot" :style="{ paddingTop: before + 'px', paddingBottom: after + 'px' }">
       <button
-        v-for="server in servers"
+        v-for="(server, index) in visible"
+        :aria-posinset="start + index + 1"
+        :aria-setsize="servers.length"
+        :aria-busy="server.id === picking"
         :key="server.id"
         type="button"
         :class="[
           'grid h-[42px] w-full cursor-pointer grid-cols-[30px_1fr_auto_20px] items-center gap-2.5 border-t border-line px-3 text-left',
-          server.id === selected ? 'bg-s4' : 'hover:bg-s3',
+          server.id === selected || server.id === picking ? 'bg-s4' : 'hover:bg-s3',
         ]"
         data-testid="server"
         :aria-pressed="server.id === selected"
@@ -127,13 +132,15 @@ function latencyText(latency: number): string {
         <span :class="['font-mono text-[12.5px] font-medium whitespace-nowrap', toneClass[latencyTone(server.latency)]]">
           {{ latencyText(server.latency) }}
         </span>
+        <LoaderCircle v-if="server.id === picking" class="size-4 animate-spin justify-self-end text-act" />
         <span
+          v-else
           :class="[
             'size-4 justify-self-end rounded-full border-[1.5px]',
             server.id === selected ? 'border-[5px] border-blue' : 'border-line2',
           ]"
         />
       </button>
-    </template>
+    </div>
   </section>
 </template>

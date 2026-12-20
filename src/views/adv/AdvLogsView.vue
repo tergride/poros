@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Check, Copy, Search, Trash2 } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { Button, Input, Select, vTooltip } from '@/components/ui'
+import { Button, Input, LoadingState, Select, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
+import { usePolling } from '@/composables/usePolling'
 import { filterLog, logLevel } from '@/lib/logs'
 import { MethodLogsGet } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -14,7 +15,7 @@ import { useCoreStore } from '@/stores/core'
 const core = useCoreStore()
 const { t } = useI18n()
 const attempt = useAttempt()
-const all = ref<string[]>([])
+const all = shallowRef<string[]>([])
 const text = ref('')
 const matchCase = ref(false)
 const regex = ref(false)
@@ -22,7 +23,6 @@ const level = ref('all')
 const copied = ref(false)
 const box = useTemplateRef<HTMLElement>('box')
 let next = 0
-let timer: ReturnType<typeof setInterval> | undefined
 
 const levels = computed(() =>
   ['all', 'error', 'warn', 'info'].map((value) => ({ value, label: t(`adv.logs.level.${value}`) })),
@@ -51,11 +51,7 @@ async function copy(): Promise<void> {
   setTimeout(() => (copied.value = false), 2000)
 }
 
-onMounted(() => {
-  void attempt(read)
-  timer = setInterval(() => void read().catch(() => undefined), 1000)
-})
-onBeforeUnmount(() => clearInterval(timer))
+const { initial, error } = usePolling(read, 1000)
 </script>
 
 <template>
@@ -91,7 +87,8 @@ onBeforeUnmount(() => clearInterval(timer))
     </div>
     <p v-if="filtered.invalid" class="px-3.5 pt-2 text-xs text-warn">{{ t('adv.logs.badRegex') }}</p>
     <div ref="box" class="min-h-0 flex-1 overflow-auto px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed select-text" data-testid="log-lines">
-      <p v-if="filtered.lines.length === 0" class="text-t3">{{ t(all.length ? 'adv.logs.nothing' : 'adv.logs.empty') }}</p>
+      <LoadingState v-if="initial || (error && !all.length)" :error="error" />
+      <p v-else-if="filtered.lines.length === 0" class="text-t3">{{ t(all.length ? 'adv.logs.nothing' : 'adv.logs.empty') }}</p>
       <div v-for="(line, i) in filtered.lines" :key="i" :class="['break-all whitespace-pre-wrap', tone[logLevel(line)]]">{{ line }}</div>
     </div>
   </section>

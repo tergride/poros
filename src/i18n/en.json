@@ -1,5 +1,6 @@
 {
   "common": {
+    "loading": "Loading…",
     "back": "Back",
     "next": "Next",
     "done": "Done",
@@ -202,9 +203,9 @@
     "settings": "Settings"
   },
   "list": {
+    "updating": "Updating subscription {current} of {total}…",
     "search": "Find a server",
     "test": "Test servers",
-    "testing": "Testing…",
     "subscription": "Subscription",
     "addAnother": "Add another subscription",
     "nothingFound": "No servers found.",

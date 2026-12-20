@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { type Ref, computed, ref, shallowRef, watch } from 'vue'
+import { type Ref, computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { speedSeconds } from '@/lib/speedChart'
 import { type CoreClient, type CoreStatus, useCore } from '@/platform'
@@ -99,6 +99,16 @@ export const useCoreStore = defineStore('core', () => {
   const settings = ref<Settings | null>(null)
   const groups = ref<Group[]>([])
   const servers = ref<Server[]>([])
+  const byId = computed(() => new Map(servers.value.map((s) => [s.id, s])))
+  const byGroup = computed(() => {
+    const groups = new Map<string, Server[]>()
+    for (const server of servers.value) {
+      const group = groups.get(server.groupId)
+      if (group) group.push(server)
+      else groups.set(server.groupId, [server])
+    }
+    return groups
+  })
   const presets = ref<Preset[]>([])
   // The codes of «Tools → OTP», without their secrets.
   const otp = ref<OTPCode[]>([])
@@ -111,10 +121,14 @@ export const useCoreStore = defineStore('core', () => {
   // The speed of the last minute of the connection, for the charts of «Connections» and «Statistics».
   const speedHistory = ref<Traffic[]>([])
   const testing = ref(false)
+  const testTotal = ref(0)
+  const testCompleted = ref(0)
+  const remaining = new Set<string>()
   const testIssue = ref<{ reason: string } | null>(null)
   // Speed and IP tests run on their own, beside the delay test.
   const speedTesting = ref(false)
   const ipTesting = ref(false)
+  const homeReady = ref(false)
   const loaded = ref(false)
   const synchronized = ref(false)
   const generation = ref(0)
@@ -123,7 +137,7 @@ export const useCoreStore = defineStore('core', () => {
   const running = computed(() => connection.value.state === ConnectionRunning)
   /** The core answers: a call now gets a reply. */
   const ready = computed(() => status.value.state === 'ready' && status.value.reason === undefined)
-  const server = computed(() => servers.value.find((s) => s.id === settings.value?.server) ?? null)
+  const server = computed(() => byId.value.get(settings.value?.server ?? '') ?? null)
   // The port of the local proxy: the settings' own, else the default one.
   const proxyPort = computed(() => settings.value?.proxyPort || localProxyPort)
   const preset = computed(() => presets.value.find((p) => p.id === settings.value?.preset) ?? null)
@@ -133,27 +147,48 @@ export const useCoreStore = defineStore('core', () => {
     return client.value
   }
 
+  type Measurements = Partial<Pick<Server, 'latency' | 'speedDown' | 'speedUp' | 'exitIp' | 'exitCountry'>>
+  // Results may arrive while a subscription refresh is reading an older snapshot.
+  let duringRead: Map<string, Measurements> | undefined
+  function measure(id: string, patch: Measurements): void {
+    const row = byId.value.get(id)
+    if (row) Object.assign(row, patch)
+    if (duringRead) duringRead.set(id, { ...duringRead.get(id), ...patch })
+  }
+
+  const latencies = new Map<string, number>()
+  let flushTimer: ReturnType<typeof setTimeout> | undefined
+  function flush(): void {
+    clearTimeout(flushTimer)
+    flushTimer = undefined
+    for (const [id, latency] of latencies) {
+      measure(id, { latency })
+      if (remaining.delete(id)) testCompleted.value++
+    }
+    latencies.clear()
+  }
+  onScopeDispose(() => clearTimeout(flushTimer))
+
   async function loadServers(keepLatency = false): Promise<void> {
+    flush()
     const request = ++serverRequest
     const epoch = generation.value
-    const previous = servers.value
-    const list = await core().call(MethodServersList, { groupId: '' })
-    if (epoch !== generation.value || request !== serverRequest) return
-    const before = new Map(previous.map((server) => [server.id, server]))
-    const current = new Map(servers.value.map((server) => [server.id, server]))
-    servers.value = list.map((server) => {
-      const recent = current.get(server.id)
-      const old = before.get(server.id)
-      if (!recent) return server
-      return {
-        ...server,
-        latency: recent.latency !== old?.latency || (keepLatency && recent.latency > 0 && server.latency === 0) ? recent.latency : server.latency,
-        speedDown: recent.speedDown !== old?.speedDown ? recent.speedDown : server.speedDown,
-        speedUp: recent.speedUp !== old?.speedUp ? recent.speedUp : server.speedUp,
-        exitIp: recent.exitIp !== old?.exitIp ? recent.exitIp : server.exitIp,
-        exitCountry: recent.exitCountry !== old?.exitCountry ? recent.exitCountry : server.exitCountry,
+    const changes = new Map<string, Measurements>()
+    duringRead = changes
+    try {
+      const list = await core().call(MethodServersList, { groupId: '' })
+      if (epoch !== generation.value || request !== serverRequest) return
+      for (const row of list) {
+        if (keepLatency && row.latency === 0) {
+          const previous = byId.value.get(row.id)
+          if (previous && previous.latency > 0) row.latency = previous.latency
+        }
+        Object.assign(row, changes.get(row.id))
       }
-    })
+      servers.value = list
+    } finally {
+      if (request === serverRequest) duringRead = undefined
+    }
   }
 
   // Reads everything again: at the start and whenever a new core takes over. A new core knows no delays and no
@@ -168,18 +203,25 @@ export const useCoreStore = defineStore('core', () => {
       if (epoch === generation.value && target.value === previous && (!accept || accept(next))) target.value = next
     }
     const conn = read(connection, c.call(MethodConnectionState))
-    await Promise.all([
+    // The address and update status can arrive after the server list. Auto-start and
+    // core replacement still wait for the full snapshot, including errors and retries.
+    const home = Promise.all([
       read(settings, c.call(MethodSettingsGet)),
       read(groups, c.call(MethodGroupsList)),
       loadServers(true),
       read(presets, c.call(MethodPresetsList)),
       conn,
-      read(network, Promise.all([c.call(MethodNetworkState), conn]).then(([net]) => net),
-        (net) => net.checkedAt !== 0 || net.checking || network.value.checkedAt === 0 || connection.value.state !== ConnectionIdle),
       read(killSwitch, c.call(MethodKillSwitchState)),
-      read(updates, c.call(MethodUpdatesState)),
       read(otp, c.call(MethodOTPList)),
       read(endpoints, c.call(MethodEndpointsList)),
+    ]).then(() => {
+      if (epoch === generation.value) homeReady.value = true
+    })
+    await Promise.all([
+      home,
+      read(network, Promise.all([c.call(MethodNetworkState), conn]).then(([net]) => net),
+        (net) => net.checkedAt !== 0 || net.checking || network.value.checkedAt === 0 || connection.value.state !== ConnectionIdle),
+      read(updates, c.call(MethodUpdatesState)),
     ])
     if (epoch !== generation.value) return
     loaded.value = true
@@ -229,27 +271,21 @@ export const useCoreStore = defineStore('core', () => {
     c.on(EventKillSwitchChanged, (next) => (killSwitch.value = next))
     c.on(EventUpdatesChanged, (next) => (updates.value = next))
     c.on(EventServersTested, (report) => {
-      const results = new Map(report.results.map((r) => [r.serverId, r.latency]))
-      servers.value = servers.value.map((s) => (results.has(s.id) ? { ...s, latency: results.get(s.id)! } : s))
+      for (const result of report.results) latencies.set(result.serverId, result.latency)
+      if (report.done || !testing.value) flush()
+      else flushTimer ??= setTimeout(flush, 40)
       if (report.done) {
+        remaining.clear()
         testing.value = false
         testIssue.value = report.reason ? { reason: report.reason } : null
       }
     })
     c.on(EventServersSpeedTested, (report) => {
-      const results = new Map(report.results.map((r) => [r.serverId, r]))
-      servers.value = servers.value.map((s) => {
-        const result = results.get(s.id)
-        return result ? { ...s, speedDown: result.download, speedUp: result.upload } : s
-      })
+      for (const r of report.results) measure(r.serverId, { speedDown: r.download, speedUp: r.upload })
       if (report.done) speedTesting.value = false
     })
     c.on(EventServersIPTested, (report) => {
-      const results = new Map(report.results.map((r) => [r.serverId, r]))
-      servers.value = servers.value.map((s) => {
-        const result = results.get(s.id)
-        return result ? { ...s, exitIp: result.ip, exitCountry: result.country } : s
-      })
+      for (const r of report.results) measure(r.serverId, { exitIp: r.ip, exitCountry: r.country })
       if (report.done) ipTesting.value = false
     })
     c.onStatus((next) => {
@@ -258,6 +294,8 @@ export const useCoreStore = defineStore('core', () => {
       if (next.state !== 'ready') {
         if (next.state !== status.value.state) generation.value++
         loadFailed.value = false
+        flush()
+        remaining.clear()
         synchronized.value = false
         testing.value = speedTesting.value = ipTesting.value = false
       }
@@ -325,10 +363,17 @@ export const useCoreStore = defineStore('core', () => {
 
   /** A delay test of a group, of all servers, or of those ids names. */
   async function testServers(groupId = '', ids?: string[]): Promise<void> {
+    flush()
+    remaining.clear()
+    const targets = groupId ? byGroup.value.get(groupId) ?? [] : servers.value
+    for (const id of ids?.length ? ids : targets.map((s) => s.id)) remaining.add(id)
+    testTotal.value = remaining.size
+    testCompleted.value = 0
     testing.value = true
     try {
       await core().call(MethodServersTest, { groupId, ids })
     } catch (error) {
+      remaining.clear()
       testing.value = false
       throw error
     }
@@ -356,6 +401,8 @@ export const useCoreStore = defineStore('core', () => {
 
   async function stopTests(): Promise<void> {
     await core().call(MethodServersStopTests)
+    flush()
+    remaining.clear()
     testing.value = speedTesting.value = ipTesting.value = false
   }
 
@@ -366,6 +413,8 @@ export const useCoreStore = defineStore('core', () => {
     proxyPort,
     groups,
     servers,
+    byGroup,
+    byId,
     presets,
     otp,
     endpoints,
@@ -376,9 +425,12 @@ export const useCoreStore = defineStore('core', () => {
     traffic,
     speedHistory,
     testing,
+    testTotal,
+    testCompleted,
     testIssue,
     speedTesting,
     ipTesting,
+    homeReady,
     loaded,
     loadFailed,
     running,

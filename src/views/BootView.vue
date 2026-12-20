@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { DatabaseBackup, LogOut, RefreshCw } from '@lucide/vue'
+import { DatabaseBackup, LoaderCircle, LogOut, RefreshCw } from '@lucide/vue'
 import { computed, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -21,7 +21,8 @@ const busy = ref(false)
 const failed = ref('')
 
 watchEffect(() => {
-  if (core.loaded && core.settings) void router.replace(core.settings.onboardingDone ? '/main' : '/wizard/1')
+  if (core.homeReady && core.settings?.onboardingDone) void router.replace('/main')
+  else if (core.loaded && core.settings) void router.replace('/wizard/1')
 })
 
 const damaged = computed(() => core.status.reason === StatusDataDamaged)
@@ -52,7 +53,9 @@ async function run(action: () => Promise<unknown>): Promise<void> {
         </div>
         <p v-if="failed" class="text-sm text-warn">{{ failed }}</p>
       </template>
-      <p v-else-if="core.status.state !== 'down'" class="text-t2" data-testid="boot-state">{{ t('boot.starting') }}</p>
+      <p v-else-if="core.status.state !== 'down'" class="flex items-center gap-2 text-t2" role="status" data-testid="boot-state">
+        <LoaderCircle class="size-4 animate-spin" />{{ t('boot.starting') }}
+      </p>
       <template v-else>
         <p class="text-t2" data-testid="boot-state">{{ damaged ? t('boot.damaged') : t('boot.down') }}</p>
         <div class="flex flex-wrap justify-center gap-2">

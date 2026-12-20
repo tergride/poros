@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
-import { Button, Select, vTooltip } from '@/components/ui'
+import { Button, LoadingState, Select, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { formatBytes, serverTitle } from '@/lib/format'
 import { MethodStatsTraffic, type TrafficHistory } from '@/platform/core-types'
@@ -30,7 +30,7 @@ const bytes = (value: number) => formatBytes(value, locale.value, (unit) => t(`u
 
 const profiles = computed(() =>
   (history.value?.profiles ?? []).map((item) => {
-    const server = core.servers.find((s) => s.id === item.key)
+    const server = core.byId.get(item.key)
     return {
       ...item,
       name: server ? serverTitle(server.name, server.country) : t('adv.traffic.removed'),
@@ -41,6 +41,7 @@ const profiles = computed(() =>
 const apps = computed(() => (history.value?.apps ?? []).map((item) => ({ ...item, name: item.key || t('adv.connections.system') })))
 
 async function load(): Promise<void> {
+  if (loading.value) return
   loading.value = true
   try {
     history.value = await core.core().call(MethodStatsTraffic, { hours: hours.value })
@@ -54,8 +55,8 @@ watch(hours, () => void attempt(load), { immediate: true })
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="flex flex-none items-center gap-2 border-b border-line px-3.5 py-2.5">
-      <Select v-model="hours" :options="periods" :aria-label="t('adv.traffic.period')" data-testid="traffic-period" />
-      <Button size="sm" :disabled="loading" data-testid="traffic-refresh" @click="attempt(load)"><RefreshCw />{{ t('adv.traffic.refresh') }}</Button>
+      <Select v-model="hours" :disabled="loading" :options="periods" :aria-label="t('adv.traffic.period')" data-testid="traffic-period" />
+      <Button size="sm" :disabled="loading" data-testid="traffic-refresh" @click="attempt(load)"><RefreshCw :class="loading && 'animate-spin'" />{{ t('adv.traffic.refresh') }}</Button>
     </div>
     <div v-if="!kept" class="flex flex-none items-center gap-3 border-b border-line bg-s2 px-3.5 py-2.5 text-t2" data-testid="traffic-off">
       <span class="flex-1">{{ t('adv.traffic.off') }}</span>
@@ -63,7 +64,8 @@ watch(hours, () => void attempt(load), { immediate: true })
     </div>
     <!-- The two tables side by side keep to their halves: long names end with «…». A narrow window puts one under the
          other. -->
-    <div class="@container min-h-0 flex-1 overflow-auto">
+    <LoadingState v-if="loading && !history" />
+    <div v-else class="@container min-h-0 flex-1 overflow-auto" :aria-busy="loading">
       <div class="grid grid-cols-2 items-start gap-3 px-3.5 py-3 @max-[46rem]:grid-cols-1">
         <section>
           <h3 class="mb-1.5 text-[13px] font-semibold">{{ t('adv.traffic.byProfile') }}</h3>

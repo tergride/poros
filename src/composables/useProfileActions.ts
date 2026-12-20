@@ -12,7 +12,6 @@ import {
   MethodServersClone,
   MethodServersDeepLinks,
   MethodServersExport,
-  MethodServersGet,
   MethodServersLinks,
   MethodServersMove,
   MethodServersRemove,
@@ -109,11 +108,9 @@ export function useProfileActions() {
       }),
     newGroup: (name: string) => attempt(() => call().call(MethodGroupsAdd, { name })),
     /** Opens the editor on a server. */
-    edit: (id: string) =>
-      attempt(async () => {
-        const { server, profile } = await call().call(MethodServersGet, { id })
-        ui.profileEdit = { id, profile, target: { groupId: server.groupId, newGroup: '' } }
-      }),
+    edit: (id: string) => {
+      ui.profileEdit = { id, profile: null, target: { groupId: '', newGroup: '' } }
+    },
     /** Opens «New profile» for a group of the user's: the given one, else the first, else a new «My servers». */
     newProfile: (group: Group | null) => {
       const target = group?.kind === GroupManual ? group : core.groups.find((g) => g.kind === GroupManual)

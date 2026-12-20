@@ -5,6 +5,7 @@ export { ContextMenu, ContextMenuItem, ContextMenuSeparator } from './context-me
 export { Dialog } from './dialog'
 export { Flag } from './flag'
 export { Input } from './input'
+export { default as LoadingState } from './LoadingState.vue'
 export { Menu, MenuItem, MenuSeparator } from './menu'
 export { RadioGroup, RadioItem } from './radio'
 export { Segmented } from './segmented'

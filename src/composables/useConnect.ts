@@ -275,18 +275,18 @@ export const useConnect = defineStore('connect', () => {
     await core.updateSettings({ systemProxy: on })
   }
 
-  let picking = ''
+  const picking = ref('')
   /** A pick moves a running connection. The explicit Start action also connects from idle. */
   async function chooseServer(id: string, startIfIdle = false): Promise<void> {
-    if (picking === id) return
-    picking = id
+    if (picking.value === id) return
+    picking.value = id
     try {
       if (core.settings?.server !== id) await core.updateSettings({ server: id })
-      if (picking !== id) return
+      if (picking.value !== id) return
       if (core.running && core.connection.serverId !== id) await connect()
       else if (startIfIdle && core.connection.state === ConnectionIdle) await start()
     } finally {
-      if (picking === id) picking = ''
+      if (picking.value === id) picking.value = ''
     }
   }
 
@@ -318,6 +318,7 @@ export const useConnect = defineStore('connect', () => {
     setKillSwitch,
     setSystemProxy,
     gainRights,
+    picking,
     chooseServer,
     choosePreset,
     connect,

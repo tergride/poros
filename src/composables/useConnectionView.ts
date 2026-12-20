@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { useAttempt } from '@/composables/useAttempt'
+import { useSettingAction } from '@/composables/useSetting'
 import { useClock } from '@/composables/useClock'
 import { useConnect } from '@/composables/useConnect'
 import { formatBytes, formatDuration, serverTitle } from '@/lib/format'
@@ -18,7 +18,6 @@ const cancelAfter = 3000
 export function useConnectionView() {
   const core = useCoreStore()
   const connect = useConnect()
-  const attempt = useAttempt()
   const { t, te, locale } = useI18n()
   const now = useClock(1000)
 
@@ -73,14 +72,8 @@ export function useConnectionView() {
     return preset.builtin && te(`presets.name.${preset.id}`) ? t(`presets.name.${preset.id}`) : preset.name
   })
 
-  const tun = computed({
-    get: () => core.settings?.tun ?? false,
-    set: (value: boolean) => void attempt(() => connect.setTun(value)),
-  })
-  const system = computed({
-    get: () => core.settings?.systemProxy ?? false,
-    set: (value: boolean) => void attempt(() => connect.setSystemProxy(value)),
-  })
+  const tun = useSettingAction('tun', (value) => connect.setTun(value))
+  const system = useSettingAction('systemProxy', (value) => connect.setSystemProxy(value))
   const exitCountry = computed(() => core.network.proxy.countryCode || server.value?.country || '')
   const serverName = computed(() =>
     server.value ? serverTitle(server.value.name, server.value.country) : t(on.value ? 'portal.removedServer' : 'portal.noServer'),

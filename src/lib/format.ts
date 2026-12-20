@@ -1,5 +1,7 @@
 // How the screens write numbers, sizes, times and countries, in the interface's language.
 
+const numbers = new Map<string, Intl.NumberFormat>()
+const regions = new Map<string, Intl.DisplayNames>()
 const units = ['B', 'KB', 'MB', 'GB', 'TB'] as const
 
 /** A size in bytes in the largest unit that keeps it above one: 38,2 ГБ. */
@@ -17,7 +19,13 @@ export function formatBytes(bytes: number, locale: string, unit: (name: string) 
     index++
     digits = 1
   }
-  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)
+  const key = locale + digits
+  let format = numbers.get(key)
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { maximumFractionDigits: digits })
+    numbers.set(key, format)
+  }
+  const number = format.format(value)
   return `${number} ${unit(units[index]!)}`
 }
 
@@ -53,7 +61,12 @@ export function formatDate(when: number, locale: string, now = Date.now()): stri
 export function countryName(code: string, locale: string): string {
   if (!code) return ''
   try {
-    return new Intl.DisplayNames([locale], { type: 'region' }).of(code.toUpperCase()) ?? code
+    let format = regions.get(locale)
+    if (!format) {
+      format = new Intl.DisplayNames([locale], { type: 'region' })
+      regions.set(locale, format)
+    }
+    return format.of(code.toUpperCase()) ?? code
   } catch {
     return code
   }

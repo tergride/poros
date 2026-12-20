@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { Activity, LoaderCircle, Search, Settings2, X } from '@lucide/vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import SpeedChart from '@/components/adv/SpeedChart.vue'
-import { Button, ContextMenu, ContextMenuItem, Input, Segmented, vTooltip } from '@/components/ui'
+import { Button, ContextMenu, ContextMenuItem, Input, LoadingState, Segmented, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
+import { usePolling } from '@/composables/usePolling'
 import { type ConnectionRow, filterConnections, groupByProcess, withSpeeds } from '@/lib/connections'
 import { formatBytes, serverTitle } from '@/lib/format'
 import { ConnectionRunning, ConnectionStarting, ConnectionStopping, MethodConnectionsClose, MethodConnectionsList } from '@/platform/core-types'
@@ -19,7 +20,7 @@ const core = useCoreStore()
 const router = useRouter()
 const { t, locale } = useI18n()
 const attempt = useAttempt()
-const rows = ref<ConnectionRow[]>([])
+const rows = shallowRef<ConnectionRow[]>([])
 const tracked = ref(true)
 const view = ref('process')
 const filter = ref('')
@@ -27,7 +28,7 @@ const filter = ref('')
 const target = ref<{ id?: string; process?: string } | null>(null)
 let before = new Map<string, number>()
 let polledAt = 0
-let timer: ReturnType<typeof setInterval> | undefined
+const received = ref(false)
 
 const running = computed(() => core.connection.state === ConnectionRunning)
 const idleTitle = computed(() => {
@@ -72,7 +73,10 @@ async function poll(): Promise<void> {
     before = new Map()
     return
   }
+  const since = core.connection.since
   const list = await core.core().call(MethodConnectionsList)
+  if (!running.value || since !== core.connection.since) return
+  received.value = true
   const now = Date.now()
   tracked.value = list.tracked
   rows.value = withSpeeds(list.connections, before, polledAt ? (now - polledAt) / 1000 : 0)
@@ -86,19 +90,23 @@ function close(): void {
   const ids = chosen.id ? [chosen.id] : rows.value.filter((c) => c.process === chosen.process).map((c) => c.id)
   void attempt(async () => {
     for (const id of ids) await core.core().call(MethodConnectionsClose, { id }).catch(() => undefined)
-    await poll()
+    await refresh()
   })
 }
 const closeAll = () => attempt(async () => {
   await core.core().call(MethodConnectionsClose, { id: '' })
-  await poll()
+  await refresh()
 })
 
-onMounted(() => {
-  void poll().catch(() => undefined)
-  timer = setInterval(() => void poll().catch(() => undefined), 1000)
+const { refresh, error } = usePolling(poll, 1000)
+watch([running, () => core.connection.since], () => {
+  received.value = false
+  rows.value = []
+  tracked.value = true
+  before.clear()
+  polledAt = 0
+  void refresh()
 })
-onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
@@ -125,7 +133,8 @@ onBeforeUnmount(() => clearInterval(timer))
         <Segmented v-model="view" :options="views" :aria-label="t('adv.connections.view')" />
         <span class="rounded-md bg-s3 px-2 py-1 text-xs text-t2" data-testid="conn-active">{{ t('adv.connections.active', { n: rows.length }) }}</span>
       </div>
-      <div v-if="!tracked" class="grid flex-1 place-items-center p-10 text-center" data-testid="conn-untracked">
+      <LoadingState v-if="!received" :error="error" />
+      <div v-else-if="!tracked" class="grid flex-1 place-items-center p-10 text-center" data-testid="conn-untracked">
         <div class="grid justify-items-center gap-3">
           <p class="max-w-[420px] text-t2">{{ t('adv.connections.untracked') }}</p>
           <Button size="sm" @click="router.push('/adv/settings/logging')"><Settings2 />{{ t('adv.connections.toSettings') }}</Button>

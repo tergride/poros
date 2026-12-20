@@ -34,7 +34,7 @@ import {
   Zap,
 } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import GroupEditor from '@/components/adv/GroupEditor.vue'
@@ -46,15 +46,16 @@ import { useAttempt } from '@/composables/useAttempt'
 import { useClock } from '@/composables/useClock'
 import { useConnect } from '@/composables/useConnect'
 import { useProfileActions } from '@/composables/useProfileActions'
-import { useReason } from '@/composables/useReason'
 import { useScanScreen } from '@/composables/useScanScreen'
 import { useSelection } from '@/composables/useSelection'
+import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
+import { useVirtualRows } from '@/composables/useVirtualRows'
 import { inField, isShortcut } from '@/lib/shortcuts'
 import { formatAgo, formatBytes, latencyTone, protocolName, serverTitle } from '@/lib/format'
 import { webLink } from '@/lib/provider'
 import { appControls } from '@/platform'
 import type { Group, Server } from '@/platform/core-types'
-import { GroupManual, MethodGroupsRemove, MethodServersClean, MethodServersLinks, MethodSubscriptionsUpdate } from '@/platform/core-types'
+import { GroupManual, MethodGroupsRemove, MethodServersClean, MethodServersLinks } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -64,7 +65,7 @@ const core = useCoreStore()
 const ui = useUiStore()
 const connect = useConnect()
 const attempt = useAttempt()
-const reason = useReason()
+const { updateGroup, updateAll } = useSubscriptionUpdates()
 const actions = useProfileActions()
 const scanScreen = useScanScreen()
 const { t, locale } = useI18n()
@@ -83,7 +84,7 @@ const manual = computed(() => group.value?.kind === GroupManual)
 // A subscription whose link was saved on another computer takes the link again instead of an update.
 const needsLink = (g: Group) => g.kind !== GroupManual && !!g.need?.length
 const lost = computed(() => !!group.value && needsLink(group.value))
-const count = (id: string) => core.servers.filter((s) => s.groupId === id).length
+const count = (id: string) => core.byGroup.get(id)?.length ?? 0
 // What the provider tells with the subscription: a message, its site and its support.
 const announce = computed(() => group.value?.announce.trim() ?? '')
 const webPage = computed(() => webLink(group.value?.webPageUrl ?? ''))
@@ -93,10 +94,11 @@ const openUrl = (url: string) => attempt(() => appControls.openUrl(url))
 const query = ref('')
 const rows = computed(() => {
   const needle = query.value.trim().toLowerCase()
-  return core.servers.filter(
-    (s) => s.groupId === group.value?.id && (!needle || s.name.toLowerCase().includes(needle) || s.host.toLowerCase().includes(needle)),
-  )
+  const list = core.byGroup.get(group.value?.id ?? '') ?? []
+  return needle ? list.filter((s) => s.name.toLowerCase().includes(needle) || s.host.toLowerCase().includes(needle)) : list
 })
+const { visible, before, after, start, reveal } = useVirtualRows(useTemplateRef<HTMLElement>('rowsRoot'), rows, 36)
+watch([groupId, query], () => reveal(0), { flush: 'post' })
 const selection = useSelection(computed(() => rows.value.map((s) => s.id)))
 // A group a link pointed at, out of the search's way.
 watch(
@@ -113,14 +115,14 @@ watch(
 watch(
   () => ui.focusServer,
   async (id) => {
-    const server = id ? core.servers.find((s) => s.id === id) : undefined
+    const server = core.byId.get(id)
     if (!server) return
     ui.focusServer = ''
     groupId.value = server.groupId
     query.value = ''
     await nextTick()
     selection.click(id)
-    document.querySelector(`[data-server-id="${id}"]`)?.scrollIntoView({ block: 'nearest' })
+    reveal(rows.value.findIndex((s) => s.id === id))
   },
   { immediate: true },
 )
@@ -155,21 +157,7 @@ const updatedText = computed(() => {
   return g.updatedAt ? `${host} · ${t('profiles.updated', { when: formatAgo(g.updatedAt, now.value, locale.value) })}` : host
 })
 
-const updating = ref(false)
-async function updateGroup(g: Group): Promise<void> {
-  updating.value = true
-  try {
-    const r = await core.core().call(MethodSubscriptionsUpdate, { id: g.id })
-    if (core.settings?.showChanges) ui.notice = { tone: 'info', text: t('list.updated', { added: r.added, removed: r.removed, changed: r.changed }) }
-  } catch (error) {
-    ui.notice = { tone: 'warn', text: t('list.failed', { name: g.name, reason: reason(error) }) }
-  } finally {
-    updating.value = false
-  }
-}
-async function updateAll(): Promise<void> {
-  for (const g of core.groups.filter((g) => g.kind !== GroupManual && !needsLink(g))) await updateGroup(g)
-}
+const updating = computed(() => ui.updatingGroups.has(group.value?.id ?? ''))
 
 function clean(kind: 'unavailable' | 'duplicates' | 'insecure'): Promise<void> {
   return attempt(async () => {
@@ -216,8 +204,7 @@ function onKey(event: KeyboardEvent): void {
   if (delta !== undefined) {
     event.preventDefault()
     const id = selection.step(delta, { shift: event.shiftKey })
-    const box = event.currentTarget as HTMLElement
-    void nextTick(() => box.querySelector(`[data-server-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }))
+    void nextTick(() => reveal(rows.value.findIndex((s) => s.id === id)))
   } else if (event.key === 'Enter' && one.value) {
     event.preventDefault()
     void actions.start(one.value.id)
@@ -378,7 +365,7 @@ async function importEntered(): Promise<void> {
                   <Button variant="ghost" size="icon-sm" :aria-label="t('profiles.groupActions')"><MoreHorizontal /></Button>
                 </template>
                 <MenuItem v-if="lost" @select="ui.linkAgain = group!.id"><KeyRound />{{ t('list.linkAgain') }}</MenuItem>
-                <MenuItem v-else-if="!manual" @select="updateGroup(group)"><RefreshCw />{{ t('profiles.update') }}</MenuItem>
+                <MenuItem v-else-if="!manual" :disabled="updating" @select="updateGroup(group)"><RefreshCw />{{ t('profiles.update') }}</MenuItem>
                 <MenuItem @select="attempt(() => core.testServers(group!.id))"><Gauge />{{ t('list.test') }}</MenuItem>
                 <MenuItem v-if="!manual && !lost" @select="attempt(() => actions.copyText(group!.url))"><Copy />{{ t('list.copyLink') }}</MenuItem>
                 <MenuItem @select="editing = group"><SquarePen />{{ t('profiles.editGroupMenu') }}</MenuItem>
@@ -388,7 +375,7 @@ async function importEntered(): Promise<void> {
                   <MenuItem v-if="support" data-testid="group-support" @select="openUrl(support)"><LifeBuoy />{{ t('list.support') }}</MenuItem>
                 </template>
                 <MenuSeparator />
-                <MenuItem :shortcut="keys?.updateAll" @select="updateAll()"><Radar />{{ t('profiles.updateAll') }}</MenuItem>
+                <MenuItem :disabled="!!ui.subscriptionBatch" :shortcut="keys?.updateAll" @select="updateAll()"><Radar />{{ t('profiles.updateAll') }}</MenuItem>
                 <MenuSeparator />
                 <MenuItem danger @select="removingGroup = group"><Trash2 />{{ t(manual ? 'list.removeGroup' : 'list.removeSubscription') }}</MenuItem>
               </Menu>
@@ -413,7 +400,12 @@ async function importEntered(): Promise<void> {
           </Menu>
           <Menu align="end">
             <template #trigger>
-              <Button size="sm"><LoaderCircle v-if="core.testing || core.speedTesting || core.ipTesting" class="animate-spin" /><Gauge v-else />{{ t('profiles.tests') }}<ChevronDown class="size-3.5" /></Button>
+              <Button size="sm">
+                <LoaderCircle v-if="core.testing || core.speedTesting || core.ipTesting" class="animate-spin" /><Gauge v-else />
+                {{ t('profiles.tests') }}
+                <span v-if="core.testing && core.testTotal" class="tabular-nums">{{ core.testCompleted }}/{{ core.testTotal }}</span>
+                <ChevronDown class="size-3.5" />
+              </Button>
             </template>
             <MenuItem :shortcut="keys?.testGroup" @select="attempt(() => core.testServers(group!.id))"><Gauge />{{ t('profiles.testLatencyGroup') }}</MenuItem>
             <MenuItem @select="attempt(() => core.speedTestServers(group!.id))"><Zap />{{ t('profiles.testSpeedGroup') }}</MenuItem>
@@ -438,8 +430,8 @@ async function importEntered(): Promise<void> {
           <template #trigger>
             <!-- The name takes the room the other columns leave, at least its own minimum, and ends with «…»; the address
                  and the results end with «…» past their widths, and a narrow table gives the address up. -->
-            <div class="@container min-h-0 flex-1 overflow-auto px-4 pb-3 focus-visible:-outline-offset-2" tabindex="0" @keydown="onKey">
-              <table class="w-full border-collapse text-[13px]" aria-multiselectable="true" data-testid="profiles-table">
+            <div class="@container min-h-0 flex-1 overflow-auto px-4 pb-3 [overflow-anchor:none] focus-visible:-outline-offset-2" tabindex="0" data-row-viewport @keydown="onKey">
+              <table class="w-full border-collapse text-[13px]" aria-multiselectable="true" :aria-rowcount="rows.length + 1" data-testid="profiles-table">
                 <thead class="sticky top-0 bg-s1 text-left text-xs text-t3">
                   <tr>
                     <th class="px-2.5 py-2 font-medium">{{ t('profiles.type') }}</th>
@@ -449,13 +441,17 @@ async function importEntered(): Promise<void> {
                     <th class="px-2.5 py-2 text-right font-medium">{{ t('profiles.traffic') }}</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody ref="rowsRoot">
+                  <tr v-if="before" aria-hidden="true" :style="{ height: before + 'px' }"><td colspan="5" /></tr>
                   <tr
-                    v-for="s in rows"
+                    v-for="(s, index) in visible"
+                    :aria-rowindex="start + index + 2"
+                    :aria-busy="connect.picking === s.id"
                     :key="s.id"
                     :aria-selected="selection.isSelected(s.id)"
                     :class="[
                       'cursor-default border-t border-line select-none',
+                      (before || after) && 'h-[36px]',
                       selection.isSelected(s.id) ? 'bg-s4' : 'hover:bg-s2',
                       running(s) && 'text-ok',
                     ]"
@@ -477,7 +473,8 @@ async function importEntered(): Promise<void> {
                     </td>
                     <td class="w-full max-w-0 min-w-[160px] px-2.5 py-2">
                       <span class="flex min-w-0 items-center gap-2">
-                        <Play v-if="running(s)" class="size-3.5 flex-none fill-current" />
+                        <LoaderCircle v-if="connect.picking === s.id" class="size-3.5 flex-none animate-spin text-act" />
+                        <Play v-else-if="running(s)" class="size-3.5 flex-none fill-current" />
                         <Flag v-if="s.country" :code="s.country" />
                         <span v-tooltip.cut="serverTitle(s.name, s.country)" class="truncate">{{ serverTitle(s.name, s.country) }}</span>
                         <span v-if="s.need?.length" class="flex flex-none" v-tooltip="t('servers.lost')" data-testid="server-lost">
@@ -492,6 +489,7 @@ async function importEntered(): Promise<void> {
                       {{ s.upload + s.download > 0 ? bytes(s.upload + s.download) : '—' }}
                     </td>
                   </tr>
+                  <tr v-if="after" aria-hidden="true" :style="{ height: after + 'px' }"><td colspan="5" /></tr>
                 </tbody>
               </table>
               <p v-if="rows.length === 0" class="py-8 text-center text-t3">{{ query ? t('list.nothingFound') : t('profiles.empty') }}</p>

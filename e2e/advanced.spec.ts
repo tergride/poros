@@ -130,6 +130,96 @@ async function toAdvanced(page: Page): Promise<void> {
   await expect(page.getByTestId('profiles-table')).toBeVisible()
 }
 
+test('a large list keeps the whole selection and reaches offscreen rows in both modes', async ({ page }) => {
+  await toAdvanced(page)
+  await page.getByRole('button', { name: 'Импорт' }).click()
+  await page.getByRole('menuitem', { name: 'Ввести ссылку…' }).click()
+  const links = Array.from({ length: 1000 }, (_, i) => `trojan://p@node${i}.example.com:443#Profile${i}`)
+  await page.getByTestId('import-text').fill(links.join('\n'))
+  await page.getByTestId('import-add').click()
+  await page.getByTestId('group-item').nth(1).click()
+  const rows = page.getByTestId('profile-row')
+  await expect(page.getByTestId('profiles-table')).toHaveAttribute('aria-rowcount', '1001')
+  await expect(rows.first()).toContainText('Profile0')
+  expect(await rows.count()).toBeLessThan(80)
+  await rows.first().click()
+  await page.keyboard.press('Shift+End')
+  await expect(page.getByTestId('bulk-bar')).toContainText('1000')
+  await expect(rows.last()).toContainText('Profile999')
+  await expect(rows.last()).toBeInViewport()
+  await page.keyboard.press('Home')
+  await expect(rows.first()).toContainText('Profile0')
+  await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
+  await page.getByLabel('Поиск профилей').fill('Profile978')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('Profile978')
+  await page.getByLabel('Поиск профилей').clear()
+  await expect(rows.first()).toContainText('Profile0')
+  await page.getByTestId('mode-chip').click()
+  await page.getByTestId('mode-switch').click()
+  const servers = page.getByTestId('server')
+  await expect(servers.first()).toBeVisible()
+  expect(await servers.count()).toBeLessThan(100)
+  await page.locator('[data-row-viewport]').evaluate((el) => (el.scrollTop = el.scrollHeight))
+  await expect(servers.last()).toContainText('Profile999')
+  await expect(servers.last()).toBeInViewport()
+  await page.getByLabel('Найти сервер').fill('Profile893')
+  await expect(servers).toHaveCount(1)
+  await expect(servers.first()).toContainText('Profile893')
+})
+
+async function delayCall(page: Page, target: string) {
+  await page.evaluate(async (target) => {
+    const path = '/src/platform/index.ts'
+    const { useCore } = await import(path) as typeof import('../src/platform')
+    const core = await useCore()
+    const call = core.call.bind(core)
+    core.call = async (method, ...params) => {
+      if (method === target) {
+        core.call = call
+        await new Promise<void>((resolve) => window.addEventListener('finish-read', () => resolve(), { once: true }))
+      }
+      return call(method, ...params)
+    }
+  }, target)
+  return () => page.evaluate(() => window.dispatchEvent(new Event('finish-read')))
+}
+
+test('a pending update stays visible while navigating and does not block the rest of the window', async ({ page }) => {
+  await toAdvanced(page)
+  const finish = await delayCall(page, 'subscriptions.update')
+  const button = page.getByRole('button', { name: 'Обновить', exact: true })
+  await button.click()
+  await expect(button).toBeDisabled()
+  await page.getByTestId('rail-settings').click()
+  await expect(page.getByTestId('allow-lan')).toBeEnabled()
+  await page.getByTestId('rail-profiles').click()
+  await expect(button).toBeDisabled()
+  await finish()
+  await expect(button).toBeEnabled()
+})
+
+test('the editor opens during a slow read and a cancelled read cannot replace another profile', async ({ page }) => {
+  await toAdvanced(page)
+  const finish = await delayCall(page, 'servers.get')
+  const rows = page.getByTestId('profile-row')
+  await rows.first().click({ button: 'right' })
+  await page.getByTestId('edit-profile').click()
+  await expect(page.getByRole('dialog').getByRole('status')).toHaveCSS('opacity', '1')
+  await expect(page.getByTestId('profile-save')).toBeDisabled()
+  await shot(page, 'profile-loading')
+  await page.getByTestId('profile-cancel').click()
+  await rows.nth(1).click({ button: 'right' })
+  await page.getByTestId('edit-profile').click()
+  await expect(page.getByTestId('profile-type')).toBeVisible()
+  const name = page.getByRole('dialog').locator('input').first()
+  const value = await name.inputValue()
+  await finish()
+  await expect(name).toHaveValue(value)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 test('the profiles select as a list of Windows and act on the selection', async ({ page }) => {
   await toAdvanced(page)
   const rows = page.getByTestId('profile-row')

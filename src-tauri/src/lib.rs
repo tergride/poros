@@ -171,23 +171,33 @@ fn updater_arguments(
     args
 }
 
-/// Who opens `poros://` links now: this copy, another one or nobody.
+// Clipboard retries, file access and launching Explorer can all stall the window's message loop.
+async fn blocking_io(
+    action: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(action)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// A line from the interface for the log: an error it showed the user.
 #[tauri::command]
-fn app_log(text: String) {
-    applog::write(&format!("interface: {text}"));
+async fn app_log(text: String) {
+    let _ =
+        tauri::async_runtime::spawn_blocking(move || applog::write(&format!("interface: {text}")))
+            .await;
 }
 
 /// Opens the folder of the logs in Explorer.
 #[tauri::command]
-fn app_open_logs() -> Result<(), String> {
-    applog::open_dir()
+async fn app_open_logs() -> Result<(), String> {
+    blocking_io(applog::open_dir).await
 }
 
 /// Opens the data folder in Explorer.
 #[tauri::command]
-fn app_open_data() -> Result<(), String> {
-    applog::open_data_dir()
+async fn app_open_data() -> Result<(), String> {
+    blocking_io(applog::open_data_dir).await
 }
 
 /// Opens a web page of a subscription's provider in the browser of the system: an http or https address only.
@@ -241,8 +251,8 @@ fn hotkeys_failed(shell: tauri::State<'_, Shell>) -> Vec<String> {
 
 /// Puts text on the clipboard; the tray copies codes of OTP with it while the window is hidden.
 #[tauri::command]
-fn app_copy(text: String) -> Result<(), String> {
-    clipboard::write(&text).map_err(|e| e.to_string())
+async fn app_copy(text: String) -> Result<(), String> {
+    blocking_io(move || clipboard::write(&text).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
