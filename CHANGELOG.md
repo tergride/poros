@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.2
+
+<!-- ru -->
+- **Большие списки серверов и профилей** открываются быстрее. Результаты проверки задержки появляются небольшими порциями, а поиск и выделение работают по всему списку.
+- **Индикаторы загрузки** появились в редакторе профиля, журнале, соединениях и статистике. Во время обновления подписок можно переходить между разделами без потери прогресса.
+- **Проверка задержки** показывает, сколько серверов уже проверено. В простом режиме её можно остановить повторным нажатием кнопки.
+
+<!-- en -->
+- **Large server and profile lists** open faster. Latency results appear in small batches, and search and selection work across the entire list.
+- **Loading indicators** now appear in the profile editor, logs, connections, and statistics. You can switch sections during subscription updates without losing track of progress.
+- **Latency checks** now show how many servers have been tested. In simple mode, press the button again to stop the check.
+
 ## 0.10.1
 
 <!-- ru -->
