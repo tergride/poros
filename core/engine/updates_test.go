@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -120,6 +121,10 @@ func TestUpdatesDownloadAndInstall(t *testing.T) {
 	if state.State != UpdateReady || state.Version != "0.1.1" || state.CheckedAt == 0 || state.Error != "" {
 		t.Fatalf("the newer release is downloaded: %+v", state)
 	}
+	wantNotes := UpdateNotes{RU: "Новое", EN: "New"}
+	if state.Notes == nil || *state.Notes != wantNotes {
+		t.Fatalf("the downloaded release's notes: %+v", state.Notes)
+	}
 	archive := filepath.Join(dir, updateFolder, "Poros-0.1.1-windows-amd64.zip")
 	install, err := e.InstallUpdate()
 	if err != nil || install.Archive != archive {
@@ -134,7 +139,7 @@ func TestUpdatesDownloadAndInstall(t *testing.T) {
 
 	// The next run, a core started again among them, offers the archive that is whole at once, without a check.
 	next := openUpdatesTest(t, dir, releases.url, "0.1.0", true)
-	if state := next.UpdatesState(); state.State != UpdateReady || state.Version != "0.1.1" {
+	if state := next.UpdatesState(); state.State != UpdateReady || state.Version != "0.1.1" || state.Notes == nil || *state.Notes != wantNotes {
 		t.Fatalf("the ready release is offered at the start: %+v", state)
 	}
 	next.CheckUpdates()
@@ -199,7 +204,7 @@ func TestUpdatesThatFail(t *testing.T) {
 	e := openUpdatesTest(t, dir, releases.url, "0.1.0", true)
 	e.CheckUpdates()
 	state := waitUpdates(t, e, settled)
-	if state.State != UpdateIdle || state.Error != ReasonUpdateFailed || state.CheckedAt != 0 {
+	if state.State != UpdateIdle || state.Error != ReasonUpdateFailed || state.CheckedAt != 0 || state.Notes != nil {
 		t.Fatalf("a damaged download: %+v", state)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(dir, updateFolder)); len(entries) != 0 {
@@ -286,6 +291,17 @@ func TestParseFeed(t *testing.T) {
 	good := `{"version":"0.1.1","file":"Poros-0.1.1-windows-amd64.zip","size":100,"sha256":"` + hex.EncodeToString(make([]byte, 32)) + `"}`
 	if feed, err := parseFeed([]byte(good)); err != nil || feed.Version != "0.1.1" {
 		t.Fatalf("%+v, %v", feed, err)
+	}
+	for _, notes := range []string{"", `,"notes":{"en":42}`, `,"notes":{"ru":"` + strings.Repeat("x", notesMaxBytes) + `"}`} {
+		feed, err := parseFeed([]byte(strings.TrimSuffix(good, "}") + notes + "}"))
+		if err != nil {
+			t.Fatalf("optional notes prevented an update: %v", err)
+		}
+		var state UpdateState
+		state.setReady(feed)
+		if state.State != UpdateReady || state.Notes != nil {
+			t.Fatalf("expected a ready release without notes: %+v", state)
+		}
 	}
 	for _, bad := range []string{
 		`not json`,

@@ -62,6 +62,8 @@ Passwords, keys, subscription links and OTP secrets in `config` are encrypted fo
 
 ## Updates
 
+Open **Settings → Help → What's new** to read the release notes for your installed version and earlier versions offline. If an update includes release notes, select **What's new** in the update banner to read them before installing.
+
 Poros checks this repository's releases at start and every four hours, downloads a new version in the background and installs it when you press **Restart and update**. Help in the settings turns the automatic check off and turns on beta versions, which are pre-releases here. To update by hand, unpack the new archive over the folder, or run the new self-extracting archive with the same folder: neither has a `config`, so your data stays.
 
 ## For providers

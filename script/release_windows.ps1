@@ -208,8 +208,10 @@ $section = [regex]::Match($changelog, '(?ms)^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^
 if (-not $section.Success) { throw 'CHANGELOG.md has no version section: add "## <version>" first.' }
 $version = $section.Groups[1].Value
 $notes = $section.Groups[2].Value.Trim()
+$releaseNotes = [ordered]@{}
 foreach ($language in 'ru', 'en') {
-    if (-not [regex]::Match($notes, "(?s)<!-- $language -->(.*?)(?=<!-- \w+ -->|\z)").Groups[1].Value.Trim()) {
+    $releaseNotes[$language] = [regex]::Match($notes, "(?s)<!-- $language -->(.*?)(?=<!-- \w+ -->|\z)").Groups[1].Value.Trim()
+    if (-not $releaseNotes[$language]) {
         throw "CHANGELOG.md: $version needs a <!-- $language --> part."
     }
 }
@@ -286,6 +288,7 @@ $feed = [ordered]@{
     file    = $file
     size    = (Get-Item $archive).Length
     sha256  = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    notes   = $releaseNotes
 }
 $feedPath = Join-Path $output 'latest.json'
 Write-Utf8 $feedPath (($feed | ConvertTo-Json) + "`n")

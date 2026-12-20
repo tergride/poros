@@ -363,6 +363,7 @@ const stubUpdates: UpdateState = {
   installVersion: '',
 }
 const stubRelease = '0.1.1'
+const stubNotes = '- **sing-box** `1.14.0` → `1.14.1`'
 
 const noCheck: NetworkState = {
   checking: false,
@@ -1498,7 +1499,8 @@ export function createStubCore(): CoreClient {
       if (updates.state === UpdateIdle) {
         setUpdates({ ...updates, state: UpdateChecking, error: '', errorText: '' })
         setTimeout(() => setUpdates({ ...updates, state: UpdateDownloading, version: stubRelease }), 0)
-        setTimeout(() => setUpdates({ ...updates, state: UpdateReady, version: stubRelease, checkedAt: Date.now() }), 50)
+        const notes = { ru: stubNotes, en: stubNotes }
+        setTimeout(() => setUpdates({ ...updates, state: UpdateReady, version: stubRelease, notes, checkedAt: Date.now() }), 50)
       }
       return { ...updates }
     },

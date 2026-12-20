@@ -15,6 +15,7 @@ export const useUpdates = defineStore('updates', () => {
   const failureClosed = ref(false)
   // A check the user asked for, so that the help page can say the latest version is installed.
   const checkedByHand = ref(false)
+  const notesOpen = ref(false)
   // The restart drops a running connection, so the user says yes to it in a dialog first.
   const confirming = ref(false)
   let answer: ((yes: boolean) => void) | null = null
@@ -55,5 +56,5 @@ export const useUpdates = defineStore('updates', () => {
     later.value = core.updates.version
   }
 
-  return { later, failureClosed, checkedByHand, confirming, offer, failure, check, install, confirm, putOff }
+  return { later, failureClosed, checkedByHand, notesOpen, confirming, offer, failure, check, install, confirm, putOff }
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, RefreshCw } from '@lucide/vue'
+import { Download, History, RefreshCw } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -57,6 +57,9 @@ const busy = computed(() => core.updates.state === UpdateChecking || core.update
 
 <template>
   <OptionRow :title="props.title ?? t('settings.help.updates')" :hint="updateHint" data-testid="updates">
+    <Button variant="ghost" class="max-[1079px]:px-2" @click="updates.notesOpen = true">
+      <History class="max-[1079px]:hidden" />{{ t('updates.whatsNew') }}
+    </Button>
     <Button v-if="core.updates.state === UpdateReady" variant="primary" @click="install()">
       <RefreshCw />{{ t('updates.install') }}
     </Button>

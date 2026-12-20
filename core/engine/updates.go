@@ -36,6 +36,7 @@ const (
 	releasesGitHub  = "https://github.com/tergride/poros/releases/"
 	updateInterval  = 4 * time.Hour
 	feedMaxBytes    = 1 << 20
+	notesMaxBytes   = 64 << 10
 	archiveMaxBytes = 512 << 20
 	downloadTimeout = 30 * time.Minute
 	updateFolder    = "update"
@@ -55,10 +56,24 @@ var (
 
 // releaseFeed is latest.json of a release.
 type releaseFeed struct {
-	Version string `json:"version"`
-	File    string `json:"file"`
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
+	Version string          `json:"version"`
+	File    string          `json:"file"`
+	Size    int64           `json:"size"`
+	SHA256  string          `json:"sha256"`
+	Notes   json.RawMessage `json:"notes,omitempty"`
+}
+
+// Missing or malformed notes must not prevent a verified update from installing.
+func (s *UpdateState) setReady(feed releaseFeed) {
+	s.State, s.Version, s.Notes = UpdateReady, feed.Version, nil
+	var notes UpdateNotes
+	if json.Unmarshal(feed.Notes, &notes) != nil {
+		return
+	}
+	notes.RU, notes.EN = strings.TrimSpace(notes.RU), strings.TrimSpace(notes.EN)
+	if notes.RU != "" || notes.EN != "" {
+		s.Notes = &notes
+	}
 }
 
 func parseFeed(data []byte) (releaseFeed, error) {
@@ -75,6 +90,9 @@ func parseFeed(data []byte) (releaseFeed, error) {
 		return feed, fmt.Errorf("the update information has no SHA-256")
 	case feed.Size <= 0 || feed.Size > archiveMaxBytes:
 		return feed, fmt.Errorf("the update information has an unexpected size: %d", feed.Size)
+	}
+	if len(feed.Notes) > notesMaxBytes {
+		feed.Notes = nil
 	}
 	return feed, nil
 }
@@ -145,7 +163,7 @@ func (e *Engine) readReady() {
 		return
 	}
 	e.upd.ready = feed
-	e.upd.state.State, e.upd.state.Version = UpdateReady, feed.Version
+	e.upd.state.setReady(feed)
 }
 
 // writeReady remembers the release that is ready to install; without the file only the next check finds it again.
@@ -264,7 +282,8 @@ func (e *Engine) runUpdateCheck(ctx context.Context) {
 		case err != nil:
 			s.Error, s.ErrorText = ReasonUpdateFailed, err.Error()
 		case newer:
-			s.State, s.Version, s.CheckedAt = UpdateReady, feed.Version, e.now().UnixMilli()
+			s.setReady(*feed)
+			s.CheckedAt = e.now().UnixMilli()
 		default:
 			s.CheckedAt = e.now().UnixMilli()
 		}
@@ -487,7 +506,8 @@ func (e *Engine) InstallUpdate() (UpdateInstall, error) {
 		_ = os.Remove(path)
 		_ = os.Remove(filepath.Join(e.updateDir(), readyFile))
 		e.setUpdates(func(s *UpdateState) {
-			s.State, s.Version, s.Error, s.ErrorText = UpdateIdle, "", ReasonUpdateFailed, err.Error()
+			s.State, s.Version, s.Notes = UpdateIdle, "", nil
+			s.Error, s.ErrorText = ReasonUpdateFailed, err.Error()
 		})
 		// The release is still there to download: the damaged archive comes again at once, not hours later.
 		// The check takes upd.mu, which this call holds until it returns.

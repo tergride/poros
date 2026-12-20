@@ -286,6 +286,9 @@
     "broken": "The kill switch is not working, so VPN traffic can go out directly. The reason is in the log."
   },
   "updates": {
+    "whatsNew": "What's new",
+    "installed": "Installed",
+    "pending": "Ready to install",
     "ready": "Poros {version} is ready to install.",
     "killSwitch": "While Poros restarts, the kill switch keeps VPN traffic from going out directly.",
     "reconnect": "The connection comes back by itself.",

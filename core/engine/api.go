@@ -567,6 +567,12 @@ const (
 	InstallFailed  = "failed"
 )
 
+// UpdateNotes holds the two language sections of a release's changelog.
+type UpdateNotes struct {
+	RU string `json:"ru"`
+	EN string `json:"en"`
+}
+
 // UpdateState is what Poros knows of its own updates.
 type UpdateState struct {
 	// Available is a build that updates itself: one with a version and updater.exe next to it.
@@ -575,6 +581,8 @@ type UpdateState struct {
 	// State is idle, checking, downloading or ready; Version is the release downloading or ready to install.
 	State   string `json:"state"`
 	Version string `json:"version"`
+	// Notes are present only for a ready release whose feed supplied them.
+	Notes *UpdateNotes `json:"notes,omitempty"`
 	// CheckedAt is the last check that worked, Unix milliseconds, 0 before one.
 	CheckedAt int64 `json:"checkedAt"`
 	// Error is update_failed when the last check or download did not work; ErrorText tells why, in English.

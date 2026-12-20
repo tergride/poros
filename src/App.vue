@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -27,6 +27,7 @@ import { ConnectionIdle, KillSwitchConnected } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
+const ReleaseNotesDialog = defineAsyncComponent(() => import('@/components/shell/ReleaseNotesDialog.vue'))
 const core = useCoreStore()
 const ui = useUiStore()
 const restart = useRestartNeeded()
@@ -135,6 +136,7 @@ async function addSubscription(): Promise<void> {
     <RestartDialog />
     <ModeDialog />
     <UpdateDialog />
+    <ReleaseNotesDialog v-if="updates.notesOpen" v-model:open="updates.notesOpen" />
     <TooltipHost />
   </div>
 </template>

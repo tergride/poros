@@ -140,6 +140,9 @@ const lostGroup = computed(() => {
   <Banner v-if="updates.offer" tone="info" data-testid="update-ready">
     <template #icon><Download class="size-4 flex-none text-blue" /></template>
     {{ updateText }}
+    <button v-if="core.updates.notes" type="button" class="ml-1 cursor-pointer whitespace-nowrap text-blue hover:underline" @click="updates.notesOpen = true">
+      {{ t('updates.whatsNew') }}
+    </button>
     <template #actions>
       <Button size="sm" variant="primary" @click="installUpdate()"><RefreshCw />{{ t('updates.install') }}</Button>
       <Button size="sm" variant="ghost" @click="updates.putOff()">{{ t('common.later') }}</Button>

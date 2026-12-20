@@ -835,6 +835,13 @@ export const InstallDamaged = "damaged";
  */
 export const InstallFailed = "failed";
 /**
+ * UpdateNotes holds the two language sections of a release's changelog.
+ */
+export interface UpdateNotes {
+  ru: string;
+  en: string;
+}
+/**
  * UpdateState is what Poros knows of its own updates.
  */
 export interface UpdateState {
@@ -848,6 +855,10 @@ export interface UpdateState {
    */
   state: string;
   version: string;
+  /**
+   * Notes are present only for a ready release whose feed supplied them.
+   */
+  notes?: UpdateNotes;
   /**
    * CheckedAt is the last check that worked, Unix milliseconds, 0 before one.
    */
