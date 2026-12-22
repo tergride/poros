@@ -41,6 +41,11 @@ export VITE_POROS_UNIX_VERSION="$version"
     go test -mod=readonly -tags "$tags" -timeout 90s ./internal/sysproxy
     go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine \
         -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced)$'
+    if [[ "$bundle" == deb && "${POROS_CHECK_TUN:-}" == 1 ]]; then
+        go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -c -o "$out/handoff.test" ./internal/boxmain
+        sudo -n /usr/bin/timeout 45 /usr/bin/unshare --net -- /usr/bin/python3 -I \
+            "$PWD/../script/check_linux_tun.py" "$out/handoff.test"
+    fi
     go build -mod=readonly -trimpath -tags "$tags" -ldflags "$flags" -o "$out/PorosCore-$target" .
 )
 

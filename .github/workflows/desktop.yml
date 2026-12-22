@@ -90,6 +90,8 @@ jobs:
 
       - name: Build and verify the Unix package
         if: runner.os != 'Windows'
+        env:
+          POROS_CHECK_TUN: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && '1' || '0' }}
         run: bash script/build_unix.sh ${{ matrix.package }}
 
       - name: Check for changes to tracked files
