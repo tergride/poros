@@ -64,11 +64,11 @@ jobs:
         if: runner.os == 'Windows'
         run: windres.exe --version
 
-      - name: Install WebKitGTK and tray development libraries
+      - name: Install WebKitGTK, tray libraries and the test keyring
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev gnome-keyring
 
       - name: Set up Rust
         run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update

@@ -91,7 +91,7 @@ Homepage: https://poros.tergride.dev/
 Bugs: https://github.com/tergride/poros/issues
 Section: net
 Priority: optional
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libayatana-appindicator3-1
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libayatana-appindicator3-1, gnome-keyring | org.freedesktop.secrets
 Description: Open-source VPN and proxy client
  Poros is an open-source VPN and proxy client. It supports profiles and
  subscriptions, server testing, and custom traffic routing.
@@ -140,13 +140,23 @@ test -x "$bin/PorosCore"
 export POROS_TEST_CORE="$bin/PorosCore"
 export TAURI_CONFIG
 TAURI_CONFIG=$(cat "$config")
-runner=()
+ipc_test=(cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib --
+    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: instance::desktop::tests:: --nocapture)
 if [[ "$bundle" == deb ]]; then
-    (cd core && go build -mod=readonly -o "$staging/keyring-test" ./internal/secrets/testdata/keyring)
-    runner=("$staging/keyring-test")
-fi
-"${runner[@]}" cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib -- \
-    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: instance::desktop::tests:: --nocapture | tee "$staging/ipc.log"
+    # Keep both the D-Bus service and its files separate from the desktop session.
+    mkdir -m 700 "$staging/home" "$staging/run"
+    env -u GNOME_KEYRING_CONTROL HOME="$staging/home" XDG_RUNTIME_DIR="$staging/run" \
+        XDG_DATA_HOME="$staging/home/.local/share" XDG_CONFIG_HOME="$staging/home/.config" \
+        dbus-run-session -- bash -ec '
+            head -c 32 /dev/urandom | base64 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            gnome-keyring-daemon --start --components=secrets >/dev/null
+            export HOME="$1"
+            shift
+            exec "$@"
+        ' poros-keyring "$HOME" "${ipc_test[@]}"
+else
+    "${ipc_test[@]}"
+fi | tee "$staging/ipc.log"
 grep -q 'test core_process::tests::calls_the_core_and_receives_its_events ... ok' "$staging/ipc.log"
 grep -q 'test instance::desktop::tests::forwards_links_and_reclaims_stale_socket ... ok' "$staging/ipc.log"
 grep -q 'test result: ok. 6 passed' "$staging/ipc.log"
