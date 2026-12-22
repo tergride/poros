@@ -3,8 +3,9 @@
 package main
 
 import (
-	"PorosCore/internal/network"
 	"os"
+
+	"PorosCore/internal/network"
 )
 
 func main() {

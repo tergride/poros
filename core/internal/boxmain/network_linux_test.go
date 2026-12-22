@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestLinuxNetworkSession(t *testing.T) {
       "inbounds":[{"type":"tun","tag":"tun-in","interface_name":"poros-net","address":["172.19.1.1/24","fdfe:dcba:9877::1/96"],"mtu":1500,"auto_route":true,"strict_route":true,"route_exclude_address":["172.16.0.0/12","fc00::/7"]}],
       "outbounds":[{"type":"direct","tag":"local"}],
       "dns":{"servers":[{"type":"hosts","tag":"local-dns","predefined":{"poros.example":"192.0.2.77"}}]},
-      "route":{"rules":[{"inbound":["tun-in"],"action":"route","outbound":"local","override_address":"127.0.0.1"}]}
+      "route":{"auto_detect_interface":true,"rules":[{"inbound":["tun-in"],"action":"route","outbound":"local","override_address":"127.0.0.1"}]}
     }`), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,10 @@ func TestLinuxNetworkSession(t *testing.T) {
 			t.Error("interface survived shutdown")
 		}
 	}()
+	monitor := box.Network().InterfaceMonitor()
+	if monitor == nil || !slices.Contains(monitor.MyInterfaces(), "poros-net") {
+		t.Fatal("local DNS must exclude the helper-managed interface")
+	}
 	t.Run("datagram", testHandedOffDatagram)
 	out, err := exec.CommandContext(ctx, "/usr/bin/resolvectl", "query", "-4", "poros.example").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "192.0.2.77") {

@@ -44,6 +44,11 @@ func (p *externalTun) OpenInterface(options *tun.Options, _ option.TunPlatformOp
 	device, err := tun.New(*options)
 	if err == nil {
 		p.fd = -1
+		// NativeTun skips this step for imported descriptors. Without it
+		// the local DNS transport can select our own resolver as upstream.
+		if options.InterfaceMonitor != nil {
+			options.InterfaceMonitor.RegisterMyInterface(p.name)
+		}
 	}
 	return device, err
 }

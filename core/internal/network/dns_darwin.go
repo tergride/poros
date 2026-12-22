@@ -7,12 +7,13 @@ package network
 #include <stdlib.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 
-static void *porosDNS(const char *server) {
+static void *porosDNS(const char *server, const char *suffix) {
  SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("PorosNetwork"), NULL, NULL);
  if (!store) return NULL;
  CFStringRef ip = CFStringCreateWithCString(NULL, server, kCFStringEncodingUTF8);
  const void *addresses[] = { ip };
- const void *domains[] = { CFSTR("") };
+ CFStringRef domain = CFStringCreateWithCString(NULL, suffix, kCFStringEncodingUTF8);
+ const void *domains[] = { domain };
  CFArrayRef servers = CFArrayCreate(NULL, addresses, 1, &kCFTypeArrayCallBacks);
  CFArrayRef matches = CFArrayCreate(NULL, domains, 1, &kCFTypeArrayCallBacks);
  int order = 1;
@@ -21,7 +22,7 @@ static void *porosDNS(const char *server) {
  const void *values[] = { servers, matches, priority };
  CFDictionaryRef config = CFDictionaryCreate(NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
  Boolean ok = SCDynamicStoreAddTemporaryValue(store, CFSTR("State:/Network/Service/dev.tergride.poros/DNS"), config);
- CFRelease(config); CFRelease(priority); CFRelease(matches); CFRelease(servers); CFRelease(ip);
+ CFRelease(config); CFRelease(priority); CFRelease(matches); CFRelease(servers); CFRelease(domain); CFRelease(ip);
  if (!ok) { CFRelease(store); return NULL; }
  return store;
 }
@@ -35,9 +36,15 @@ import (
 )
 
 func addDNS(server string, u *rollback) error {
+	return publishDNS(server, "", u)
+}
+
+func publishDNS(server, domain string, u *rollback) error {
 	address := C.CString(server)
 	defer C.free(unsafe.Pointer(address))
-	store := C.porosDNS(address)
+	suffix := C.CString(domain)
+	defer C.free(unsafe.Pointer(suffix))
+	store := C.porosDNS(address, suffix)
 	if store == nil {
 		return errors.New("cannot publish temporary DNS service")
 	}

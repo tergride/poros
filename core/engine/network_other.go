@@ -3,9 +3,10 @@
 package engine
 
 import (
-	"PorosCore/internal/boxbox"
 	"context"
 	"errors"
+
+	"PorosCore/internal/boxbox"
 )
 
 func (*runningConnection) openTunnel(context.Context, []byte, func(*boxbox.Box)) error {

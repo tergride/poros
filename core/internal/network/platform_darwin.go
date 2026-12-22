@@ -5,6 +5,7 @@ package network
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -108,13 +109,17 @@ func activate(name string, r Request, u *rollback) error {
 	// Interface routes expire with the utun, including after an interrupted
 	// setup. Leave existing routes owned by other interfaces untouched.
 	for _, p := range paths {
-		family := "-inet"
-		if p.Addr().Is6() {
-			family = "-inet6"
-		}
-		if err = run("/sbin/route", "-n", "add", family, "-net", p.String(), "-interface", name); err != nil {
+		if err = addRoute(name, p); err != nil {
 			return err
 		}
 	}
 	return addDNS(r.V4.Addr().Next().String(), u)
+}
+
+func addRoute(name string, p netip.Prefix) error {
+	family := "-inet"
+	if p.Addr().Is6() {
+		family = "-inet6"
+	}
+	return run("/sbin/route", "-n", "add", family, "-net", p.String(), "-interface", name)
 }
