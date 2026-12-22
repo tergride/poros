@@ -1,6 +1,6 @@
-//! The Go core as a separate process. Its channel is created here with a random name and serves one client,
-//! which must be the started process; both sides speak JSON-RPC 2.0, one message per line, and the core answers
-//! nothing before a hello with the token it got in its arguments. The interface never touches the channel: it
+//! The Go core as a separate process. The shell creates a private channel for the child, using a named pipe on
+//! Windows and an inherited socket pair on Unix. Both sides speak JSON-RPC 2.0, one message per line, and the core
+//! answers nothing before a hello with the launch token. The interface never touches the channel: it
 //! calls `core_call`.
 //!
 //! TUN needs administrator rights, which only the core gets: `elevate` starts a core through UAC next to the
@@ -506,7 +506,7 @@ async fn prepare(
             ));
         }
     };
-    let listener = channel::Listener::bind(&name).map_err(|err| {
+    let (listener, stdin) = channel::Listener::bind(&name, &token).map_err(|err| {
         CoreError::local(
             CODE_START_FAILED,
             format!("cannot create the core channel: {err}"),
@@ -514,16 +514,15 @@ async fn prepare(
     })?;
     let previous_window = config.previous_window;
     let mut process = if elevated {
-        let (program, data_dir, name, token) = (
-            config.program.clone(),
-            config.data_dir.clone(),
-            name.clone(),
-            token.clone(),
-        );
+        let program = config.program.clone();
+        let data_dir = config.data_dir.clone();
+        #[cfg(windows)]
+        let token = token.clone();
         // The call waits for the user's answer in the UAC prompt.
         let started = tokio::task::spawn_blocking(move || {
             let args = Arguments {
                 channel: &name,
+                #[cfg(windows)]
                 token: &token,
                 data_dir: &data_dir,
                 wait_pid: replaces,
@@ -543,12 +542,13 @@ async fn prepare(
     } else {
         let args = Arguments {
             channel: &name,
+            #[cfg(windows)]
             token: &token,
             data_dir: &config.data_dir,
             wait_pid: replaces,
             previous_window,
         };
-        core_launch::spawn(&config.program, &args).map_err(|err| {
+        core_launch::spawn(&config.program, &args, stdin).map_err(|err| {
             CoreError::local(
                 CODE_START_FAILED,
                 format!("cannot start {}: {err}", config.program.display()),
@@ -861,14 +861,10 @@ fn random_hex(bytes: usize) -> Result<String, getrandom::Error> {
 }
 
 fn channel_name() -> Result<String, getrandom::Error> {
-    let suffix = random_hex(8)?;
     #[cfg(windows)]
-    return Ok(format!(r"\\.\pipe\poros-core-{suffix}"));
+    return Ok(format!(r"\\.\pipe\poros-core-{}", random_hex(8)?));
     #[cfg(unix)]
-    return Ok(std::env::temp_dir()
-        .join(format!("poros-core-{suffix}.sock"))
-        .display()
-        .to_string());
+    return Ok("@stdin".into());
 }
 
 #[cfg(windows)]
@@ -882,7 +878,7 @@ mod channel {
     impl Listener {
         /// A single instance that must be the first with this name, so nothing can sit in front of it, open to
         /// this account and administrators only.
-        pub fn bind(name: &str) -> std::io::Result<Self> {
+        pub fn bind(name: &str, _token: &str) -> std::io::Result<(Self, std::process::Stdio)> {
             let mut security = pipe_security::attributes()?;
             // SAFETY: the attributes and their descriptor live until create returns.
             unsafe {
@@ -895,7 +891,7 @@ mod channel {
                         (&raw mut security.attributes).cast(),
                     )
             }
-            .map(Self)
+            .map(|pipe| (Self(pipe), std::process::Stdio::null()))
         }
 
         pub async fn accept(self) -> std::io::Result<NamedPipeServer> {
@@ -907,23 +903,25 @@ mod channel {
 
 #[cfg(unix)]
 mod channel {
-    use std::os::unix::fs::PermissionsExt;
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+    use std::process::Stdio;
 
-    use tokio::net::{UnixListener, UnixStream};
-
-    pub struct Listener(UnixListener, std::path::PathBuf);
+    pub struct Listener(tokio::net::UnixStream);
 
     impl Listener {
-        pub fn bind(name: &str) -> std::io::Result<Self> {
-            let listener = UnixListener::bind(name)?;
-            std::fs::set_permissions(name, std::fs::Permissions::from_mode(0o600))?;
-            Ok(Self(listener, name.into()))
+        pub fn bind(_name: &str, token: &str) -> std::io::Result<(Self, Stdio)> {
+            let (mut shell, core) = UnixStream::pair()?;
+            // Only the child inherits this endpoint. The 32-byte token precedes the JSON-RPC stream.
+            shell.write_all(token.as_bytes())?;
+            shell.set_nonblocking(true)?;
+            let stream = tokio::net::UnixStream::from_std(shell)?;
+            Ok((Self(stream), Stdio::from(OwnedFd::from(core))))
         }
 
-        pub async fn accept(self) -> std::io::Result<UnixStream> {
-            let (stream, _) = self.0.accept().await?;
-            let _ = std::fs::remove_file(&self.1);
-            Ok(stream)
+        pub async fn accept(self) -> std::io::Result<tokio::net::UnixStream> {
+            Ok(self.0)
         }
     }
 }

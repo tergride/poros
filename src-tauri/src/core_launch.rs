@@ -7,11 +7,12 @@ use std::path::Path;
 
 use tokio::process::{Child, Command};
 
-/// The arguments of the core: its channel, the token the shell greets it with, the data folder, the app's version,
+/// The launch parameters of the core: its channel, the token the shell greets it with, the data folder, the app's version,
 /// the shell's process and account, the core it replaces, which it waits for, the window that installed the update
 /// this shell started after, and a test's release feed.
 pub struct Arguments<'a> {
     pub channel: &'a str,
+    #[cfg(windows)]
     pub token: &'a str,
     pub data_dir: &'a Path,
     pub wait_pid: Option<u32>,
@@ -23,13 +24,13 @@ impl Arguments<'_> {
         let mut args = vec![
             "--pipe".to_string(),
             self.channel.to_string(),
-            "--token".to_string(),
-            self.token.to_string(),
             "--data-dir".to_string(),
             self.data_dir.display().to_string(),
             "--host-pid".to_string(),
             std::process::id().to_string(),
         ];
+        #[cfg(windows)]
+        args.extend(["--token".to_string(), self.token.to_string()]);
         #[cfg(windows)]
         if let Ok(sid) = pipe_security::user_sid() {
             args.push("--host-user".to_string());
@@ -127,11 +128,15 @@ impl Process {
 }
 
 /// Starts the core as a child, without a window.
-pub fn spawn(program: &Path, args: &Arguments) -> std::io::Result<Process> {
+pub fn spawn(
+    program: &Path,
+    args: &Arguments,
+    stdin: std::process::Stdio,
+) -> std::io::Result<Process> {
     let mut command = Command::new(program);
     command
         .args(args.list())
-        .stdin(std::process::Stdio::null())
+        .stdin(stdin)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);

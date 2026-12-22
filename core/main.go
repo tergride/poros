@@ -90,8 +90,7 @@ func writeHeapProfile() (string, error) {
 
 // options are what the shell passes: its channel and the token it will greet the core with, the data folder, the
 // app's version, its own process and account, the core this one replaces, the window that installed the update the
-// shell started after, and another release feed for tests. An elevated core gets no environment from its shell, so
-// all of it comes as arguments.
+// shell started after, and another release feed for tests. On Unix the socket itself carries the token.
 type options struct {
 	pipe           string
 	token          string
@@ -120,8 +119,9 @@ func parseOptions(args []string) (options, error) {
 	if err := flags.Parse(args); err != nil {
 		return opts, err
 	}
-	if opts.pipe == "" || opts.token == "" || opts.dataDir == "" {
-		return opts, errors.New("--pipe, --token and --data-dir are required")
+	inherited := runtime.GOOS != "windows" && opts.pipe == "@stdin"
+	if opts.pipe == "" || opts.dataDir == "" || inherited != (opts.token == "") {
+		return opts, errors.New("expected a channel, its matching token source and a data directory")
 	}
 	return opts, nil
 }
@@ -182,7 +182,30 @@ func runCore() {
 	if err != nil {
 		log.Fatalf("connect to the shell: %v", err)
 	}
+	if opts.token == "" {
+		opts.token, err = readLaunchToken(conn)
+		if err != nil {
+			conn.Close()
+			log.Fatalf("read launch token: %v", err)
+		}
+	}
 	serve(opts, conn)
+}
+
+func readLaunchToken(conn net.Conn) (string, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return "", err
+	}
+	var token [32]byte
+	if _, err := io.ReadFull(conn, token[:]); err != nil {
+		return "", err
+	}
+	for _, c := range token {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return "", errors.New("invalid launch token")
+		}
+	}
+	return string(token[:]), conn.SetReadDeadline(time.Time{})
 }
 
 // runLogonTask is the core that the task of rights at sign-in, which earlier versions made, starts with the highest
