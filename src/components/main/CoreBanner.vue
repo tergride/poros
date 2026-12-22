@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import { Banner, Button, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
-import { StatusNotAnswering } from '@/platform'
+import { StatusKeyUnavailable, StatusNotAnswering } from '@/platform'
 import { useCoreStore } from '@/stores/core'
 
 // The core after the first start, over the main list and the settings: stopped, starting again, or silent. While
@@ -17,6 +17,7 @@ const restarting = ref(false)
 
 const text = computed(() => {
   const status = core.status
+  if (status.reason === StatusKeyUnavailable) return t('boot.keyUnavailable')
   if (core.ready && core.loadFailed) return t('boot.loadFailed')
   if (status.state === 'ready') return status.reason === StatusNotAnswering ? t('boot.notAnswering') : ''
   if (status.state === 'starting') return t('boot.restarting')

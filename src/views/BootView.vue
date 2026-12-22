@@ -8,7 +8,7 @@ import mark from '@/assets/img/mark.png'
 import { Button } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useFailure } from '@/composables/useReason'
-import { StatusDataDamaged, appControls } from '@/platform'
+import { StatusDataDamaged, StatusKeyUnavailable, appControls } from '@/platform'
 import { useCoreStore } from '@/stores/core'
 
 const core = useCoreStore()
@@ -57,7 +57,7 @@ async function run(action: () => Promise<unknown>): Promise<void> {
         <LoaderCircle class="size-4 animate-spin" />{{ t('boot.starting') }}
       </p>
       <template v-else>
-        <p class="text-t2" data-testid="boot-state">{{ damaged ? t('boot.damaged') : t('boot.down') }}</p>
+        <p class="text-t2" data-testid="boot-state">{{ damaged ? t('boot.damaged') : core.status.reason === StatusKeyUnavailable ? t('boot.keyUnavailable') : t('boot.down') }}</p>
         <div class="flex flex-wrap justify-center gap-2">
           <Button v-if="damaged" variant="primary" :disabled="busy" data-testid="reset-data" @click="run(() => core.core().resetData())">
             <DatabaseBackup />{{ t('boot.resetData') }}

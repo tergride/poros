@@ -82,6 +82,7 @@
     "retry": "Retry",
     "starting": "Starting the core…",
     "down": "The Poros core has stopped.",
+    "keyUnavailable": "The profile key is unavailable. Unlock the system key store and retry. If the key is missing, open the profile in the original user account. Poros has not replaced the key.",
     "restart": "Restart the core",
     "notAnswering": "The Poros core is not answering. If it stays so, Poros restarts it by itself.",
     "restarting": "The Poros core is restarting…",

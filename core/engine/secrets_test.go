@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -240,6 +241,9 @@ func errorsOf(errs ...error) error {
 // A data folder brought from another computer: its data key does not open, so its secrets are lost and their
 // records wait for them, the start and the updates refuse with secrets_lost, and what is typed in again works.
 func TestSecretsOfAnotherComputer(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows opens a foreign DPAPI profile with missing secrets")
+	}
 	dir := tempDir(t)
 	e, _ := openTest(t, dir)
 	f := fillSecrets(t, e)
@@ -380,6 +384,9 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 
 // A backup made where secrets were lost restores with their records still waiting for them.
 func TestBackupKeepsLostSecrets(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows opens a foreign DPAPI profile with missing secrets")
+	}
 	dir := tempDir(t)
 	e, _ := openTest(t, dir)
 	f := fillSecrets(t, e)

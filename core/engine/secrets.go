@@ -2,7 +2,9 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -28,8 +30,10 @@ func boxOf(tx *bbolt.Tx) *secrets.Box {
 	return nil
 }
 
-// openDataKey opens the data key of the data file, or makes the first one. A key this computer cannot open, as one
-// the folder brought from another computer, gives way to a new one, and the secrets sealed under it are lost here.
+var ErrKeyUnavailable = errors.New("the profile key is unavailable")
+
+// Windows supports importing a foreign DPAPI file with missing credentials. On
+// Unix an unavailable key must never be treated as a request for a new one.
 func openDataKey(db *bbolt.DB) (*secrets.Box, error) {
 	var box *secrets.Box
 	err := db.Update(func(tx *bbolt.Tx) error {
@@ -42,6 +46,14 @@ func openDataKey(db *bbolt.DB) (*secrets.Box, error) {
 			if err == nil {
 				defer clear(key)
 				box, err = secrets.New(key)
+				if err == nil {
+					return nil
+				}
+			}
+			if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+				return ErrKeyUnavailable
+			}
+			if key != nil {
 				return err
 			}
 			log.Printf("secrets: the data key is of another computer (%v), so the secrets saved there stay unread", err)

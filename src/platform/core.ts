@@ -303,10 +303,11 @@ export interface CoreStatus {
    * data_damaged: the core cannot read its data file and waits for the user; not_answering: a ready core stopped
    * answering, and the shell starts it again if it stays so.
    */
-  reason?: typeof StatusDataDamaged | typeof StatusNotAnswering
+  reason?: typeof StatusDataDamaged | typeof StatusKeyUnavailable | typeof StatusNotAnswering
 }
 
 export const StatusDataDamaged = 'data_damaged'
+export const StatusKeyUnavailable = 'key_unavailable'
 export const StatusNotAnswering = 'not_answering'
 
 /** A JSON-RPC error from the core; `data.reason` is one of the Reason constants. */

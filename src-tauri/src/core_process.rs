@@ -43,10 +43,12 @@ const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
 const HEARTBEAT_MISSES: u32 = 3;
 /// The exit code of a core that cannot read its data file (core/main.go): starting it again changes nothing.
 const EXIT_DATA_DAMAGED: i64 = 4;
+const EXIT_KEY_UNAVAILABLE: i64 = 5;
 const DATA_FILE: &str = "poros.db";
 
 /// Why the core is not working, beyond its state: its data file is damaged, or it stopped answering.
 pub const REASON_DATA_DAMAGED: &str = "data_damaged";
+pub const REASON_KEY_UNAVAILABLE: &str = "key_unavailable";
 pub const REASON_NOT_ANSWERING: &str = "not_answering";
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -345,7 +347,11 @@ impl From<String> for Outcome {
 
 /// The end of a core whose process exited, with its last words; exit code 4 is a damaged data file.
 fn exited(exit: core_launch::Exit, stderr: &Mutex<VecDeque<String>>, data_dir: &Path) -> Outcome {
-    let kind = (exit.code == Some(EXIT_DATA_DAMAGED)).then_some(REASON_DATA_DAMAGED);
+    let kind = match exit.code {
+        Some(EXIT_DATA_DAMAGED) => Some(REASON_DATA_DAMAGED),
+        Some(EXIT_KEY_UNAVAILABLE) => Some(REASON_KEY_UNAVAILABLE),
+        _ => None,
+    };
     Outcome {
         reason: with_tail(exit.text, stderr, data_dir),
         kind,
@@ -392,8 +398,11 @@ async fn supervise(
             restarts = 0;
             continue;
         }
-        // Another start would read the same file: the user chooses between clean data and leaving it.
-        if outcome.kind == Some(REASON_DATA_DAMAGED) {
+        // A locked key store needs user action. Only a damaged file can be reset.
+        if matches!(
+            outcome.kind,
+            Some(REASON_DATA_DAMAGED | REASON_KEY_UNAVAILABLE)
+        ) {
             shared.report(CoreStatus {
                 state: CoreState::Down,
                 elevated: false,

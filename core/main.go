@@ -133,7 +133,8 @@ const (
 	exitDeadline = 15 * time.Second
 	logFile      = "core.log"
 	// exitDataDamaged tells the shell that the data file cannot be read: no restart helps, the user decides.
-	exitDataDamaged = 4
+	exitDataDamaged    = 4
+	exitKeyUnavailable = 5
 )
 
 // openLog appends to the log in the logs folder of the data folder: a core after a crash or a UAC prompt keeps what
@@ -280,6 +281,9 @@ func serve(opts options, conn net.Conn) {
 		log.Printf("open the data folder: %v", err)
 		if errors.Is(err, engine.ErrDataDamaged) {
 			os.Exit(exitDataDamaged)
+		}
+		if errors.Is(err, engine.ErrKeyUnavailable) {
+			os.Exit(exitKeyUnavailable)
 		}
 		os.Exit(1)
 	}
