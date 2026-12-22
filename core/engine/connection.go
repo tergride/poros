@@ -297,6 +297,9 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		return ConnectionState{}, err
 	}
 	if settings.Tun && !tunSupported {
+		if problems := tunPreflight(settings); problems != "" {
+			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
+		}
 		return ConnectionState{}, failure(ReasonTunUnavailable, "TUN is not available on this platform")
 	}
 	if settings.SystemProxy && !e.sysProxy.Supported() {

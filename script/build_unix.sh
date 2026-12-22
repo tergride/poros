@@ -40,7 +40,7 @@ export VITE_POROS_UNIX_VERSION="$version"
     flags="-w -s -X github.com/sagernet/sing-box/constant.Version=$singbox -X internal/godebug.defaultGODEBUG=multipathtcp=0 -checklinkname=0"
     go test -mod=readonly -tags "$tags" -timeout 90s ./internal/sysproxy
     go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine \
-        -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced)$'
+        -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced|TestTrustedNetworkTool|TestTunSubnetConflict)$'
     if [[ "${POROS_CHECK_TUN:-}" == 1 ]]; then
         go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -c -o "$out/handoff.test" ./internal/boxmain
         if [[ "$bundle" == deb ]]; then

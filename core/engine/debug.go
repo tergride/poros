@@ -56,6 +56,12 @@ func (e *Engine) DebugInfo() (string, error) {
 	fmt.Fprintf(&text, "Poros %s\n", version)
 	fmt.Fprintf(&text, "sing-box %s, Xray %s, %s\n", info.SingBox, info.Xray, runtime.Version())
 	fmt.Fprintf(&text, "%s %s, %s, administrator rights: %t\n", osName, osVersion(), runtime.GOARCH, info.Elevated)
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		fmt.Fprintf(&text, "TUN supported: %t, system proxy supported: %t\n", info.TunSupported, info.SystemProxySupported)
+		if problems := tunPreflight(settings); problems != "" {
+			fmt.Fprintf(&text, "TUN preflight: %s\n", problems)
+		}
+	}
 	fmt.Fprintf(&text, "Connection: %s", state.State)
 	if state.Error != "" {
 		fmt.Fprintf(&text, ", error %s", state.Error)

@@ -5,6 +5,8 @@ package engine
 import (
 	"bytes"
 	"errors"
+	"net"
+	"net/netip"
 	"path/filepath"
 	"testing"
 
@@ -12,6 +14,30 @@ import (
 
 	"PorosCore/internal/sysproxy"
 )
+
+func TestTunSubnetConflict(t *testing.T) {
+	v4 := netip.MustParsePrefix("172.19.1.1/24")
+	v6 := netip.MustParsePrefix("fdfe:dcba:9877::1/96")
+	for _, tc := range []struct {
+		assigned string
+		conflict bool
+	}{
+		{"172.19.0.2/16", true},
+		{"172.19.1.99/32", true},
+		{"172.19.2.1/24", false},
+		{"fdfe:dcba:9877::2/128", true},
+		{"fdfe:dcba:9877::1:0:0/96", false},
+	} {
+		ip, network, err := net.ParseCIDR(tc.assigned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		network.IP = ip
+		if conflictsWithTun([]net.Addr{network}, v4, v6) != tc.conflict {
+			t.Errorf("incorrect conflict for %s", tc.assigned)
+		}
+	}
+}
 
 func TestUnavailableKeyIsNotReplaced(t *testing.T) {
 	dir := t.TempDir()
