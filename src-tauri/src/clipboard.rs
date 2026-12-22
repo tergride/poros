@@ -4,8 +4,31 @@
 #[cfg(windows)]
 pub use windows::write;
 
-/// Linux and Android get their clipboard later.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn write(text: &str) -> std::io::Result<()> {
+    if text.contains('\0') || text.len() > i32::MAX as usize {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(text);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn write(text: &str) -> std::io::Result<()> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_foundation::NSString;
+
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // The string type is an immutable constant exported by AppKit.
+    if board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("could not write to the pasteboard"))
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn write(_text: &str) -> std::io::Result<()> {
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }

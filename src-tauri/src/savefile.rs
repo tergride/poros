@@ -63,8 +63,142 @@ pub fn save(
     Ok(Some(path))
 }
 
-/// Linux and Android ask their own way, later.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn choose(app: &tauri::AppHandle, name: &str, kind: &str) -> io::Result<Option<PathBuf>> {
+    if matches!(name, "" | "." | "..")
+        || name.contains(['/', '\\'])
+        || name.contains(char::is_control)
+        || kind.contains(char::is_control)
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    choose_path(app, name, kind)
+}
+
+#[cfg(target_os = "linux")]
+fn choose_path(app: &tauri::AppHandle, name: &str, kind: &str) -> io::Result<Option<PathBuf>> {
+    use gtk::prelude::*;
+    use tauri::Manager;
+
+    let owner = app
+        .get_webview_window("main")
+        .and_then(|w| w.gtk_window().ok())
+        .ok_or_else(|| io::Error::other("missing parent window"))?;
+    let dialog = gtk::FileChooserNative::new(
+        Some(kind),
+        Some(&owner),
+        gtk::FileChooserAction::Save,
+        None,
+        None,
+    );
+    dialog.set_modal(true);
+    dialog.set_current_name(name);
+    dialog.set_do_overwrite_confirmation(true);
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(kind));
+    filter.add_pattern("*.json");
+    dialog.add_filter(filter);
+    match dialog.run() {
+        gtk::ResponseType::Accept => dialog
+            .filename()
+            .map(Some)
+            .ok_or_else(|| io::Error::other("expected a local file")),
+        gtk::ResponseType::Cancel | gtk::ResponseType::DeleteEvent => Ok(None),
+        _ => Err(io::Error::other("save dialog failed")),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn choose_path(_: &tauri::AppHandle, name: &str, kind: &str) -> io::Result<Option<PathBuf>> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK, NSSavePanel};
+    use objc2_foundation::NSString;
+
+    let main = MainThreadMarker::new().ok_or_else(|| io::Error::other("expected main thread"))?;
+    let panel = NSSavePanel::savePanel(main);
+    panel.setTitle(Some(&NSString::from_str(kind)));
+    panel.setNameFieldStringValue(&NSString::from_str(name));
+    panel.setCanCreateDirectories(true);
+    let response = panel.runModal();
+    if response == NSModalResponseCancel {
+        return Ok(None);
+    }
+    if response != NSModalResponseOK {
+        return Err(io::Error::other("save dialog failed"));
+    }
+    panel
+        .URL()
+        .and_then(|url| url.to_file_path())
+        .map(Some)
+        .ok_or_else(|| io::Error::other("expected a local file"))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn write_private(path: &std::path::Path, text: &str) -> io::Result<()> {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let directory = path
+        .parent()
+        .filter(|p| p.is_absolute())
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let replace = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => true,
+        Ok(_) => return Err(io::ErrorKind::InvalidInput.into()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+        Err(err) => return Err(err),
+    };
+    // A backup may contain credentials. Never write into a preexisting inode
+    // with unknown permissions or truncate an existing backup on a failed write.
+    let nonce = getrandom::u64().map_err(|_| io::Error::other("could not create export"))?;
+    let temporary = directory.join(format!(".poros-{nonce:x}.tmp"));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        if replace {
+            fs::rename(&temporary, path)
+        } else {
+            fs::hard_link(&temporary, path)
+        }
+    })();
+    let _ = fs::remove_file(temporary);
+    result
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn exports_are_private_and_reject_links() {
+        let dir =
+            std::env::temp_dir().join(format!("poros-export-{:x}", getrandom::u64().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("backup.json");
+        let alias = dir.join("old.json");
+        write_private(&path, "first").unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        write_private(&path, "second").unwrap();
+        assert_eq!(fs::read_to_string(&alias).unwrap(), "first");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        fs::remove_file(&alias).unwrap();
+        symlink(&path, &alias).unwrap();
+        assert!(write_private(&alias, "third").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn save(
     _owner: isize,
     _name: &str,

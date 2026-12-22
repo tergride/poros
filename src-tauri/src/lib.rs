@@ -221,8 +221,23 @@ fn app_capture_exclude(app: AppHandle, on: bool) -> Result<(), String> {
     screen::exclude_from_capture(&window, on).map_err(|e| e.to_string())
 }
 
-/// Asks where to save a file the interface made, a backup, and writes it there: the path, or None when the user
-/// cancels. The window of the system waits for the user off the main thread.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn desktop_ui<T: Send + 'static>(
+    app: AppHandle,
+    action: impl FnOnce(&AppHandle) -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(action(&handle));
+    })
+    .map_err(|error| error.to_string())?;
+    rx.await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+/// Only the native dialog selects a destination. Cancellation never writes a file.
 #[tauri::command]
 async fn app_save_file(
     app: AppHandle,
@@ -235,18 +250,30 @@ async fn app_save_file(
         .get_webview_window("main")
         .and_then(|w| w.hwnd().ok())
         .map_or(0, |h| h.0 as isize);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let owner = {
         let _ = &app;
         0
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let task = {
+        let Some(path) = desktop_ui(app, move |app| savefile::choose(app, &name, &kind)).await?
+        else {
+            return Ok(None);
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            savefile::write_private(&path, &text)?;
+            Ok::<_, std::io::Error>(Some(path))
+        })
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let task = tauri::async_runtime::spawn_blocking(move || {
         savefile::save(owner, &name, &kind, "*.json", &text)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map(|path| path.map(|p| p.display().to_string()))
-    .map_err(|e| e.to_string())
+    });
+    task.await
+        .map_err(|e| e.to_string())?
+        .map(|path| path.map(|p| p.display().to_string()))
+        .map_err(|e| e.to_string())
 }
 
 /// The actions whose shortcut Windows refused: another program holds it.
@@ -257,8 +284,16 @@ fn hotkeys_failed(shell: tauri::State<'_, Shell>) -> Vec<String> {
 
 /// Puts text on the clipboard; the tray copies codes of OTP with it while the window is hidden.
 #[tauri::command]
-async fn app_copy(text: String) -> Result<(), String> {
-    blocking_io(move || clipboard::write(&text).map_err(|e| e.to_string())).await
+async fn app_copy(app: AppHandle, text: String) -> Result<(), String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        desktop_ui(app, move |_| clipboard::write(&text)).await
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = app;
+        blocking_io(move || clipboard::write(&text).map_err(|e| e.to_string())).await
+    }
 }
 
 #[tauri::command]
