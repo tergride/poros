@@ -1,0 +1,16 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "bundle": {
+    "active": true,
+    "publisher": "Poros",
+    "icon": ["../deployment/icons/icon.png", "../deployment/icons/icon.icns"],
+    "externalBin": ["../deployment/PorosCore"],
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
+}

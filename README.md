@@ -84,9 +84,18 @@ Poros adds nothing on its own: the link opens the add dialog with the URL filled
 
 ### Building
 
-The [Desktop build](.github/workflows/desktop.yml) workflow builds Windows x64 on pushes to `dev` except changes limited to the READMEs and `e2e/`. It also supports manual runs once the workflow is on the default branch. Download `Poros-windows-amd64-<commit SHA>` from the run for up to three days. It contains the portable ZIP, the self-extracting EXE and `latest.json`. These test builds use the version from the changelog and may differ from the published release. The workflow cannot publish releases.
+The [Desktop build](.github/workflows/desktop.yml) workflow runs on pushes to `dev` except changes limited to the READMEs and `e2e/`. It also supports manual runs once the workflow is on the default branch. Download `Poros-<platform>-<commit SHA>` from the run for up to three days. These test builds may differ from the published release. The workflow cannot publish releases.
 
-Local builds need the VS 2022 Build Tools C++ workload and the WebView2 Runtime, plus Go, Rust with the MSVC target and Node.js. The script uses the current environment by default. To use a single tools folder, put the tools under `go\go`, `gopath`, `rust` (with `rustup` and `cargo` inside) and `node`.
+| Platform | Package |
+|---|---|
+| `windows-amd64` | Portable ZIP, self-extracting EXE and `latest.json` |
+| `linux-amd64` | DEB built on Ubuntu 24.04 for Intel and AMD x64 |
+| `darwin-amd64` | DMG for Intel Macs |
+| `darwin-arm64` | DMG for Apple Silicon |
+
+Linux and macOS builds are experimental. Use test data only. System proxy, TUN, Kill switch, secret storage and updates are not ready for use on these platforms. The Mac app has an ad hoc signature and is not notarized. macOS may block it. Run `bash script/build_unix.sh` on a matching system with the tools and system libraries listed in the workflow to build the package and test communication with the bundled core.
+
+Local Windows builds need the VS 2022 Build Tools C++ workload and the WebView2 Runtime, plus Go, Rust with the MSVC target and Node.js. The script uses the current environment by default. To use a single tools folder, put the tools under `go\go`, `gopath`, `rust` (with `rustup` and `cargo` inside) and `node`.
 
 ```powershell
 script\build_windows.ps1 -Toolchain <folder>

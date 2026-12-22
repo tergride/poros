@@ -1,3 +1,5 @@
+//go:build windows
+
 // Package guard is the kill switch: a process with administrator rights that blocks every packet not sent by
 // Poros's core or routed into its TUN. An elevated core starts it with --guard for its Poros window, and it lives as
 // long as that window, not the core: the block outlasts a core that fails or is replaced, and any core of the

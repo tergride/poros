@@ -16,13 +16,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
-  windows:
-    name: Windows x64
-    runs-on: windows-2025
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            package: windows-amd64
+          - name: Linux x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            package: linux-amd64
+          - name: macOS Intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            package: darwin-amd64
+          - name: macOS Apple Silicon
+            runner: macos-15
+            target: aarch64-apple-darwin
+            package: darwin-arm64
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
       GOTOOLCHAIN: local
-      RUSTUP_TOOLCHAIN: 1.99.1-x86_64-pc-windows-msvc
+      RUSTUP_TOOLCHAIN: 1.99.1-${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,11 +60,18 @@ jobs:
           node-version: '26.15.0'
           cache: npm
 
-      - name: Set up Rust and check the resource compiler
+      - name: Check the resource compiler
+        if: runner.os == 'Windows'
+        run: windres.exe --version
+
+      - name: Install WebKitGTK and tray development libraries
+        if: runner.os == 'Linux'
         run: |
-          windres.exe --version
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --no-self-update
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Set up Rust
+        run: rustup toolchain install ${{ env.RUSTUP_TOOLCHAIN }} --profile minimal --no-self-update
 
       - name: Cache Cargo downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -56,18 +83,24 @@ jobs:
           key: cargo-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('src-tauri/Cargo.lock') }}
 
       - name: Build and verify the Windows package
+        if: runner.os == 'Windows'
         run: |
           ./script/release_windows.ps1 -PackageOnly
           ./script/test_windows_package.ps1
-          git diff --exit-code HEAD --
 
-      - name: Upload the Windows package
+      - name: Build and verify the Unix package
+        if: runner.os != 'Windows'
+        run: bash script/build_unix.sh ${{ matrix.package }}
+
+      - name: Check for changes to tracked files
+        run: git diff --exit-code HEAD --
+
+      - name: Upload the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Poros-windows-amd64-${{ github.sha }}
+          name: Poros-${{ matrix.package }}-${{ github.sha }}
           path: |
-            deployment/release/Poros-*-windows-amd64.zip
-            deployment/release/Poros-*-windows-amd64.exe
+            deployment/release/Poros-*-${{ matrix.package }}.*
             deployment/release/latest.json
           if-no-files-found: error
           compression-level: 0
