@@ -1,8 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CodeElevationCancelled, type CoreError } from '@/platform'
-import { ConnectionIdle, KillSwitchOff, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { ConnectionIdle, KillSwitchConnected, KillSwitchOff, MethodSubscriptionsAdd } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 import { useConnect } from './useConnect'
@@ -48,6 +48,36 @@ async function declining(core: ReturnType<typeof useCoreStore>, run: () => Promi
 
 describe('desktop capabilities', () => {
   beforeEach(() => setActivePinia(createPinia()))
+
+  it('keeps the previous modes if helper installation or the warning is declined', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing' }
+    const connect = useConnect()
+    await connect.chooseModes(true, false)
+    expect(connect.pendingTun).toEqual({ start: true, systemProxy: false })
+    connect.pendingTun = null
+    await connect.confirmTun()
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })
+    await connect.setTun(true)
+    const call = vi.spyOn(core.core(), 'call').mockRejectedValueOnce(new Error('declined'))
+    await expect(connect.confirmTun()).rejects.toThrow('declined')
+    call.mockRestore()
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })
+    expect(connect.helperBusy).toBe(false)
+  })
+
+  it('enables TUN without a system block only after consent and a successful helper check', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, canElevate: false, networkHelper: 'ready' }
+    const connect = useConnect()
+    await connect.setTun(true)
+    expect(core.settings?.tun).toBe(false)
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce(core.info)
+    await connect.confirmTun()
+    call.mockRestore()
+    expect(core.settings).toMatchObject({ tun: true, killSwitch: KillSwitchOff })
+    expect(core.status.elevated).toBe(false)
+  })
 
   it('keeps the core unprivileged and prevents unsupported mode changes', async () => {
     const core = await prepare({ runAsAdmin: true, systemProxy: false, autoConnect: false })

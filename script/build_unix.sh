@@ -112,7 +112,9 @@ Description: Open-source VPN and proxy client
  .
  Experimental build for testing only. System proxy requires GNOME with
  GSettings and dconf. Profiles require an unlocked Secret Service collection.
- TUN, system-wide traffic blocking and updates are not ready for use.
+ Experimental TUN requires the optional network helper, iproute2,
+ nftables and systemd-resolved. System-wide blocking and updates
+ are unavailable.
 EOF
     dpkg-deb --build --root-owner-group "$root" "$package.deb"
     dpkg-deb --info "$package.deb"

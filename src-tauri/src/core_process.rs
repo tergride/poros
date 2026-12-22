@@ -308,8 +308,9 @@ impl Core {
 }
 
 fn call_timeout(method: &str) -> Duration {
-    // The core bounds these operations to 60 and 180 seconds before committing their result.
+    // Allow time for the bounded operation in the core, including OS authorization.
     match method {
+        "network.helper" => Duration::from_secs(135),
         "warp.register" => Duration::from_secs(75),
         "servers.resolve" => Duration::from_secs(210),
         _ => CALL_TIMEOUT,
@@ -943,6 +944,7 @@ mod tests {
 
     #[test]
     fn slow_mutations_have_time_to_report_their_result() {
+        assert!(call_timeout("network.helper") > Duration::from_secs(120));
         assert!(call_timeout("servers.resolve") > Duration::from_secs(180));
         assert!(call_timeout("warp.register") > Duration::from_secs(60));
         assert_eq!(call_timeout("app.info"), CALL_TIMEOUT);

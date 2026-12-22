@@ -7,10 +7,12 @@ import { Button, Input, Select, Switch, Textarea } from '@/components/ui'
 import { useSetting } from '@/composables/useSetting'
 import { useSettingsBlock } from '@/composables/useSettingsBlock'
 import { TunBypassDefault, TunIPv4Default, TunIPv6Default } from '@/platform/core-types'
+import { useCoreStore } from '@/stores/core'
 
 // The TUN of the advanced mode: the adapter, its addresses and the ranges it keeps out. The adapter applies at once,
 // the addresses and the ranges on «Apply» of their cards; all of it comes with the next connection.
 const { t } = useI18n()
+const core = useCoreStore()
 const mtu = useSetting('tunMtu')
 const strictRoute = useSetting('tunStrictRoute')
 const routing = useSetting('tunRouting')
@@ -40,13 +42,14 @@ function defaultAddresses(): void {
         <span class="text-[12.5px] text-t2">MTU</span>
         <Select v-model="mtuText" :options="mtus" class="w-full" aria-label="MTU" data-testid="tun-mtu" />
       </div>
-      <label class="flex h-9 items-center gap-3">
+      <label v-if="core.info?.canElevate" class="flex h-9 items-center gap-3">
         <Switch v-model="strictRoute" aria-label="Strict Route" data-testid="tun-strict" />Strict Route
       </label>
+      <p v-else class="text-xs text-t3">{{ t('helper.dns') }}</p>
     </div>
     <label class="flex items-start gap-3 pt-3 pb-1">
       <Switch v-model="routing" aria-label="TUN Routing" data-testid="tun-routing" />
-      <span>TUN Routing<br /><span class="text-xs text-t3">{{ t('settings.tun.routingHint') }}</span></span>
+      <span>TUN Routing<br /><span class="text-xs text-t3">{{ t(core.info?.networkHelper ? 'settings.tun.desktopRoutingHint' : 'settings.tun.routingHint') }}</span></span>
     </label>
   </SettingsCard>
   <SettingsCard :title="t('settings.tun.addresses')" :block="addresses">

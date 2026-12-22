@@ -21,6 +21,7 @@ import type {
   TrafficQuery,
   ConnectionState,
   DNSObject,
+  NetworkAction,
   Endpoint,
   EndpointEntry,
   EndpointExport,
@@ -100,6 +101,7 @@ import {
   EventEndpointsChanged,
   MethodAppDebugInfo,
   MethodAppInfo,
+  MethodNetworkHelper,
   MethodBackupCreate,
   MethodBackupInspect,
   MethodBackupRestore,
@@ -188,6 +190,7 @@ import {
 /** What each method of core/engine/api.go takes and returns. */
 export interface CoreMethods {
   [MethodAppInfo]: { params: undefined; result: AppInfo }
+  [MethodNetworkHelper]: { params: NetworkAction; result: AppInfo }
   [MethodAppDebugInfo]: { params: undefined; result: string }
   [MethodSettingsGet]: { params: undefined; result: Settings }
   [MethodSettingsSet]: { params: Partial<Settings>; result: Settings }

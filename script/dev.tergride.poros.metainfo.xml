@@ -12,8 +12,8 @@
   <description>
     <p>Poros is an open-source VPN and proxy client. It supports profiles and subscriptions, server testing, and custom traffic routing.</p>
     <p xml:lang="ru">Poros — клиент VPN и прокси с открытым исходным кодом. Поддерживает профили и подписки, проверку серверов и настройку маршрутизации трафика.</p>
-    <p>Experimental Linux build. Use test data only. System proxy requires GNOME with GSettings and dconf. An unlocked Secret Service collection is required. TUN, system-wide traffic blocking and updates are not ready for use.</p>
-    <p xml:lang="ru">Экспериментальная сборка для Linux. Используйте только тестовые данные. Системный прокси требует GNOME с GSettings и dconf. Для профиля требуется разблокированное хранилище Secret Service. TUN, системная блокировка трафика и обновления ещё не готовы.</p>
+    <p>Experimental Linux build. Use test data only. System proxy requires GNOME with GSettings and dconf. An unlocked Secret Service collection is required. TUN requires the optional network helper. System-wide traffic blocking and updates are unavailable.</p>
+    <p xml:lang="ru">Экспериментальная сборка для Linux. Используйте только тестовые данные. Системный прокси требует GNOME с GSettings и dconf. Для профиля требуется разблокированное хранилище Secret Service. Для TUN нужен дополнительный сетевой помощник. Системная блокировка трафика и обновления недоступны.</p>
   </description>
   <launchable type="desktop-id">poros.desktop</launchable>
   <provides><binary>poros</binary></provides>

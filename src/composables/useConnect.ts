@@ -9,6 +9,7 @@ import {
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
+  MethodNetworkHelper,
   ReasonKillSwitchNeedsElevation,
   ReasonNeedsElevation,
   ReasonSpoofNeedsElevation,
@@ -44,6 +45,41 @@ export type RightsFor = 'tun' | 'killSwitch' | 'spoof'
 export const useConnect = defineStore('connect', () => {
   const core = useCoreStore()
   const modesOpen = ref(false)
+  const pendingTun = ref<{ start: boolean; systemProxy?: boolean } | null>(null)
+  const helperBusy = ref(false)
+
+  async function manageHelper(action: 'install' | 'remove' | 'check'): Promise<boolean> {
+    if (helperBusy.value) return false
+    helperBusy.value = true
+    try {
+      core.info = await core.core().call(MethodNetworkHelper, { action })
+      if (action === 'remove' && core.settings?.tun) await core.updateSettings({ tun: false })
+      return core.info.networkHelper === 'ready'
+    } finally {
+      helperBusy.value = false
+    }
+  }
+
+  function needsConsent(start: boolean, systemProxy?: boolean): boolean {
+    const helper = core.info?.networkHelper
+    if (!helper || (helper === 'ready' && core.settings?.killSwitch === KillSwitchOff)) return false
+    pendingTun.value = { start, systemProxy }
+    return true
+  }
+
+  async function confirmTun(): Promise<void> {
+    const request = pendingTun.value
+    if (!request || helperBusy.value) return
+    pendingTun.value = null
+    if (!(await manageHelper(core.info?.networkHelper === 'ready' ? 'check' : 'install'))) return
+    await core.updateSettings({
+      tun: true,
+      killSwitch: KillSwitchOff,
+      ...(request.systemProxy === undefined ? {} : { systemProxy: request.systemProxy }),
+    })
+    if (request.systemProxy !== undefined) modesChosen.value = true
+    if (request.start) await connect()
+  }
   const adminOpen = ref(false)
   const adminFor = ref<RightsFor>('tun')
   // The connection starts once the rights come, or without them on "Try without rights".
@@ -103,6 +139,7 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function connect(): Promise<void> {
+    if (core.settings?.tun && needsConsent(true)) return
     await core.core().call(MethodConnectionStart)
   }
 
@@ -153,8 +190,10 @@ export const useConnect = defineStore('connect', () => {
 
   async function chooseModes(tun: boolean, systemProxy: boolean): Promise<void> {
     if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
-    modesChosen.value = true
     modesOpen.value = false
+    if (tun && needsConsent(true, systemProxy)) return
+    if (tun && core.info?.networkHelper && !(await manageHelper('check'))) return
+    modesChosen.value = true
     await core.updateSettings({ tun, systemProxy })
     await start()
   }
@@ -239,6 +278,8 @@ export const useConnect = defineStore('connect', () => {
   /** The TUN switch: a running connection restarts with it, asking for rights first when they are missing. */
   async function setTun(on: boolean): Promise<void> {
     if (on && !core.info?.tunSupported) return
+    if (on && needsConsent(core.connection.state === ConnectionRunning)) return
+    if (on && core.info?.networkHelper && !(await manageHelper('check'))) return
     await core.updateSettings({ tun: on })
     if (core.connection.state !== ConnectionRunning) return
     if (on && core.info?.canElevate && !core.status.elevated) {
@@ -303,6 +344,10 @@ export const useConnect = defineStore('connect', () => {
 
   return {
     modesOpen,
+    pendingTun,
+    helperBusy,
+    confirmTun,
+    manageHelper,
     adminOpen,
     adminFor,
     tunFailed,

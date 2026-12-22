@@ -281,6 +281,22 @@
     "connect": "Connect",
     "none": "Without TUN and System"
   },
+  "helper": {
+    "title": "Poros network helper",
+    "installHint": "Poros needs administrator approval to install the TUN helper in a protected system folder. On Mac, move Poros to Applications first. The core and window keep running without administrator privileges.",
+    "warning": "System-wide Kill switch protection is unavailable. Apps may connect directly if the tunnel drops. Continuing turns off Kill switch in settings.",
+    "allow": "Enable TUN without Kill switch",
+    "installAndAllow": "Install and enable TUN without Kill switch",
+    "install": "Install",
+    "update": "Update",
+    "remove": "Remove",
+    "missing": "Required for TUN. Local and system proxies work without it.",
+    "ready": "Installed. Your system will request approval to configure the network when you connect.",
+    "outdated": "Update the helper before connecting with TUN.",
+    "mode": "Route traffic and DNS through TUN. The helper needs administrator approval to configure the network.",
+    "noGuard": "TUN runs without Kill switch on this system. Apps may connect directly if the tunnel drops.",
+    "dns": "DNS is configured for the session. Apps can still send direct DNS queries."
+  },
   "admin": {
     "title": "TUN needs administrator rights",
     "text": "TUN creates a network adapter in Windows, which only an administrator may do. The Poros core restarts with rights and connects to the server right away.",
@@ -323,7 +339,7 @@
     "how": "Set it in the program's proxy settings: type HTTP or SOCKS5, address {host}, port {port}. Or copy a ready link:",
     "copy": "Copy the {kind} link",
     "copied": "Copied",
-    "modes": "TUN and System need no such setting: TUN takes every program through Poros, System those that use the Windows proxy.",
+    "modes": "TUN and System need no such setting: TUN takes every program through Poros, System those that use the proxy.",
     "lan": "Devices in your network can connect to port {port} too, at this computer's address in the local network.",
     "lanOff": "Only this computer can connect. “Let other devices connect” in Connection opens it to other devices on the network."
   },
@@ -621,6 +637,7 @@
     "tun": {
       "adapter": "Adapter",
       "routingHint": "Subnets the preset sends direct are excluded at the level of Windows routes and go around the TUN. Rules above them by program or port no longer apply to these subnets.",
+      "desktopRoutingHint": "Subnets the preset sends directly bypass the TUN. Application and port rules no longer apply to those subnets.",
       "addresses": "Addresses",
       "addressesDefault": "Restore default addresses",
       "bypass": "Private range bypass",
@@ -1138,9 +1155,9 @@
     "port_poros": "the port of the local proxy is taken by another Poros on this computer, such as one of another Windows user",
     "tun_taken": "another Poros on this computer, such as one of another Windows user, has its TUN on. Windows has one set of routes for everyone, so only one can have a TUN: connect through System",
     "kill_switch_taken": "another Poros on this computer, such as one of another Windows user, holds a kill switch with TUN. Two blocks of Windows would shut out each other's connection, so this one did not turn on",
-    "tun_busy": "Windows still holds the TUN adapter of an earlier start. Try again; if that does not help, restart Windows",
+    "tun_busy": "the TUN interface is busy. Disconnect and try again",
     "system_proxy_failed": "the system proxy could not be set",
-    "tun_unavailable": "TUN is unavailable in this build. Turn off TUN to connect through a proxy",
+    "tun_unavailable": "TUN is unavailable. Check network helper approval, tunnel addresses and network diagnostics",
     "system_proxy_unavailable": "the system proxy is unavailable in this session. Turn off System to use the local proxy",
     "no_server": "no server is chosen",
     "server_unsupported": "Poros cannot connect to this server",

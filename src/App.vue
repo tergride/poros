@@ -114,7 +114,7 @@ async function addSubscription(): Promise<void> {
     <TitleBar
       :menu="withMenu"
       :elevated="core.status.elevated"
-      :kill-switch="core.info?.tunSupported ? core.settings?.killSwitch : undefined"
+      :kill-switch="core.info?.canElevate ? core.settings?.killSwitch : undefined"
       :kill-switch-blocking="killSwitchBlocking"
       :kill-switch-full="core.killSwitch.full"
       :kill-switch-compatible="core.killSwitch.compatible"
@@ -141,6 +141,16 @@ async function addSubscription(): Promise<void> {
     <RestartDialog />
     <ModeDialog />
     <UpdateDialog />
+    <Dialog v-if="connect.pendingTun" :open="true" :title="t('helper.title')" @update:open="connect.pendingTun = null">
+      <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t('helper.installHint') }}</p>
+      <p class="text-warn">{{ t('helper.warning') }}</p>
+      <template #footer>
+        <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" data-testid="confirm-network-helper" @click="attempt(() => connect.confirmTun())">
+          {{ t(core.info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow') }}
+        </Button>
+      </template>
+    </Dialog>
     <Dialog v-if="conflict" :open="true" :title="t('dataConflict.title')" @update:open="conflict = null">
       <div class="grid gap-2 text-t2">
         <p>{{ t('dataConflict.current') }}</p>

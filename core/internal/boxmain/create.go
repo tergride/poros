@@ -33,6 +33,10 @@ func Create(configContent []byte, onCreated func(*boxbox.Box), adjust ...func(*o
 	if err != nil {
 		return nil, nil, err
 	}
+	return create(ctx, options, onCreated, adjust...)
+}
+
+func create(ctx context.Context, options *option.Options, onCreated func(*boxbox.Box), adjust ...func(*option.Options)) (*boxbox.Box, context.CancelFunc, error) {
 	if disableColor {
 		if options.Log == nil {
 			options.Log = &option.LogOptions{}

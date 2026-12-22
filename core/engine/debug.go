@@ -58,7 +58,8 @@ func (e *Engine) DebugInfo() (string, error) {
 	fmt.Fprintf(&text, "%s %s, %s, administrator rights: %t\n", osName, osVersion(), runtime.GOARCH, info.Elevated)
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		fmt.Fprintf(&text, "TUN supported: %t, system proxy supported: %t\n", info.TunSupported, info.SystemProxySupported)
-		if problems := tunPreflight(settings); problems != "" {
+		fmt.Fprintf(&text, "Network helper: %s\n", info.NetworkHelper)
+		if problems := tunPreflight(settings); !state.Tun && problems != "" {
 			fmt.Fprintf(&text, "TUN preflight: %s\n", problems)
 		}
 	}

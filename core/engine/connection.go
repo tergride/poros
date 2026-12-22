@@ -26,6 +26,7 @@ import (
 	"PorosCore/internal/boxmain"
 	"PorosCore/internal/marker"
 	"PorosCore/internal/netmon"
+	"PorosCore/internal/network"
 	"PorosCore/internal/probe"
 	"PorosCore/internal/xray"
 	"PorosCore/profile"
@@ -73,6 +74,10 @@ type connection struct {
 }
 
 type runningConnection struct {
+	network interface {
+		Close() error
+		Lost() <-chan struct{}
+	}
 	box    *boxbox.Box
 	cancel context.CancelFunc
 	xray   *core.Instance
@@ -296,11 +301,13 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if err != nil {
 		return ConnectionState{}, err
 	}
-	if settings.Tun && !tunSupported {
+	if settings.Tun && !windowsTun {
 		if problems := tunPreflight(settings); problems != "" {
 			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
 		}
-		return ConnectionState{}, failure(ReasonTunUnavailable, "TUN is not available on this platform")
+		if settings.KillSwitch != KillSwitchOff || network.Status() != "ready" || netmon.DefaultInterface() == nil {
+			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN requires an installed helper, an active network and Kill switch off")
+		}
 	}
 	if settings.SystemProxy && !e.sysProxy.Supported() {
 		return ConnectionState{}, failure(ReasonSystemProxyUnavailable, "the system proxy is not available in this session")
@@ -348,7 +355,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if settings.Tun && marker.Taken(marker.Tun) {
 		return ConnectionState{}, tunTaken()
 	}
-	if settings.Tun && !elevated() {
+	if settings.Tun && windowsTun && !elevated() {
 		return ConnectionState{}, failure(ReasonNeedsElevation, "TUN needs administrator rights")
 	}
 	tune := tuningOf(settings)
@@ -372,13 +379,13 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		return ConnectionState{}, err
 	}
 	e.clearFailure()
-	if settings.Tun && !waitTunGone(ctx, tunGoneTimeout) {
+	if settings.Tun && windowsTun && !waitTunGone(ctx, tunGoneTimeout) {
 		if ctx.Err() != nil {
 			return ConnectionState{}, ctx.Err()
 		}
 		return ConnectionState{}, failure(ReasonTunBusy, "Windows still holds the TUN adapter of an earlier start; try again, or restart Windows if it stays")
 	}
-	if settings.Tun {
+	if settings.Tun && windowsTun {
 		if removed, err := removeStaleTun(); err != nil {
 			log.Printf("connection: the TUN adapter an earlier run left behind could not be removed: %v", err)
 		} else if removed {
@@ -507,8 +514,12 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 			box.Router().AppendTracker(history)
 		}
 	}
-	running.box, running.cancel, err = boxmain.Create(singBox, trackTraffic)
-	if err != nil && settings.Tun && tunFailed(err) && ctx.Err() == nil {
+	if settings.Tun && !windowsTun {
+		err = running.openTunnel(ctx, singBox, trackTraffic)
+	} else {
+		running.box, running.cancel, err = boxmain.Create(singBox, trackTraffic)
+	}
+	if err != nil && settings.Tun && windowsTun && tunFailed(err) && ctx.Err() == nil {
 		// Windows may have stalled on the adapter, as on bringing back one left behind: Wintun removes it on the
 		// failure, and a second try makes a new one.
 		log.Printf("connection: the TUN did not open, trying once more: %v", err)
@@ -524,9 +535,15 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		if ctx.Err() != nil {
 			return ConnectionState{}, ctx.Err()
 		}
+		if settings.Tun && !windowsTun {
+			return ConnectionState{}, failure(ReasonTunUnavailable, "%v", err)
+		}
 		return ConnectionState{}, failure(ReasonStartFailed, "sing-box: %v", err)
 	}
 	e.conn.running = running
+	if running.network != nil {
+		go e.watchNetwork(running)
+	}
 	if running.tun {
 		e.noteTun()
 	}
@@ -643,10 +660,28 @@ func (e *Engine) stopRunning(keepProxy bool) error {
 	case <-time.After(stopTimeout):
 		errs = append(errs, errors.New("the connection did not close in time"))
 	}
+	if running.network != nil {
+		errs = append(errs, running.network.Close())
+	}
 	// Even a box that has not closed lets go: the next start of this core must not take its own marks for another
 	// Poros's, and a TUN still there is waited for as an earlier one.
 	running.marks.release()
 	return errors.Join(errs...)
+}
+
+func (e *Engine) watchNetwork(r *runningConnection) {
+	<-r.network.Lost()
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	if e.conn.running != r {
+		return
+	}
+	_ = e.stopRunning(false)
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if e.conn.state.State == ConnectionRunning {
+		e.setState(ConnectionState{State: ConnectionIdle, Error: ReasonTunUnavailable, ErrorText: "network helper stopped"})
+	}
 }
 
 // syncSystemProxy sets or clears the system proxy of a running connection or refusal after the setting changed.

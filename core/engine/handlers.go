@@ -9,23 +9,57 @@ import (
 	"github.com/xtls/xray-core/core"
 
 	"PorosCore/internal/jsonrpc"
+	"PorosCore/internal/network"
 	"PorosCore/profile"
 )
 
-const tunSupported = runtime.GOOS == "windows"
+const windowsTun = runtime.GOOS == "windows"
 
 func (e *Engine) Info() AppInfo {
+	helper := network.Status()
 	return AppInfo{
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
-		TunSupported: tunSupported, SystemProxySupported: e.sysProxy.Supported(),
+		TunSupported: windowsTun || helper != "", NetworkHelper: helper, SystemProxySupported: e.sysProxy.Supported(),
 	}
+}
+
+func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, error) {
+	if p.Action != "check" && p.Action != "install" && p.Action != "remove" {
+		return AppInfo{}, jsonrpc.Failed(ReasonInvalidValue, "unknown network action")
+	}
+	if network.Status() == "" {
+		return AppInfo{}, jsonrpc.Failed(ReasonTunUnavailable, "network helper unavailable")
+	}
+	if p.Action != "remove" {
+		s, err := e.Settings()
+		if err != nil {
+			return AppInfo{}, err
+		}
+		if problems := tunPreflight(s); problems != "" {
+			return AppInfo{}, jsonrpc.Failed(ReasonTunUnavailable, "%s", problems)
+		}
+	}
+	if p.Action != "check" {
+		if !e.conn.lifecycle.TryLock() {
+			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "connection busy")
+		}
+		defer e.conn.lifecycle.Unlock()
+		if e.conn.running != nil && e.conn.running.tun {
+			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "disconnect TUN first")
+		}
+		if err := network.Manage(ctx, p.Action); err != nil {
+			return AppInfo{}, jsonrpc.Failed(ReasonTunUnavailable, "%v", err)
+		}
+	}
+	return e.Info(), nil
 }
 
 // Handlers maps the methods of api.go onto the engine.
 func (e *Engine) Handlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
 		MethodAppInfo:             noParams(func() (AppInfo, error) { return e.Info(), nil }),
+		MethodNetworkHelper:       withContext(e.networkHelper),
 		MethodAppHandOver:         noParams(func() (any, error) { e.HandOver(); return nil, nil }),
 		MethodAppDebugInfo:        noParams(e.DebugInfo),
 		MethodSettingsGet:         noParams(e.Settings),

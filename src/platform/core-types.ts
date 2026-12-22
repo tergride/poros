@@ -18,7 +18,14 @@ export interface AppInfo {
   elevated: boolean;
   canElevate: boolean;
   tunSupported: boolean;
+  /**
+   * Empty on platforms without an optional helper, otherwise missing, outdated or ready.
+   */
+  networkHelper: string;
   systemProxySupported: boolean;
+}
+export interface NetworkAction {
+  action: string;
 }
 /**
  * Settings are the user's choices the core keeps between runs.
@@ -1999,6 +2006,10 @@ export const CleanupProfile = "profile";
  * Methods the core answers.
  */
 export const MethodAppInfo = "app.info";
+/**
+ * Methods the core answers.
+ */
+export const MethodNetworkHelper = "network.helper";
 /**
  * MethodAppDebugInfo gives the versions, the system and the settings as text for a report, without links,
  * keys and the user's addresses.

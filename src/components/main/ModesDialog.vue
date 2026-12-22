@@ -36,7 +36,7 @@ watch(
           <strong class="mb-0.5 flex items-center gap-1.5 font-medium">
             TUN<ShieldAlert v-if="core.info?.canElevate && !core.status.elevated" class="size-3.5 text-warn" />
           </strong>
-          <span class="text-xs text-t3">{{ t(core.info?.tunSupported ? 'modes.tun' : 'modes.tunUnavailable') }}</span>
+          <span class="text-xs text-t3">{{ t(core.info?.networkHelper ? 'helper.mode' : core.info?.tunSupported ? 'modes.tun' : 'modes.tunUnavailable') }}</span>
         </span>
       </label>
       <label class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">

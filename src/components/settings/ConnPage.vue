@@ -6,6 +6,7 @@ import AdminDialog from '@/components/main/AdminDialog.vue'
 import OptionRow from '@/components/settings/OptionRow.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Button, Segmented, Switch } from '@/components/ui'
+import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useSetting, useSettingAction } from '@/composables/useSetting'
 import { useSettingsPage } from '@/composables/useSettingsBlock'
@@ -17,6 +18,7 @@ import { useUiStore } from '@/stores/ui'
 const core = useCoreStore()
 const ui = useUiStore()
 const connect = useConnect()
+const attempt = useAttempt()
 const { t } = useI18n()
 const allowLan = useSetting('allowLan')
 const checkIp = useSetting('checkIp')
@@ -38,14 +40,22 @@ const killSwitch = useSettingAction('killSwitch', (mode) => connect.setKillSwitc
   <h2 class="mb-1 font-disp text-[19px] font-normal">{{ t('settings.nav.conn') }}</h2>
   <p class="mb-4 max-w-[640px] text-t2">{{ t('settings.conn.lead') }}</p>
   <SettingsCard>
+    <OptionRow v-if="core.info?.networkHelper" :title="t('helper.title')" :hint="t(`helper.${core.info.networkHelper}`)" :note="t('helper.installHint')">
+      <Button v-if="core.info.networkHelper !== 'ready'" size="sm" :disabled="connect.helperBusy" data-testid="helper-install" @click="attempt(() => connect.manageHelper('install'))">
+        {{ t(core.info.networkHelper === 'missing' ? 'helper.install' : 'helper.update') }}
+      </Button>
+      <Button v-if="core.info.networkHelper !== 'missing'" size="sm" :disabled="connect.helperBusy || core.connection.tun" data-testid="helper-remove" @click="attempt(() => connect.manageHelper('remove'))">
+        {{ t('helper.remove') }}
+      </Button>
+    </OptionRow>
     <OptionRow
       :title="t('settings.conn.killSwitch')"
-      :hint="core.info?.tunSupported ? t(`settings.conn.killSwitchHint.${killSwitch}`) : t('modes.proxyOnly')"
-      :note="core.info?.tunSupported ? t('settings.conn.killSwitchNote') : undefined"
+      :hint="core.info?.canElevate ? t(`settings.conn.killSwitchHint.${killSwitch}`) : t(core.info?.networkHelper && core.settings?.tun ? 'helper.noGuard' : 'modes.proxyOnly')"
+      :note="core.info?.canElevate ? t('settings.conn.killSwitchNote') : undefined"
       :shield="core.info?.canElevate && !core.status.elevated && !!core.settings?.tun"
       data-testid="kill-switch"
     >
-      <Segmented v-model="killSwitch" :options="modes" :aria-label="t('settings.conn.killSwitch')" />
+      <Segmented v-if="!core.info?.networkHelper || !core.settings?.tun" v-model="killSwitch" :options="modes" :aria-label="t('settings.conn.killSwitch')" />
     </OptionRow>
     <OptionRow :title="t('settings.conn.proxy')" :hint="t('settings.conn.proxyHint', { address: `${localProxyHost}:${core.proxyPort}` })">
       <Button size="sm" data-testid="conn-proxy" @click="ui.proxy = true">{{ t('settings.conn.proxyShow') }}</Button>

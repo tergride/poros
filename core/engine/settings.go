@@ -94,6 +94,9 @@ func (e *Engine) setSettings(settings Settings) (Settings, error) {
 		if previous, err = readSettings(tx); err != nil {
 			return err
 		}
+		if !windowsTun && settings.Tun && settings.KillSwitch != KillSwitchOff && settings.KillSwitch != previous.KillSwitch {
+			return jsonrpc.Failed(ReasonTunUnavailable, "system kill switch unavailable with TUN")
+		}
 		return e.writeSettings(tx, settings)
 	}); err != nil {
 		return Settings{}, err

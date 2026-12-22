@@ -228,10 +228,11 @@ func contractMethods() map[string]contractMethod {
 	none := contractMethod{}
 	net := contractMethod{onNet: true}
 	return map[string]contractMethod{
-		MethodAppInfo:      none,
-		MethodAppHandOver:  none,
-		MethodAppDebugInfo: none,
-		MethodSettingsGet:  none,
+		MethodAppInfo:       none,
+		MethodNetworkHelper: {params: NetworkAction{}, base: func(*contractFuzz) any { return NetworkAction{Action: "check"} }},
+		MethodAppHandOver:   none,
+		MethodAppDebugInfo:  none,
+		MethodSettingsGet:   none,
 		MethodSettingsSet: {params: Settings{}, sanitize: sanitizeSettings, base: func(f *contractFuzz) any {
 			s, _ := f.store.Settings()
 			switch f.r.IntN(5) {

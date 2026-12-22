@@ -12,43 +12,11 @@ import (
 
 	"PorosCore/internal/boxbox"
 
-	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/adapter/inbound"
-	C "github.com/sagernet/sing-box/constant"
-	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	tunin "github.com/sagernet/sing-box/protocol/tun"
-	tun "github.com/sagernet/sing-tun"
-	"github.com/sagernet/sing/service"
 	"golang.org/x/sys/unix"
 )
 
-// This test double is scoped to the TUN inbound. An unexpected platform
-// call should fail the test, not change the behavior of other components.
-type externalTunTest struct {
-	adapter.PlatformInterface
-	fd   int
-	name string
-}
-
-func (*externalTunTest) UsePlatformInterface() bool                             { return true }
-func (*externalTunTest) UnderNetworkExtension() bool                            { return false }
-func (*externalTunTest) UnderAppStore() bool                                    { return false }
-func (*externalTunTest) UsePlatformAutoRedirect() bool                          { return false }
-func (*externalTunTest) ProcessPlatformOptions(option.TunPlatformOptions) error { return nil }
-
-func (p *externalTunTest) OpenInterface(options *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
-	if p.fd < 3 || options.Name != p.name || options.AutoRoute {
-		return nil, errors.New("unexpected external interface request")
-	}
-	options.FileDescriptor = p.fd
-	options.EXP_ExternalConfiguration = true
-	device, err := tun.New(*options)
-	if err == nil {
-		p.fd = -1
-	}
-	return device, err
-}
+var testProbe func(int) error
 
 func TestExternalTunHandoff(t *testing.T) {
 	if os.Getenv("POROS_TEST_TUN_HANDOFF") != "1" {
@@ -73,13 +41,16 @@ func TestExternalTunHandoff(t *testing.T) {
 	}
 	fd := fds[0]
 	unix.CloseOnExec(fd)
-	p := &externalTunTest{fd: fd}
+	p := &externalTun{fd: fd}
 	defer func() {
 		if p.fd >= 0 {
 			_ = unix.Close(p.fd)
 		}
 	}()
 	p.name, err = handedOffName(fd)
+	if err == nil && testProbe != nil {
+		err = testProbe(fd)
+	}
 	if err != nil || p.name == "" {
 		t.Fatalf("invalid interface: %v", err)
 	}
@@ -89,11 +60,7 @@ func TestExternalTunHandoff(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(newBoxContext())
 	defer cancel()
-	registry := service.FromContext[adapter.InboundRegistry](ctx).(*inbound.Registry)
-	inbound.Register[option.TunInboundOptions](registry, C.TypeTun, func(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TunInboundOptions) (adapter.Inbound, error) {
-		local := service.ContextWith[adapter.PlatformInterface](service.ExtendContext(ctx), p)
-		return tunin.NewInbound(local, router, logger, tag, options)
-	})
+	registerTunnel(ctx, p)
 	opts, err := parseConfig(ctx, []byte(`{
 		"inbounds":[{"type":"tun","tag":"tun-in","address":["192.0.2.1/29"],"mtu":1500,"auto_route":false}],
 		"outbounds":[{"type":"direct","tag":"local"}],

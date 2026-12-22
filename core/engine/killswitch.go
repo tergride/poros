@@ -507,7 +507,7 @@ func (e *Engine) startRefusal(settings Settings) {
 		preset = config.Preset{Name: "Refusal", DefaultOutbound: config.OutboundProxy}
 	}
 	tun := false
-	if settings.Tun && tunSupported {
+	if settings.Tun && windowsTun {
 		// The block holds while the TUN comes up, and alone if it cannot. The TUN of another Poros on the computer
 		// leaves the refusal without one.
 		_ = e.armBlock()

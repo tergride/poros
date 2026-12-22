@@ -11,10 +11,16 @@ type AppInfo struct {
 	Xray    string `json:"xray"`
 	DataDir string `json:"dataDir"`
 	// Capabilities belong to this session, independently of saved settings.
-	Elevated             bool `json:"elevated"`
-	CanElevate           bool `json:"canElevate"`
-	TunSupported         bool `json:"tunSupported"`
-	SystemProxySupported bool `json:"systemProxySupported"`
+	Elevated     bool `json:"elevated"`
+	CanElevate   bool `json:"canElevate"`
+	TunSupported bool `json:"tunSupported"`
+	// Empty on platforms without an optional helper, otherwise missing, outdated or ready.
+	NetworkHelper        string `json:"networkHelper"`
+	SystemProxySupported bool   `json:"systemProxySupported"`
+}
+
+type NetworkAction struct {
+	Action string `json:"action"`
 }
 
 // Settings are the user's choices the core keeps between runs.
@@ -1373,7 +1379,8 @@ const (
 
 // Methods the core answers.
 const (
-	MethodAppInfo = "app.info"
+	MethodAppInfo       = "app.info"
+	MethodNetworkHelper = "network.helper"
 	// MethodAppDebugInfo gives the versions, the system and the settings as text for a report, without links,
 	// keys and the user's addresses.
 	MethodAppDebugInfo = "app.debugInfo"

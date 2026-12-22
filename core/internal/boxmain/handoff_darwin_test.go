@@ -5,24 +5,13 @@ package boxmain
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"net"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-func handedOffName(fd int) (string, error) {
-	// SYSPROTO_CONTROL and UTUN_OPT_IFNAME.
-	name, err := unix.GetsockoptString(fd, 2, 2)
-	if err != nil {
-		return "", err
-	}
-	if err := probeUtun(fd); err != nil {
-		return "", fmt.Errorf("kernel handoff before starting sing-box: %w", err)
-	}
-	return name, nil
-}
+func init() { testProbe = probeUtun }
 
 // Distinguish an unusable descriptor from a failure in the inbound or its poller.
 func probeUtun(fd int) error {
