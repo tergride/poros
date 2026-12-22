@@ -38,7 +38,13 @@ export VITE_POROS_UNIX_VERSION="$version"
     fi
     singbox=$(go list -m -f '{{.Version}}' github.com/sagernet/sing-box)
     flags="-w -s -X github.com/sagernet/sing-box/constant.Version=$singbox -X internal/godebug.defaultGODEBUG=multipathtcp=0 -checklinkname=0"
-    go test -mod=readonly -tags "$tags" -timeout 90s ./internal/sysproxy
+    go test -mod=readonly -tags "$tags" -timeout 90s ./internal/sysproxy ./internal/network
+    go build -mod=readonly -trimpath -ldflags "-s -w" -o "$out/PorosNetwork.bin" ./cmd/poros-network
+    if [[ "$bundle" == app ]]; then
+        codesign --force --sign - --identifier dev.tergride.poros.network "$out/PorosNetwork.bin"
+    fi
+    digest=$(shasum -a 256 "$out/PorosNetwork.bin" | cut -d ' ' -f1)
+    flags+=" -X PorosCore/internal/network.Digest=$digest"
     go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine \
         -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced|TestTrustedNetworkTool|TestTunSubnetConflict)$'
     if [[ "${POROS_CHECK_TUN:-}" == 1 ]]; then
@@ -81,6 +87,7 @@ if [[ "$bundle" == deb ]]; then
     mkdir -p "$root"/{DEBIAN,usr/bin,usr/lib/poros,usr/share/doc/poros}
     install -m755 "$release/Poros" "$root/usr/lib/poros/"
     install -m755 "$out/PorosCore-$target" "$root/usr/lib/poros/PorosCore"
+    install -m755 "$out/PorosNetwork.bin" "$root/usr/lib/poros/PorosNetwork"
     install -m644 "$out/libcronet.so" "$root/usr/lib/poros/"
     ln -s ../lib/poros/Poros "$root/usr/bin/poros"
     install -m644 LICENSE THIRD-PARTY-NOTICES.txt "$root/usr/share/doc/poros/"
@@ -116,6 +123,8 @@ EOF
     bin="$staging/extracted/usr/lib/poros"
     test "$staging/extracted/usr/bin/poros" -ef "$bin/Poros"
     test -x "$bin/Poros"
+    cmp "$out/PorosNetwork.bin" "$bin/PorosNetwork"
+    test -x "$bin/PorosNetwork"
     cmp "script/$metainfo" "$staging/extracted/usr/share/metainfo/$metainfo"
     cmp script/poros.desktop "$staging/extracted/usr/share/applications/poros.desktop"
     python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$bin/libcronet.so"
@@ -129,6 +138,8 @@ else
     hdiutil attach -nobrowse -readonly -mountpoint "$staging/mounted" "$package.dmg"
     app="$staging/mounted/Poros.app"
     codesign --verify --deep --strict --verbose "$app"
+    cmp "$out/PorosNetwork.bin" "$app/Contents/Resources/PorosNetwork.bin"
+    codesign --verify --strict "$app/Contents/Resources/PorosNetwork.bin"
     plist="$app/Contents/Info.plist"
     test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.tergride.poros
     test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
