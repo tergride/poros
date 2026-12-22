@@ -10,6 +10,7 @@
       "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     },
     "macOS": {
+      "minimumSystemVersion": "12.0",
       "signingIdentity": "-"
     }
   }

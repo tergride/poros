@@ -9,7 +9,10 @@ if [[ "$platform" != "${1:-$platform}" ]]; then
 fi
 case "$platform" in
     linux-amd64) bundle=deb ;;
-    darwin-amd64|darwin-arm64) bundle=app ;;
+    darwin-amd64|darwin-arm64)
+        bundle=app
+        export MACOSX_DEPLOYMENT_TARGET=12.0
+        ;;
     *) echo "Unsupported platform: $platform" >&2; exit 1 ;;
 esac
 
@@ -21,11 +24,20 @@ package="$out/release/Poros-$version-$platform"
 (
     cd core
     go tool tygo generate
-    # Cronet is linked from the platform's static archive on Unix.
     tags=with_quic,with_wireguard,with_utls,with_dhcp,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_naive_outbound
+    if [[ "$bundle" == deb ]]; then
+        # The static Linux archive requires Chromium's own LLVM toolchain.
+        export CGO_ENABLED=0
+        tags+=,with_purego
+        cronet=github.com/sagernet/cronet-go/lib/linux_amd64
+        go mod download "$cronet"
+        cp "$(go list -m -f '{{.Dir}}' "$cronet")/libcronet.so" "$out/"
+    else
+        export CGO_ENABLED=1
+    fi
     singbox=$(go list -m -f '{{.Version}}' github.com/sagernet/sing-box)
     flags="-w -s -X github.com/sagernet/sing-box/constant.Version=$singbox -X internal/godebug.defaultGODEBUG=multipathtcp=0 -checklinkname=0"
-    CGO_ENABLED=1 go build -mod=readonly -trimpath -tags "$tags" -ldflags "$flags" -o "$out/PorosCore-$target" .
+    go build -mod=readonly -trimpath -tags "$tags" -ldflags "$flags" -o "$out/PorosCore-$target" .
 )
 
 npm ci
@@ -38,26 +50,53 @@ writeFileSync('deployment/icon.png', icon.subarray(offset, offset + icon.readUIn
 JS
 npm run tauri -- icon "$out/icon.png" --output "$out/icons"
 config=src-tauri/tauri.unix.conf.json
-npm run tauri -- build --config "$config" --bundles "$bundle" -- --locked
-
 staging=$(mktemp -d "$out/check.XXXXXXXX")
-bundles=src-tauri/target/release/bundle
+cleanup() {
+    if [[ -d "$staging/mounted/Poros.app" ]]; then
+        hdiutil detach "$staging/mounted" || return 1
+    fi
+    rm -rf -- "${staging:?}"
+}
+trap cleanup EXIT
+release=src-tauri/target/release
 if [[ "$bundle" == deb ]]; then
-    cp "$bundles"/deb/*.deb "$package.deb"
+    npm run tauri -- build --config "$config" --no-bundle -- --locked
+    # Keep Cronet next to its loader without installing a shared library in /usr/bin.
+    root="$staging/deb"
+    mkdir -p "$root"/{DEBIAN,usr/bin,usr/lib/poros,usr/share/doc/poros}
+    install -m755 "$release/Poros" "$root/usr/lib/poros/"
+    install -m755 "$out/PorosCore-$target" "$root/usr/lib/poros/PorosCore"
+    install -m644 "$out/libcronet.so" "$root/usr/lib/poros/"
+    ln -s ../lib/poros/Poros "$root/usr/bin/poros"
+    install -m644 LICENSE THIRD-PARTY-NOTICES.txt "$root/usr/share/doc/poros/"
+    install -Dm644 "$out/icons/128x128.png" "$root/usr/share/icons/hicolor/128x128/apps/poros.png"
+    install -Dm644 script/poros.desktop "$root/usr/share/applications/poros.desktop"
+    cat > "$root/DEBIAN/control" <<EOF
+Package: poros
+Version: $version
+Architecture: amd64
+Maintainer: Poros
+Section: net
+Priority: optional
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libayatana-appindicator3-1
+Description: Poros VPN and proxy client (experimental build)
+EOF
+    dpkg-deb --build --root-owner-group "$root" "$package.deb"
     dpkg-deb --info "$package.deb"
     test "$(dpkg-deb --field "$package.deb" Architecture)" = amd64
-    dpkg-deb --extract "$package.deb" "$staging"
-    bin="$staging/usr/bin"
+    dpkg-deb --extract "$package.deb" "$staging/extracted"
+    bin="$staging/extracted/usr/lib/poros"
+    test "$staging/extracted/usr/bin/poros" -ef "$bin/Poros"
     test -x "$bin/Poros"
-    file "$bin/Poros" "$bin/PorosCore"
+    python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$bin/libcronet.so"
 else
+    npm run tauri -- build --config "$config" --bundles app -- --locked
     mkdir "$staging/image"
-    cp -R "$bundles/app/Poros.app" "$staging/image/"
+    cp -R "$release/bundle/macos/Poros.app" "$staging/image/"
     ln -s /Applications "$staging/image/Applications"
     hdiutil create -ov -volname Poros -srcfolder "$staging/image" -format UDZO "$package.dmg"
     hdiutil verify "$package.dmg"
     hdiutil attach -nobrowse -readonly -mountpoint "$staging/mounted" "$package.dmg"
-    trap 'hdiutil detach "$staging/mounted"' EXIT
     app="$staging/mounted/Poros.app"
     codesign --verify --deep --strict --verbose "$app"
     bin="$app/Contents/MacOS"
