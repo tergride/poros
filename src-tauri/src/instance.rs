@@ -1,4 +1,4 @@
-//! One Poros per Windows user, and one per data folder. A second start of the same folder hands its arguments, such as
+//! One Poros per data folder, and one per Windows user. A second start of the same folder hands its arguments, such as
 //! a `poros://` link, to the running one over a named pipe and exits, and the running one shows its window. A start
 //! from another folder of the same user learns where the running Poros is, which shows its window, and exits. A
 //! folder that another Windows user runs is told as such: its pipe lets in no one else. Another user's Poros in a
@@ -267,10 +267,15 @@ mod windows {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod desktop;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use desktop::{Incoming, claim};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub struct Incoming;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl Incoming {
     pub fn serve(
         self,
@@ -280,8 +285,7 @@ impl Incoming {
     }
 }
 
-/// Linux and Android come later; until then every start runs on its own.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn claim(_data_dir: &Path, _args: &[String]) -> std::io::Result<Claim> {
     Ok(Claim::Primary(Incoming))
 }

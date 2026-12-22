@@ -102,8 +102,9 @@ fn migrate(current: &Path) -> std::io::Result<Option<Conflict>> {
 
 fn ensure_writable(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
-    let probe = dir.join(".write-test");
-    fs::write(&probe, b"")?;
+    // Two launches can reach this check before either has acquired the instance lock.
+    let probe = dir.join(format!(".write-test-{}", std::process::id()));
+    fs::File::create_new(&probe)?;
     fs::remove_file(&probe)
 }
 

@@ -208,8 +208,8 @@ async fn app_open_data() -> Result<(), String> {
 
 /// Opens a web page of a subscription's provider in the browser of the system: an http or https address only.
 #[tauri::command]
-fn app_open_url(url: String) -> Result<(), String> {
-    weblink::open(&url)
+async fn app_open_url(url: String) -> Result<(), String> {
+    blocking_io(move || weblink::open(&url)).await
 }
 
 /// Keeps the window out of snapshots of the screen while the core scans it for QR codes, and lets it back in.
@@ -548,6 +548,7 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A second start for the same data hands its links to the running Poros, which shows its window; one from
     // another folder of the user, or in a folder another user runs, says so and ends.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let incoming = match data_dir::portable() {
         Some(dir) => match tauri::async_runtime::block_on(async { instance::claim(&dir, &args) }) {
             Ok(Claim::Primary(incoming)) => Some(incoming),
@@ -614,6 +615,15 @@ pub fn run() {
             let (data_dir, data_conflict) = match data_dir::resolve(app.handle()) {
                 Ok(dir) => dir,
                 Err(dir) => fatal::data_dir_unwritable(&dir),
+            };
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let incoming = match instance::claim(&data_dir, &args)? {
+                Claim::Primary(incoming) => Some(incoming),
+                Claim::Handed => {
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                _ => return Err(std::io::Error::other("unexpected instance owner").into()),
             };
             applog::init(&data_dir);
             applog::write(&format!(
@@ -713,6 +723,10 @@ pub fn run() {
         .expect("Poros failed to start");
 
     app.run(|handle, event| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event {
+            show_window(handle);
+        }
         if let RunEvent::Exit = event {
             // Poros is gone for the user at once: the core may take a while to close its connection.
             if let Some(shell) = handle.try_state::<Shell>() {
@@ -726,8 +740,9 @@ pub fn run() {
             }
             let _ = handle.remove_tray_by_id(tray::ID);
             // Let the core close its data before the process goes.
-            let core = handle.state::<Core>().inner().clone();
-            tauri::async_runtime::block_on(core.shutdown());
+            if let Some(core) = handle.try_state::<Core>() {
+                tauri::async_runtime::block_on(core.shutdown());
+            }
         }
     });
 }

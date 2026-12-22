@@ -72,18 +72,32 @@ mod native {
 }
 
 #[cfg(not(windows))]
+pub fn open_external(target: &std::ffi::OsStr) -> Result<(), String> {
+    use std::process::Command;
+    let mut command = if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/open")
+    } else if std::path::Path::new("/usr/bin/gio").exists() {
+        let mut gio = Command::new("/usr/bin/gio");
+        gio.arg("open");
+        gio
+    } else {
+        Command::new("xdg-open")
+    };
+    let status = command
+        .arg(target)
+        .status()
+        .map_err(|err| err.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("the system opener exited with {status}"))
+    }
+}
+
+#[cfg(not(windows))]
 mod native {
     pub fn open(url: &str) -> Result<(), String> {
-        let opener = if cfg!(target_os = "macos") {
-            "/usr/bin/open"
-        } else {
-            "xdg-open"
-        };
-        std::process::Command::new(opener)
-            .arg(url)
-            .spawn()
-            .map(|_| ())
-            .map_err(|err| err.to_string())
+        super::open_external(url.as_ref())
     }
 }
 

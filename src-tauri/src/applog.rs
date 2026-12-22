@@ -118,11 +118,10 @@ pub fn open_data_dir() -> Result<(), String> {
 }
 
 fn open_in_file_manager(dir: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    let program = "explorer.exe";
     #[cfg(not(windows))]
-    let program = "xdg-open";
-    std::process::Command::new(program)
+    return crate::weblink::open_external(dir.as_os_str());
+    #[cfg(windows)]
+    std::process::Command::new("explorer.exe")
         .arg(dir)
         .spawn()
         .map(|_| ())

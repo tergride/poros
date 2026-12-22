@@ -132,6 +132,7 @@ export POROS_TEST_CORE="$bin/PorosCore"
 export TAURI_CONFIG
 TAURI_CONFIG=$(cat "$config")
 cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib -- \
-    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: --nocapture | tee "$staging/ipc.log"
+    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: instance::desktop::tests:: --nocapture | tee "$staging/ipc.log"
 grep -q 'test core_process::tests::calls_the_core_and_receives_its_events ... ok' "$staging/ipc.log"
-grep -q 'test result: ok. 4 passed' "$staging/ipc.log"
+grep -q 'test instance::desktop::tests::forwards_links_and_reclaims_stale_socket ... ok' "$staging/ipc.log"
+grep -q 'test result: ok. 6 passed' "$staging/ipc.log"
