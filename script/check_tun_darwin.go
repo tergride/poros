@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,16 @@ func createDevice(ctx context.Context) error {
 		return fmt.Errorf("send utun: %w", err)
 	}
 	fmt.Println(name)
+	// The creator owns the interface until the unprivileged session ends.
+	// Never read commands, paths or configuration from the client.
+	if err := unix.SetsockoptTimeval(0, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 32}); err != nil {
+		return err
+	}
+	var b [1]byte
+	n, err := unix.Read(0, b[:])
+	if n != 0 || err != nil {
+		return fmt.Errorf("unexpected session data or timeout: %v", err)
+	}
 	return nil
 }
 
@@ -70,12 +81,27 @@ func check(ctx context.Context, testBinary string) error {
 	defer client.Close()
 	setup := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", self, "--create")
 	setup.Stdin, setup.Stderr = server, os.Stderr
-	out, err := setup.Output()
+	output, err := setup.StdoutPipe()
+	if err != nil {
+		server.Close()
+		return err
+	}
+	err = setup.Start()
 	server.Close()
 	if err != nil {
 		return fmt.Errorf("create test utun: %w", err)
 	}
-	name := strings.TrimSpace(string(out))
+	defer func() {
+		if setup.ProcessState == nil {
+			client.Close()
+			_ = setup.Wait()
+		}
+	}()
+	out, err := bufio.NewReader(output).ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("wait for utun: %w", err)
+	}
+	name := strings.TrimSpace(out)
 	route, err := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "192.0.2.5").Output()
 	if err != nil || !strings.Contains(string(route), "interface: "+name+"\n") || !strings.HasPrefix(name, "utun") {
 		return errors.New("the test peer is not on the new utun")
@@ -85,8 +111,12 @@ func check(ctx context.Context, testBinary string) error {
 	test.Stdin, test.Stdout, test.Stderr = client, os.Stdout, os.Stderr
 	err = test.Run()
 	client.Close()
+	ownerErr := setup.Wait()
 	if err != nil {
 		return err
+	}
+	if ownerErr != nil {
+		return fmt.Errorf("release test utun: %w", ownerErr)
 	}
 	for range 50 {
 		interfaces, err := net.Interfaces()
