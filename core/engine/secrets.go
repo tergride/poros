@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -35,26 +34,25 @@ var ErrKeyUnavailable = errors.New("the profile key is unavailable")
 // Windows supports importing a foreign DPAPI file with missing credentials. On
 // Unix an unavailable key must never be treated as a request for a new one.
 func openDataKey(db *bbolt.DB) (*secrets.Box, error) {
+	if secrets.Desktop {
+		return desktopDataKey(db)
+	}
 	var box *secrets.Box
 	err := db.Update(func(tx *bbolt.Tx) error {
 		bucket, err := tx.CreateBucketIfNotExists(bucketMeta)
 		if err != nil {
 			return err
 		}
-		if stored := bucket.Get(keyDataKey); stored != nil {
+		stored := bucket.Get(keyDataKey)
+		if stored != nil {
 			key, err := secrets.Unprotect(stored)
 			if err == nil {
 				defer clear(key)
 				box, err = secrets.New(key)
-				if err == nil {
-					return nil
-				}
-			}
-			if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-				return ErrKeyUnavailable
-			}
-			if key != nil {
 				return err
+			}
+			if secrets.KeyringReference(stored) {
+				return ErrKeyUnavailable
 			}
 			log.Printf("secrets: the data key is of another computer (%v), so the secrets saved there stay unread", err)
 		}

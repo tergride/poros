@@ -39,6 +39,8 @@ export VITE_POROS_UNIX_VERSION="$version"
     singbox=$(go list -m -f '{{.Version}}' github.com/sagernet/sing-box)
     flags="-w -s -X github.com/sagernet/sing-box/constant.Version=$singbox -X internal/godebug.defaultGODEBUG=multipathtcp=0 -checklinkname=0"
     go test -mod=readonly -tags "$tags" -timeout 90s ./internal/sysproxy
+    go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine \
+        -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced)$'
     go build -mod=readonly -trimpath -tags "$tags" -ldflags "$flags" -o "$out/PorosCore-$target" .
 )
 
@@ -90,8 +92,8 @@ Description: Open-source VPN and proxy client
  subscriptions, server testing, and custom traffic routing.
  .
  Experimental build for testing only. System proxy requires GNOME with
- GSettings and dconf. TUN, Kill switch,
- secret storage and updates are not ready for use.
+ GSettings and dconf. Profiles require an unlocked Secret Service collection.
+ TUN, system-wide traffic blocking and updates are not ready for use.
 EOF
     dpkg-deb --build --root-owner-group "$root" "$package.deb"
     dpkg-deb --info "$package.deb"
@@ -133,7 +135,12 @@ test -x "$bin/PorosCore"
 export POROS_TEST_CORE="$bin/PorosCore"
 export TAURI_CONFIG
 TAURI_CONFIG=$(cat "$config")
-cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib -- \
+runner=()
+if [[ "$bundle" == deb ]]; then
+    (cd core && go build -mod=readonly -o "$staging/keyring-test" ./internal/secrets/testdata/keyring)
+    runner=("$staging/keyring-test")
+fi
+"${runner[@]}" cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib -- \
     core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: instance::desktop::tests:: --nocapture | tee "$staging/ipc.log"
 grep -q 'test core_process::tests::calls_the_core_and_receives_its_events ... ok' "$staging/ipc.log"
 grep -q 'test instance::desktop::tests::forwards_links_and_reclaims_stale_socket ... ok' "$staging/ipc.log"

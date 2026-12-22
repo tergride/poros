@@ -61,6 +61,9 @@ func TestBoxSealsAndOpens(t *testing.T) {
 
 // The data key comes back from its protection, and a protection this computer did not make is an error.
 func TestProtectedKey(t *testing.T) {
+	if Desktop {
+		t.Skip("the packaged core tests the system key store in an isolated session")
+	}
 	key, err := NewKey()
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +74,7 @@ func TestProtectedKey(t *testing.T) {
 	}
 	opened, err := Unprotect(blob)
 	if err != nil || !bytes.Equal(opened, key) {
-		t.Fatalf("unprotect: %x, %v", opened, err)
+		t.Fatalf("could not reopen the data key: %v", err)
 	}
 	for name, blob := range map[string][]byte{
 		"empty":           nil,

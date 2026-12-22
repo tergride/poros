@@ -93,8 +93,7 @@ const (
 	schemeDPAPI byte = 1
 )
 
-// Protect seals a data key for this computer: with DPAPI of the computer on Windows; elsewhere, until Poros has a
-// store of keys there, it is kept as it is.
+// Protect seals a data key with DPAPI on Windows or stores it in the desktop keyring.
 func Protect(key []byte) ([]byte, error) {
 	return protect(key)
 }
@@ -109,6 +108,8 @@ func Unprotect(blob []byte) ([]byte, error) {
 		return append([]byte(nil), blob[1:]...), nil
 	case schemeDPAPI:
 		return unprotectDPAPI(blob[1:])
+	case schemeKeyring:
+		return LoadKey(SystemKeyring(), blob)
 	}
 	return nil, errors.New("secrets: a data key of an unknown kind")
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/sagernet/sing/common/x/list"
 
 	"PorosCore/internal/netmon"
+	"PorosCore/internal/secrets"
 	"PorosCore/internal/sysproxy"
 )
 
@@ -134,6 +135,18 @@ func Open(cfg Config) (*Engine, error) {
 		}
 		return nil, fmt.Errorf("open %s: %w", DataFile, err)
 	}
+	box, err := openDataKey(db)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("the data key: %w", err)
+	}
+	if secrets.Desktop {
+		db, err = compactProfile(db)
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	if err = createBuckets(db); err != nil {
 		db.Close()
 		return nil, err
@@ -141,11 +154,6 @@ func Open(cfg Config) (*Engine, error) {
 	if err = dropAdminAutostart(db, cfg.DataDir); err != nil {
 		db.Close()
 		return nil, err
-	}
-	box, err := openDataKey(db)
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("the data key: %w", err)
 	}
 	boxes.Store(db, box)
 	userAgent := "Poros"
