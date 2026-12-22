@@ -84,13 +84,22 @@ Poros adds nothing on its own: the link opens the add dialog with the URL filled
 
 ### Building
 
-Needs the VS 2022 Build Tools C++ workload and the WebView2 Runtime, plus Go, Rust with the MSVC target and Node.js. The script takes them from one folder: `go\go`, `gopath`, `rust` (with `rustup` and `cargo` inside) and `node`.
+The [Desktop build](.github/workflows/desktop.yml) workflow builds Windows x64 on pushes to `dev` except changes limited to the READMEs and `e2e/`. It also supports manual runs once the workflow is on the default branch. Download `Poros-windows-amd64-<commit SHA>` from the run for up to three days. It contains the portable ZIP, the self-extracting EXE and `latest.json`. These test builds use the version from the changelog and may differ from the published release. The workflow cannot publish releases.
+
+Local builds need the VS 2022 Build Tools C++ workload and the WebView2 Runtime, plus Go, Rust with the MSVC target and Node.js. The script uses the current environment by default. To use a single tools folder, put the tools under `go\go`, `gopath`, `rust` (with `rustup` and `cargo` inside) and `node`.
 
 ```powershell
 script\build_windows.ps1 -Toolchain <folder>
 ```
 
 The output goes to `deployment\windows-amd64`: `Poros.exe`, `PorosCore.exe`, `updater.exe` and `libcronet.dll`. A build without `POROS_VERSION` (`X.Y.Z`) has no version and does not update itself.
+
+To reproduce the workflow in a clean checkout, put the tools and MinGW `windres.exe` on `PATH` and run the following in PowerShell 7. Packaging writes to `deployment\release` and requires no GitHub credentials. Verification checks the ZIP contents, size, SHA-256 and embedded copy in the EXE.
+
+```powershell
+script\release_windows.ps1 -PackageOnly
+script\test_windows_package.ps1
+```
 
 ### Commands
 

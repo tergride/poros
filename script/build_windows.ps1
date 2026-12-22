@@ -1,19 +1,21 @@
 #Requires -Version 7.0
-# Builds the portable Windows folder: the core, then the app. The tools come from one folder, see the README.
+# Builds the portable Windows folder using the current environment or a tools folder.
 param(
-    [Parameter(Mandatory)][string]$Toolchain
+    [string]$Toolchain
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'deployment\windows-amd64'
 
-$env:GOPATH = "$Toolchain\gopath"
-$env:GOCACHE = "$Toolchain\gocache"
-$env:RUSTUP_HOME = "$Toolchain\rust\rustup"
-$env:CARGO_HOME = "$Toolchain\rust\cargo"
-$env:npm_config_cache = "$Toolchain\npm-cache"
-$env:PATH = "$Toolchain\go\go\bin;$Toolchain\rust\cargo\bin;$Toolchain\node;$env:PATH"
+if ($Toolchain) {
+    $env:GOPATH = "$Toolchain\gopath"
+    $env:GOCACHE = "$Toolchain\gocache"
+    $env:RUSTUP_HOME = "$Toolchain\rust\rustup"
+    $env:CARGO_HOME = "$Toolchain\rust\cargo"
+    $env:npm_config_cache = "$Toolchain\npm-cache"
+    $env:PATH = "$Toolchain\go\go\bin;$Toolchain\rust\cargo\bin;$Toolchain\node;$env:PATH"
+}
 
 function Invoke-Step([string]$name, [scriptblock]$step) {
     Write-Host "== $name"

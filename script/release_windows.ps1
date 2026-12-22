@@ -9,13 +9,16 @@
 #   script\release_windows.ps1 -Beta    a pre-release from a clean dev that origin/dev holds; only Poros with beta
 #                                       versions on finds it
 #   script\release_windows.ps1 -DryRun  checks and builds on any branch, publishes nothing
+#   script\release_windows.ps1 -PackageOnly  builds artifacts without checking or publishing releases
 #
-# Each form takes -Toolchain <folder>, the folder of tools build_windows.ps1 builds with; the resources of the
-# self-extracting archive need windres from its mingw64 as well.
+# -PackageOnly also works with the build tools and windres on PATH.
+[CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
-    [switch]$DryRun,
-    [switch]$Beta,
-    [Parameter(Mandatory)][string]$Toolchain
+    [Parameter(ParameterSetName = 'Release')][switch]$DryRun,
+    [Parameter(ParameterSetName = 'Release')][switch]$Beta,
+    [Parameter(Mandatory, ParameterSetName = 'Package')][switch]$PackageOnly,
+    [Parameter(Mandatory, ParameterSetName = 'Release')]
+    [Parameter(ParameterSetName = 'Package')][string]$Toolchain
 )
 
 $ErrorActionPreference = 'Stop'
@@ -172,7 +175,8 @@ function Build-Setup([string]$Path) {
     $numbers = (($version -split '\.') + '0') -join ','
     Push-Location $package
     try {
-        & (Join-Path $Toolchain 'mingw64\bin\windres.exe') '-O' 'coff' '-I' (Join-Path $root 'src-tauri\icons') `
+        $windres = if ($Toolchain) { Join-Path $Toolchain 'mingw64\bin\windres.exe' } else { 'windres.exe' }
+        & $windres '-O' 'coff' '-I' (Join-Path $root 'src-tauri\icons') `
             "-DPOROS_VERSION=$version" "-DPOROS_VERSION_NUMBERS=$numbers" '-i' 'setup.rc' '-o' $resources
         Assert-Exit 'windres'
         go build -o $Path -trimpath -ldflags "-w -s -H=windowsgui -X main.version=$version" .
@@ -220,50 +224,52 @@ $tag = "v$version"
 $crateVersion = [regex]::Match((Get-Content src-tauri\Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 if ($crateVersion -ne $version) { throw "src-tauri/Cargo.toml has version $crateVersion, CHANGELOG.md has ${version}: make them the same." }
 
-$branch = if ($Beta) { 'dev' } else { 'main' }
-$problems = @()
-if ((git rev-parse --abbrev-ref HEAD) -ne $branch) { $problems += "$(if ($Beta) { 'betas' } else { 'full releases' }) are built from $branch" }
-$status = git status --porcelain
-if ($status) { $problems += 'the working tree has changes' }
-git fetch origin $branch --quiet
-Assert-Exit 'git fetch'
-$head = git rev-parse HEAD
-if ($head -ne (git rev-parse "origin/$branch")) { $problems += "HEAD is not what origin/$branch holds" }
-if ($problems -and -not $DryRun) { throw ($problems -join '; ') }
-$problems | ForEach-Object { Write-Warning "$_; going on because of -DryRun." }
+if (-not $PackageOnly) {
+    $branch = if ($Beta) { 'dev' } else { 'main' }
+    $problems = @()
+    if ((git rev-parse --abbrev-ref HEAD) -ne $branch) { $problems += "$(if ($Beta) { 'betas' } else { 'full releases' }) are built from $branch" }
+    $status = git status --porcelain
+    if ($status) { $problems += 'the working tree has changes' }
+    git fetch origin $branch --quiet
+    Assert-Exit 'git fetch'
+    $head = git rev-parse HEAD
+    if ($head -ne (git rev-parse "origin/$branch")) { $problems += "HEAD is not what origin/$branch holds" }
+    if ($problems -and -not $DryRun) { throw ($problems -join '; ') }
+    $problems | ForEach-Object { Write-Warning "$_; going on because of -DryRun." }
 
-gh auth status *> $null
-if ($LASTEXITCODE) { throw 'gh is not signed in to GitHub: run gh auth login.' }
-$released = gh release view $tag --repo $repository --json isDraft,isPrerelease 2> $null
-if (-not $LASTEXITCODE) {
-    $released = $released | ConvertFrom-Json
-    if ($released.isDraft) { throw "$repository has a draft of ${tag}: delete it on GitHub and run again." }
-    if ($Beta -or -not $released.isPrerelease) { throw "$repository already has the release ${tag}: add a newer section to CHANGELOG.md." }
-    # The tag of a GitHub release is lightweight; a peeled line comes only with an annotated one.
-    $refs = git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
-    Assert-Exit 'git ls-remote'
-    $built = (@($refs) | Sort-Object { $_ -notmatch '\^\{\}$' } | Select-Object -First 1) -split '\s+' | Select-Object -First 1
-    if ($built -ne $head) {
-        throw "the beta $tag was built from $built, and main is at ${head}: add a newer section to CHANGELOG.md for a full release."
-    }
-    if ($DryRun) {
-        "the beta $tag would become the latest full release (-DryRun)"
+    gh auth status *> $null
+    if ($LASTEXITCODE) { throw 'gh is not signed in to GitHub: run gh auth login.' }
+    $released = gh release view $tag --repo $repository --json isDraft,isPrerelease 2> $null
+    if (-not $LASTEXITCODE) {
+        $released = $released | ConvertFrom-Json
+        if ($released.isDraft) { throw "$repository has a draft of ${tag}: delete it on GitHub and run again." }
+        if ($Beta -or -not $released.isPrerelease) { throw "$repository already has the release ${tag}: add a newer section to CHANGELOG.md." }
+        # The tag of a GitHub release is lightweight; a peeled line comes only with an annotated one.
+        $refs = git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
+        Assert-Exit 'git ls-remote'
+        $built = (@($refs) | Sort-Object { $_ -notmatch '\^\{\}$' } | Select-Object -First 1) -split '\s+' | Select-Object -First 1
+        if ($built -ne $head) {
+            throw "the beta $tag was built from $built, and main is at ${head}: add a newer section to CHANGELOG.md for a full release."
+        }
+        if ($DryRun) {
+            "the beta $tag would become the latest full release (-DryRun)"
+            return
+        }
+        gh release edit $tag --repo $repository --prerelease=false --latest
+        if ($LASTEXITCODE) { throw "the beta $tag did not become a full release; change it on GitHub." }
+        "the beta $tag is now the latest release: https://github.com/$repository/releases/tag/$tag"
         return
     }
-    gh release edit $tag --repo $repository --prerelease=false --latest
-    if ($LASTEXITCODE) { throw "the beta $tag did not become a full release; change it on GitHub." }
-    "the beta $tag is now the latest release: https://github.com/$repository/releases/tag/$tag"
-    return
+    git ls-remote --exit-code --tags origin "refs/tags/$tag" *> $null
+    if (-not $LASTEXITCODE) { throw "origin already has the tag $tag without a release: delete it or take a newer version." }
+    if ($LASTEXITCODE -ne 2) { throw "the tags of origin could not be read: git ls-remote exited with $LASTEXITCODE" }
 }
-git ls-remote --exit-code --tags origin "refs/tags/$tag" *> $null
-if (-not $LASTEXITCODE) { throw "origin already has the tag $tag without a release: delete it or take a newer version." }
-if ($LASTEXITCODE -ne 2) { throw "the tags of origin could not be read: git ls-remote exited with $LASTEXITCODE" }
 
 $env:POROS_VERSION = $version
 try { & (Join-Path $PSScriptRoot 'build_windows.ps1') -Toolchain $Toolchain }
 finally { Remove-Item Env:POROS_VERSION -ErrorAction Ignore }
 Set-Location $root
-if (((git status --porcelain) -join "`n") -ne ($status -join "`n")) {
+if (-not $PackageOnly -and ((git status --porcelain) -join "`n") -ne ($status -join "`n")) {
     $message = 'the build changed files of the repository: see git status'
     if (-not $DryRun) { throw $message }
     Write-Warning "$message; going on because of -DryRun."
@@ -293,8 +299,8 @@ $feed = [ordered]@{
 $feedPath = Join-Path $output 'latest.json'
 Write-Utf8 $feedPath (($feed | ConvertTo-Json) + "`n")
 
-if ($DryRun) {
-    "$tag is built and not published (-DryRun):`n  $archive`n  $setup`n  $feedPath"
+if ($PackageOnly -or $DryRun) {
+    "$tag is built and not published:`n  $archive`n  $setup`n  $feedPath"
     return
 }
 

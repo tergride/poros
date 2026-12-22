@@ -79,13 +79,22 @@ const link = 'poros://addsub/' + base64url(subscriptionUrl)
 
 ### Сборка
 
-Нужны рабочая нагрузка C++ из VS 2022 Build Tools и WebView2 Runtime, а также Go, Rust с целевой платформой MSVC и Node.js. Скрипт берёт их из одной папки: `go\go`, `gopath`, `rust` (внутри `rustup` и `cargo`) и `node`.
+[Desktop build](.github/workflows/desktop.yml) собирает версию для Windows x64 при push в `dev`, кроме изменений только в README и `e2e/`. Когда workflow попадёт в ветку по умолчанию, его можно будет запускать и вручную. На странице запуска три дня доступен архив `Poros-windows-amd64-<SHA коммита>`. Внутри — портативный ZIP, самораспаковывающийся EXE и `latest.json`. У тестовой сборки версия из истории изменений, а содержимое может отличаться от опубликованного выпуска. У workflow нет прав на публикацию.
+
+Для локальной сборки нужны рабочая нагрузка C++ из VS 2022 Build Tools и WebView2 Runtime, а также Go, Rust с целевой платформой MSVC и Node.js. По умолчанию скрипт использует текущее окружение. Можно указать общую папку с инструментами в `go\go`, `gopath`, `rust` (внутри `rustup` и `cargo`) и `node`.
 
 ```powershell
 script\build_windows.ps1 -Toolchain <папка>
 ```
 
 Итог попадает в `deployment\windows-amd64`: `Poros.exe`, `PorosCore.exe`, `updater.exe` и `libcronet.dll`. Сборка без `POROS_VERSION` (`X.Y.Z`) остаётся без версии и сама не обновляется.
+
+Чтобы повторить сборку из Actions в чистой копии репозитория, добавьте инструменты и `windres.exe` из MinGW в `PATH` и выполните команды в PowerShell 7. Упаковка в `deployment\release` работает без авторизации в GitHub. Проверка сверяет состав, размер и SHA-256 архива ZIP и его копию внутри EXE.
+
+```powershell
+script\release_windows.ps1 -PackageOnly
+script\test_windows_package.ps1
+```
 
 ### Команды
 
