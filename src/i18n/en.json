@@ -15,6 +15,11 @@
     "later": "Later",
     "more": "More"
   },
+  "dataConflict": {
+    "title": "Two Poros data folders found",
+    "current": "Poros is using this folder",
+    "previous": "The previous folder is unchanged. Its data was not merged."
+  },
   "dialog": {
     "unsaved": {
       "title": "Save the changes?",
@@ -562,6 +567,17 @@
       "beta": "Get beta versions",
       "betaHint": "Beta versions come out earlier and may work worse.",
       "poros": "Poros version",
+      "about": "About Poros",
+      "description": "Open-source VPN and proxy client",
+      "links": {
+        "website": "Website",
+        "docs": "Documentation",
+        "source": "Source code",
+        "issues": "Support",
+        "changelog": "Changelog",
+        "releases": "Releases"
+      },
+      "experimental": "Experimental build {version}. Use test data only. System proxy, TUN, Kill switch, secret storage and updates are not ready for use.",
       "cleanupTitle": "Removal",
       "cleanup": "Remove Poros traces",
       "cleanupHint": "Removes from Windows what Poros left outside its folder: the start with Windows, poros:// links, shortcuts, firewall rules, the TUN network. Then Poros exits, and the folder can be deleted.",

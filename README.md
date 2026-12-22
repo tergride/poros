@@ -4,6 +4,8 @@
 
 # Project Poros
 
+[Website](https://poros.tergride.dev/) · [Source code](https://github.com/tergride/poros) · [Support](https://github.com/tergride/poros/issues) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/tergride/poros/releases)
+
 **A portable VPN and proxy client for Windows**<br>
 on [sing-box](https://github.com/SagerNet/sing-box) and [Xray-core](https://github.com/XTLS/Xray-core), with a simple mode for every day and an advanced one with every setting
 
@@ -142,6 +144,8 @@ script\test_windows_package.ps1
 `script\release_windows.ps1 -Toolchain <folder>` publishes the newest version in `CHANGELOG.md`, whose section needs a `<!-- ru -->` and an `<!-- en -->` part, and the same version in `src-tauri/Cargo.toml`. It builds that version, writes `THIRD-PARTY-NOTICES.txt` with the Rust crates, npm packages and Go modules of the build, packs the archive, the self-extracting archive (`core/cmd/setup` with the archive appended; `windres` from `mingw64` in the tools folder compiles its resources) and `latest.json`, the feed Poros reads, and publishes them as a GitHub release, a draft until all three files are uploaded. A full release comes from a clean `main` that `origin/main` holds, and `-Beta` publishes a pre-release from a clean `dev` that `origin/dev` holds. A full release of a version that came out as a beta from the same commit makes that pre-release the latest release without a new build. `-DryRun` builds into `deployment\release` on any branch and publishes nothing.
 
 ## License
+
+© 2026 Tergride. The Linux AppStream metadata file is available under CC0-1.0.
 
 Project Poros is licensed under GPL-3.0: see [LICENSE](LICENSE).
 

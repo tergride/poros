@@ -21,6 +21,7 @@ mkdir -p "$out/release"
 target=$(rustc --print host-tuple)
 version=$(cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --no-deps --locked | node -p "JSON.parse(require('node:fs').readFileSync(0)).packages[0].version")
 package="$out/release/Poros-$version-$platform"
+export VITE_POROS_UNIX_VERSION="$version"
 (
     cd core
     go tool tygo generate
@@ -71,23 +72,36 @@ if [[ "$bundle" == deb ]]; then
     install -m644 LICENSE THIRD-PARTY-NOTICES.txt "$root/usr/share/doc/poros/"
     install -Dm644 "$out/icons/128x128.png" "$root/usr/share/icons/hicolor/128x128/apps/poros.png"
     install -Dm644 script/poros.desktop "$root/usr/share/applications/poros.desktop"
+    metainfo=dev.tergride.poros.metainfo.xml
+    install -Dm644 "script/$metainfo" "$root/usr/share/metainfo/$metainfo"
     cat > "$root/DEBIAN/control" <<EOF
 Package: poros
 Version: $version
 Architecture: amd64
-Maintainer: Poros
+Maintainer: Tergride
+Homepage: https://poros.tergride.dev/
+Bugs: https://github.com/tergride/poros/issues
 Section: net
 Priority: optional
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libayatana-appindicator3-1
-Description: Poros VPN and proxy client (experimental build)
+Description: Open-source VPN and proxy client
+ Poros is an open-source VPN and proxy client. It supports profiles and
+ subscriptions, server testing, and custom traffic routing.
+ .
+ Experimental build for testing only. System proxy, TUN, Kill switch,
+ secret storage and updates are not ready for use.
 EOF
     dpkg-deb --build --root-owner-group "$root" "$package.deb"
     dpkg-deb --info "$package.deb"
     test "$(dpkg-deb --field "$package.deb" Architecture)" = amd64
+    test "$(dpkg-deb --field "$package.deb" Version)" = "$version"
+    test "$(dpkg-deb --field "$package.deb" Maintainer)" = Tergride
     dpkg-deb --extract "$package.deb" "$staging/extracted"
     bin="$staging/extracted/usr/lib/poros"
     test "$staging/extracted/usr/bin/poros" -ef "$bin/Poros"
     test -x "$bin/Poros"
+    cmp "script/$metainfo" "$staging/extracted/usr/share/metainfo/$metainfo"
+    cmp script/poros.desktop "$staging/extracted/usr/share/applications/poros.desktop"
     python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$bin/libcronet.so"
 else
     npm run tauri -- build --config "$config" --bundles app -- --locked
@@ -99,6 +113,14 @@ else
     hdiutil attach -nobrowse -readonly -mountpoint "$staging/mounted" "$package.dmg"
     app="$staging/mounted/Poros.app"
     codesign --verify --deep --strict --verbose "$app"
+    plist="$app/Contents/Info.plist"
+    test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.tergride.poros
+    test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
+    test "$(plutil -extract CFBundleName raw "$plist")" = Poros
+    test "$(plutil -extract NSHumanReadableCopyright raw "$plist")" = "© 2026 Tergride"
+    for language in en ru; do
+        plutil -lint "$app/Contents/Resources/$language.lproj/InfoPlist.strings"
+    done
     bin="$app/Contents/MacOS"
     test -x "$bin/Poros"
     lipo "$bin/Poros" -verify_arch "$(uname -m)"
@@ -109,6 +131,7 @@ test -x "$bin/PorosCore"
 export POROS_TEST_CORE="$bin/PorosCore"
 export TAURI_CONFIG
 TAURI_CONFIG=$(cat "$config")
-cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib \
-    core_process::tests::calls_the_core_and_receives_its_events -- --exact --nocapture | tee "$staging/ipc.log"
-grep -q 'test result: ok. 1 passed' "$staging/ipc.log"
+cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib -- \
+    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: --nocapture | tee "$staging/ipc.log"
+grep -q 'test core_process::tests::calls_the_core_and_receives_its_events ... ok' "$staging/ipc.log"
+grep -q 'test result: ok. 4 passed' "$staging/ipc.log"

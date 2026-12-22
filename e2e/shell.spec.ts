@@ -953,6 +953,14 @@ test('Help opens the installed release notes on request in both modes', async ({
   await throughWizard(page)
   await page.getByTestId('portal-settings').click()
   await page.getByRole('link', { name: 'Помощь', exact: true }).click()
+  const project = page.getByTestId('project-links')
+  const opened = () => page.evaluate(() => (window as { porosOpenedUrls?: string[] }).porosOpenedUrls ?? [])
+  await project.getByRole('button', { name: 'Документация' }).click()
+  await project.getByRole('button', { name: 'Поддержка' }).click()
+  await expect.poll(opened).toEqual([
+    'https://github.com/tergride/poros/blob/main/README.ru.md',
+    'https://github.com/tergride/poros/issues',
+  ])
   const updates = page.getByTestId('updates')
   await updates.getByRole('button', { name: 'Что нового' }).click()
   const notes = page.getByRole('dialog', { name: 'Что нового' })
@@ -973,6 +981,8 @@ test('Help opens the installed release notes on request in both modes', async ({
   await page.getByRole('combobox', { name: 'Язык' }).click()
   await page.getByRole('option', { name: 'English' }).click()
   await page.locator('a[href="#/adv/settings/help"]').click()
+  await project.getByRole('button', { name: 'Documentation' }).click()
+  await expect.poll(async () => (await opened()).at(-1)).toBe('https://github.com/tergride/poros#readme')
   await updates.getByRole('button', { name: "What's new" }).click()
   const english = page.getByRole('dialog', { name: "What's new" })
   await expect(english.getByRole('article')).toContainText('The first release of Poros')

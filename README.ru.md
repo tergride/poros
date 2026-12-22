@@ -4,6 +4,8 @@
 
 # Project Poros
 
+[Сайт](https://poros.tergride.dev/) · [Исходный код](https://github.com/tergride/poros) · [Поддержка](https://github.com/tergride/poros/issues) · [История изменений](CHANGELOG.md) · [Выпуски](https://github.com/tergride/poros/releases)
+
 **Портативный клиент VPN и прокси для Windows**<br>
 на [sing-box](https://github.com/SagerNet/sing-box) и [Xray-core](https://github.com/XTLS/Xray-core): простой режим на каждый день и расширенный со всеми настройками
 
@@ -137,6 +139,8 @@ script\test_windows_package.ps1
 `script\release_windows.ps1 -Toolchain <папка>` публикует самую новую версию из `CHANGELOG.md`, в разделе которой должны быть части `<!-- ru -->` и `<!-- en -->`, а в `src-tauri/Cargo.toml` — та же версия. Скрипт собирает эту версию, записывает в `THIRD-PARTY-NOTICES.txt` crates Rust, пакеты npm и модули Go сборки, упаковывает архив и `latest.json` — ленту, которую читает Poros, — и публикует их выпуском на GitHub, который остаётся черновиком, пока оба файла не загружены. Обычный выпуск делается из чистой `main`, совпадающей с `origin/main`, а `-Beta` публикует пререлиз из чистой `dev`, совпадающей с `origin/dev`. Обычный выпуск версии, которая уже вышла бетой из того же коммита, делает этот пререлиз последним выпуском без новой сборки. `-DryRun` собирает в `deployment\release` на любой ветке и ничего не публикует.
 
 ## Лицензия
+
+© 2026 Tergride. Файл метаданных AppStream для Linux доступен по CC0-1.0.
 
 Project Poros распространяется под лицензией GPL-3.0: см. [LICENSE](LICENSE).
 

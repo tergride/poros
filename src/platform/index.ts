@@ -69,6 +69,8 @@ export const shellCleanup = {
 
 /** The program as a whole: show or hide its window, quit, install the downloaded update. */
 export const appControls = {
+  dataConflict: (): Promise<{ current: string; previous: string } | null> =>
+    inTauri ? invoke('app_data_conflict') : Promise.resolve(null),
   show: (): Promise<void> => (inTauri ? invoke('app_show') : Promise.resolve()),
   hide: (): Promise<void> => (inTauri ? invoke('app_hide') : Promise.resolve()),
   exit: (): Promise<void> => (inTauri ? invoke('app_exit') : Promise.resolve()),

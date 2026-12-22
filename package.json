@@ -1,6 +1,13 @@
 {
   "name": "poros",
   "private": true,
+  "author": "Tergride",
+  "description": "Open-source VPN and proxy client",
+  "license": "GPL-3.0-only",
+  "homepage": "https://poros.tergride.dev/",
+  "repository": "github:tergride/poros",
+  "bugs": "https://github.com/tergride/poros/issues",
+  "keywords": ["vpn", "proxy", "sing-box", "xray", "dns", "routing"],
   "type": "module",
   "scripts": {
     "dev": "vite",

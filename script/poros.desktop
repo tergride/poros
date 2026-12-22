@@ -1,6 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Poros
+GenericName=VPN and proxy client
+GenericName[ru]=Клиент VPN и прокси
+Comment=Open-source VPN and proxy client
+Comment[ru]=Клиент VPN и прокси с открытым исходным кодом
+Keywords=VPN;proxy;sing-box;Xray;DNS;routing;
+Keywords[ru]=VPN;прокси;sing-box;Xray;DNS;маршрутизация;
 Exec=poros
 Icon=poros
 Terminal=false

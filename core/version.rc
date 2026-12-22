@@ -1,0 +1,48 @@
+#include <windows.h>
+
+#define TEXT_OF(x) #x
+#define STRING_OF(x) TEXT_OF(x)
+
+#if defined(POROS_CORE)
+1 ICON "icon.ico"
+#define DESCRIPTION "Poros Core"
+#define INTERNAL_NAME "PorosCore"
+#define ORIGINAL_NAME "PorosCore.exe"
+#elif defined(POROS_UPDATER)
+1 ICON "icon.ico"
+#define DESCRIPTION "Poros Updater"
+#define INTERNAL_NAME "updater"
+#define ORIGINAL_NAME "updater.exe"
+#else
+#define DESCRIPTION "Poros Setup"
+#define INTERNAL_NAME "PorosSetup"
+#define ORIGINAL_NAME "Poros-" STRING_OF(POROS_VERSION) "-windows-amd64.exe"
+#endif
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION POROS_VERSION_NUMBERS
+PRODUCTVERSION POROS_VERSION_NUMBERS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "000004b0"
+        BEGIN
+            VALUE "CompanyName", "Tergride"
+            VALUE "FileDescription", DESCRIPTION
+            VALUE "FileVersion", STRING_OF(POROS_VERSION)
+            VALUE "InternalName", INTERNAL_NAME
+            VALUE "LegalCopyright", L"\x00a9 2026 Tergride"
+            VALUE "OriginalFilename", ORIGINAL_NAME
+            VALUE "ProductName", "Poros"
+            VALUE "ProductVersion", STRING_OF(POROS_VERSION)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0, 1200
+    END
+END

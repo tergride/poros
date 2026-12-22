@@ -45,6 +45,7 @@ struct Shell {
     integration: Mutex<Option<Integration>>,
     /// The updater started this Poros after an install, and the connection that ran before comes back.
     reconnect: AtomicBool,
+    data_conflict: Option<data_dir::Conflict>,
     /// Poros is on its way out: nothing starts any more.
     exiting: AtomicBool,
     /// The server that takes the arguments of later starts; it closes first on the way out, so that a start in
@@ -75,6 +76,11 @@ fn app_exit(app: AppHandle) {
 #[tauri::command]
 fn app_take_reconnect(shell: tauri::State<'_, Shell>) -> bool {
     shell.reconnect.swap(false, Ordering::Relaxed)
+}
+
+#[tauri::command]
+fn app_data_conflict(shell: tauri::State<'_, Shell>) -> Option<data_dir::Conflict> {
+    shell.data_conflict.clone()
 }
 
 /// Installs the downloaded release: the updater waits for this process to exit, swaps the files and starts Poros
@@ -571,6 +577,7 @@ pub fn run() {
             app_hide,
             app_exit,
             app_take_reconnect,
+            app_data_conflict,
             app_update,
             app_log,
             app_open_logs,
@@ -604,7 +611,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
-            let data_dir = match data_dir::resolve(app.handle()) {
+            let (data_dir, data_conflict) = match data_dir::resolve(app.handle()) {
                 Ok(dir) => dir,
                 Err(dir) => fatal::data_dir_unwritable(&dir),
             };
@@ -645,6 +652,7 @@ pub fn run() {
                 links: Mutex::new(Vec::new()),
                 integration: Mutex::new(None),
                 reconnect: AtomicBool::new(reconnect),
+                data_conflict,
                 exiting: AtomicBool::new(false),
                 instance: Mutex::new(None),
                 hotkeys,

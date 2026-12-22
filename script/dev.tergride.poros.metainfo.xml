@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.tergride.poros</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Poros</name>
+  <summary>Open-source VPN and proxy client</summary>
+  <summary xml:lang="ru">Клиент VPN и прокси с открытым исходным кодом</summary>
+  <developer id="dev.tergride">
+    <name>Tergride</name>
+  </developer>
+  <description>
+    <p>Poros is an open-source VPN and proxy client. It supports profiles and subscriptions, server testing, and custom traffic routing.</p>
+    <p xml:lang="ru">Poros — клиент VPN и прокси с открытым исходным кодом. Поддерживает профили и подписки, проверку серверов и настройку маршрутизации трафика.</p>
+    <p>Experimental Linux build. Use test data only. System proxy, TUN, Kill switch, secret storage and updates are not ready for use.</p>
+    <p xml:lang="ru">Экспериментальная сборка для Linux. Используйте только тестовые данные. Системный прокси, TUN, Kill switch, защита секретов и обновления ещё не готовы.</p>
+  </description>
+  <launchable type="desktop-id">poros.desktop</launchable>
+  <provides><binary>poros</binary></provides>
+  <categories><category>Network</category></categories>
+  <keywords>
+    <keyword>VPN</keyword>
+    <keyword>proxy</keyword>
+    <keyword xml:lang="ru">прокси</keyword>
+    <keyword>sing-box</keyword>
+    <keyword>Xray</keyword>
+    <keyword>DNS</keyword>
+    <keyword>routing</keyword>
+    <keyword xml:lang="ru">маршрутизация</keyword>
+  </keywords>
+  <url type="homepage">https://poros.tergride.dev/</url>
+  <url type="vcs-browser">https://github.com/tergride/poros</url>
+  <url type="help">https://github.com/tergride/poros#readme</url>
+  <url type="bugtracker">https://github.com/tergride/poros/issues</url>
+  <url type="download">https://github.com/tergride/poros/releases</url>
+</component>

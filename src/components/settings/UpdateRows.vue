@@ -40,6 +40,9 @@ const updateHint = computed(() => {
   const state = core.updates
   if (installFailure.value) return installFailure.value
   const current = state.current
+  if (!current && import.meta.env.VITE_POROS_UNIX_VERSION) {
+    return t('settings.help.experimental', { version: import.meta.env.VITE_POROS_UNIX_VERSION })
+  }
   if (!current) return t('settings.help.local')
   if (!state.available) return t('settings.help.noUpdater', { version: current })
   if (state.state === UpdateChecking) return t('settings.help.checking')

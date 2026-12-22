@@ -2,7 +2,6 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
     "active": true,
-    "publisher": "Poros",
     "icon": ["../deployment/icons/icon.png", "../deployment/icons/icon.icns"],
     "externalBin": ["../deployment/PorosCore"],
     "resources": {
@@ -10,6 +9,11 @@
       "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
     },
     "macOS": {
+      "bundleName": "Poros",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "en.lproj/InfoPlist.strings",
+        "Resources/ru.lproj/InfoPlist.strings": "ru.lproj/InfoPlist.strings"
+      },
       "minimumSystemVersion": "12.0",
       "signingIdentity": "-"
     }

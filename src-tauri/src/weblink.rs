@@ -74,7 +74,12 @@ mod native {
 #[cfg(not(windows))]
 mod native {
     pub fn open(url: &str) -> Result<(), String> {
-        std::process::Command::new("xdg-open")
+        let opener = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(opener)
             .arg(url)
             .spawn()
             .map(|_| ())

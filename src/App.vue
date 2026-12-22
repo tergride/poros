@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -13,7 +13,7 @@ import ModeDialog from '@/components/shell/ModeDialog.vue'
 import RestartDialog from '@/components/shell/RestartDialog.vue'
 import UpdateDialog from '@/components/shell/UpdateDialog.vue'
 import TitleBar from '@/components/shell/TitleBar.vue'
-import { TooltipHost } from '@/components/ui'
+import { Button, Dialog, TooltipHost } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useLinks } from '@/composables/useLinks'
@@ -23,6 +23,7 @@ import { useTray } from '@/composables/useTray'
 import { useUiMode } from '@/composables/useUiMode'
 import { useUpdates } from '@/composables/useUpdates'
 import { resolveLocale } from '@/i18n/locale'
+import { appControls } from '@/platform'
 import { ConnectionIdle, KillSwitchConnected } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -40,10 +41,14 @@ const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
 const { locale, t } = useI18n()
+const conflict = ref<Awaited<ReturnType<typeof appControls.dataConflict>>>(null)
 
 onMounted(() => {
   refuseStrayDrops()
   void core.start().catch(() => undefined)
+  void attempt(async () => {
+    conflict.value = await appControls.dataConflict()
+  })
 })
 useTray()
 useLinks()
@@ -136,6 +141,17 @@ async function addSubscription(): Promise<void> {
     <RestartDialog />
     <ModeDialog />
     <UpdateDialog />
+    <Dialog v-if="conflict" :open="true" :title="t('dataConflict.title')" @update:open="conflict = null">
+      <div class="grid gap-2 text-t2">
+        <p>{{ t('dataConflict.current') }}</p>
+        <code class="select-text break-all text-t1">{{ conflict.current }}</code>
+        <p>{{ t('dataConflict.previous') }}</p>
+        <code class="select-text break-all text-t1">{{ conflict.previous }}</code>
+      </div>
+      <template #footer>
+        <Button variant="primary" @click="conflict = null">{{ t('common.close') }}</Button>
+      </template>
+    </Dialog>
     <ReleaseNotesDialog v-if="updates.notesOpen" v-model:open="updates.notesOpen" />
     <TooltipHost />
   </div>

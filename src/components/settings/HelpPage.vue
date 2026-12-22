@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, Copy, Eraser, FolderOpen, RefreshCw, ScrollText, Zap } from '@lucide/vue'
+import { ArrowUpRight, Check, Copy, Eraser, FolderOpen, RefreshCw, ScrollText, Zap } from '@lucide/vue'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -23,7 +23,7 @@ import { useUiStore } from '@/stores/ui'
 const core = useCoreStore()
 const ui = useUiStore()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const advanced = useSettingsPage() !== null
 const { reset, resetting } = useResetConnection()
 const debugLog = useSetting('debugLog')
@@ -33,6 +33,20 @@ const openLogs = () => attempt(() => appControls.openLogs())
 const openData = () => attempt(() => appControls.openData())
 const copied = ref(false)
 const cleaning = ref(false)
+const repository = 'https://github.com/tergride/poros'
+const links = {
+  website: 'https://poros.tergride.dev/',
+  docs: `${repository}#readme`,
+  source: repository,
+  issues: `${repository}/issues`,
+  changelog: `${repository}/blob/dev/CHANGELOG.md`,
+  releases: `${repository}/releases`,
+}
+
+function openProjectLink(key: keyof typeof links): void {
+  const url = key === 'docs' && locale.value === 'ru' ? `${repository}/blob/main/README.ru.md` : links[key]
+  void attempt(() => appControls.openUrl(url))
+}
 
 async function copyDebugInfo(): Promise<void> {
   await navigator.clipboard.writeText(await core.core().call(MethodAppDebugInfo))
@@ -80,6 +94,23 @@ async function copyDebugInfo(): Promise<void> {
     <OptionRow :title="t('settings.help.cleanup')" :hint="t('settings.help.cleanupHint')">
       <Button data-testid="cleanup-open" @click="cleaning = true"><Eraser />{{ t('settings.help.cleanupButton') }}</Button>
     </OptionRow>
+  </SettingsCard>
+  <SettingsCard :title="t('settings.help.about')">
+    <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[13px] text-t2">
+      <p>{{ t('settings.help.description') }}</p>
+      <p class="text-xs text-t3">© 2026 Tergride · GPL-3.0-only</p>
+    </div>
+    <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1" data-testid="project-links">
+      <button
+        v-for="(_, key) in links"
+        :key="key"
+        type="button"
+        class="inline-flex cursor-pointer items-center gap-0.5 py-1 text-xs font-medium text-blue hover:underline"
+        @click="openProjectLink(key)"
+      >
+        {{ t(`settings.help.links.${key}`) }}<ArrowUpRight class="size-3" />
+      </button>
+    </div>
   </SettingsCard>
   <CleanupDialog v-model:open="cleaning" />
 </template>

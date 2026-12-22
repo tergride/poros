@@ -1,7 +1,12 @@
 [package]
 name = "poros"
 version = "0.11.0"
-description = "Poros, a VPN and proxy client"
+authors = ["Tergride"]
+description = "Open-source VPN and proxy client"
+homepage = "https://poros.tergride.dev/"
+documentation = "https://github.com/tergride/poros#readme"
+keywords = ["vpn", "proxy", "sing-box", "xray", "routing"]
+categories = ["network-programming"]
 license = "GPL-3.0-only"
 repository = "https://github.com/tergride/poros"
 edition = "2024"

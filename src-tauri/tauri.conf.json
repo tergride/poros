@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Poros",
   "mainBinaryName": "Poros",
-  "identifier": "dev.tergride.project-poros",
+  "identifier": "dev.tergride.poros",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -17,6 +17,13 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "Tergride",
+    "copyright": "© 2026 Tergride",
+    "license": "GPL-3.0-only",
+    "homepage": "https://poros.tergride.dev/",
+    "category": "Utility",
+    "shortDescription": "Open-source VPN and proxy client",
+    "longDescription": "Poros is an open-source VPN and proxy client. It supports profiles and subscriptions, server testing, and custom traffic routing.",
     "icon": ["icons/icon.ico"]
   }
 }
