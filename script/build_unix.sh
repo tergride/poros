@@ -141,7 +141,7 @@ export POROS_TEST_CORE="$bin/PorosCore"
 export TAURI_CONFIG
 TAURI_CONFIG=$(cat "$config")
 ipc_test=(cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib --
-    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: instance::desktop::tests:: --nocapture)
+    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: instance::desktop::tests:: system::desktop::tests:: --nocapture)
 if [[ "$bundle" == deb ]]; then
     # Keep both the D-Bus service and its files separate from the desktop session.
     mkdir -m 700 "$staging/home" "$staging/run"
@@ -159,4 +159,5 @@ else
 fi | tee "$staging/ipc.log"
 grep -q 'test core_process::tests::calls_the_core_and_receives_its_events ... ok' "$staging/ipc.log"
 grep -q 'test instance::desktop::tests::forwards_links_and_reclaims_stale_socket ... ok' "$staging/ipc.log"
-grep -q 'test result: ok. 6 passed' "$staging/ipc.log"
+grep -q 'test system::desktop::tests::owns_only_the_login_entry_of_this_executable ... ok' "$staging/ipc.log"
+grep -q 'test result: ok. 7 passed' "$staging/ipc.log"

@@ -34,12 +34,13 @@ const modeItems = (mode: UiMode): string[] => {
   return items.map((item) => rt(item))
 }
 
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const startOptions = [
-  { key: 'autostart', label: 'wizard.start.autostart', hint: 'wizard.start.autostartHint' },
+  { key: 'autostart', label: unixDesktop ? 'wizard.start.login' : 'wizard.start.autostart', hint: 'wizard.start.autostartHint' },
   { key: 'autoConnect', label: 'wizard.start.autoConnect', hint: 'wizard.start.autoConnectHint' },
 ] as const
 // poros:// has no setting: the wizard takes the links for this copy once, when it finishes.
-const takeLinks = ref(true)
+const takeLinks = ref(!unixDesktop)
 
 const builtins = computed(() => core.presets.filter((p) => p.builtin))
 const presetName = (id: string, name: string) => (te(`presets.name.${id}`) ? t(`presets.name.${id}`) : name)
@@ -178,7 +179,7 @@ async function finish(): Promise<void> {
                 <span class="text-xs text-t3">{{ t(option.hint) }}</span>
               </span>
             </label>
-            <label class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">
+            <label v-if="!unixDesktop" class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">
               <Checkbox v-model="takeLinks" data-testid="wizard-links" />
               <span>
                 <strong class="mb-0.5 block font-medium">{{ t('wizard.start.urlScheme') }}</strong>
@@ -186,7 +187,7 @@ async function finish(): Promise<void> {
               </span>
             </label>
           </div>
-          <p class="text-xs text-t3">{{ t('wizard.start.note') }}</p>
+          <p class="text-xs text-t3">{{ t(unixDesktop ? 'wizard.start.loginNote' : 'wizard.start.note') }}</p>
         </template>
 
         <template v-else-if="step === 4">

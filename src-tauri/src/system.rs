@@ -1,6 +1,5 @@
-//! What Poros writes into the system for the user: starting with Windows and opening `poros://` links. Both point
-//! at this copy of the portable Poros. Turning one off removes only an entry that points here, so another copy
-//! keeps its own.
+//! Per-user login startup and, on Windows, the handler for `poros://` links.
+//! Turning one off removes only an entry that points here, so another copy keeps its own.
 //!
 //! Autostart follows the core's settings. `poros://` has no setting: the interface shows what Windows holds and
 //! changes it when the user asks, and nothing is written at launch. The cleanup removes both, with the mark Task
@@ -110,7 +109,12 @@ pub fn scheme_owner(command: Option<&str>, exe: &Path) -> UrlScheme {
 #[cfg(windows)]
 pub use windows::{apply, cleanup_run, cleanup_scan, set_url_scheme, url_scheme};
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod desktop;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use desktop::{apply, cleanup_run, cleanup_scan};
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn apply(_exe: &Path, _integration: Integration) -> std::io::Result<()> {
     Ok(())
 }
@@ -126,12 +130,12 @@ pub fn set_url_scheme(exe: &Path, _on: bool) -> std::io::Result<UrlScheme> {
     url_scheme(exe)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn cleanup_scan(_exe: &Path) -> std::io::Result<Vec<CleanupItem>> {
     Ok(Vec::new())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn cleanup_run(_exe: &Path) -> Vec<CleanupItem> {
     Vec::new()
 }

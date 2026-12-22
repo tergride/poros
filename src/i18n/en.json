@@ -157,6 +157,8 @@
     "start": {
       "title": "How to start Poros",
       "autostart": "Start with Windows",
+      "login": "Start Poros at login",
+      "loginNote": "Login startup applies to this user account. Unlock the system key store to open your profile.",
       "autostartHint": "Poros opens when you sign in.",
       "autoConnect": "Connect to the last server",
       "autoConnectHint": "Right after it starts, Poros connects to the server that worked last time.",
@@ -518,6 +520,7 @@
       "closeToTrayHint": "Off, the close button quits Poros.",
       "urlSchemeOther": "Another copy of Poros opens them now: {program}. Turn on to let this one open them.",
       "autostartOnly": "Works when Poros starts with Windows.",
+      "loginOnly": "Available when Poros starts at login.",
       "runAsAdmin": "Run with administrator rights",
       "runAsAdminHint": "Windows asks for permission at every start, and then TUN and the kill switch ask nothing. The Poros window runs without rights.",
       "urlSchemeTitle": "poros:// links",

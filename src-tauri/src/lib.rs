@@ -495,6 +495,9 @@ impl Sink for WindowSink {
             });
         } else {
             tray::set_look(&self.0, tray::Look::Off);
+            if status.reason == Some(core_process::REASON_KEY_UNAVAILABLE) {
+                show_window(&self.0);
+            }
         }
         let _ = self.0.emit("core-status", status);
     }
@@ -706,6 +709,9 @@ pub fn run() {
             let window = builder.build()?;
             if !minimized {
                 startup::observe(window);
+            } else if app.state::<Core>().status().reason == Some(core_process::REASON_KEY_UNAVAILABLE) {
+                // The keyring failure can precede the creation of a hidden login window.
+                show_window(app.handle());
             }
             watch_page(app.handle().clone());
 

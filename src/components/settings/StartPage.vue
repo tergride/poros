@@ -12,6 +12,7 @@ import { type UrlScheme, urlScheme } from '@/platform'
 import { useCoreStore } from '@/stores/core'
 
 const core = useCoreStore()
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const { t } = useI18n()
 const attempt = useAttempt()
 const autostart = useSetting('autostart')
@@ -22,7 +23,9 @@ const runAsAdmin = useSetting('runAsAdmin')
 
 // The switch shows what Windows holds and changes it at once.
 const scheme = ref<UrlScheme | null>(null)
-onMounted(async () => (scheme.value = await urlScheme.get()))
+onMounted(async () => {
+  if (!unixDesktop) scheme.value = await urlScheme.get()
+})
 const schemeOn = computed({
   get: () => scheme.value?.owner === 'this',
   set: (on: boolean) => void attempt(async () => (scheme.value = await urlScheme.set(on))),
@@ -45,14 +48,14 @@ const schemeHint = computed(() =>
 
 <template>
   <h2 class="mb-1 font-disp text-[19px] font-normal">{{ t('settings.nav.start') }}</h2>
-  <p class="mb-4 max-w-[640px] text-t2">{{ t('settings.start.lead') }}</p>
+  <p class="mb-4 max-w-[640px] text-t2">{{ t(unixDesktop ? 'wizard.start.loginNote' : 'settings.start.lead') }}</p>
   <SettingsCard>
     <!-- What happens at launch stays together: the start with Windows, how it shows, the rights, the connection. -->
-    <OptionRow :title="t('wizard.start.autostart')"><Switch v-model="autostart" data-testid="autostart" /></OptionRow>
+    <OptionRow :title="t(unixDesktop ? 'wizard.start.login' : 'wizard.start.autostart')"><Switch v-model="autostart" data-testid="autostart" /></OptionRow>
     <!-- Only the start with Windows comes minimized: a start by hand always shows the window. -->
     <OptionRow
       :title="t('settings.start.startMinimized')"
-      :hint="autostart ? t('settings.start.startMinimizedHint') : t('settings.start.autostartOnly')"
+      :hint="autostart ? t('settings.start.startMinimizedHint') : t(unixDesktop ? 'settings.start.loginOnly' : 'settings.start.autostartOnly')"
     >
       <Switch v-model="startMinimized" :disabled="!autostart" data-testid="start-minimized" />
     </OptionRow>
@@ -60,12 +63,12 @@ const schemeHint = computed(() =>
       <Switch v-model="runAsAdmin" data-testid="run-as-admin" />
     </OptionRow>
     <OptionRow :title="t('wizard.start.autoConnect')"><Switch v-model="autoConnect" /></OptionRow>
-    <OptionRow v-if="advanced" :title="t('settings.start.urlSchemeTitle')" :hint="schemeState">
+    <OptionRow v-if="!unixDesktop && advanced" :title="t('settings.start.urlSchemeTitle')" :hint="schemeState">
       <Button size="sm" :disabled="!scheme" data-testid="url-scheme-action" @click="schemeOn = !schemeOn">
         {{ schemeOn ? t('settings.start.urlSchemeRemove') : t('settings.start.urlSchemeInstall') }}
       </Button>
     </OptionRow>
-    <OptionRow v-else :title="t('wizard.start.urlScheme')" :hint="schemeHint">
+    <OptionRow v-else-if="!unixDesktop" :title="t('wizard.start.urlScheme')" :hint="schemeHint">
       <Switch v-model="schemeOn" :disabled="!scheme" data-testid="url-scheme" />
     </OptionRow>
     <OptionRow :title="t('settings.start.closeToTray')" :hint="t('settings.start.closeToTrayHint')">
