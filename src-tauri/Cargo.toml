@@ -1,6 +1,6 @@
 [package]
 name = "poros"
-version = "0.11.0"
+version = "0.12.0"
 authors = ["Tergride"]
 description = "Open-source VPN and proxy client"
 homepage = "https://poros.tergride.dev/"

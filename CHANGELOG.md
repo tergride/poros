@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.0
+
+<!-- ru -->
+- **Linux и macOS — экспериментальные сборки.** Используйте только тестовые данные. Системный прокси, TUN, Kill switch, защита секретов и автообновления ещё не готовы. Приложение для Mac подписано ad hoc без нотаризации Apple. macOS может заблокировать запуск.
+- **Скачивание.** Для Windows x64 доступны EXE и ZIP, для Ubuntu 24.04 x64 — DEB. На Mac с Intel выбирайте DMG с пометкой darwin-amd64, на Apple Silicon — darwin-arm64.
+- **При первом запуске на Linux и macOS** закройте прежнюю версию. Poros скопирует профиль в новую папку и сохранит исходник. Если в обеих папках есть данные, откроется новый профиль с предупреждением.
+- **В «Настройках → Помощь»** появились сведения об авторе и ссылки на сайт, документацию, исходный код, поддержку и выпуски. В свойствах файлов Windows теперь указаны версии и назначение компонентов.
+
+<!-- en -->
+- **Linux and macOS builds are experimental.** Use test data only. System proxy, TUN, Kill switch, secret storage, and automatic updates are not ready for use. The Mac app is ad hoc signed without Apple notarization. macOS may block it.
+- **Downloads.** Windows x64 users can choose the EXE or ZIP. The DEB targets Ubuntu 24.04 x64. On a Mac, choose the darwin-amd64 DMG for Intel or darwin-arm64 for Apple Silicon.
+- **Before starting Poros on Linux or macOS**, close the previous version. Poros copies your profile to a new folder and keeps the original. If both folders already contain data, Poros opens the new profile and shows a warning.
+- **Settings → Help** now shows the author and links to the website, documentation, source code, support, and releases. Windows file properties now identify each component and its version.
+
 ## 0.11.0
 
 <!-- ru -->
