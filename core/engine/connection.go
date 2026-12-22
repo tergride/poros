@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -569,6 +570,10 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	state := ConnectionState{State: ConnectionRunning, ServerID: settings.Server, Tun: settings.Tun, Servers: e.serversThrough(settings.Server),
 		Endpoints: preset.Endpoints, Preset: settings.Preset, Since: e.now().UnixMilli()}
 	if err = e.syncProxyOf(settings); err != nil {
+		if settings.SystemProxy && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+			stopErr := e.stopRunning(false)
+			return ConnectionState{}, failure(ReasonSystemProxyFailed, "%v", errors.Join(err, stopErr))
+		}
 		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
 		log.Printf("connection: system proxy: %v", err)
 	}

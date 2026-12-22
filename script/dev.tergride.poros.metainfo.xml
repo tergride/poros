@@ -12,8 +12,8 @@
   <description>
     <p>Poros is an open-source VPN and proxy client. It supports profiles and subscriptions, server testing, and custom traffic routing.</p>
     <p xml:lang="ru">Poros — клиент VPN и прокси с открытым исходным кодом. Поддерживает профили и подписки, проверку серверов и настройку маршрутизации трафика.</p>
-    <p>Experimental Linux build. Use test data only. System proxy, TUN, Kill switch, secret storage and updates are not ready for use.</p>
-    <p xml:lang="ru">Экспериментальная сборка для Linux. Используйте только тестовые данные. Системный прокси, TUN, Kill switch, защита секретов и обновления ещё не готовы.</p>
+    <p>Experimental Linux build. Use test data only. System proxy requires GNOME with GSettings and dconf. TUN, Kill switch, secret storage and updates are not ready for use.</p>
+    <p xml:lang="ru">Экспериментальная сборка для Linux. Используйте только тестовые данные. Системный прокси требует GNOME с GSettings и dconf. TUN, Kill switch, защита секретов и обновления ещё не готовы.</p>
   </description>
   <launchable type="desktop-id">poros.desktop</launchable>
   <provides><binary>poros</binary></provides>

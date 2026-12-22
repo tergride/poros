@@ -95,7 +95,7 @@ The [Desktop build](.github/workflows/desktop.yml) workflow runs on pushes to `d
 | `darwin-amd64` | DMG for Intel Macs |
 | `darwin-arm64` | DMG for Apple Silicon |
 
-Linux and macOS builds are experimental. Use test data only. System proxy, TUN, Kill switch, secret storage and updates are not ready for use on these platforms. The Mac app has an ad hoc signature and is not notarized. macOS may block it. Run `bash script/build_unix.sh` on a matching system with the tools and system libraries listed in the workflow to build the package and test communication with the bundled core.
+Linux and macOS builds are experimental. Use test data only. TUN, Kill switch, secret storage and automatic updates are not ready for use on these platforms. System proxy support in the development branch targets GNOME with GSettings and dconf, and Wi-Fi and Ethernet services on macOS. macOS may ask for permission to change network settings. These settings affect applications that honor the system proxy. Restart Poros after a crash to restore the previous settings. The Mac app has an ad hoc signature and is not notarized. macOS may block it. Run `bash script/build_unix.sh` on a matching system with the tools and system libraries listed in the workflow to build the package and test communication with the bundled core.
 
 Local Windows builds need the VS 2022 Build Tools C++ workload and the WebView2 Runtime, plus Go, Rust with the MSVC target and Node.js. The script uses the current environment by default. To use a single tools folder, put the tools under `go\go`, `gopath`, `rust` (with `rustup` and `cargo` inside) and `node`.
 

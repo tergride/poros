@@ -38,6 +38,7 @@ export VITE_POROS_UNIX_VERSION="$version"
     fi
     singbox=$(go list -m -f '{{.Version}}' github.com/sagernet/sing-box)
     flags="-w -s -X github.com/sagernet/sing-box/constant.Version=$singbox -X internal/godebug.defaultGODEBUG=multipathtcp=0 -checklinkname=0"
+    go test -mod=readonly -tags "$tags" -timeout 90s ./internal/sysproxy
     go build -mod=readonly -trimpath -tags "$tags" -ldflags "$flags" -o "$out/PorosCore-$target" .
 )
 
@@ -88,7 +89,8 @@ Description: Open-source VPN and proxy client
  Poros is an open-source VPN and proxy client. It supports profiles and
  subscriptions, server testing, and custom traffic routing.
  .
- Experimental build for testing only. System proxy, TUN, Kill switch,
+ Experimental build for testing only. System proxy requires GNOME with
+ GSettings and dconf. TUN, Kill switch,
  secret storage and updates are not ready for use.
 EOF
     dpkg-deb --build --root-owner-group "$root" "$package.deb"

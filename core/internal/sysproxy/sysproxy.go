@@ -37,10 +37,11 @@ type backend interface {
 }
 
 type saved struct {
-	Name    string   `json:"name"`
-	Flags   uint32   `json:"flags"`
-	Server  string   `json:"server"`
-	Targets []string `json:"targets,omitempty"`
+	Name     string          `json:"name"`
+	Flags    uint32          `json:"flags"`
+	Server   string          `json:"server"`
+	Targets  []string        `json:"targets,omitempty"`
+	Settings desktopSettings `json:"settings,omitempty"`
 }
 
 type stateFile struct {
@@ -53,6 +54,7 @@ type Proxy struct {
 	mu      sync.Mutex
 	path    string
 	backend backend
+	desktop desktopBackend
 	// applied is the server Poros set; saved holds what each connection had before the first Apply.
 	applied string
 	saved   map[string]saved
@@ -64,7 +66,9 @@ type Proxy struct {
 
 // New keeps the state in path, a file of the data folder.
 func New(path string) *Proxy {
-	return newProxy(path, platformBackend())
+	p := newProxy(path, platformBackend())
+	p.desktop = sessionBackend()
+	return p
 }
 
 func newProxy(path string, b backend) *Proxy {
@@ -112,6 +116,9 @@ func owns(connection saved, applied, current string) bool {
 func (p *Proxy) Apply(host string, port uint16) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.desktop != nil {
+		return p.applyDesktop(net.JoinHostPort(host, strconv.Itoa(int(port))))
+	}
 	if p.backend == nil {
 		return ErrUnsupported
 	}
@@ -197,7 +204,7 @@ func (p *Proxy) Active() bool {
 
 // load reads the state file into a Proxy that has applied nothing yet.
 func (p *Proxy) load() error {
-	if p.backend == nil || len(p.saved) > 0 {
+	if p.backend == nil && p.desktop == nil || len(p.saved) > 0 {
 		return nil
 	}
 	data, err := os.ReadFile(p.path)
@@ -214,12 +221,20 @@ func (p *Proxy) load() error {
 	}
 	p.applied = state.Applied
 	for _, connection := range state.Connections {
+		if (p.desktop != nil) != (connection.Settings != nil) {
+			return errors.New("system proxy recovery belongs to a different platform")
+		}
+	}
+	for _, connection := range state.Connections {
 		p.saved[connection.Name] = connection
 	}
 	return nil
 }
 
 func (p *Proxy) clear() error {
+	if p.desktop != nil && len(p.saved) != 0 {
+		return p.clearDesktop()
+	}
 	if p.backend == nil || len(p.saved) == 0 {
 		return nil
 	}

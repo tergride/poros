@@ -577,7 +577,7 @@
         "changelog": "Changelog",
         "releases": "Releases"
       },
-      "experimental": "Experimental build {version}. Use test data only. System proxy, TUN, Kill switch, secret storage and updates are not ready for use.",
+      "experimental": "Experimental build {version}. Use test data only. System proxy is experimental on GNOME and macOS. TUN, Kill switch, secret storage and updates are not ready for use.",
       "cleanupTitle": "Removal",
       "cleanup": "Remove Poros traces",
       "cleanupHint": "Removes from Windows what Poros left outside its folder: the start with Windows, poros:// links, shortcuts, firewall rules, the TUN network. Then Poros exits, and the folder can be deleted.",

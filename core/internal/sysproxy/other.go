@@ -4,7 +4,7 @@ package sysproxy
 
 import "os"
 
-// Linux desktops keep the proxy in GNOME or KDE settings, and Android sets none; neither is done yet.
+// WinINet does not exist here. Desktop settings use the session backend.
 func platformBackend() backend { return nil }
 
 func replaceRecoveryFile(from, to string) error { return os.Rename(from, to) }
