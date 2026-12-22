@@ -137,7 +137,17 @@ else
     mkdir "$staging/image"
     cp -R "$release/bundle/macos/Poros.app" "$staging/image/"
     ln -s /Applications "$staging/image/Applications"
-    hdiutil create -ov -volname Poros -srcfolder "$staging/image" -format UDZO "$package.dmg"
+    # DiskImages can report a transient busy resource on a freshly signed bundle.
+    for attempt in 1 2 3 4; do
+        if hdiutil create -ov -volname Poros -srcfolder "$staging/image" -format UDZO "$package.dmg" 2>"$staging/create.log"; then
+            break
+        fi
+        cat "$staging/create.log" >&2
+        if [[ "$attempt" == 4 ]] || ! grep -Fq 'Resource busy' "$staging/create.log"; then
+            exit 1
+        fi
+        sleep "$((attempt * 3))"
+    done
     hdiutil verify "$package.dmg"
     hdiutil attach -nobrowse -readonly -mountpoint "$staging/mounted" "$package.dmg"
     app="$staging/mounted/Poros.app"

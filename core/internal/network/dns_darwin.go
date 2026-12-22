@@ -7,7 +7,7 @@ package network
 #include <stdlib.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 
-static void *porosDNS(const char *server, const char *suffix) {
+static const void *porosDNS(const char *server, const char *suffix) {
  SCDynamicStoreRef store = SCDynamicStoreCreate(NULL, CFSTR("PorosNetwork"), NULL, NULL);
  if (!store) return NULL;
  CFStringRef ip = CFStringCreateWithCString(NULL, server, kCFStringEncodingUTF8);
@@ -26,7 +26,7 @@ static void *porosDNS(const char *server, const char *suffix) {
  if (!ok) { CFRelease(store); return NULL; }
  return store;
 }
-static void releaseDNS(void *store) { CFRelease(store); }
+static void releaseDNS(const void *store) { CFRelease(store); }
 */
 import "C"
 
