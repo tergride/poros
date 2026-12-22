@@ -1,21 +1,23 @@
 #Requires -Version 7.0
-# Publishes the newest version in CHANGELOG.md as a release of tergride/poros: checks that it can be released, builds
-# it, and creates the GitHub release with the archive, the self-extracting archive and latest.json, the feed Poros
-# reads. The release stays a draft until all three files are uploaded, so no Poros ever sees a release it cannot
+# Publishes verified Windows, Linux and macOS packages from a single Desktop build. The Windows ZIP,
+# self-extracting archive and latest.json keep the existing updater contract.
+# The release stays a draft until all six files are verified, so no Poros ever sees a release it cannot
 # install. A full release of a version that came out as a beta from the same commit makes that pre-release the latest
 # release, without a new build.
 #
 #   script\release_windows.ps1          a full release from a clean main that origin/main holds
 #   script\release_windows.ps1 -Beta    a pre-release from a clean dev that origin/dev holds; only Poros with beta
 #                                       versions on finds it
-#   script\release_windows.ps1 -DryRun  checks and builds on any branch, publishes nothing
-#   script\release_windows.ps1 -PackageOnly  builds artifacts without checking or publishing releases
+#   script\release_windows.ps1 -DesktopRun ID -DryRun  checks the artifacts without publishing
+#   script\release_windows.ps1 -DryRun  checks and builds Windows locally, publishes nothing
+#   script\release_windows.ps1 -PackageOnly  builds Windows without checking or publishing releases
 #
 # -PackageOnly also works with the build tools and windres on PATH.
 [CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
     [Parameter(ParameterSetName = 'Release')][switch]$DryRun,
     [Parameter(ParameterSetName = 'Release')][switch]$Beta,
+    [Parameter(ParameterSetName = 'Release')][long]$DesktopRun,
     [Parameter(Mandatory, ParameterSetName = 'Package')][switch]$PackageOnly,
     [Parameter(Mandatory, ParameterSetName = 'Release')]
     [Parameter(ParameterSetName = 'Package')][string]$Toolchain
@@ -224,6 +226,24 @@ $tag = "v$version"
 $crateVersion = [regex]::Match((Get-Content src-tauri\Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 if ($crateVersion -ne $version) { throw "src-tauri/Cargo.toml has version $crateVersion, CHANGELOG.md has ${version}: make them the same." }
 
+$assetNames = @(
+    "Poros-$version-windows-amd64.zip", "Poros-$version-windows-amd64.exe", 'latest.json',
+    "Poros-$version-linux-amd64.deb", "Poros-$version-darwin-amd64.dmg", "Poros-$version-darwin-arm64.dmg"
+)
+
+function Assert-DesktopAssets($Release, [string]$Folder) {
+    if ($Release.assets.Count -ne $assetNames.Count) { throw "Unexpected number of release files for $tag." }
+    foreach ($name in $assetNames) {
+        $asset = @($Release.assets | Where-Object name -CEQ $name)
+        if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or $asset[0].size -le 0) {
+            throw "Missing or incomplete release file: $name"
+        }
+        if ($Folder -and $asset[0].digest -ne "sha256:$((Get-FileHash -LiteralPath (Join-Path $Folder $name)).Hash)") {
+            throw "GitHub digest does not match $name. The release is still a draft."
+        }
+    }
+}
+
 if (-not $PackageOnly) {
     $branch = if ($Beta) { 'dev' } else { 'main' }
     $problems = @()
@@ -239,7 +259,7 @@ if (-not $PackageOnly) {
 
     gh auth status *> $null
     if ($LASTEXITCODE) { throw 'gh is not signed in to GitHub: run gh auth login.' }
-    $released = gh release view $tag --repo $repository --json isDraft,isPrerelease 2> $null
+    $released = gh release view $tag --repo $repository --json isDraft,isPrerelease,assets 2> $null
     if (-not $LASTEXITCODE) {
         $released = $released | ConvertFrom-Json
         if ($released.isDraft) { throw "$repository has a draft of ${tag}: delete it on GitHub and run again." }
@@ -251,6 +271,7 @@ if (-not $PackageOnly) {
         if ($built -ne $head) {
             throw "the beta $tag was built from $built, and main is at ${head}: add a newer section to CHANGELOG.md for a full release."
         }
+        Assert-DesktopAssets $released
         if ($DryRun) {
             "the beta $tag would become the latest full release (-DryRun)"
             return
@@ -263,6 +284,46 @@ if (-not $PackageOnly) {
     git ls-remote --exit-code --tags origin "refs/tags/$tag" *> $null
     if (-not $LASTEXITCODE) { throw "origin already has the tag $tag without a release: delete it or take a newer version." }
     if ($LASTEXITCODE -ne 2) { throw "the tags of origin could not be read: git ls-remote exited with $LASTEXITCODE" }
+}
+
+if (!$PackageOnly -and ($DesktopRun -or !$DryRun)) {
+    if (!$DesktopRun) {
+        $runs = gh run list --repo $repository --commit $head --status success --json databaseId,name | ConvertFrom-Json
+        Assert-Exit 'gh run list'
+        $DesktopRun = ($runs | Where-Object name -CEQ 'Desktop build' | Select-Object -First 1).databaseId
+        if (!$DesktopRun) { throw "No successful Desktop build for $head." }
+    }
+    $folder = & (Join-Path $PSScriptRoot 'get_desktop_packages.ps1') -RunId $DesktopRun -Commit $head -Version $version
+    $feed = Get-Content -LiteralPath (Join-Path $folder 'latest.json') -Raw | ConvertFrom-Json
+    if ($feed.version -cne $version -or $feed.notes.ru -cne $releaseNotes.ru -or $feed.notes.en -cne $releaseNotes.en) {
+        throw 'The downloaded Windows feed does not match CHANGELOG.md.'
+    }
+    if ($DryRun) { Write-Host "Verified $tag for all desktop targets in $folder"; return }
+    git fetch origin $branch --quiet
+    Assert-Exit 'git fetch before publication'
+    if ((git rev-parse HEAD) -ne $head -or (git rev-parse "origin/$branch") -ne $head -or
+        (git rev-parse --abbrev-ref HEAD) -ne $branch -or (git status --porcelain)) {
+        throw 'The checkout or the remote branch changed during verification.'
+    }
+    $notesPath = Join-Path $folder 'notes.md'
+    Write-Utf8 $notesPath "$notes`n"
+    $paths = $assetNames | ForEach-Object { Join-Path $folder $_ }
+    $create = 'release', 'create', $tag, '--repo', $repository, '--target', $head, '--title', "Poros $version",
+    '--notes-file', $notesPath, '--draft'
+    if ($Beta) { $create += '--prerelease' }
+    gh @create @paths
+    if ($LASTEXITCODE) { throw "Cannot create $tag. Check GitHub for a partial draft." }
+    $draft = gh release view $tag --repo $repository --json isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$draft.isDraft -or $draft.isPrerelease -ne [bool]$Beta -or $draft.targetCommitish -ne $head) {
+        throw "Cannot verify the draft of $tag. Check its target and release channel on GitHub."
+    }
+    Assert-DesktopAssets $draft $folder
+    $publish = 'release', 'edit', $tag, '--repo', $repository, '--draft=false'
+    if (-not $Beta) { $publish += '--latest' }
+    gh @publish
+    if ($LASTEXITCODE) { throw "The draft of $tag was uploaded. Check its publication status on GitHub." }
+    "published https://github.com/$repository/releases/tag/$tag"
+    return
 }
 
 $env:POROS_VERSION = $version
@@ -288,6 +349,11 @@ Compress-Archive -Path $files -DestinationPath $archive
 $setup = Join-Path $output "Poros-$version-windows-amd64.exe"
 Join-Setup $setupProgram $archive $setup
 Remove-Item $setupProgram
+$info = (Get-Item -LiteralPath $setup).VersionInfo
+if ($info.ProductVersion -cne $version -or $info.FileDescription -cne 'Poros Setup' -or
+    $info.CompanyName -cne 'Tergride' -or $info.OriginalFilename -cne (Split-Path $setup -Leaf)) {
+    throw 'Unexpected metadata in the Windows setup program.'
+}
 
 $feed = [ordered]@{
     version = $version
@@ -299,20 +365,4 @@ $feed = [ordered]@{
 $feedPath = Join-Path $output 'latest.json'
 Write-Utf8 $feedPath (($feed | ConvertTo-Json) + "`n")
 
-if ($PackageOnly -or $DryRun) {
-    "$tag is built and not published:`n  $archive`n  $setup`n  $feedPath"
-    return
-}
-
-$notesPath = Join-Path $output 'notes.md'
-Write-Utf8 $notesPath "$notes`n"
-$create = 'release', 'create', $tag, '--repo', $repository, '--target', (git rev-parse HEAD), '--title', "Poros $version",
-'--notes-file', $notesPath, '--draft'
-if ($Beta) { $create += '--prerelease' }
-gh @create $archive $setup $feedPath
-if ($LASTEXITCODE) { throw "the release was not created; if a draft $tag is left on GitHub, delete it and run again." }
-$publish = 'release', 'edit', $tag, '--repo', $repository, '--draft=false'
-if (-not $Beta) { $publish += '--latest' }
-gh @publish
-if ($LASTEXITCODE) { throw "the draft $tag is uploaded but not published; publish it on GitHub." }
-"published https://github.com/$repository/releases/tag/$tag"
+"$tag is built and not published:`n  $archive`n  $setup`n  $feedPath"

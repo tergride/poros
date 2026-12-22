@@ -128,7 +128,7 @@ script\test_windows_package.ps1
 | `third_party` | Копии модулей Go с правкой, которая нужна Poros, подробнее в его [README](third_party/README.md) |
 | `e2e` | Проверки интерфейса на Playwright |
 | `res` | Значки трея и JSON-схема sing-box |
-| `script` | `build_windows.ps1` собирает портативную папку, `release_windows.ps1` публикует выпуск, `gen_schema.sh` заново создаёт `res/schema/sing-box.json` |
+| `script` | `build_windows.ps1` собирает портативную папку, `build_unix.sh` упаковывает Linux и macOS, `get_desktop_packages.ps1` проверяет артефакты Actions, `release_windows.ps1` публикует настольные сборки, `gen_schema.sh` заново создаёт `res/schema/sing-box.json` |
 
 ### Ядро и приложение
 
@@ -136,7 +136,9 @@ script\test_windows_package.ps1
 
 ### Выпуски
 
-`script\release_windows.ps1 -Toolchain <папка>` публикует самую новую версию из `CHANGELOG.md`, в разделе которой должны быть части `<!-- ru -->` и `<!-- en -->`, а в `src-tauri/Cargo.toml` — та же версия. Скрипт собирает эту версию, записывает в `THIRD-PARTY-NOTICES.txt` crates Rust, пакеты npm и модули Go сборки, упаковывает архив и `latest.json` — ленту, которую читает Poros, — и публикует их выпуском на GitHub, который остаётся черновиком, пока оба файла не загружены. Обычный выпуск делается из чистой `main`, совпадающей с `origin/main`, а `-Beta` публикует пререлиз из чистой `dev`, совпадающей с `origin/dev`. Обычный выпуск версии, которая уже вышла бетой из того же коммита, делает этот пререлиз последним выпуском без новой сборки. `-DryRun` собирает в `deployment\release` на любой ветке и ничего не публикует.
+Нужны PowerShell 7.4 или новее и авторизация в GitHub CLI. Команда `script\release_windows.ps1 -Toolchain <папка> -DesktopRun <номер запуска> -DryRun` проверяет четыре пакета успешного Desktop build для HEAD, сверяет SHA-256 с GitHub и заметки на двух языках с `CHANGELOG.md`. Версия должна совпадать с `src-tauri/Cargo.toml`. Без номера запуска `-DryRun` собирает Windows локально.
+
+Для публикации уберите `-DryRun`. Бета выходит с `-Beta` из чистой ветки `dev`, обычная версия из `main`. Ветка должна совпадать с удалённой. Скрипт загружает в черновик ZIP, EXE и `latest.json` для Windows, DEB для Linux и два DMG для Mac. Публикация происходит после проверки всех шести файлов. При переводе беты с тем же коммитом в обычный выпуск файлы сохраняются.
 
 ## Лицензия
 

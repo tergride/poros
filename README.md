@@ -133,7 +133,7 @@ script\test_windows_package.ps1
 | `third_party` | Copies of Go modules with a change Poros needs, see its [README](third_party/README.md) |
 | `e2e` | Playwright checks of the interface |
 | `res` | Tray icons and the sing-box JSON schema |
-| `script` | `build_windows.ps1` builds the portable folder, `release_windows.ps1` publishes a release, `gen_schema.sh` regenerates `res/schema/sing-box.json` |
+| `script` | `build_windows.ps1` builds the portable folder, `build_unix.sh` packages Linux and macOS, `get_desktop_packages.ps1` verifies Actions artifacts, `release_windows.ps1` publishes the desktop release, `gen_schema.sh` regenerates `res/schema/sing-box.json` |
 
 ### The core and the app
 
@@ -141,7 +141,9 @@ script\test_windows_package.ps1
 
 ### Releases
 
-`script\release_windows.ps1 -Toolchain <folder>` publishes the newest version in `CHANGELOG.md`, whose section needs a `<!-- ru -->` and an `<!-- en -->` part, and the same version in `src-tauri/Cargo.toml`. It builds that version, writes `THIRD-PARTY-NOTICES.txt` with the Rust crates, npm packages and Go modules of the build, packs the archive, the self-extracting archive (`core/cmd/setup` with the archive appended; `windres` from `mingw64` in the tools folder compiles its resources) and `latest.json`, the feed Poros reads, and publishes them as a GitHub release, a draft until all three files are uploaded. A full release comes from a clean `main` that `origin/main` holds, and `-Beta` publishes a pre-release from a clean `dev` that `origin/dev` holds. A full release of a version that came out as a beta from the same commit makes that pre-release the latest release without a new build. `-DryRun` builds into `deployment\release` on any branch and publishes nothing.
+Use PowerShell 7.4 or newer and an authenticated GitHub CLI. `script\release_windows.ps1 -Toolchain <folder> -DesktopRun <run-id> -DryRun` verifies the four packages from a successful Desktop build for HEAD against GitHub's SHA-256 digests and the English and Russian notes in `CHANGELOG.md`. The version must match `src-tauri/Cargo.toml`. Without a run ID, `-DryRun` builds Windows locally.
+
+For publication, omit `-DryRun`. Use a clean, synchronized `dev` with `-Beta` for a prerelease or `main` for a stable release. The script uploads the Windows ZIP, EXE and `latest.json`, the Linux DEB and both Mac DMGs to a draft and verifies all six files before publication. Promoting a prerelease from the same commit reuses its assets.
 
 ## License
 
