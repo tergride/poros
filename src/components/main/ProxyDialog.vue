@@ -66,7 +66,7 @@ onBeforeUnmount(() => clearTimeout(timer))
           <Copy v-else class="size-4 text-t3" />
         </button>
       </div>
-      <p class="text-xs text-t3">{{ t('proxy.modes') }}</p>
+      <p class="text-xs text-t3">{{ t(core.info?.tunSupported ? 'proxy.modes' : core.info?.systemProxySupported ? 'modes.desktopSystem' : 'modes.localNote') }}</p>
       <p class="text-xs text-t3" data-testid="proxy-lan">{{ lan ? t('proxy.lan', { port: core.proxyPort }) : t('proxy.lanOff') }}</p>
     </div>
   </Dialog>

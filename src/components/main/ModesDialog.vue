@@ -20,8 +20,8 @@ watch(
   () => connect.modesOpen,
   (shown) => {
     if (shown) {
-      tun.value = true
-      system.value = false
+      tun.value = !!core.info?.tunSupported
+      system.value = !tun.value && !!core.info?.systemProxySupported
     }
   },
 )
@@ -31,27 +31,27 @@ watch(
   <Dialog v-model:open="connect.modesOpen" :title="t('modes.title')">
     <div class="grid gap-2.5">
       <label class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">
-        <Checkbox v-model="tun" />
+        <Checkbox v-model="tun" :disabled="!core.info?.tunSupported" />
         <span>
           <strong class="mb-0.5 flex items-center gap-1.5 font-medium">
-            TUN<ShieldAlert v-if="!core.status.elevated" class="size-3.5 text-warn" />
+            TUN<ShieldAlert v-if="core.info?.canElevate && !core.status.elevated" class="size-3.5 text-warn" />
           </strong>
-          <span class="text-xs text-t3">{{ t('modes.tun') }}</span>
+          <span class="text-xs text-t3">{{ t(core.info?.tunSupported ? 'modes.tun' : 'modes.tunUnavailable') }}</span>
         </span>
       </label>
       <label class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">
-        <Checkbox v-model="system" />
+        <Checkbox v-model="system" :disabled="!core.info?.systemProxySupported" />
         <span>
           <strong class="mb-0.5 block font-medium">System</strong>
-          <span class="text-xs text-t3">{{ t('modes.system') }}</span>
+          <span class="text-xs text-t3">{{ t(!core.info?.systemProxySupported ? 'modes.systemUnavailable' : core.info.canElevate ? 'modes.system' : 'modes.desktopSystem') }}</span>
         </span>
       </label>
-      <p class="text-xs text-t3">{{ t('modes.note') }}</p>
+      <p class="text-xs text-t3">{{ t(core.info?.tunSupported ? 'modes.note' : 'modes.localNote') }}</p>
     </div>
     <template #footer>
       <Button variant="ghost" class="sp" @click="connect.modesOpen = false">{{ t('common.cancel') }}</Button>
       <Button variant="ghost" data-testid="modes-none" @click="attempt(() => connect.chooseModes(false, false))">{{ t('modes.none') }}</Button>
-      <Button variant="primary" data-testid="modes-connect" @click="attempt(() => connect.chooseModes(tun, system))">
+      <Button v-if="core.info?.tunSupported || core.info?.systemProxySupported" variant="primary" data-testid="modes-connect" @click="attempt(() => connect.chooseModes(tun, system))">
         <Play class="size-4 fill-current" />{{ t('modes.connect') }}
       </Button>
     </template>

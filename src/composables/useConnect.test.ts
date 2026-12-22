@@ -46,6 +46,32 @@ async function declining(core: ReturnType<typeof useCoreStore>, run: () => Promi
   }
 }
 
+describe('desktop capabilities', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('keeps the core unprivileged and prevents unsupported mode changes', async () => {
+    const core = await prepare({ runAsAdmin: true, systemProxy: false, autoConnect: false })
+    core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }
+    const connect = useConnect()
+    await connect.autoStart()
+    await connect.setTun(true)
+    await connect.setSystemProxy(true)
+    expect(core.status.elevated).toBe(false)
+    expect(connect.adminOpen).toBe(false)
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
+  })
+
+  it('lets the user turn off unsupported modes saved on a different system', async () => {
+    const core = await prepare({ tun: true })
+    core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }
+    const connect = useConnect()
+    await connect.setTun(false)
+    await connect.setSystemProxy(false)
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
+    expect(connect.adminOpen).toBe(false)
+  })
+})
+
 describe('TLS spoofing', () => {
   beforeEach(() => setActivePinia(createPinia()))
 

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"runtime"
 
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/xtls/xray-core/core"
@@ -11,8 +12,14 @@ import (
 	"PorosCore/profile"
 )
 
+const tunSupported = runtime.GOOS == "windows"
+
 func (e *Engine) Info() AppInfo {
-	return AppInfo{SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir, Elevated: elevated()}
+	return AppInfo{
+		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
+		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
+		TunSupported: tunSupported, SystemProxySupported: e.sysProxy.Supported(),
+	}
 }
 
 // Handlers maps the methods of api.go onto the engine.

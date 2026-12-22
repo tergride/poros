@@ -13,9 +13,12 @@ export interface AppInfo {
   xray: string;
   dataDir: string;
   /**
-   * Elevated is a core with the administrator rights TUN needs.
+   * Capabilities belong to this session, independently of saved settings.
    */
   elevated: boolean;
+  canElevate: boolean;
+  tunSupported: boolean;
+  systemProxySupported: boolean;
 }
 /**
  * Settings are the user's choices the core keeps between runs.
@@ -2530,6 +2533,14 @@ export const ReasonPortPoros = "port_poros";
  * routes for every user.
  */
 export const ReasonTunTaken = "tun_taken";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonTunUnavailable = "tun_unavailable";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonSystemProxyUnavailable = "system_proxy_unavailable";
 /**
  * ReasonKillSwitchTaken is a block of the kill switch asked for while another Poros on this computer holds one.
  */

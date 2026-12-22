@@ -61,8 +61,8 @@ export const useConnect = defineStore('connect', () => {
   watch(
     () => core.connection,
     (state) => {
-      if (state.error === ReasonNeedsElevation) tunFailed.value = true
-      if (state.error === ReasonSpoofNeedsElevation) spoofFailed.value = true
+      if (state.error === ReasonNeedsElevation && core.info?.canElevate) tunFailed.value = true
+      if (state.error === ReasonSpoofNeedsElevation && core.info?.canElevate) spoofFailed.value = true
       if (state.state === ConnectionRunning) {
         tunFailed.value = false
         spoofFailed.value = false
@@ -73,7 +73,7 @@ export const useConnect = defineStore('connect', () => {
   watch(
     () => core.killSwitch,
     (block) => {
-      if (block.error === ReasonKillSwitchNeedsElevation) killSwitchFailed.value = true
+      if (block.error === ReasonKillSwitchNeedsElevation && core.info?.canElevate) killSwitchFailed.value = true
       else if (block.on && !block.error) killSwitchFailed.value = false
     },
   )
@@ -87,13 +87,13 @@ export const useConnect = defineStore('connect', () => {
   /** What a start lacks rights for: only TUN, which the kill switch needs them for too. */
   function rightsNeeded(): RightsFor | null {
     const settings = core.settings
-    if (!settings || core.status.elevated) return null
+    if (!settings || !core.info?.canElevate || core.status.elevated) return null
     return settings.tun ? 'tun' : null
   }
 
   /** The kill switch needs rights of its own only in Always with TUN: it keeps the TUN up without a connection. */
   function killSwitchNeedsRights(mode: string): boolean {
-    return mode === KillSwitchAlways && !!core.settings?.tun && !core.status.elevated
+    return !!core.info?.canElevate && mode === KillSwitchAlways && !!core.settings?.tun && !core.status.elevated
   }
 
   function askRights(reason: RightsFor, thenConnect: boolean): void {
@@ -139,7 +139,7 @@ export const useConnect = defineStore('connect', () => {
       (settings.tun || settings.systemProxy || modesAsked())
     const reason = wantsConnection ? rightsNeeded() : null
     const blockFromLaunch = killSwitchNeedsRights(settings.killSwitch)
-    const withRights = settings.runAsAdmin && !core.status.elevated
+    const withRights = core.info?.canElevate && settings.runAsAdmin && !core.status.elevated
     if (reason || blockFromLaunch || withRights) {
       await elevate(wantsConnection, reason ?? (blockFromLaunch ? 'killSwitch' : null))
       return
@@ -152,6 +152,7 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function chooseModes(tun: boolean, systemProxy: boolean): Promise<void> {
+    if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
     modesChosen.value = true
     modesOpen.value = false
     await core.updateSettings({ tun, systemProxy })
@@ -160,6 +161,7 @@ export const useConnect = defineStore('connect', () => {
 
   /** Restarts the core with rights after the UAC prompt; false when the user declined, and the old core runs on. */
   async function gainRights(): Promise<boolean> {
+    if (!core.info?.canElevate) return false
     try {
       await core.restartCore(true)
     } catch (error) {
@@ -236,9 +238,10 @@ export const useConnect = defineStore('connect', () => {
 
   /** The TUN switch: a running connection restarts with it, asking for rights first when they are missing. */
   async function setTun(on: boolean): Promise<void> {
+    if (on && !core.info?.tunSupported) return
     await core.updateSettings({ tun: on })
     if (core.connection.state !== ConnectionRunning) return
-    if (on && !core.status.elevated) {
+    if (on && core.info?.canElevate && !core.status.elevated) {
       askRights('tun', true)
       return
     }
@@ -272,6 +275,7 @@ export const useConnect = defineStore('connect', () => {
 
   /** The System switch: the core applies it to a running connection by itself. */
   async function setSystemProxy(on: boolean): Promise<void> {
+    if (on && !core.info?.systemProxySupported) return
     await core.updateSettings({ systemProxy: on })
   }
 

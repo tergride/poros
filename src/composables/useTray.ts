@@ -78,6 +78,8 @@ export function useTray(): void {
       ? {
           connection: core.connection,
           settings: core.settings,
+          tunSupported: !!core.info?.tunSupported,
+          systemProxySupported: !!core.info?.systemProxySupported,
           servers: core.servers,
           presets: core.presets,
           otp: core.otp,

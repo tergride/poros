@@ -71,6 +71,11 @@ func New(path string) *Proxy {
 	return p
 }
 
+// Supported reports whether this session has a system proxy backend.
+func (p *Proxy) Supported() bool {
+	return p != nil && (p.backend != nil || p.desktop != nil)
+}
+
 func newProxy(path string, b backend) *Proxy {
 	return &Proxy{path: path, backend: b, saved: map[string]saved{}, serves: stillServes}
 }

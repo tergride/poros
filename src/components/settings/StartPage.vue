@@ -9,7 +9,9 @@ import { useAttempt } from '@/composables/useAttempt'
 import { useSetting } from '@/composables/useSetting'
 import { useSettingsPage } from '@/composables/useSettingsBlock'
 import { type UrlScheme, urlScheme } from '@/platform'
+import { useCoreStore } from '@/stores/core'
 
+const core = useCoreStore()
 const { t } = useI18n()
 const attempt = useAttempt()
 const autostart = useSetting('autostart')
@@ -54,7 +56,7 @@ const schemeHint = computed(() =>
     >
       <Switch v-model="startMinimized" :disabled="!autostart" data-testid="start-minimized" />
     </OptionRow>
-    <OptionRow :title="t('settings.start.runAsAdmin')" :hint="t('settings.start.runAsAdminHint')">
+    <OptionRow v-if="core.info?.canElevate" :title="t('settings.start.runAsAdmin')" :hint="t('settings.start.runAsAdminHint')">
       <Switch v-model="runAsAdmin" data-testid="run-as-admin" />
     </OptionRow>
     <OptionRow :title="t('wizard.start.autoConnect')"><Switch v-model="autoConnect" /></OptionRow>

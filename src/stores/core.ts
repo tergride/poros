@@ -5,6 +5,7 @@ import { speedSeconds } from '@/lib/speedChart'
 import { type CoreClient, type CoreStatus, useCore } from '@/platform'
 import { localProxyPort } from '@/platform/core'
 import type {
+  AppInfo,
   ConnectionState,
   Endpoint,
   Group,
@@ -34,6 +35,7 @@ import {
   EventServersTested,
   EventSettingsChanged,
   EventUpdatesChanged,
+  MethodAppInfo,
   MethodConnectionState,
   MethodEndpointsList,
   MethodGroupsList,
@@ -96,6 +98,7 @@ const noCheck: NetworkState = {
 export const useCoreStore = defineStore('core', () => {
   const client = shallowRef<CoreClient | null>(null)
   const status = ref<CoreStatus>({ state: 'starting', elevated: false })
+  const info = ref<AppInfo | null>(null)
   const settings = ref<Settings | null>(null)
   const groups = ref<Group[]>([])
   const servers = ref<Server[]>([])
@@ -206,6 +209,7 @@ export const useCoreStore = defineStore('core', () => {
     // The address and update status can arrive after the server list. Auto-start and
     // core replacement still wait for the full snapshot, including errors and retries.
     const home = Promise.all([
+      read(info, c.call(MethodAppInfo)),
       read(settings, c.call(MethodSettingsGet)),
       read(groups, c.call(MethodGroupsList)),
       loadServers(true),
@@ -409,6 +413,7 @@ export const useCoreStore = defineStore('core', () => {
   return {
     client,
     status,
+    info,
     settings,
     proxyPort,
     groups,

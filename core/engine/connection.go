@@ -296,6 +296,12 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if err != nil {
 		return ConnectionState{}, err
 	}
+	if settings.Tun && !tunSupported {
+		return ConnectionState{}, failure(ReasonTunUnavailable, "TUN is not available on this platform")
+	}
+	if settings.SystemProxy && !e.sysProxy.Supported() {
+		return ConnectionState{}, failure(ReasonSystemProxyUnavailable, "the system proxy is not available in this session")
+	}
 	// The connected mode has no block between Stop and Start. Confirm it before looking up
 	// the server or waiting for adapter cleanup, without blocking a different Poros's TUN.
 	if settings.Tun && settings.KillSwitch == KillSwitchConnected && elevated() {

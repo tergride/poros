@@ -113,10 +113,10 @@ const lockTitle = computed(() =>
 
     <Select v-model="preset" :options="presetOptions" class="w-[170px] flex-none @max-[44rem]:w-[136px]" :aria-label="t('portal.preset')" />
     <label class="flex flex-none cursor-pointer items-center gap-2 text-[13px] font-semibold">
-      <Switch v-model="tun" :disabled="!core.ready" data-testid="tun" />TUN<ShieldAlert v-if="!core.status.elevated" class="size-3.5 text-warn" />
+      <Switch v-model="tun" :disabled="!core.ready || (!tun && !core.info?.tunSupported)" data-testid="tun" />TUN<ShieldAlert v-if="core.info?.canElevate && !core.status.elevated" class="size-3.5 text-warn" />
     </label>
     <label class="flex flex-none cursor-pointer items-center gap-2 text-[13px] font-semibold">
-      <Switch v-model="system" :disabled="!core.ready" data-testid="system" />System
+      <Switch v-model="system" :disabled="!core.ready || (!system && !core.info?.systemProxySupported)" data-testid="system" />System
     </label>
   </div>
 </template>

@@ -10,8 +10,11 @@ type AppInfo struct {
 	SingBox string `json:"singBox"`
 	Xray    string `json:"xray"`
 	DataDir string `json:"dataDir"`
-	// Elevated is a core with the administrator rights TUN needs.
-	Elevated bool `json:"elevated"`
+	// Capabilities belong to this session, independently of saved settings.
+	Elevated             bool `json:"elevated"`
+	CanElevate           bool `json:"canElevate"`
+	TunSupported         bool `json:"tunSupported"`
+	SystemProxySupported bool `json:"systemProxySupported"`
 }
 
 // Settings are the user's choices the core keeps between runs.
@@ -1597,7 +1600,9 @@ const (
 	ReasonPortPoros = "port_poros"
 	// ReasonTunTaken is a TUN asked for while another Poros on this computer has its own on: Windows has one set of
 	// routes for every user.
-	ReasonTunTaken = "tun_taken"
+	ReasonTunTaken               = "tun_taken"
+	ReasonTunUnavailable         = "tun_unavailable"
+	ReasonSystemProxyUnavailable = "system_proxy_unavailable"
 	// ReasonKillSwitchTaken is a block of the kill switch asked for while another Poros on this computer holds one.
 	ReasonKillSwitchTaken = "kill_switch_taken"
 	// ReasonStartFailed is a core that refused to start; ErrorText has its words.

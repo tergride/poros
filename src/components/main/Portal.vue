@@ -53,6 +53,8 @@ useKeepFocus(actions, state)
 const hint = computed(() => {
   const s = core.settings
   if (!s) return ''
+  if (s.tun && core.info && !core.info.tunSupported) return t('modes.tunUnavailable')
+  if (s.systemProxy && core.info && !core.info.systemProxySupported) return t('modes.systemUnavailable')
   if (s.tun && s.systemProxy) return t('portal.hint.both')
   if (s.tun) return t('portal.hint.tun')
   if (s.systemProxy) return t('portal.hint.system')
@@ -60,7 +62,7 @@ const hint = computed(() => {
 })
 const proxyAddress = computed(() => `${localProxyHost}:${core.proxyPort}`)
 // The WireGuard endpoint of sing-box makes Windows Firewall ask about PorosCore once; the VPN works whatever the answer.
-const wireGuard = computed(() => server.value?.protocol === TypeWireGuard)
+const wireGuard = computed(() => core.info?.canElevate && server.value?.protocol === TypeWireGuard)
 </script>
 
 <template>
@@ -192,9 +194,9 @@ const wireGuard = computed(() => server.value?.protocol === TypeWireGuard)
           tun ? 'border-line2 bg-s3' : 'border-line bg-s2',
         ]"
       >
-        <Switch v-model="tun" :disabled="!core.ready" data-testid="tun" />
+        <Switch v-model="tun" :disabled="!core.ready || (!tun && !core.info?.tunSupported)" data-testid="tun" />
         <b class="flex items-center gap-1.5 text-[13px] font-semibold">
-          TUN<ShieldAlert v-if="!core.status.elevated" class="size-3.5 text-warn" />
+          TUN<ShieldAlert v-if="core.info?.canElevate && !core.status.elevated" class="size-3.5 text-warn" />
         </b>
       </label>
       <label
@@ -203,7 +205,7 @@ const wireGuard = computed(() => server.value?.protocol === TypeWireGuard)
           system ? 'border-line2 bg-s3' : 'border-line bg-s2',
         ]"
       >
-        <Switch v-model="system" :disabled="!core.ready" data-testid="system" />
+        <Switch v-model="system" :disabled="!core.ready || (!system && !core.info?.systemProxySupported)" data-testid="system" />
         <b class="text-[13px] font-semibold">System</b>
       </label>
     </div>

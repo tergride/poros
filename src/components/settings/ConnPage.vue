@@ -40,9 +40,9 @@ const killSwitch = useSettingAction('killSwitch', (mode) => connect.setKillSwitc
   <SettingsCard>
     <OptionRow
       :title="t('settings.conn.killSwitch')"
-      :hint="t(`settings.conn.killSwitchHint.${killSwitch}`)"
-      :note="t('settings.conn.killSwitchNote')"
-      :shield="!core.status.elevated && !!core.settings?.tun"
+      :hint="core.info?.tunSupported ? t(`settings.conn.killSwitchHint.${killSwitch}`) : t('modes.proxyOnly')"
+      :note="core.info?.tunSupported ? t('settings.conn.killSwitchNote') : undefined"
+      :shield="core.info?.canElevate && !core.status.elevated && !!core.settings?.tun"
       data-testid="kill-switch"
     >
       <Segmented v-model="killSwitch" :options="modes" :aria-label="t('settings.conn.killSwitch')" />

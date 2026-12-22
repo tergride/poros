@@ -18,6 +18,11 @@ import (
 type gnome struct{}
 
 func sessionBackend() desktopBackend {
+	for _, path := range []string{"/usr/bin/gsettings", "/usr/bin/dconf"} {
+		if _, err := exec.LookPath(path); err != nil {
+			return nil
+		}
+	}
 	for _, desktop := range strings.Split(os.Getenv("XDG_CURRENT_DESKTOP"), ":") {
 		if strings.EqualFold(desktop, "GNOME") && os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {
 			return gnome{}

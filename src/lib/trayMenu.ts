@@ -18,6 +18,8 @@ export type TrayItem =
 export interface TrayState {
   connection: ConnectionState
   settings: Settings
+  tunSupported?: boolean
+  systemProxySupported?: boolean
   servers: Server[]
   presets: Preset[]
   /** The codes of «Tools → OTP»: a click copies one. */
@@ -148,8 +150,12 @@ export function trayMenu(state: TrayState, actions: TrayActions, words: TrayWord
     { kind: 'submenu', text: words.route(current ? words.presetName(current) : ''), items: presetItems },
     ...otpMenu(state, actions, words),
     separator,
-    { kind: 'check', text: 'TUN', checked: settings.tun, action: () => actions.setTun(!settings.tun) },
-    { kind: 'check', text: 'System', checked: settings.systemProxy, action: () => actions.setSystemProxy(!settings.systemProxy) },
+    state.tunSupported === false && !settings.tun
+      ? { kind: 'item', text: 'TUN', enabled: false }
+      : { kind: 'check', text: 'TUN', checked: settings.tun, action: () => actions.setTun(!settings.tun) },
+    state.systemProxySupported === false && !settings.systemProxy
+      ? { kind: 'item', text: 'System', enabled: false }
+      : { kind: 'check', text: 'System', checked: settings.systemProxy, action: () => actions.setSystemProxy(!settings.systemProxy) },
     separator,
     { kind: 'item', text: words.show(), action: actions.show },
     { kind: 'item', text: words.exit(), action: actions.exit },
