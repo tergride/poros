@@ -5,6 +5,7 @@ package network
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"os/exec"
 	"strconv"
@@ -12,6 +13,8 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+func guardedSocket() (*net.UnixConn, error) { return nil, nil }
 
 const directory = "/Library/PrivilegedHelperTools/dev.tergride.poros"
 const bundled = "/Applications/Poros.app/Contents/Resources/PorosNetwork.bin"

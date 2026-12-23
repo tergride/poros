@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing/common/control"
 
 	"PorosCore/internal/netmon"
+	"PorosCore/internal/network"
 )
 
 // fakeAddresses are where the DNS of a client with FakeIP points every name: such an address leads
@@ -212,6 +213,9 @@ func adapterClient() *http.Client {
 	dialer := &net.Dialer{Timeout: dohTimeout}
 	if iface := netmon.DefaultInterface(); iface != nil && netmon.Finder() != nil {
 		dialer.Control = control.BindToInterface(netmon.Finder(), iface.Name, iface.Index)
+	}
+	if path := network.ProtectPath(); path != "" {
+		dialer.Control = control.Append(dialer.Control, control.ProtectPath(path))
 	}
 	return &http.Client{
 		Timeout:   dohTimeout,

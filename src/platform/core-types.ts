@@ -19,6 +19,10 @@ export interface AppInfo {
   canElevate: boolean;
   tunSupported: boolean;
   /**
+   * HelperGuard means the optional TUN helper can provide the system block.
+   */
+  helperGuard: boolean;
+  /**
    * Empty on platforms without an optional helper, otherwise missing, outdated or ready.
    */
   networkHelper: string;
@@ -796,12 +800,11 @@ export const KillSwitchAlways = "always";
 export interface KillSwitchState {
   /**
    * On is the kill switch at work: a connection runs under it, or the traffic of the server is refused, or the
-   * block of Windows is on.
+   * system block is on.
    */
   on: boolean;
   /**
-   * Full is the block of Windows without Poros's TUN, as when the core came back without rights: only Poros and
-   * the local network reach the network, not just the traffic of the server waits.
+   * Full is the system block while the tunnel is down.
    */
   full: boolean;
   /**

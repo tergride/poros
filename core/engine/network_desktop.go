@@ -9,8 +9,8 @@ import (
 	"PorosCore/internal/boxmain"
 )
 
-func (r *runningConnection) openTunnel(ctx context.Context, config []byte, created func(*boxbox.Box)) error {
-	box, cancel, session, err := boxmain.CreateNetwork(ctx, config, created)
+func (r *runningConnection) openTunnel(ctx context.Context, config []byte, guarded bool, created func(*boxbox.Box)) error {
+	box, cancel, session, err := boxmain.CreateNetwork(ctx, config, guarded, created)
 	if err != nil {
 		return err
 	}

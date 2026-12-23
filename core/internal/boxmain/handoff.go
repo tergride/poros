@@ -62,7 +62,7 @@ func registerTunnel(ctx context.Context, p *externalTun) {
 
 }
 
-func CreateNetwork(parent context.Context, content []byte, created func(*boxbox.Box)) (*boxbox.Box, context.CancelFunc, *network.Session, error) {
+func CreateNetwork(parent context.Context, content []byte, guarded bool, created func(*boxbox.Box)) (*boxbox.Box, context.CancelFunc, *network.Session, error) {
 	ctx := newBoxContext()
 	opts, err := parseConfig(ctx, content)
 	if err != nil {
@@ -90,7 +90,28 @@ func CreateNetwork(parent context.Context, content []byte, created func(*boxbox.
 		RuleAction:     option.RuleAction{Action: C.RuleActionTypeHijackDNS},
 	}}
 	opts.Route.Rules = append([]option.Rule{dns}, opts.Route.Rules...)
-	session, err := network.Open(parent, network.Request{MTU: spec.MTU, V4: spec.Address[0], V6: spec.Address[1], Bypass: spec.RouteExcludeAddress})
+	if guarded {
+		path := network.ProtectPath()
+		if path == "" {
+			return nil, nil, nil, errors.New("system guard unavailable")
+		}
+		protect := func(options any) {
+			if w, ok := options.(option.DialerOptionsWrapper); ok {
+				d := w.TakeDialerOptions()
+				if d.Detour == "" {
+					d.ProtectPath = path
+					w.ReplaceDialerOptions(d)
+				}
+			}
+		}
+		for _, out := range opts.Outbounds {
+			protect(out.Options)
+		}
+		for _, endpoint := range opts.Endpoints {
+			protect(endpoint.Options)
+		}
+	}
+	session, err := network.Open(parent, network.Request{Guarded: guarded, MTU: spec.MTU, V4: spec.Address[0], V6: spec.Address[1], Bypass: spec.RouteExcludeAddress})
 	if err != nil {
 		return nil, nil, nil, err
 	}

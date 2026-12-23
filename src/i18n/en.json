@@ -282,6 +282,13 @@
     "none": "Without TUN and System"
   },
   "helper": {
+    "linuxInstall": "Poros needs administrator approval to install the TUN helper in a protected system folder. The core and window keep running without administrator privileges.",
+    "installTun": "Install and enable TUN",
+    "guardHint": "Always protects the network while Poros is open. Connected releases the block when you disconnect manually.",
+    "stopFirst": "Disconnect TUN before changing protection.",
+    "guardNote": "Kill switch blocks direct internet access for other apps. Local devices remain reachable except for direct DNS on ports 53 and 853. If the helper stops, the block is lifted and traffic may leak.",
+    "guardDns": "Kill switch blocks other apps from sending DNS requests outside the tunnel.",
+    "guardFailed": "The helper could not maintain the network block. Traffic may now go out directly. Reconnect to restore protection.",
     "title": "Poros network helper",
     "installHint": "Poros needs administrator approval to install the TUN helper in a protected system folder. On Mac, move Poros to Applications first. The core and window keep running without administrator privileges.",
     "warning": "System-wide Kill switch protection is unavailable. Apps may connect directly if the tunnel drops. Continuing turns off Kill switch in settings.",

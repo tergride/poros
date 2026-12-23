@@ -10,6 +10,9 @@ import (
 
 func main() {
 	if os.Geteuid() == 0 {
+		if len(os.Args) == 2 && os.Args[1] == "guard" && network.ServeGuard() == nil {
+			return
+		}
 		if len(os.Args) == 3 && os.Args[1] == "session" && network.Serve(os.Args[2]) == nil {
 			return
 		}

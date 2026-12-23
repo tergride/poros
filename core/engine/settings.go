@@ -94,7 +94,12 @@ func (e *Engine) setSettings(settings Settings) (Settings, error) {
 		if previous, err = readSettings(tx); err != nil {
 			return err
 		}
-		if !windowsTun && settings.Tun && settings.KillSwitch != KillSwitchOff && settings.KillSwitch != previous.KillSwitch {
+		if e.helperGuard() && settings.KillSwitch != previous.KillSwitch {
+			if state := e.ConnectionState(); state.Tun || state.State == ConnectionStarting && settings.Tun {
+				return jsonrpc.Failed(ReasonTunBusy, "disconnect TUN before changing system protection")
+			}
+		}
+		if !windowsTun && !e.helperGuard() && settings.Tun && settings.KillSwitch != KillSwitchOff && settings.KillSwitch != previous.KillSwitch {
 			return jsonrpc.Failed(ReasonTunUnavailable, "system kill switch unavailable with TUN")
 		}
 		return e.writeSettings(tx, settings)

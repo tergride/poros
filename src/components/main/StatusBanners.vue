@@ -113,7 +113,7 @@ const lostGroup = computed(() => {
     </template>
   </Banner>
   <Banner v-if="killSwitchBroken" data-testid="kill-switch-broken">
-    {{ t('killSwitch.broken') }}
+    {{ t(core.info?.helperGuard ? 'helper.guardFailed' : 'killSwitch.broken') }}
     <template #actions>
       <Button size="sm" @click="ui.logs = true">{{ t('menu.logs') }}</Button>
     </template>

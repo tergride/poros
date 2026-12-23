@@ -30,7 +30,7 @@ const (
 
 func authorize(ctx context.Context, action, token string) (*exec.Cmd, error) {
 	program := bundled
-	if action == "session" {
+	if action == "session" || action == "guard" {
 		program = installed
 	}
 	if !protected(program, false) || !matches(program) {

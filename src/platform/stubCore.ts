@@ -1004,7 +1004,7 @@ export function createStubCore(): CoreClient {
   const methods: { [M in CoreMethod]: (params: CoreMethods[M]['params']) => CoreMethods[M]['result'] } = {
     [MethodAppInfo]: () => ({
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated,
-      canElevate: true, tunSupported: true, networkHelper: '', systemProxySupported: true,
+      canElevate: true, tunSupported: true, helperGuard: false, networkHelper: '', systemProxySupported: true,
     }),
     [MethodNetworkHelper]: () => methods[MethodAppInfo](undefined),
     [MethodAppDebugInfo]: () => {

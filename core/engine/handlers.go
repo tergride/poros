@@ -15,12 +15,18 @@ import (
 
 const windowsTun = runtime.GOOS == "windows"
 
+func (e *Engine) helperGuard() bool {
+	_, ok := e.guard.(interface{ usesNetworkHelper() })
+	return ok
+}
+
 func (e *Engine) Info() AppInfo {
 	helper := network.Status()
 	return AppInfo{
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
-		TunSupported: windowsTun || helper != "", NetworkHelper: helper, SystemProxySupported: e.sysProxy.Supported(),
+		TunSupported: windowsTun || helper != "", NetworkHelper: helper,
+		HelperGuard: e.helperGuard(), SystemProxySupported: e.sysProxy.Supported(),
 	}
 }
 
@@ -45,7 +51,7 @@ func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, e
 			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "connection busy")
 		}
 		defer e.conn.lifecycle.Unlock()
-		if e.conn.running != nil && e.conn.running.tun {
+		if e.conn.running != nil && e.conn.running.tun || e.helperGuard() && e.KillSwitchState().Full {
 			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "disconnect TUN first")
 		}
 		if err := network.Manage(ctx, p.Action); err != nil {

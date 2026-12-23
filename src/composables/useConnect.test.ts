@@ -79,6 +79,19 @@ describe('desktop capabilities', () => {
     expect(core.status.elevated).toBe(false)
   })
 
+  it('preserves the selected protection when the helper provides a system guard', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
+    const connect = useConnect()
+    await connect.setTun(true)
+    expect(connect.pendingTun).not.toBeNull()
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
+    await connect.confirmTun()
+    call.mockRestore()
+    expect(core.settings).toMatchObject({ tun: true, killSwitch: KillSwitchConnected })
+    expect(core.status.elevated).toBe(false)
+  })
+
   it('keeps the core unprivileged and prevents unsupported mode changes', async () => {
     const core = await prepare({ runAsAdmin: true, systemProxy: false, autoConnect: false })
     core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }

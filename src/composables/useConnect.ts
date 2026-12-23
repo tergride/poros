@@ -62,7 +62,7 @@ export const useConnect = defineStore('connect', () => {
 
   function needsConsent(start: boolean, systemProxy?: boolean): boolean {
     const helper = core.info?.networkHelper
-    if (!helper || (helper === 'ready' && core.settings?.killSwitch === KillSwitchOff)) return false
+    if (!helper || (helper === 'ready' && (core.info?.helperGuard || core.settings?.killSwitch === KillSwitchOff))) return false
     pendingTun.value = { start, systemProxy }
     return true
   }
@@ -74,7 +74,7 @@ export const useConnect = defineStore('connect', () => {
     if (!(await manageHelper(core.info?.networkHelper === 'ready' ? 'check' : 'install'))) return
     await core.updateSettings({
       tun: true,
-      killSwitch: KillSwitchOff,
+      ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
       ...(request.systemProxy === undefined ? {} : { systemProxy: request.systemProxy }),
     })
     if (request.systemProxy !== undefined) modesChosen.value = true

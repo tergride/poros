@@ -27,7 +27,7 @@ import (
 // works. Without the TUN it needs no rights. With the TUN a block of Windows covers the moments without Poros's
 // TUN: a reconnect, a core that failed, a core that came back without rights.
 
-// Guard keeps the block of Windows in a process of its own that lives as long as the Poros window: the block
+// Guard keeps the system block in a process of its own that lives as long as the Poros window: the block
 // outlasts a core that fails or is replaced, and the next core of the window joins it.
 type Guard interface {
 	// Find joins the block that is on for this window; it is nil without one.
@@ -211,7 +211,7 @@ func (e *Engine) armBlock() error {
 		return e.armLocalBlock()
 	}
 	var link GuardLink
-	err := errors.New("the kill switch works on Windows only")
+	err := errors.New("system kill switch unavailable")
 	switch {
 	case closed:
 		err = errors.New("the core is closing")
@@ -281,7 +281,7 @@ func (e *Engine) watchLocalBlock(local LocalBlock) {
 
 // holdLink makes link the block of this core and follows it; the caller holds ks.mu.
 func (e *Engine) holdLink(link GuardLink) {
-	log.Print("kill switch: the block of Windows is on")
+	log.Print("kill switch: the system block is on")
 	e.ks.link = link
 	e.ks.failure, e.ks.failureText = "", ""
 	e.announceKillSwitch()
@@ -314,8 +314,13 @@ func (e *Engine) watchLink(link GuardLink) {
 		reason = "the kill switch process stopped"
 	}
 	e.ks.failure, e.ks.failureText = ReasonKillSwitchFailed, reason
+	if e.helperGuard() {
+		// Owner rules are gone. Never retry a privileged prompt in a loop.
+		e.ks.guarding = false
+	} else {
+		e.scheduleRearm()
+	}
 	e.announceKillSwitch()
-	e.scheduleRearm()
 	e.ks.mu.Unlock()
 	log.Printf("kill switch: the block went away: %s", reason)
 }
@@ -373,7 +378,7 @@ func (e *Engine) disarmBlock() {
 	if link == nil && local == nil {
 		return
 	}
-	log.Print("kill switch: turning the block of Windows off")
+	log.Print("kill switch: turning the system block off")
 	if local != nil {
 		local.Disarm()
 	}
@@ -406,6 +411,16 @@ func (e *Engine) releaseKillSwitch() error {
 // mark tells of, and starts the refusal in the always mode. A block found with the setting off goes off.
 func (e *Engine) StartKillSwitch() {
 	e.conn.lifecycle.Lock()
+	if e.helperGuard() {
+		// An authorization prompt can outlast the shell's hello deadline.
+		// Keep connection attempts serialized while the shell starts.
+		go e.restoreProtection()
+		return
+	}
+	e.restoreProtection()
+}
+
+func (e *Engine) restoreProtection() {
 	defer e.conn.lifecycle.Unlock()
 	settings, err := e.Settings()
 	if err != nil {
@@ -507,6 +522,12 @@ func (e *Engine) startRefusal(settings Settings) {
 		preset = config.Preset{Name: "Refusal", DefaultOutbound: config.OutboundProxy}
 	}
 	tun := false
+	if settings.Tun && e.helperGuard() {
+		if err := e.armBlock(); err != nil {
+			e.setGuarding(false, false)
+			return
+		}
+	}
 	if settings.Tun && windowsTun {
 		// The block holds while the TUN comes up, and alone if it cannot. The TUN of another Poros on the computer
 		// leaves the refusal without one.

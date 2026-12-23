@@ -29,7 +29,7 @@ func TestLinuxNetworkSession(t *testing.T) {
       "outbounds":[{"type":"direct","tag":"local"}],
       "dns":{"servers":[{"type":"hosts","tag":"local-dns","predefined":{"poros.example":"192.0.2.77"}}]},
       "route":{"auto_detect_interface":true,"rules":[{"inbound":["tun-in"],"action":"route","outbound":"local","override_address":"127.0.0.1"}]}
-    }`), nil)
+    }`), false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

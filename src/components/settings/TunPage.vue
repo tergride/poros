@@ -45,7 +45,7 @@ function defaultAddresses(): void {
       <label v-if="core.info?.canElevate" class="flex h-9 items-center gap-3">
         <Switch v-model="strictRoute" aria-label="Strict Route" data-testid="tun-strict" />Strict Route
       </label>
-      <p v-else class="text-xs text-t3">{{ t('helper.dns') }}</p>
+      <p v-else class="text-xs text-t3">{{ t(core.info?.helperGuard && core.settings?.killSwitch !== 'off' ? 'helper.guardDns' : 'helper.dns') }}</p>
     </div>
     <label class="flex items-start gap-3 pt-3 pb-1">
       <Switch v-model="routing" aria-label="TUN Routing" data-testid="tun-routing" />

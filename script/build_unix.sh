@@ -46,7 +46,7 @@ export VITE_POROS_UNIX_VERSION="$version"
     digest=$(shasum -a 256 "$out/PorosNetwork.bin" | cut -d ' ' -f1)
     flags+=" -X PorosCore/internal/network.Digest=$digest"
     go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine \
-        -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced|TestTrustedNetworkTool|TestTunSubnetConflict)$'
+        -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced|TestTrustedNetworkTool|TestTunSubnetConflict|TestLinuxGuardLossClearsProtection|TestLinuxGuardStartupAllowsHandshake)$'
     if [[ "${POROS_CHECK_TUN:-}" == 1 ]]; then
         go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -c -o "$out/handoff.test" ./internal/boxmain
         if [[ "$bundle" == deb ]]; then

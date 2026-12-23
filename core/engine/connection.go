@@ -240,7 +240,13 @@ func (e *Engine) runStart(ctx context.Context, serial uint64) {
 		if errors.As(err, &failed) {
 			state.Error = failed.reason
 		}
-		e.afterFailedStart(held, ctx.Err() != nil)
+		if e.helperGuard() && state.Error == ReasonKillSwitchFailed && ctx.Err() == nil {
+			// A refused prompt must stay visible and must not trigger another one.
+			_ = e.releaseKillSwitch()
+			e.failKillSwitch(state.Error, err)
+		} else {
+			e.afterFailedStart(held, ctx.Err() != nil)
+		}
 	}
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
@@ -305,8 +311,8 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		if problems := tunPreflight(settings); problems != "" {
 			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
 		}
-		if settings.KillSwitch != KillSwitchOff || network.Status() != "ready" || netmon.DefaultInterface() == nil {
-			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN requires an installed helper, an active network and Kill switch off")
+		if (settings.KillSwitch != KillSwitchOff && !e.helperGuard()) || network.Status() != "ready" || netmon.DefaultInterface() == nil {
+			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN requires a compatible mode, an installed helper and an active network")
 		}
 	}
 	if settings.SystemProxy && !e.sysProxy.Supported() {
@@ -314,7 +320,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	}
 	// The connected mode has no block between Stop and Start. Confirm it before looking up
 	// the server or waiting for adapter cleanup, without blocking a different Poros's TUN.
-	if settings.Tun && settings.KillSwitch == KillSwitchConnected && elevated() {
+	if settings.Tun && settings.KillSwitch == KillSwitchConnected && (elevated() || e.helperGuard()) {
 		if marker.Taken(marker.Tun) {
 			return ConnectionState{}, tunTaken()
 		}
@@ -526,7 +532,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		}
 	}
 	if settings.Tun && !windowsTun {
-		err = running.openTunnel(ctx, singBox, trackTraffic)
+		err = running.openTunnel(ctx, singBox, guarded, trackTraffic)
 	} else {
 		running.box, running.cancel, err = boxmain.Create(singBox, trackTraffic)
 	}
@@ -688,6 +694,9 @@ func (e *Engine) watchNetwork(r *runningConnection) {
 		return
 	}
 	_ = e.stopRunning(false)
+	if e.helperGuard() {
+		e.setGuarding(false, false)
+	}
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
 	if e.conn.state.State == ConnectionRunning {

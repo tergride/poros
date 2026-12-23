@@ -14,6 +14,8 @@ type AppInfo struct {
 	Elevated     bool `json:"elevated"`
 	CanElevate   bool `json:"canElevate"`
 	TunSupported bool `json:"tunSupported"`
+	// HelperGuard means the optional TUN helper can provide the system block.
+	HelperGuard bool `json:"helperGuard"`
 	// Empty on platforms without an optional helper, otherwise missing, outdated or ready.
 	NetworkHelper        string `json:"networkHelper"`
 	SystemProxySupported bool   `json:"systemProxySupported"`
@@ -545,10 +547,9 @@ const (
 // KillSwitchState is what the kill switch holds.
 type KillSwitchState struct {
 	// On is the kill switch at work: a connection runs under it, or the traffic of the server is refused, or the
-	// block of Windows is on.
+	// system block is on.
 	On bool `json:"on"`
-	// Full is the block of Windows without Poros's TUN, as when the core came back without rights: only Poros and
-	// the local network reach the network, not just the traffic of the server waits.
+	// Full is the system block while the tunnel is down.
 	Full bool `json:"full"`
 	// Compatible is the block of Windows next to WinDivert, the driver of zapret and GoodbyeDPI: it lets out the
 	// packets the driver sends on, which Windows takes for raw ones of its System process.

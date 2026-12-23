@@ -142,12 +142,12 @@ async function addSubscription(): Promise<void> {
     <ModeDialog />
     <UpdateDialog />
     <Dialog v-if="connect.pendingTun" :open="true" :title="t('helper.title')" @update:open="connect.pendingTun = null">
-      <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t('helper.installHint') }}</p>
-      <p class="text-warn">{{ t('helper.warning') }}</p>
+      <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(core.info?.helperGuard ? 'helper.linuxInstall' : 'helper.installHint') }}</p>
+      <p class="text-warn">{{ t(core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>
       <template #footer>
         <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t('common.cancel') }}</Button>
         <Button variant="primary" data-testid="confirm-network-helper" @click="attempt(() => connect.confirmTun())">
-          {{ t(core.info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow') }}
+          {{ t(core.info?.helperGuard ? 'helper.installTun' : core.info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow') }}
         </Button>
       </template>
     </Dialog>

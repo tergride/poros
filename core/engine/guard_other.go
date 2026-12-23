@@ -1,6 +1,6 @@
-//go:build !windows
+//go:build (!windows && !linux) || android
 
 package engine
 
-// NewGuard is nil: the kill switch is there on Windows only.
+// No system guard is available on these platforms.
 func NewGuard(int, int, string, string) Guard { return nil }

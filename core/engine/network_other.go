@@ -9,6 +9,6 @@ import (
 	"PorosCore/internal/boxbox"
 )
 
-func (*runningConnection) openTunnel(context.Context, []byte, func(*boxbox.Box)) error {
+func (*runningConnection) openTunnel(context.Context, []byte, bool, func(*boxbox.Box)) error {
 	return errors.New("network helper unavailable")
 }

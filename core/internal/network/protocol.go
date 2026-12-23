@@ -22,9 +22,10 @@ import (
 // Only numeric network parameters cross the privilege boundary. In particular
 // the caller cannot select a device, a resolver, a command or a route gateway.
 type Request struct {
-	MTU    uint32
-	V4, V6 netip.Prefix
-	Bypass []netip.Prefix
+	Guarded bool `json:"-"`
+	MTU     uint32
+	V4, V6  netip.Prefix
+	Bypass  []netip.Prefix
 }
 
 func (r Request) validate() error {
@@ -101,10 +102,10 @@ func Serve(token string) error {
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return err
 	}
-	return serveSession(c)
+	return serveSession(c, nil)
 }
 
-func serveSession(c *net.UnixConn) (result error) {
+func serveSession(c *net.UnixConn, allow func(string, *rollback) error) (result error) {
 	c.SetDeadline(time.Now().Add(40 * time.Second))
 	var r Request
 	dec := json.NewDecoder(io.LimitReader(c, 16384))
@@ -141,6 +142,11 @@ func serveSession(c *net.UnixConn) (result error) {
 	defer func() { result = errors.Join(result, cleanup.undo()) }()
 	if err = activate(name, r, &cleanup); err != nil {
 		return err
+	}
+	if allow != nil {
+		if err = allow(name, &cleanup); err != nil {
+			return err
+		}
 	}
 	if _, err = c.Write([]byte{3}); err != nil {
 		return err

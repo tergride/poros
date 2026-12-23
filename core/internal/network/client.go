@@ -89,10 +89,11 @@ func Manage(ctx context.Context, action string) error {
 }
 
 type Session struct {
-	conn *net.UnixConn
-	done chan error
-	lost chan struct{}
-	FD   int
+	conn    *net.UnixConn
+	done    chan error
+	lost    chan struct{}
+	guarded bool
+	FD      int
 }
 
 func Open(ctx context.Context, r Request) (*Session, error) {
@@ -101,6 +102,13 @@ func Open(ctx context.Context, r Request) (*Session, error) {
 	}
 	if Status() != "ready" {
 		return nil, errors.New("network helper missing or outdated")
+	}
+	if c, err := guardedSocket(); err != nil {
+		return nil, err
+	} else if c != nil {
+		return openSession(c, nil, r)
+	} else if r.Guarded {
+		return nil, errors.New("system guard lost")
 	}
 	token := rand.Text()
 	path := socketPath(token)
@@ -131,13 +139,18 @@ func Open(ctx context.Context, r Request) (*Session, error) {
 		_ = cmd.Process.Kill()
 		return nil, errors.New("network authorization canceled or timed out")
 	}
+	return openSession(conn, done, r)
+}
+
+func openSession(conn *net.UnixConn, done chan error, r Request) (*Session, error) {
 	s := &Session{conn: conn, done: done, FD: -1, lost: make(chan struct{})}
-	if err = peer(conn, 0); err != nil {
+	if err := peer(conn, 0); err != nil {
 		conn.Close()
 		return nil, err
 	}
 	conn.SetDeadline(time.Now().Add(20 * time.Second))
-	if err = json.NewEncoder(conn).Encode(r); err == nil {
+	err := json.NewEncoder(conn).Encode(r)
+	if err == nil {
 		s.FD, err = receive(conn)
 	}
 	if err != nil {
@@ -177,7 +190,17 @@ func (s *Session) Activate() error {
 		return errors.New("network helper could not apply routes or DNS")
 	}
 	s.conn.SetDeadline(time.Time{})
-	go func() { var b [1]byte; s.conn.Read(b[:]); close(s.lost) }()
+	if s.done == nil {
+		s.done = make(chan error, 1)
+		s.guarded = true
+	}
+	go func() {
+		err := expect(s.conn, 4)
+		if s.guarded {
+			s.done <- err
+		}
+		close(s.lost)
+	}()
 	return nil
 }
 func (s *Session) Lost() <-chan struct{} { return s.lost }
@@ -186,7 +209,15 @@ func (s *Session) Close() error {
 		unix.Close(s.FD)
 		s.FD = -1
 	}
-	s.conn.Close()
+	if s.done == nil {
+		return s.conn.Close()
+	}
+	if s.guarded {
+		defer s.conn.Close()
+		s.conn.CloseWrite()
+	} else {
+		s.conn.Close()
+	}
 	select {
 	case err := <-s.done:
 		return err
