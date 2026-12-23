@@ -45,6 +45,6 @@ jobs:
           test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "darwin/$EXPECT_ARCH"
           sw_vers -productVersion
           go test -mod=readonly -tags poros_pf -c -o "$RUNNER_TEMP/pf.test" ./internal/network
-          sudo -n /usr/bin/env POROS_TEST_PF=github-hosted "$RUNNER_TEMP/pf.test" \
+          sudo -n /usr/bin/env POROS_TEST_PF=github-hosted POROS_PF_FALLBACK=disposable-vm "$RUNNER_TEMP/pf.test" \
             -test.v -test.run '^TestScopedPF$' -test.timeout=90s | tee "$RUNNER_TEMP/pf.log"
           grep -q '^--- PASS: TestScopedPF ' "$RUNNER_TEMP/pf.log"

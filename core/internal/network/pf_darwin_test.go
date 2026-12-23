@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ type pfLink struct {
 	local, remote [2]netip.Addr
 	mu            sync.Mutex
 	seen          map[pfProbe]int
+	markers       [2][3]int
 }
 
 type pfProbe struct {
@@ -164,9 +166,14 @@ func (l *pfLink) observe(fd int, stop <-chan struct{}) error {
 		}
 		l.mu.Lock()
 		l.seen[p]++
+		if p.proto == "udp" && p.port == 42043 && off+8 < len(b) {
+			if marker := b[off+8]; marker >= pfBefore && marker <= pfReady {
+				l.markers[i][marker-pfBefore]++
+			}
+		}
 		l.mu.Unlock()
 		localPort := binary.BigEndian.Uint16(b[off:])
-		if p.proto == "tcp" && (p.port == 42043 || p.port == 42044 || localPort == 42043 || localPort == 42044) {
+		if p.proto == "tcp" && ((p.port >= 42043 && p.port <= 42045) || (localPort >= 42043 && localPort <= 42045)) {
 			copy(src, l.remote[i].AsSlice())
 			copy(dst, l.local[i].AsSlice())
 			if _, err := unix.Write(fd, buf[:n]); err != nil {
@@ -189,25 +196,27 @@ func (l *pfLink) dial(p pfProbe, timeout time.Duration) (net.Conn, error) {
 
 // Darwin can report a count greater than the buffer length for denied
 // writes. Check packet delivery and PF counters independently of sendmsg.
-func pfSend(t *testing.T, c net.Conn, marker byte) {
-	t.Helper()
+func sendMarker(c net.Conn, marker byte) error {
 	raw, err := c.(syscall.Conn).SyscallConn()
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	var sent int
 	var sendErr error
-	err = raw.Control(func(fd uintptr) {
-		sent, sendErr = unix.SendmsgN(int(fd), []byte{marker}, nil, nil, unix.MSG_DONTWAIT)
-	})
-	if err != nil {
-		t.Fatal(err)
+	if err = raw.Control(func(fd uintptr) {
+		_, sendErr = unix.SendmsgN(int(fd), []byte{marker}, nil, nil, unix.MSG_DONTWAIT)
+	}); err != nil {
+		return err
 	}
-	if sendErr != nil && sendErr != unix.EACCES && sendErr != unix.EPERM {
-		t.Errorf("sendmsg: %v", sendErr)
+	if sendErr == unix.EACCES || sendErr == unix.EPERM {
+		return nil
 	}
-	if sendErr == nil && sent != 1 {
-		t.Logf("sendmsg reported %d bytes for a one-byte probe", sent)
+	return sendErr
+}
+
+func pfSend(t *testing.T, c net.Conn, marker byte) {
+	t.Helper()
+	if err := sendMarker(c, marker); err != nil {
+		t.Errorf("sendmsg: %v", err)
 	}
 }
 
@@ -348,10 +357,133 @@ func pfAnchor(t *testing.T, anchor string) func(string) {
 	return load
 }
 
+// Phase markers distinguish packets that were already queued on utun from
+// datagrams sent after the rules changed and after state removal returned.
+const (
+	pfBefore = 10 + iota
+	pfChanging
+	pfReady
+)
+
+func (l *pfLink) transition(t *testing.T, conns map[pfProbe]net.Conn, install, clear func()) int {
+	t.Helper()
+	var phase atomic.Uint32
+	phase.Store(pfBefore)
+	var attempts [3]int
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(500 * time.Microsecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				current := phase.Load()
+				for family := range 2 {
+					c := conns[pfProbe{family, "udp", 42043}]
+					if err := sendMarker(c, byte(current)); err != nil {
+						t.Errorf("continuous UDP: %v", err)
+						return
+					}
+				}
+				attempts[current-pfBefore]++
+			}
+		}
+	}()
+	defer func() {
+		if stop != nil {
+			close(stop)
+			<-done
+		}
+	}()
+	time.Sleep(60 * time.Millisecond)
+	install()
+	start := time.Now()
+	phase.Store(pfChanging)
+	clear()
+	phase.Store(pfReady)
+	elapsed := time.Since(start)
+	time.Sleep(120 * time.Millisecond)
+	close(stop)
+	<-done
+	stop = nil
+	time.Sleep(50 * time.Millisecond)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var delivered int
+	for i, counts := range l.markers {
+		t.Logf("IPv%d UDP sent=%v delivered=%v (before, switching, ready), removal=%v", 4+2*i, attempts, counts, elapsed)
+		if counts[0] == 0 || attempts[2] == 0 || attempts[1] == 0 {
+			t.Error("inconclusive continuous control")
+		}
+		if counts[2] != 0 {
+			t.Error("traffic delivered after state removal")
+		}
+		delivered += counts[1]
+	}
+	return delivered
+}
+
+func pfHasState(states string, remote netip.Addr, proto string, port int) bool {
+	for line := range strings.Lines(states) {
+		if strings.Contains(line, proto+" ") && strings.Contains(line, remote.String()) && strings.Contains(line, strconv.Itoa(port)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Never flush a runner's management connections. This experiment is valid
+// only on a fresh VM with no PF states outside the two synthetic links.
+func pfOnlyTestStates(t *testing.T, links ...*pfLink) {
+	t.Helper()
+	for line := range strings.Lines(pfCommand(t, "", "-ss")) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		owned := false
+		for _, l := range links {
+			for i, addr := range l.local {
+				if strings.Contains(line, addr.String()) && strings.Contains(line, l.remote[i].String()) &&
+					(strings.Contains(line, "42043") || strings.Contains(line, "42045")) {
+					owned = true
+				}
+			}
+		}
+		if !owned {
+			t.Fatal("unrelated PF state found; refusing global experiment")
+		}
+	}
+}
+
 func TestScopedPF(t *testing.T) {
 	if os.Getenv("POROS_TEST_PF") != "github-hosted" || os.Geteuid() != 0 || os.Getenv("SUDO_UID") == "" {
 		t.Fatal("requires sudo on a disposable hosted runner")
 	}
+	var fallback bool
+	if !t.Run("selective", func(t *testing.T) {
+		fallback = exercisePF(t, false)
+	}) {
+		t.Fatal("inconclusive selective experiment")
+	}
+	if !fallback {
+		t.Log("selective removal preserved neighboring states and blocked transition traffic")
+		return
+	}
+	t.Log("selective removal rejected; checking explicit fallback")
+	if os.Getenv("POROS_PF_FALLBACK") != "disposable-vm" {
+		t.Fatal("global experiment not enabled")
+	}
+	t.Run("global", func(t *testing.T) {
+		if exercisePF(t, true) {
+			t.Log("global reset is not atomic; protection can only be reported after successful removal")
+		}
+	})
+}
+
+func exercisePF(t *testing.T, global bool) bool {
 	outside := newPFLink(t, "192.0.2.1/29", "2001:db8:1::1/64")
 	tunnel := newPFLink(t, "198.51.100.1/29", "2001:db8:2::1/64")
 	anchor := fmt.Sprintf("com.apple/poros-ci-%d", os.Getpid())
@@ -359,7 +491,8 @@ func TestScopedPF(t *testing.T) {
 	var seed, block strings.Builder
 	for i, local := range outside.local {
 		scope := fmt.Sprintf("out quick on %s inet%s proto { tcp udp } from %s to %s", outside.name, []string{"", "6"}[i], local, outside.remote[i])
-		fmt.Fprintf(&seed, "pass %s port 42043 keep state\npass %s port 42044 no state\n", scope, scope)
+		fmt.Fprintf(&seed, "pass %s port { 42043 42045 } keep state\npass %s port 42044 no state\n", scope, scope)
+		fmt.Fprintf(&seed, "pass out quick on %s inet%s proto { tcp udp } from %s to %s port 42045 keep state\n", tunnel.name, []string{"", "6"}[i], tunnel.local[i], tunnel.remote[i])
 		fmt.Fprintf(&block, "block drop out quick on %s inet%s proto { tcp udp } from %s to %s port { 53 853 42041 42043 42044 }\n", outside.name, []string{"", "6"}[i], local, outside.remote[i])
 	}
 	// 42041 models direct traffic, 42042 a permitted LAN service. Check
@@ -401,30 +534,95 @@ func TestScopedPF(t *testing.T) {
 			})
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
-	for p := range datagrams {
-		if outside.count(p) == 0 {
-			t.Errorf("preexisting UDP failed baseline: %v", p)
+	// Keep an allowed service on the exact same address pair and a control
+	// on an independent interface. Check both the PF entry and the socket.
+	type neighbor struct {
+		link   *pfLink
+		family int
+		tcp    pfStream
+		udp    net.Conn
+	}
+	var neighbors []neighbor
+	for _, l := range []*pfLink{outside, tunnel} {
+		for i := range 2 {
+			s := l.stream(t, t, i, 42045)
+			if !s.transfer(t, 1) {
+				t.Fatal("allowed stream failed baseline")
+			}
+			c, err := l.dial(pfProbe{i, "udp", 42045}, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			pfSend(t, c, 1)
+			neighbors = append(neighbors, neighbor{l, i, s, c})
 		}
 	}
-	checkStates := func(want bool) {
-		states := pfCommand(t, "", "-ss")
-		for p := range datagrams {
-			for _, proto := range []string{"tcp", "udp"} {
-				found := false
-				for line := range strings.Lines(states) {
-					if strings.Contains(line, proto+" ") && strings.Contains(line, outside.remote[p.family].String()) && strings.Contains(line, strconv.Itoa(p.port)) {
-						found = true
-					}
-				}
-				if found != (want && p.port == 42043) {
-					t.Errorf("unexpected IPv%d %s/%d PF state: %v", 4+2*p.family, proto, p.port, found)
+	time.Sleep(100 * time.Millisecond)
+	if t.Failed() {
+		t.Fatal("missing initial controls")
+	}
+	for p := range datagrams {
+		if outside.count(p) == 0 {
+			t.Fatal("preexisting UDP failed baseline", p)
+		}
+	}
+	states := pfCommand(t, "", "-ss")
+	for i := range 2 {
+		for _, proto := range []string{"tcp", "udp"} {
+			if !pfHasState(states, outside.remote[i], proto, 42043) || pfHasState(states, outside.remote[i], proto, 42044) {
+				t.Fatal("tracked and untracked controls were not established")
+			}
+			for _, l := range []*pfLink{outside, tunnel} {
+				if !pfHasState(states, l.remote[i], proto, 42045) {
+					t.Fatal("neighbor state missing before removal")
 				}
 			}
 		}
 	}
-	checkStates(true)
-	load(block.String())
+	if global {
+		pfOnlyTestStates(t, outside, tunnel)
+	}
+	leaked := outside.transition(t, datagrams, func() { load(block.String()) }, func() {
+		if global {
+			pfOnlyTestStates(t, outside, tunnel)
+			pfCommand(t, "", "-F", "states")
+		} else {
+			for i := range 2 {
+				pfCommand(t, "", "-k", outside.local[i].String(), "-k", outside.remote[i].String())
+			}
+		}
+	})
+	states = pfCommand(t, "", "-ss")
+	var lost int
+	for i := range 2 {
+		for _, proto := range []string{"tcp", "udp"} {
+			if pfHasState(states, outside.remote[i], proto, 42043) {
+				t.Error("targeted PF state survived removal")
+			}
+			if !pfHasState(states, outside.remote[i], proto, 42045) {
+				lost++
+			}
+			if pfHasState(states, tunnel.remote[i], proto, 42045) == global {
+				t.Error("unexpected state on independent link")
+			}
+		}
+	}
+	t.Logf("global=%v neighboring states removed=%d/4 transition deliveries=%d", global, lost, leaked)
+	t.Run("permitted", func(t *testing.T) {
+		for _, n := range neighbors {
+			if !n.tcp.transfer(t, 2) {
+				t.Error("allowed TCP delivery failed")
+			}
+			p := pfProbe{n.family, "udp", 42045}
+			before := n.link.count(p)
+			pfSend(t, n.udp, 2)
+			time.Sleep(60 * time.Millisecond)
+			if n.link.count(p) <= before {
+				t.Error("allowed UDP delivery failed")
+			}
+		}
+	})
 	t.Run("block", func(t *testing.T) {
 		before := pfDrops(t, anchor)
 		matrix(t, true)
@@ -455,39 +653,20 @@ func TestScopedPF(t *testing.T) {
 		}
 		drops := pfDrops(t, anchor) - beforeDrops
 		t.Logf("PF blocked %d packets for preexisting flows", drops)
-		if drops < 4 {
-			t.Error("missing block counters for untracked flows")
+		if drops < 8 {
+			t.Error("missing block counters for existing flows")
 		}
 	})
-	// A diagnostic comparison only. Never purge the global state table or
-	// target any host other than the two ends of our disposable test link.
 	for i := range 2 {
-		pfCommand(t, "", "-k", outside.local[i].String(), "-k", outside.remote[i].String())
+		pfCommand(t, "", "-k", tunnel.local[i].String(), "-k", tunnel.remote[i].String())
 	}
-	checkStates(false)
-	t.Run("after-pair-removal", func(t *testing.T) {
-		beforeDrops := pfDrops(t, anchor)
-		for p, s := range streams {
-			if p.port == 42043 && s.transfer(t, 3) {
-				t.Errorf("tracked IPv%d TCP still delivered", 4+2*p.family)
-			}
-		}
-		for p, c := range datagrams {
-			if p.port == 42043 {
-				before := outside.count(p)
-				pfSend(t, c, 3)
-				time.Sleep(100 * time.Millisecond)
-				if outside.count(p) > before {
-					t.Errorf("tracked IPv%d UDP still delivered", 4+2*p.family)
-				}
-			}
-		}
-		drops := pfDrops(t, anchor) - beforeDrops
-		t.Logf("PF blocked %d packets after test state removal", drops)
-		if drops < 4 {
-			t.Error("missing block counters after removing test states")
-		}
-	})
 	load("")
 	t.Run("restore", func(t *testing.T) { matrix(t, false) })
+	if global {
+		if lost != 4 {
+			t.Error("expected all test states to be removed")
+		}
+		return leaked > 0
+	}
+	return leaked > 0 || lost > 0
 }
