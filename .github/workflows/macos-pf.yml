@@ -1,0 +1,50 @@
+name: macOS PF lab
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - '.github/workflows/macos-pf.yml'
+      - 'core/internal/network/pf_darwin_test.go'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: amd64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    name: PF on darwin-${{ matrix.arch }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Test isolated PF rules on disposable interfaces
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+          EXPECT_ARCH: ${{ matrix.arch }}
+          GOTOOLCHAIN: local
+        working-directory: core
+        run: |
+          set -euo pipefail
+          test "$HOST_TYPE" = github-hosted
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "darwin/$EXPECT_ARCH"
+          sw_vers -productVersion
+          go test -mod=readonly -tags poros_pf -c -o "$RUNNER_TEMP/pf.test" ./internal/network
+          sudo -n /usr/bin/env POROS_TEST_PF=github-hosted "$RUNNER_TEMP/pf.test" \
+            -test.v -test.run '^TestScopedPF$' -test.timeout=90s | tee "$RUNNER_TEMP/pf.log"
+          grep -q '^--- PASS: TestScopedPF ' "$RUNNER_TEMP/pf.log"

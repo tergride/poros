@@ -7,6 +7,8 @@ on:
     paths-ignore:
       - 'README*.md'
       - 'e2e/**'
+      - '.github/workflows/macos-pf.yml'
+      - 'core/internal/network/pf_darwin_test.go'
 
 permissions:
   contents: read
