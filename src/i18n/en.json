@@ -196,7 +196,7 @@
     "ipChecking": "Checking the IP…",
     "preset": "Preset:",
     "hint": {
-      "both": "TUN takes all of the computer's traffic through the server, and System also sets the Poros proxy in the Windows settings.",
+      "both": "TUN routes traffic through the server. System also sets Poros as the system proxy.",
       "tun": "All of the computer's traffic goes through the server, programs without proxy settings included.",
       "system": "Programs that use the system proxy go through the server.",
       "none": "Without TUN and System only programs set to the proxy {address} go through the server.",
@@ -205,7 +205,7 @@
     "blockedAlways": "VPN traffic closed until you connect",
     "blockedAlwaysFull": "Internet closed until you connect",
     "heldTitle": "The kill switch keeps VPN traffic from going out directly until the connection is back. What the preset sends directly still works. Stop lets all traffic out without the VPN.",
-    "heldFullTitle": "The Poros core restarted without rights, and TUN is not running: until it is back, Windows closes the whole internet except Poros and the local network. Connect again with rights, or press Stop to open the internet without the VPN.",
+    "heldFullTitle": "TUN is down. Kill switch blocks direct internet access while keeping local devices reachable. Reconnect or press Stop to lift the block.",
     "cancel": "Cancel",
     "disconnecting": "Disconnecting",
     "settings": "Settings"
@@ -284,6 +284,7 @@
   "helper": {
     "linuxInstall": "Poros needs administrator approval to install the TUN helper in a protected system folder. The core and window keep running without administrator privileges.",
     "installTun": "Install and enable TUN",
+    "alwaysBlocked": "In Always mode, Kill switch blocks direct internet access until you connect. Local devices remain reachable. Click to open settings.",
     "guardHint": "Always protects the network while Poros is open. Connected releases the block when you disconnect manually.",
     "stopFirst": "Disconnect TUN before changing protection.",
     "guardNote": "Kill switch blocks direct internet access for other apps. Local devices remain reachable except for direct DNS on ports 53 and 853. If the helper stops, the block is lifted and traffic may leak.",
@@ -450,6 +451,7 @@
       "proxyHint": "{address}: HTTP and SOCKS5 on one port, for programs set to a proxy by hand.",
       "proxyShow": "Address and links…",
       "allowLan": "Let other devices connect",
+      "desktopAllowLanHint": "Devices on your local network can connect to the Poros proxy. Enable this only on trusted networks.",
       "allowLanHint": "Devices on this network can go online through Poros. On the first connection Windows Firewall asks about PorosCore: allow it on private networks.",
       "checkIp": "Check IP and DNS",
       "checkIpHint": "Before and after connecting, Poros asks an outside service for the IP and DNS servers. Click the IP for details and DNS leaks.",
@@ -498,6 +500,7 @@
       "ipPlaceholder": "One IP address per line",
       "hostsTitle": "Hosts file",
       "hosts": "Use the hosts file",
+      "desktopHostsHint": "Use addresses from the system hosts file, including when TUN is on.",
       "hostsHint": "Names from the Windows hosts file get its addresses, as without Poros, with TUN too.",
       "answers": "Ready answers",
       "answersHint": "One per line: a name and one or more addresses separated by spaces. They come before the hosts file and DNS servers.",
@@ -621,6 +624,7 @@
       "portHint": "The port listens on 127.0.0.1, and on every address of the computer with “Allow other devices to connect” on the “Connection” page.",
       "auth": "Authorization",
       "authOn": "Enable authorization",
+      "desktopAuthHint": "Apps must supply a username and password to connect to the port. Poros opens a separate port for the system proxy on this computer only.",
       "authHint": "Ask programs that connect to the port for a name and password. The Windows system proxy passes no password, so Poros opens a port of its own for it, on this computer only.",
       "username": "Username",
       "password": "Password"
@@ -675,7 +679,9 @@
       "ignoreTls": "Ignore TLS errors",
       "ignoreTlsHint": "In the requests of Poros itself: subscriptions, the IP check. Updates are always checked: what they download runs.",
       "ntpOn": "Turn on NTP",
+      "desktopNtpHint": "The core gets the time from an NTP server.",
       "ntpHint": "The core takes the time from an NTP server instead of the Windows clock.",
+      "desktopNtpNote": "If the system clock is off, VMess and Shadowsocks 2022 connections or TLS certificate checks can fail. NTP gives the core a time reference without changing the system clock.",
       "ntpNote": "VMess and Shadowsocks 2022, for example, do not connect when the Windows clock is a couple of minutes off the server's, and TLS fails when the date is past the certificate's validity. With NTP the core takes the time from an NTP server, and the Windows clock does not affect connections.",
       "server": "Server",
       "port": "Port",
@@ -687,7 +693,9 @@
     "security": {
       "protection": "Protection",
       "systemCerts": "Trust the system certificates in Xray",
+      "desktopSystemCertsHint": "Xray uses the system certificate store.",
       "systemCertsHint": "Xray takes the certificates of Windows instead of its own list.",
+      "desktopSystemCertsNote": "Xray normally checks server certificates against its own list of certificate authorities. With this setting, Xray trusts the system store, including root certificates installed by an organization or antivirus software.",
       "systemCertsNote": "Xray normally checks the certificates of servers against its own list of certificate authorities; with this setting, against the Windows store. If Windows has a root certificate of an organization or of an antivirus that inspects HTTPS, for example, Xray will trust it.",
       "insecure": "Skip the TLS check by default (allowInsecure)",
       "insecureHint": "For profiles without a check setting of their own. Certificates pinned in a profile are checked anyway, and Xray always checks."

@@ -9,6 +9,7 @@ import { useSetting } from '@/composables/useSetting'
 // «Security» of the advanced mode: which certificates Xray trusts, and the certificate check of servers that do not
 // skip it themselves. Both apply at once.
 const { t } = useI18n()
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const systemCerts = useSetting('xraySystemCerts')
 const insecure = useSetting('insecureDefault')
 </script>
@@ -18,7 +19,7 @@ const insecure = useSetting('insecureDefault')
   <SettingsCard :title="t('settings.security.protection')">
     <label class="flex items-start gap-3 pt-2.5">
       <Switch v-model="systemCerts" :aria-label="t('settings.security.systemCerts')" data-testid="xray-system-certs" />
-      <NoteText :title="t('settings.security.systemCerts')" :hint="t('settings.security.systemCertsHint')" :note="t('settings.security.systemCertsNote')" />
+      <NoteText :title="t('settings.security.systemCerts')" :hint="t(unixDesktop ? 'settings.security.desktopSystemCertsHint' : 'settings.security.systemCertsHint')" :note="t(unixDesktop ? 'settings.security.desktopSystemCertsNote' : 'settings.security.systemCertsNote')" />
     </label>
     <label class="flex items-start gap-3 pt-3 pb-1">
       <Switch v-model="insecure" :aria-label="t('settings.security.insecure')" data-testid="insecure-default" />

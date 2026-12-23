@@ -11,6 +11,7 @@ import { localProxyPort } from '@/platform/core'
 // their switch. The system proxy of Windows passes no password, so the core gives it a port of its own while one is
 // asked for.
 const { t } = useI18n()
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const portBlock = useSettingsBlock()
 const port = portBlock.setting('proxyPort')
 const authBlock = useSettingsBlock()
@@ -39,7 +40,7 @@ const portText = computed({
   <SettingsCard :title="t('settings.inbound.auth')" :block="authBlock">
     <label class="flex items-start gap-3 pt-2.5">
       <Switch v-model="auth" :aria-label="t('settings.inbound.authOn')" data-testid="proxy-auth" />
-      <span>{{ t('settings.inbound.authOn') }}<br /><span class="text-xs text-t3">{{ t('settings.inbound.authHint') }}</span></span>
+      <span>{{ t('settings.inbound.authOn') }}<br /><span class="text-xs text-t3">{{ t(unixDesktop ? 'settings.inbound.desktopAuthHint' : 'settings.inbound.authHint') }}</span></span>
     </label>
     <div class="grid grid-cols-2 gap-x-4 gap-y-3 pt-3 pb-1">
       <label class="grid gap-[5px]">

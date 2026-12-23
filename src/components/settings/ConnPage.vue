@@ -66,7 +66,7 @@ const protectionHint = computed(() => {
     <OptionRow :title="t('settings.conn.proxy')" :hint="t('settings.conn.proxyHint', { address: `${localProxyHost}:${core.proxyPort}` })">
       <Button size="sm" data-testid="conn-proxy" @click="ui.proxy = true">{{ t('settings.conn.proxyShow') }}</Button>
     </OptionRow>
-    <OptionRow :title="t('settings.conn.allowLan')" :hint="t('settings.conn.allowLanHint')"><Switch v-model="allowLan" data-testid="allow-lan" /></OptionRow>
+    <OptionRow :title="t('settings.conn.allowLan')" :hint="t(core.info?.canElevate ? 'settings.conn.allowLanHint' : 'settings.conn.desktopAllowLanHint')"><Switch v-model="allowLan" data-testid="allow-lan" /></OptionRow>
     <OptionRow :title="t('settings.conn.checkIp')" :hint="t('settings.conn.checkIpHint')"><Switch v-model="checkIp" /></OptionRow>
     <OptionRow :title="t('settings.conn.ipv6')" :hint="t('settings.conn.ipv6Hint')"><Switch v-model="ipv6" /></OptionRow>
     <OptionRow :title="t('settings.conn.reality')" :hint="t('settings.conn.realityHint')"><Switch v-model="reality" /></OptionRow>

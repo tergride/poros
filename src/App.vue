@@ -114,7 +114,8 @@ async function addSubscription(): Promise<void> {
     <TitleBar
       :menu="withMenu"
       :elevated="core.status.elevated"
-      :kill-switch="core.info?.canElevate ? core.settings?.killSwitch : undefined"
+      :kill-switch="core.info?.canElevate || core.helperBlocking ? core.settings?.killSwitch : undefined"
+      :kill-switch-helper="core.helperBlocking"
       :kill-switch-blocking="killSwitchBlocking"
       :kill-switch-full="core.killSwitch.full"
       :kill-switch-compatible="core.killSwitch.compatible"

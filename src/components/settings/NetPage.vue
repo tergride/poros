@@ -11,6 +11,7 @@ import { useSettingsBlock } from '@/composables/useSettingsBlock'
 // «Network» of the advanced mode: the certificate check of Poros's own requests, applied at once, and a clock of the
 // core's own from an NTP server for when the system's is wrong, applied with its server on «Apply».
 const { t } = useI18n()
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const ignoreTls = useSetting('ignoreTlsErrors')
 const clock = useSettingsBlock()
 const ntp = clock.setting('ntp')
@@ -49,7 +50,7 @@ const outbounds = computed(() => [
   <SettingsCard title="NTP" :block="clock">
     <label class="flex items-start gap-3 pt-2.5">
       <Switch v-model="ntp" :aria-label="t('settings.net.ntpOn')" data-testid="ntp" />
-      <NoteText :title="t('settings.net.ntpOn')" :hint="t('settings.net.ntpHint')" :note="t('settings.net.ntpNote')" />
+      <NoteText :title="t('settings.net.ntpOn')" :hint="t(unixDesktop ? 'settings.net.desktopNtpHint' : 'settings.net.ntpHint')" :note="t(unixDesktop ? 'settings.net.desktopNtpNote' : 'settings.net.ntpNote')" />
     </label>
     <div class="grid grid-cols-2 gap-x-4 gap-y-3 pt-3 pb-1">
       <label class="grid gap-[5px]">

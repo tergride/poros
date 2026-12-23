@@ -23,6 +23,7 @@ const props = defineProps<{
   killSwitch?: string
   killSwitchBlocking?: '' | 'held' | 'always'
   killSwitchFull?: boolean
+  killSwitchHelper?: boolean
   killSwitchCompatible?: boolean
   restartNeeded?: boolean
 }>()
@@ -43,7 +44,9 @@ const router = useRouter()
 const killSwitchOn = computed(() => props.killSwitch === KillSwitchConnected || props.killSwitch === KillSwitchAlways)
 const killSwitchHint = computed(() =>
   props.killSwitchBlocking
-    ? t(`window.killSwitchBlocking.${props.killSwitchBlocking}${props.killSwitchFull ? 'Full' : ''}`)
+    ? props.killSwitchHelper
+      ? t(props.killSwitchBlocking === 'held' ? 'portal.heldFullTitle' : 'helper.alwaysBlocked')
+      : t(`window.killSwitchBlocking.${props.killSwitchBlocking}${props.killSwitchFull ? 'Full' : ''}`)
     : props.killSwitch
       ? t(`window.killSwitchHint.${props.killSwitch}`)
       : '',

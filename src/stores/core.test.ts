@@ -20,6 +20,24 @@ import { useCoreStore } from './core'
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 
 describe('the core store over a new core', () => {
+  it('distinguishes confirmed helper protection from proxy mode and helper loss', () => {
+    const core = useCoreStore()
+    core.info = { singBox: '', xray: '', dataDir: '', elevated: false, canElevate: false, tunSupported: true,
+      helperGuard: true, networkHelper: 'ready', systemProxySupported: true }
+    core.killSwitch.on = true
+    expect(core.helperBlocking).toBe(false)
+    core.connection.tun = true
+    expect(core.helperBlocking).toBe(true)
+    core.connection.tun = false
+    core.killSwitch.full = true
+    expect(core.helperBlocking).toBe(true)
+    core.killSwitch.on = false
+    expect(core.helperBlocking).toBe(false)
+    core.killSwitch.on = true
+    core.info.helperGuard = false
+    expect(core.helperBlocking).toBe(false)
+  })
+
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())

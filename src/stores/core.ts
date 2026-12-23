@@ -138,6 +138,8 @@ export const useCoreStore = defineStore('core', () => {
   let serverRequest = 0
 
   const running = computed(() => connection.value.state === ConnectionRunning)
+  // The helper may be missing or denied. A saved mode alone is not evidence of system protection.
+  const helperBlocking = computed(() => !!info.value?.helperGuard && killSwitch.value.on && (connection.value.tun || killSwitch.value.full))
   /** The core answers: a call now gets a reply. */
   const ready = computed(() => status.value.state === 'ready' && status.value.reason === undefined)
   const server = computed(() => byId.value.get(settings.value?.server ?? '') ?? null)
@@ -439,6 +441,7 @@ export const useCoreStore = defineStore('core', () => {
     loaded,
     loadFailed,
     running,
+    helperBlocking,
     ready,
     server,
     preset,

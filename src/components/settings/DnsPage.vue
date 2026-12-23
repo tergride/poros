@@ -19,6 +19,7 @@ import { DNSRoutingAuto, DNSRoutingDirect, DNSRoutingProxy } from '@/platform/co
 // replaces the rest of the page and the DNS of presets. Long explanations show on hover. An own server is taken on
 // Enter, and a refused address stays in its field.
 const { t } = useI18n()
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const advanced = useSettingsPage() !== null
 const remote = useTypedSetting('dnsRemote')
 const direct = useTypedSetting('dnsDirect')
@@ -156,7 +157,7 @@ const ways = computed(() => [
       </fieldset>
     </SettingsCard>
     <SettingsCard :title="t('settings.dns.hostsTitle')">
-      <OptionRow :title="t('settings.dns.hosts')" :hint="t('settings.dns.hostsHint')"><Switch v-model="hosts" /></OptionRow>
+      <OptionRow :title="t('settings.dns.hosts')" :hint="t(unixDesktop ? 'settings.dns.desktopHostsHint' : 'settings.dns.hostsHint')"><Switch v-model="hosts" /></OptionRow>
     </SettingsCard>
     <SettingsCard :title="t('settings.dns.answers')" :block="answersBlock">
       <div class="grid gap-1 pt-2 pb-2.5">
