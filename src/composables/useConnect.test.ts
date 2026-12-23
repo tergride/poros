@@ -2,8 +2,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CodeElevationCancelled, type CoreError } from '@/platform'
-import { ConnectionIdle, KillSwitchConnected, KillSwitchOff, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { ConnectionIdle, KillSwitchConnected, KillSwitchOff, MethodSubscriptionsAdd, ReasonTunUnavailable } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
+import { useUiStore } from '@/stores/ui'
 
 import { useConnect } from './useConnect'
 
@@ -64,6 +65,31 @@ describe('desktop capabilities', () => {
     call.mockRestore()
     expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })
     expect(connect.helperBusy).toBe(false)
+  })
+
+  it('clears only the previous TUN warning after the helper becomes ready', async () => {
+    const core = await prepare({})
+    const connect = useConnect()
+    const ui = useUiStore()
+    const ready = { ...core.info!, canElevate: false, networkHelper: 'ready' }
+    const call = vi.spyOn(core.core(), 'call')
+    ui.notice = { tone: 'warn', text: 'Unavailable', reason: ReasonTunUnavailable }
+    call.mockResolvedValueOnce(ready)
+    await connect.manageHelper('install')
+    expect(ui.notice).toBeNull()
+
+    ui.notice = { tone: 'warn', text: 'Unrelated' }
+    call.mockResolvedValueOnce(ready)
+    await connect.manageHelper('check')
+    expect(ui.notice?.text).toBe('Unrelated')
+
+    ui.notice = { tone: 'warn', text: 'Previous', reason: ReasonTunUnavailable }
+    call.mockResolvedValueOnce(ready)
+    const retry = connect.manageHelper('check')
+    ui.notice = { tone: 'warn', text: 'New failure', reason: ReasonTunUnavailable }
+    await retry
+    expect(ui.notice?.text).toBe('New failure')
+    call.mockRestore()
   })
 
   it('enables TUN without a system block only after consent and a successful helper check', async () => {

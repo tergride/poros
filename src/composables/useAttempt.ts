@@ -1,4 +1,4 @@
-import { useFailure } from '@/composables/useReason'
+import { reasonOf, useFailure } from '@/composables/useReason'
 import { logError } from '@/lib/logError'
 import { useUiStore } from '@/stores/ui'
 
@@ -14,7 +14,7 @@ export function useAttempt() {
       await action()
     } catch (error) {
       logError('action failed', error)
-      ui.notice = { tone: 'warn', text: failure(error) }
+      ui.notice = { tone: 'warn', text: failure(error), reason: reasonOf(error) }
     }
   }
 }

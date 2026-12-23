@@ -16,6 +16,7 @@ export interface AddPrefill {
 export interface Notice {
   tone: 'info' | 'warn'
   text: string
+  reason?: string
 }
 
 /**

@@ -13,8 +13,10 @@ import {
   ReasonKillSwitchNeedsElevation,
   ReasonNeedsElevation,
   ReasonSpoofNeedsElevation,
+  ReasonTunUnavailable,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
+import { useUiStore } from '@/stores/ui'
 
 const modesAskedKey = 'poros.modesAsked'
 
@@ -51,8 +53,13 @@ export const useConnect = defineStore('connect', () => {
   async function manageHelper(action: 'install' | 'remove' | 'check'): Promise<boolean> {
     if (helperBusy.value) return false
     helperBusy.value = true
+    const ui = useUiStore()
+    const previous = ui.notice
     try {
       core.info = await core.core().call(MethodNetworkHelper, { action })
+      if (core.info.networkHelper === 'ready' && previous?.reason === ReasonTunUnavailable && ui.notice === previous) {
+        ui.notice = null
+      }
       if (action === 'remove' && core.settings?.tun) await core.updateSettings({ tun: false })
       return core.info.networkHelper === 'ready'
     } finally {
