@@ -12,17 +12,20 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
 const (
-	directory = "/var/lib/poros-network"
-	bundled   = "/usr/lib/poros/PorosNetwork"
-	pkexec    = "/usr/bin/pkexec"
-	ip        = "/usr/bin/ip"
-	resolver  = "/usr/bin/resolvectl"
+	directory    = "/var/lib/poros-network"
+	bundled      = "/usr/lib/poros/PorosNetwork"
+	pkexec       = "/usr/bin/pkexec"
+	ip           = "/usr/bin/ip"
+	resolver     = "/usr/bin/resolvectl"
+	table        = "17019"
+	ruleProtocol = "178"
 )
 
 func authorize(ctx context.Context, action, token string) (*exec.Cmd, error) {
@@ -121,6 +124,62 @@ func device(r Request) (int, string, error) {
 	return fd, name, nil
 }
 
+func policyRule(family, action string) error {
+	return run(ip, family, "rule", action, "pref", table, "iif", "lo", "lookup", table, "protocol", ruleProtocol)
+}
+
+func ownedRule(out []byte) bool {
+	return strings.Join(strings.Fields(string(out)), " ") == table+": from all iif lo lookup "+table+" proto "+ruleProtocol
+}
+
+// A SIGKILL destroys the link and its routes, but policy rules have no link
+// lifetime. Only reclaim our exact tagged rules in the same network namespace.
+func reserveRules(u *rollback) error {
+	var ns unix.Stat_t
+	if err := unix.Stat("/proc/self/ns/net", &ns); err != nil {
+		return err
+	}
+	marker := fmt.Sprintf("/run/poros-rules-%d", ns.Ino)
+	_, marked := os.Lstat(marker)
+	for _, family := range []string{"-4", "-6"} {
+		out, err := output(ip, family, "-N", "route", "show", "table", "all")
+		if err != nil || bytes.Contains(out, []byte("table "+table+" ")) {
+			return errors.New("network table in use")
+		}
+		var stale bool
+		for _, filter := range []string{"pref", "table"} {
+			out, err = output(ip, family, "-N", "rule", "list", filter, table)
+			if err != nil {
+				return err
+			}
+			if len(bytes.TrimSpace(out)) != 0 {
+				if marked != nil || !ownedRule(out) {
+					return errors.New("network rule in use")
+				}
+				stale = true
+			}
+		}
+		if stale {
+			if err := policyRule(family, "del"); err != nil {
+				return err
+			}
+		}
+	}
+	if os.IsNotExist(marked) {
+		file, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		if err = file.Close(); err != nil {
+			return err
+		}
+	} else if marked != nil {
+		return marked
+	}
+	u.add(func() error { return os.Remove(marker) })
+	return nil
+}
+
 func activate(name string, r Request, u *rollback) error {
 	link, err := net.InterfaceByName(name)
 	if err != nil {
@@ -128,22 +187,12 @@ func activate(name string, r Request, u *rollback) error {
 	}
 	// A bound underlay socket cannot match a route through another device.
 	// Its lookup continues in main. Forwarded packets do not match iif lo.
-	const table = "17019"
 	paths, err := routes(r)
 	if err != nil {
 		return err
 	}
-	for _, family := range []string{"-4", "-6"} {
-		for _, query := range [][]string{{family, "rule", "list", "pref", table}, {family, "rule", "list", "table", table}} {
-			out, err := output(ip, query...)
-			if err != nil || len(bytes.TrimSpace(out)) != 0 {
-				return errors.New("network rule in use")
-			}
-		}
-		out, err := output(ip, family, "-N", "route", "show", "table", "all")
-		if err != nil || bytes.Contains(out, []byte("table "+table+" ")) {
-			return errors.New("network table in use")
-		}
+	if err = reserveRules(u); err != nil {
+		return err
 	}
 	var batch bytes.Buffer
 	fmt.Fprintf(&batch, "route add %s/32 dev %s table %s\n", r.V4.Addr().Next(), name, table)
@@ -160,13 +209,10 @@ func activate(name string, r Request, u *rollback) error {
 	}
 	// Every route belongs to this ephemeral link and dies with it.
 	for _, family := range []string{"-4", "-6"} {
-		rule := func(action string) error {
-			return run(ip, family, "rule", action, "pref", table, "iif", "lo", "lookup", table)
-		}
-		if err = rule("add"); err != nil {
+		if err = policyRule(family, "add"); err != nil {
 			return err
 		}
-		u.add(func() error { return rule("del") })
+		u.add(func() error { return policyRule(family, "del") })
 	}
 	index := strconv.Itoa(link.Index)
 	if err = run(resolver, "dns", index, r.V4.Addr().Next().String()); err != nil {

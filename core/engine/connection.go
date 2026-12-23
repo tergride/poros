@@ -449,13 +449,24 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	// servers' names with fake addresses that lead only into that TUN.
 	if settings.Tun {
 		resolveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
-		pinned := pastFakes(resolveCtx, e.systemResolver(), config.ServerHosts(entry, endpoints, settings.RealityOnXray), !settings.IPv6)
+		hosts := config.ServerHosts(entry, endpoints, settings.RealityOnXray)
+		var pinned map[string]netip.Addr
+		if runtime.GOOS == "linux" && settings.DNSDirect == "" {
+			// Once resolved sends all queries to the TUN, repeated bootstrap
+			// lookups would expose the server name on the physical link.
+			pinned, err = resolveHosts(resolveCtx, e.systemResolver(), hosts, !settings.IPv6)
+		} else {
+			pinned = pastFakes(resolveCtx, e.systemResolver(), hosts, !settings.IPv6)
+		}
 		cancel()
 		if ctx.Err() != nil {
 			return ConnectionState{}, ctx.Err()
 		}
+		if err != nil {
+			return ConnectionState{}, failure(ReasonStartFailed, "%v", err)
+		}
 		if len(pinned) > 0 {
-			log.Printf("connection: the system's DNS has no real address for %d servers, DoH found them", len(pinned))
+			log.Printf("connection: pinned %d server addresses before TUN startup", len(pinned))
 			if in.Resolved == nil {
 				in.Resolved = map[string]netip.Addr{}
 			}
@@ -852,7 +863,7 @@ func newBridge() (config.Bridge, error) {
 	return config.Bridge{}, errors.New("no free port for the bridge to Xray")
 }
 
-// resolveHosts looks up the addresses Xray dials, preferring IPv4.
+// resolveHosts looks up transport addresses before the tunnel starts, preferring IPv4.
 func resolveHosts(ctx context.Context, resolver *net.Resolver, hosts []string, ipv4Only bool) (map[string]netip.Addr, error) {
 	resolved := make(map[string]netip.Addr, len(hosts))
 	for _, host := range hosts {
