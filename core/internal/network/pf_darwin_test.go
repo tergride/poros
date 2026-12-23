@@ -462,6 +462,9 @@ func TestScopedPF(t *testing.T) {
 	if os.Getenv("POROS_TEST_PF") != "github-hosted" || os.Geteuid() != 0 || os.Getenv("SUDO_UID") == "" {
 		t.Fatal("requires sudo on a disposable hosted runner")
 	}
+	if !t.Run("policy", testPFPolicy) {
+		t.Fatal("guard policy controls failed")
+	}
 	var fallback bool
 	if !t.Run("selective", func(t *testing.T) {
 		fallback = exercisePF(t, false)
@@ -669,4 +672,165 @@ func exercisePF(t *testing.T, global bool) bool {
 		return leaked > 0
 	}
 	return leaked > 0 || lost > 0
+}
+
+// The full policy is syntax-checked only. All live rules below bind to
+// the disposable device so the runner keeps its management connection.
+func testPFPolicy(t *testing.T) {
+	uid, err := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
+	if err != nil || uid == 0 {
+		t.Fatal("missing test user")
+	}
+	l := newPFLink(t, "192.0.2.1/29", "2001:db8:1::1/64")
+	if pfCommand(t, "", "-a", guardAnchor, "-sr") != "" {
+		t.Fatal("guard anchor busy")
+	}
+	original := pfEnabled()
+	root := pfCommand(t, "", "-sr")
+	for _, endpoint := range []netip.AddrPort{{}, netip.MustParseAddrPort("192.0.2.2:42041"), netip.MustParseAddrPort("[2001:db8:1::2]:42041")} {
+		rules, err := macRules(uint32(uid), l.name, endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pfCommand(t, rules, "-a", guardAnchor, "-n", "-f", "-")
+	}
+	if _, err := macRules(uint32(uid), "utun1\npass all", netip.AddrPort{}); err == nil {
+		t.Fatal("unsafe interface")
+	}
+	if _, err := macRules(uint32(uid), l.name, netip.MustParseAddrPort("[fe80::1%en0]:443")); err == nil {
+		t.Fatal("unsafe endpoint")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	owner := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPFProbeProcess$")
+	owner.Env = append(os.Environ(), "POROS_PF_PROBE=owner", "POROS_PF_IF="+l.name)
+	out, err := owner.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if owner.ProcessState == nil {
+			_ = owner.Process.Kill()
+			_ = owner.Wait()
+		}
+	}()
+	if expect(out, 'Y') != nil {
+		t.Fatal("guard owner did not start")
+	}
+	if !pfEnabled() {
+		t.Fatal("PF not enabled")
+	}
+	// A new process with the same UID on a different port is still denied.
+	p := pfProbe{0, "udp", 42041}
+	l.probe(t, p, false, guardAnchor)
+	before := l.count(p)
+	client := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPFProbeProcess$")
+	client.Env = append(os.Environ(), "POROS_PF_PROBE=core")
+	client.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: 20}}
+	ctrl, err := client.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if expect(ctrl, 'Y') != nil {
+		_ = client.Process.Kill()
+		_ = client.Wait()
+		t.Fatal("core control failed")
+	}
+	if err = client.Process.Kill(); err != nil {
+		t.Error(err)
+	}
+	_ = client.Wait()
+	time.Sleep(80 * time.Millisecond)
+	if l.count(p) <= before || l.count(pfProbe{0, "udp", 42042}) != 0 {
+		t.Error("wrong UID or destination exception")
+	}
+	l.probe(t, p, false, guardAnchor)
+	t.Log("block survived core termination")
+	if err = owner.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = owner.Wait()
+	for range 60 {
+		if pfCommand(t, "", "-a", guardAnchor, "-sr") == "" && pfEnabled() == original {
+			if pfCommand(t, "", "-sr") != root {
+				t.Error("root rules changed")
+			}
+			l.probe(t, p, true, guardAnchor)
+			t.Log("PF recovery completed after owner termination")
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("PF recovery failed")
+}
+
+func TestPFProbeProcess(t *testing.T) {
+	if os.Getenv("POROS_TEST_PF") != "github-hosted" {
+		t.Skip("requires disposable VM")
+	}
+	switch os.Getenv("POROS_PF_PROBE") {
+	case "cleanup":
+		if recoverPF(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case "owner":
+		name := os.Getenv("POROS_PF_IF")
+		uid, err := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
+		if err != nil || uid == 0 || !validUtun.MatchString(name) || os.Geteuid() != 0 {
+			t.Fatal("unexpected owner")
+		}
+		token := pfReference.FindStringSubmatch(pfCommand(t, "", "-E"))
+		if len(token) != 2 {
+			t.Fatal("missing reference")
+		}
+		f := &macFilter{uid: uint32(uid), token: token[1]}
+		defer f.close()
+		watcher := exec.Command(os.Args[0], "-test.run=^TestPFProbeProcess$")
+		watcher.Env = append(os.Environ(), "POROS_PF_PROBE=cleanup")
+		if err = f.supervise(watcher); err != nil {
+			t.Fatal(err)
+		}
+		rules, err := macRules(uint32(uid), "", netip.MustParseAddrPort("192.0.2.2:42041"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var scoped strings.Builder
+		for line := range strings.Lines(rules) {
+			if strings.Contains(line, " on lo0 ") {
+				continue
+			}
+			if !strings.Contains(line, " out quick ") {
+				t.Fatal("cannot scope rule")
+			}
+			scoped.WriteString(strings.Replace(line, " out quick ", " out quick on "+name+" ", 1))
+		}
+		pfCommand(t, scoped.String(), "-a", guardAnchor, "-f", "-")
+		f.snapshot = pfCommand(t, "", "-a", guardAnchor, "-sr")
+		if !f.healthy() {
+			t.Fatal("unhealthy policy")
+		}
+	case "core":
+		if os.Geteuid() == 0 {
+			t.Fatal("expected an unprivileged user")
+		}
+		for _, port := range []string{"42041", "42042"} {
+			c, err := net.DialTimeout("udp4", "192.0.2.2:"+port, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pfSend(t, c, 1)
+			c.Close()
+		}
+	default:
+		t.Skip("not a probe process")
+	}
+	_, _ = os.Stdout.Write([]byte{'Y'})
+	time.Sleep(20 * time.Second)
 }

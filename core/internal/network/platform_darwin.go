@@ -5,16 +5,14 @@ package network
 import (
 	"context"
 	"errors"
-	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
-
-func guardedSocket() (*net.UnixConn, error) { return nil, nil }
 
 const directory = "/Library/PrivilegedHelperTools/dev.tergride.poros"
 const bundled = "/Applications/Poros.app/Contents/Resources/PorosNetwork.bin"
@@ -49,19 +47,31 @@ func authorize(ctx context.Context, action, token string) (*exec.Cmd, error) {
 /bin/mv -f "$tmp" ./PorosNetwork`
 	case "remove":
 		script += "/bin/rm -f ./PorosNetwork"
-	case "session":
-		if !tokenPattern.MatchString(token) {
+	case "session", "guard":
+		if action == "guard" {
+			window, err := strconv.Atoi(token)
+			if err != nil || window <= 1 || window != os.Getppid() {
+				return nil, errors.New("invalid guard window")
+			}
+			script += "export POROS_GUARD_WINDOW=" + strconv.Itoa(window) + "\n"
+			token = ""
+		} else if !tokenPattern.MatchString(token) {
 			return nil, errors.New("invalid session")
 		}
 		script += `[ ! -L ./PorosNetwork ] && [ "$(/usr/bin/shasum -a 256 ./PorosNetwork | /usr/bin/cut -d ' ' -f1)" = "` + Digest + `" ] || exit 1
-exec ./PorosNetwork session ` + token
+exec ./PorosNetwork ` + action + " " + token
 	default:
 		return nil, errors.New("invalid action")
 	}
 	return exec.CommandContext(ctx, "/usr/bin/osascript", "-e", "do shell script "+strconv.Quote(script)+" with administrator privileges"), nil
 }
 
-func Maintain(string) error { return errors.New("unsupported action") }
+func Maintain(action string) error {
+	if action == "pf-recovery" && os.Geteuid() == 0 {
+		return recoverPF(os.Stdin, os.Stdout)
+	}
+	return errors.New("unsupported action")
+}
 
 func checkPeer(fd int, uid uint32) bool {
 	cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
