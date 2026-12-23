@@ -27,6 +27,14 @@ func ace(host string) string {
 	return converted
 }
 
+// TransportAddress returns the same numeric address that the outbound uses.
+func TransportAddress(host string, resolved map[string]netip.Addr) netip.Addr {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Unmap()
+	}
+	return resolved[ace(host)].Unmap()
+}
+
 func aceList(hosts []string) []string {
 	if len(hosts) == 0 {
 		return nil

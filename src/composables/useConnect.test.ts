@@ -50,6 +50,24 @@ async function declining(core: ReturnType<typeof useCoreStore>, run: () => Promi
 describe('desktop capabilities', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
+  it('keeps PF consent separate from TUN installation and connection settings', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    const connect = useConnect()
+    const info = { ...core.info!, canElevate: false, networkHelper: 'ready', pfReset: 'required', helperGuard: false }
+    core.info = info
+    const call = vi.spyOn(core.core(), 'call')
+    call.mockResolvedValueOnce({ ...info, pfReset: 'allowed', helperGuard: true })
+    expect(await connect.manageHelper('allowPFReset')).toBe(true)
+    expect(core.info?.helperGuard).toBe(true)
+    call.mockResolvedValueOnce(info)
+    expect(await connect.manageHelper('denyPFReset')).toBe(true)
+    call.mockRestore()
+    expect(core.info?.helperGuard).toBe(false)
+    expect(core.settings).toMatchObject({ tun: false, killSwitch: KillSwitchConnected })
+    await connect.setTun(true)
+    expect(connect.pendingTun).not.toBeNull()
+  })
+
   it('keeps the previous modes if helper installation or the warning is declined', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing' }

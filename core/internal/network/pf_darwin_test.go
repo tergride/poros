@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -462,6 +463,9 @@ func TestScopedPF(t *testing.T) {
 	if os.Getenv("POROS_TEST_PF") != "github-hosted" || os.Geteuid() != 0 || os.Getenv("SUDO_UID") == "" {
 		t.Fatal("requires sudo on a disposable hosted runner")
 	}
+	if !t.Run("peers", testPFPeers) {
+		t.Error("guard peer verification failed")
+	}
 	if !t.Run("policy", testPFPolicy) {
 		t.Fatal("guard policy controls failed")
 	}
@@ -704,6 +708,7 @@ func testPFPolicy(t *testing.T) {
 	defer cancel()
 	owner := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPFProbeProcess$")
 	owner.Env = append(os.Environ(), "POROS_PF_PROBE=owner", "POROS_PF_IF="+l.name)
+	owner.Stderr = os.Stderr
 	out, err := owner.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -770,11 +775,91 @@ func testPFPolicy(t *testing.T) {
 	t.Fatal("PF recovery failed")
 }
 
+// Exercise the real credentials and parent checks without authorizing a system reset.
+func testPFPeers(t *testing.T) {
+	uid, err := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
+	if err != nil || uid == 0 {
+		t.Fatal("missing test user")
+	}
+	dir, err := os.MkdirTemp("/tmp", "pf-peer-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(dir)
+	path := filepath.Join(dir, "guard.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if os.Chmod(path, 0600) != nil || os.Chown(path, int(uid), -1) != nil || os.Chmod(dir, 0711) != nil {
+		t.Fatal("cannot protect test socket")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	window := exec.CommandContext(ctx, filepath.Join(filepath.Dir(os.Args[0]), "Poros"), "-test.run=^TestPFProbeProcess$")
+	window.Env = append(os.Environ(), "POROS_PF_PROBE=window", "POROS_PF_SOCKET="+path)
+	window.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: 20}}
+	window.Stdout, window.Stderr = os.Stdout, os.Stderr
+	if err := window.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if window.ProcessState == nil {
+			cancel()
+			_ = window.Wait()
+		}
+	}()
+	listener.SetDeadline(time.Now().Add(6 * time.Second))
+	c, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	g := &macGuardServer{uid: uint32(uid), window: window.Process.Pid}
+	if _, err := macProcess(g.window, g.uid, "Poros"); err != nil {
+		t.Fatal(err)
+	}
+	if g.clientPID(c) <= 1 || expect(c, 'A') != nil {
+		t.Fatal("core not recognized")
+	}
+	g.window++
+	if g.clientPID(c) != 0 {
+		t.Fatal("unexpected parent accepted")
+	}
+	if _, err = c.Write([]byte{'Y'}); err != nil || window.Wait() != nil {
+		t.Fatal("guard handshake failed")
+	}
+}
+
 func TestPFProbeProcess(t *testing.T) {
 	if os.Getenv("POROS_TEST_PF") != "github-hosted" {
 		t.Skip("requires disposable VM")
 	}
 	switch os.Getenv("POROS_PF_PROBE") {
+	case "window":
+		if os.Geteuid() == 0 {
+			t.Fatal("window must be unprivileged")
+		}
+		child := exec.Command(filepath.Join(filepath.Dir(os.Args[0]), "PorosCore"), "-test.run=^TestPFProbeProcess$")
+		child.Env = append(os.Environ(), "POROS_PF_PROBE=peer")
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Run(); err != nil {
+			t.Fatal(err)
+		}
+		return
+	case "peer":
+		c, err := macDial(os.Getenv("POROS_PF_SOCKET"), 'A')
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(4 * time.Second))
+		if err := expect(c, 'Y'); err != nil {
+			t.Fatal(err)
+		}
+		return
 	case "cleanup":
 		if recoverPF(os.Stdin, os.Stdout) != nil {
 			os.Exit(1)
@@ -811,8 +896,9 @@ func TestPFProbeProcess(t *testing.T) {
 			}
 			scoped.WriteString(strings.Replace(line, " out quick ", " out quick on "+name+" ", 1))
 		}
-		pfCommand(t, scoped.String(), "-a", guardAnchor, "-f", "-")
-		f.snapshot = pfCommand(t, "", "-a", guardAnchor, "-sr")
+		if err := f.load(scoped.String(), "block drop out quick on "+name+" all"); err != nil {
+			t.Fatal(err)
+		}
 		if !f.healthy() {
 			t.Fatal("unhealthy policy")
 		}

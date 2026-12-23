@@ -37,6 +37,10 @@ func TestLookupPastSkipsFakeAddresses(t *testing.T) {
 	if addr, err := lookupPast(ctx, net.DefaultResolver, "203.0.113.5", true); err != nil || addr != netip.MustParseAddr("203.0.113.5") {
 		t.Fatalf("an address is its own answer: %v, %v", addr, err)
 	}
+	pinned, err := resolveHosts(ctx, systemAnswering("192.0.2.23"), []string{"poros-test.invalid", "203.0.113.5"}, true, true)
+	if err != nil || pinned["poros-test.invalid"].String() != "192.0.2.7" || pinned["203.0.113.5"].String() != "203.0.113.5" {
+		t.Fatalf("unexpected DoH-only bootstrap: %v, %v", pinned, err)
+	}
 	dohServers = []string{server.URL + "/fake"}
 	if addr, err := lookupPast(ctx, net.DefaultResolver, "poros-test.invalid", true); err == nil {
 		t.Fatalf("only fake answers must fail, got %v", addr)

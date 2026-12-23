@@ -282,6 +282,14 @@
     "none": "Without TUN and System"
   },
   "helper": {
+    "pfTitle": "Allow PF state resets",
+    "pfHint": "Each time system protection starts, calls, downloads, and SSH sessions may be interrupted.",
+    "pfWarning": "Each time TUN Kill switch protection starts, Poros will clear macOS packet filter states for all apps and users. This can interrupt active connections. Traffic may go out directly until the reset completes.",
+    "pfExceptions": "Apps under this account can directly reach the VPN server address and port and DNS over HTTPS at 1.1.1.1 and 8.8.8.8. To revoke permission, disconnect TUN and turn off system protection first.",
+    "pfConfirm": "Allow future resets",
+    "pfRequired": "Allow PF state resets in connection settings to use system protection.",
+    "pfPending": "Allow PF state resets in connection settings to use Kill switch. Continuing without protection turns off Kill switch. Traffic may go out directly if the tunnel drops.",
+    "pfActivating": "Enabling protection… Traffic may go out directly until confirmed.",
     "linuxInstall": "Poros needs administrator approval to install the TUN helper in a protected system folder. The core and window keep running without administrator privileges.",
     "installTun": "Install and enable TUN",
     "alwaysBlocked": "In Always mode, Kill switch blocks direct internet access until you connect. Local devices remain reachable. Click to open settings.",

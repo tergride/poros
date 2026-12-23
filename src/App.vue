@@ -130,6 +130,9 @@ async function addSubscription(): Promise<void> {
       @proxy="ui.proxy = true"
       @check-updates="checkUpdates"
     />
+    <div v-if="core.killSwitch.activating" role="status" class="bg-s2 px-4 py-2 text-center text-sm text-warn" data-testid="pf-activating">
+      {{ t('helper.pfActivating') }}
+    </div>
     <div class="flex min-h-0 flex-1">
       <RouterView />
     </div>
@@ -143,8 +146,8 @@ async function addSubscription(): Promise<void> {
     <ModeDialog />
     <UpdateDialog />
     <Dialog v-if="connect.pendingTun" :open="true" :title="t('helper.title')" @update:open="connect.pendingTun = null">
-      <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(core.info?.helperGuard ? 'helper.linuxInstall' : 'helper.installHint') }}</p>
-      <p class="text-warn">{{ t(core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>
+      <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(core.info?.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint') }}</p>
+      <p class="text-warn">{{ t(core.info?.pfReset === 'required' ? 'helper.pfPending' : core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>
       <template #footer>
         <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t('common.cancel') }}</Button>
         <Button variant="primary" data-testid="confirm-network-helper" @click="attempt(() => connect.confirmTun())">

@@ -433,6 +433,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		Tuning:        tune,
 		NTP:           ntpOf(settings),
 	}
+	pfGuarded := runtime.GOOS == "darwin" && guarded && settings.Tun
 	if onXray {
 		if in.Bridge, err = newBridge(); err != nil {
 			return ConnectionState{}, err
@@ -442,7 +443,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 			in.Interface = iface.Name
 		}
 		resolveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
-		in.Resolved, err = resolveHosts(resolveCtx, e.systemResolver(), config.XrayHosts(entry, settings.RealityOnXray), !settings.IPv6)
+		in.Resolved, err = resolveHosts(resolveCtx, e.systemResolver(), config.XrayHosts(entry, settings.RealityOnXray), !settings.IPv6, pfGuarded)
 		cancel()
 		if ctx.Err() != nil {
 			return ConnectionState{}, ctx.Err()
@@ -457,10 +458,10 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		resolveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
 		hosts := config.ServerHosts(entry, endpoints, settings.RealityOnXray)
 		var pinned map[string]netip.Addr
-		if runtime.GOOS == "linux" && settings.DNSDirect == "" {
+		if (runtime.GOOS == "linux" && settings.DNSDirect == "") || pfGuarded {
 			// Once resolved sends all queries to the TUN, repeated bootstrap
 			// lookups would expose the server name on the physical link.
-			pinned, err = resolveHosts(resolveCtx, e.systemResolver(), hosts, !settings.IPv6)
+			pinned, err = resolveHosts(resolveCtx, e.systemResolver(), hosts, !settings.IPv6, pfGuarded)
 		} else {
 			pinned = pastFakes(resolveCtx, e.systemResolver(), hosts, !settings.IPv6)
 		}
@@ -477,6 +478,18 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 				in.Resolved = map[string]netip.Addr{}
 			}
 			maps.Copy(in.Resolved, pinned)
+		}
+	}
+	if pfGuarded {
+		address := config.TransportAddress(entry.Server, in.Resolved)
+		if !address.IsValid() || entry.ServerPort < 1 || entry.ServerPort > 65535 {
+			return ConnectionState{}, failure(ReasonTunUnavailable, "PF requires a fixed server address and port")
+		}
+		e.ks.mu.Lock()
+		filter, ok := e.ks.link.(interface{ PermitServer(netip.AddrPort) error })
+		e.ks.mu.Unlock()
+		if !ok || filter.PermitServer(netip.AddrPortFrom(address, uint16(entry.ServerPort))) != nil {
+			return ConnectionState{}, failure(ReasonKillSwitchFailed, "could not bind VPN endpoint to PF")
 		}
 	}
 	configs, err := config.Build(in)
@@ -873,10 +886,19 @@ func newBridge() (config.Bridge, error) {
 }
 
 // resolveHosts looks up transport addresses before the tunnel starts, preferring IPv4.
-func resolveHosts(ctx context.Context, resolver *net.Resolver, hosts []string, ipv4Only bool) (map[string]netip.Addr, error) {
+func resolveHosts(ctx context.Context, resolver *net.Resolver, hosts []string, ipv4Only, dohOnly bool) (map[string]netip.Addr, error) {
 	resolved := make(map[string]netip.Addr, len(hosts))
 	for _, host := range hosts {
-		addr, err := lookupPast(ctx, resolver, host, ipv4Only)
+		addr, err := netip.ParseAddr(host)
+		switch {
+		case err == nil:
+			addr = addr.Unmap()
+		case dohOnly:
+			// PF permits only the bootstrap HTTPS resolvers outside the tunnel.
+			addr, err = lookupDoH(ctx, host, ipv4Only)
+		default:
+			addr, err = lookupPast(ctx, resolver, host, ipv4Only)
+		}
 		if err != nil {
 			return nil, err
 		}

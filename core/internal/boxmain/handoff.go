@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"runtime"
 
 	"PorosCore/internal/boxbox"
 	"PorosCore/internal/network"
@@ -90,7 +91,8 @@ func CreateNetwork(parent context.Context, content []byte, guarded bool, created
 		RuleAction:     option.RuleAction{Action: C.RuleActionTypeHijackDNS},
 	}}
 	opts.Route.Rules = append([]option.Rule{dns}, opts.Route.Rules...)
-	if guarded {
+	// PF authorizes a pinned endpoint in the root helper instead of per-socket marks.
+	if guarded && runtime.GOOS != "darwin" {
 		path := network.ProtectPath()
 		if path == "" {
 			return nil, nil, nil, errors.New("system guard unavailable")

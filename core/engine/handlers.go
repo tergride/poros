@@ -15,9 +15,25 @@ import (
 
 const windowsTun = runtime.GOOS == "windows"
 
+type pfPermission interface {
+	resetAllowed() bool
+	allowReset(bool) error
+}
+
+func (e *Engine) pfReset() string {
+	p, ok := e.guard.(pfPermission)
+	if !ok {
+		return ""
+	}
+	if p.resetAllowed() {
+		return "allowed"
+	}
+	return "required"
+}
+
 func (e *Engine) helperGuard() bool {
 	_, ok := e.guard.(interface{ usesNetworkHelper() })
-	return ok
+	return ok && e.pfReset() != "required"
 }
 
 func (e *Engine) Info() AppInfo {
@@ -26,11 +42,28 @@ func (e *Engine) Info() AppInfo {
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
 		TunSupported: windowsTun || helper != "", NetworkHelper: helper,
-		HelperGuard: e.helperGuard(), SystemProxySupported: e.sysProxy.Supported(),
+		HelperGuard: e.helperGuard(), PFReset: e.pfReset(), SystemProxySupported: e.sysProxy.Supported(),
 	}
 }
 
 func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, error) {
+	if p.Action == "allowPFReset" || p.Action == "denyPFReset" {
+		permission, ok := e.guard.(pfPermission)
+		if !ok {
+			return AppInfo{}, jsonrpc.Failed(ReasonInvalidValue, "PF unavailable")
+		}
+		if !e.conn.lifecycle.TryLock() {
+			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "connection busy")
+		}
+		defer e.conn.lifecycle.Unlock()
+		if e.conn.running != nil && e.conn.running.tun || e.KillSwitchState().Full {
+			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "stop system protection first")
+		}
+		if err := permission.allowReset(p.Action == "allowPFReset"); err != nil {
+			return AppInfo{}, jsonrpc.Failed(ReasonKillSwitchFailed, "could not save PF permission")
+		}
+		return e.Info(), nil
+	}
 	if p.Action != "check" && p.Action != "install" && p.Action != "remove" {
 		return AppInfo{}, jsonrpc.Failed(ReasonInvalidValue, "unknown network action")
 	}

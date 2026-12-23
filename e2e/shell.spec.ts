@@ -29,6 +29,38 @@ async function throughWizard(page: Page): Promise<void> {
   await expect(page.getByTestId('portal')).toBeVisible()
 }
 
+test('macOS requires explicit PF consent and marks the pending block', async ({ page }) => {
+  await throughWizard(page)
+  await page.getByTestId('portal-settings').click()
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.info = { ...core.info!, canElevate: false, networkHelper: 'ready', pfReset: 'required' }
+  })
+  const toggle = page.getByTestId('pf-reset')
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(page.getByTestId('confirm-pf-reset')).toBeVisible()
+  await expect(page.getByRole('dialog')).toContainText('для всех программ и пользователей')
+  await shot(page, 'mac-pf-consent')
+  await page.keyboard.press('Escape')
+  await expect(toggle).not.toBeChecked()
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.info = { ...core.info!, helperGuard: true, pfReset: 'allowed' }
+    core.settings = { ...core.settings!, tun: true }
+    core.killSwitch = { ...core.killSwitch, activating: true }
+  })
+  await expect(toggle).toBeChecked()
+  await expect(toggle).toBeDisabled()
+  await expect(page.getByTestId('helper-remove')).toBeDisabled()
+  await expect(page.getByTestId('pf-activating')).toContainText('Включение защиты')
+  await shot(page, 'mac-pf-activating')
+})
+
 test('the shell renders with its fonts and the system language', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Свернуть' })).toBeVisible()

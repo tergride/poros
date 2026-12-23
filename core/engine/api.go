@@ -16,6 +16,8 @@ type AppInfo struct {
 	TunSupported bool `json:"tunSupported"`
 	// HelperGuard means the optional TUN helper can provide the system block.
 	HelperGuard bool `json:"helperGuard"`
+	// PFReset is required or allowed on Mac, absent on other platforms.
+	PFReset string `json:"pfReset,omitempty"`
 	// Empty on platforms without an optional helper, otherwise missing, outdated or ready.
 	NetworkHelper        string `json:"networkHelper"`
 	SystemProxySupported bool   `json:"systemProxySupported"`
@@ -546,6 +548,8 @@ const (
 
 // KillSwitchState is what the kill switch holds.
 type KillSwitchState struct {
+	// A system block is being installed but is not yet confirmed.
+	Activating bool `json:"activating,omitempty"`
 	// On is the kill switch at work: a connection runs under it, or the traffic of the server is refused, or the
 	// system block is on.
 	On bool `json:"on"`

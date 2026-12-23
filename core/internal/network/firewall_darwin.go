@@ -77,6 +77,7 @@ type macFilter struct {
 	pipe       io.WriteCloser
 	exited     chan struct{}
 	cleanupErr error
+	closed     bool
 }
 
 func pfEnabled() bool {
@@ -150,6 +151,7 @@ func (f *macFilter) supervise(cmd *exec.Cmd) error {
 func (f *macFilter) close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.closed = true
 	if f.pipe != nil {
 		f.pipe.Close()
 		select {
@@ -165,17 +167,29 @@ func (f *macFilter) close() error {
 }
 
 func (f *macFilter) apply(tun string, endpoint netip.AddrPort) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	rules, err := macRules(f.uid, tun, endpoint)
 	if err != nil {
 		return err
 	}
-	if _, err = pfctl(rules, "-a", guardAnchor, "-f", "-"); err != nil {
+	return f.load(rules, "block drop out quick all")
+}
+
+func (f *macFilter) load(rules, block string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return errors.New("PF filter closed")
+	}
+	select {
+	case <-f.exited:
+		return errors.New("PF recovery stopped")
+	default:
+	}
+	if _, err := pfctl(rules, "-a", guardAnchor, "-f", "-"); err != nil {
 		return err
 	}
 	snapshot, err := pfctl("", "-a", guardAnchor, "-sr")
-	if err != nil || !strings.Contains(snapshot, "block drop out quick all") {
+	if err != nil || !strings.Contains(snapshot, block) {
 		return errors.New("PF block missing")
 	}
 	f.snapshot = snapshot
@@ -185,6 +199,9 @@ func (f *macFilter) apply(tun string, endpoint netip.AddrPort) error {
 func (f *macFilter) healthy() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.closed {
+		return false
+	}
 	select {
 	case <-f.exited:
 		return false

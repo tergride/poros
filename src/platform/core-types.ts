@@ -23,6 +23,10 @@ export interface AppInfo {
    */
   helperGuard: boolean;
   /**
+   * PFReset is required or allowed on Mac, absent on other platforms.
+   */
+  pfReset?: string;
+  /**
    * Empty on platforms without an optional helper, otherwise missing, outdated or ready.
    */
   networkHelper: string;
@@ -798,6 +802,10 @@ export const KillSwitchAlways = "always";
  * KillSwitchState is what the kill switch holds.
  */
 export interface KillSwitchState {
+  /**
+   * A system block is being installed but is not yet confirmed.
+   */
+  activating?: boolean;
   /**
    * On is the kill switch at work: a connection runs under it, or the traffic of the server is refused, or the
    * system block is on.

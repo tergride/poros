@@ -84,7 +84,7 @@ type killSwitch struct {
 	link  GuardLink
 	local LocalBlock
 	// guarding is a connection or a refusal that runs under the kill switch; tun, that it has Poros's TUN up.
-	guarding, tun bool
+	guarding, tun, activating bool
 	// failure is why the kill switch does not hold what its mode asks for, with the details in English.
 	failure, failureText string
 	state                KillSwitchState
@@ -113,7 +113,8 @@ func (e *Engine) KillSwitchState() KillSwitchState {
 func (e *Engine) announceKillSwitch() {
 	block := e.ks.link != nil || e.ks.local != nil
 	state := KillSwitchState{
-		On:         e.ks.guarding || block,
+		On:         !e.ks.activating && (e.ks.guarding || block),
+		Activating: e.ks.activating,
 		Full:       block && !e.ks.tun,
 		Compatible: e.ks.link != nil && e.ks.link.Compatible(),
 		Error:      e.ks.failure,
@@ -216,7 +217,16 @@ func (e *Engine) armBlock() error {
 	case closed:
 		err = errors.New("the core is closing")
 	case e.guard != nil:
+		if _, ok := e.guard.(pfPermission); ok {
+			e.ks.mu.Lock()
+			e.ks.activating = true
+			e.announceKillSwitch()
+			e.ks.mu.Unlock()
+		}
 		link, err = e.guard.Arm()
+		e.ks.mu.Lock()
+		e.ks.activating = false
+		e.ks.mu.Unlock()
 	}
 	if err != nil {
 		reason := ReasonKillSwitchFailed

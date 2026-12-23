@@ -50,13 +50,14 @@ export const useConnect = defineStore('connect', () => {
   const pendingTun = ref<{ start: boolean; systemProxy?: boolean } | null>(null)
   const helperBusy = ref(false)
 
-  async function manageHelper(action: 'install' | 'remove' | 'check'): Promise<boolean> {
+  async function manageHelper(action: 'install' | 'remove' | 'check' | 'allowPFReset' | 'denyPFReset'): Promise<boolean> {
     if (helperBusy.value) return false
     helperBusy.value = true
     const ui = useUiStore()
     const previous = ui.notice
     try {
       core.info = await core.core().call(MethodNetworkHelper, { action })
+      if (action === 'allowPFReset' || action === 'denyPFReset') return core.info.pfReset === (action === 'allowPFReset' ? 'allowed' : 'required')
       if (core.info.networkHelper === 'ready' && previous?.reason === ReasonTunUnavailable && ui.notice === previous) {
         ui.notice = null
       }
