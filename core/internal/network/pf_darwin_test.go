@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -162,14 +163,37 @@ func (l *pfLink) dial(p pfProbe, timeout time.Duration) (net.Conn, error) {
 	return d.Dial(p.proto, net.JoinHostPort(l.remote[p.family].String(), strconv.Itoa(p.port)))
 }
 
+// Darwin may return a positive errno as a byte count on a denied write.
+// Use one nonblocking sendmsg and judge delivery at the other end.
+func pfSend(t *testing.T, c net.Conn, marker byte) {
+	t.Helper()
+	raw, err := c.(syscall.Conn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent int
+	var sendErr error
+	err = raw.Control(func(fd uintptr) {
+		sent, sendErr = unix.SendmsgN(int(fd), []byte{marker}, nil, nil, unix.MSG_DONTWAIT)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sendErr != nil && sendErr != unix.EACCES && sendErr != unix.EPERM {
+		t.Errorf("sendmsg: %v", sendErr)
+	}
+	if sendErr == nil && sent != 1 && sent != int(unix.EACCES) {
+		t.Errorf("unexpected sendmsg count: %d", sent)
+	}
+}
+
 func (l *pfLink) probe(t *testing.T, p pfProbe, want bool) {
 	t.Helper()
 	before := l.count(p)
 	c, err := l.dial(p, 180*time.Millisecond)
 	if err == nil {
 		if p.proto == "udp" {
-			c.SetWriteDeadline(time.Now().Add(time.Second))
-			_, err = c.Write([]byte("poros-pf"))
+			pfSend(t, c, 1)
 		}
 		c.Close()
 	}
@@ -205,10 +229,7 @@ func (l *pfLink) stream(t, owner *testing.T, i, port int) pfStream {
 
 func (s pfStream) transfer(t *testing.T, marker byte) bool {
 	t.Helper()
-	s.sender.SetWriteDeadline(time.Now().Add(time.Second))
-	if _, err := s.sender.Write([]byte{marker}); err != nil {
-		t.Fatal(err)
-	}
+	pfSend(t, s.sender, marker)
 	s.receiver.SetReadDeadline(time.Now().Add(450 * time.Millisecond))
 	var b [1]byte
 	n, err := s.receiver.Read(b[:])
@@ -292,7 +313,7 @@ func TestScopedPF(t *testing.T) {
 	load := pfAnchor(t)
 	var seed, block strings.Builder
 	for i, local := range outside.local {
-		scope := fmt.Sprintf("out quick on %s inet%s proto tcp from %s to %s", outside.name, []string{"", "6"}[i], local, outside.remote[i])
+		scope := fmt.Sprintf("out quick on %s inet%s proto { tcp udp } from %s to %s", outside.name, []string{"", "6"}[i], local, outside.remote[i])
 		fmt.Fprintf(&seed, "pass %s port 42043 keep state\npass %s port 42044 no state\n", scope, scope)
 		fmt.Fprintf(&block, "block drop out quick on %s inet%s proto { tcp udp } from %s to %s port { 53 853 42041 42043 42044 }\n", outside.name, []string{"", "6"}[i], local, outside.remote[i])
 	}
@@ -314,8 +335,17 @@ func TestScopedPF(t *testing.T) {
 	}
 	owner := t // Keep both sockets open across the anchor replacement.
 	streams := map[pfProbe]pfStream{}
+	datagrams := map[pfProbe]net.Conn{}
 	for i := range 2 {
 		for _, port := range []int{42043, 42044} {
+			u := pfProbe{i, "udp", port}
+			c, err := outside.dial(u, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			pfSend(t, c, 1)
+			datagrams[u] = c
 			p := pfProbe{i, "tcp", port}
 			t.Run(fmt.Sprintf("connect-IPv%d-%d", 4+i*2, port), func(t *testing.T) {
 				s := outside.stream(t, owner, i, port)
@@ -326,20 +356,73 @@ func TestScopedPF(t *testing.T) {
 			})
 		}
 	}
-	states := pfCommand(t, "", "-ss")
-	if !strings.Contains(states, "42043") {
-		t.Error("missing tracked TCP control")
-	}
-	load(block.String())
-	for p, s := range streams {
-		tracked := p.port == 42043
-		passed := s.transfer(t, 2)
-		t.Logf("established IPv%d TCP tracked=%v delivered=%v", 4+2*p.family, tracked, passed)
-		if passed {
-			t.Errorf("existing IPv%d TCP/%d bypassed the block", 4+2*p.family, p.port)
+	time.Sleep(100 * time.Millisecond)
+	for p := range datagrams {
+		if outside.count(p) == 0 {
+			t.Errorf("preexisting UDP failed baseline: %v", p)
 		}
 	}
+	checkStates := func(want bool) {
+		states := pfCommand(t, "", "-ss")
+		for p := range datagrams {
+			for _, proto := range []string{"tcp", "udp"} {
+				found := false
+				for line := range strings.Lines(states) {
+					if strings.Contains(line, proto+" ") && strings.Contains(line, outside.remote[p.family].String()) && strings.Contains(line, strconv.Itoa(p.port)) {
+						found = true
+					}
+				}
+				if found != (want && p.port == 42043) {
+					t.Errorf("unexpected IPv%d %s/%d PF state: %v", 4+2*p.family, proto, p.port, found)
+				}
+			}
+		}
+	}
+	checkStates(true)
+	load(block.String())
 	t.Run("block", func(t *testing.T) { matrix(t, true) })
+	t.Run("existing", func(t *testing.T) {
+		for p, s := range streams {
+			received := s.transfer(t, 2)
+			t.Logf("established IPv%d TCP tracked=%v delivered=%v", 4+2*p.family, p.port == 42043, received)
+			if received {
+				t.Errorf("existing IPv%d TCP/%d bypassed the block", 4+2*p.family, p.port)
+			}
+		}
+		for p, c := range datagrams {
+			before := outside.count(p)
+			pfSend(t, c, 2)
+			time.Sleep(100 * time.Millisecond)
+			received := outside.count(p) > before
+			t.Logf("established IPv%d UDP tracked=%v delivered=%v", 4+2*p.family, p.port == 42043, received)
+			if received {
+				t.Errorf("existing IPv%d UDP/%d bypassed the block", 4+2*p.family, p.port)
+			}
+		}
+	})
+	// A diagnostic comparison only. Never purge the global state table or
+	// target any host other than the two ends of our disposable test link.
+	for i := range 2 {
+		pfCommand(t, "", "-k", outside.local[i].String(), "-k", outside.remote[i].String())
+	}
+	checkStates(false)
+	t.Run("after-pair-removal", func(t *testing.T) {
+		for p, s := range streams {
+			if p.port == 42043 && s.transfer(t, 3) {
+				t.Errorf("tracked IPv%d TCP still delivered", 4+2*p.family)
+			}
+		}
+		for p, c := range datagrams {
+			if p.port == 42043 {
+				before := outside.count(p)
+				pfSend(t, c, 3)
+				time.Sleep(100 * time.Millisecond)
+				if outside.count(p) > before {
+					t.Errorf("tracked IPv%d UDP still delivered", 4+2*p.family)
+				}
+			}
+		}
+	})
 	load("")
 	t.Run("restore", func(t *testing.T) { matrix(t, false) })
 }
