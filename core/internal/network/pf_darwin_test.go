@@ -50,7 +50,31 @@ func newPFLink(t *testing.T, v4, v6 string) *pfLink {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { unix.Close(fd) })
+	t.Cleanup(func() {
+		if err := unix.Close(fd); err != nil {
+			t.Error(err)
+		}
+		for range 40 {
+			interfaces, err := net.Interfaces()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			found := false
+			for _, iface := range interfaces {
+				if iface.Name == name {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Logf("%s released", name)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Errorf("%s survived teardown", name)
+	})
 	if !regexp.MustCompile("^utun[0-9]+$").MatchString(name) {
 		t.Fatal("unexpected interface name")
 	}
@@ -163,8 +187,8 @@ func (l *pfLink) dial(p pfProbe, timeout time.Duration) (net.Conn, error) {
 	return d.Dial(p.proto, net.JoinHostPort(l.remote[p.family].String(), strconv.Itoa(p.port)))
 }
 
-// Darwin may return a positive errno as a byte count on a denied write.
-// Use one nonblocking sendmsg and judge delivery at the other end.
+// Darwin can report a count greater than the buffer length for denied
+// writes. Check packet delivery and PF counters independently of sendmsg.
 func pfSend(t *testing.T, c net.Conn, marker byte) {
 	t.Helper()
 	raw, err := c.(syscall.Conn).SyscallConn()
@@ -182,13 +206,17 @@ func pfSend(t *testing.T, c net.Conn, marker byte) {
 	if sendErr != nil && sendErr != unix.EACCES && sendErr != unix.EPERM {
 		t.Errorf("sendmsg: %v", sendErr)
 	}
-	if sendErr == nil && sent != 1 && sent != int(unix.EACCES) {
-		t.Errorf("unexpected sendmsg count: %d", sent)
+	if sendErr == nil && sent != 1 {
+		t.Logf("sendmsg reported %d bytes for a one-byte probe", sent)
 	}
 }
 
-func (l *pfLink) probe(t *testing.T, p pfProbe, want bool) {
+func (l *pfLink) probe(t *testing.T, p pfProbe, want bool, anchor string) {
 	t.Helper()
+	var drops int
+	if !want {
+		drops = pfDrops(t, anchor)
+	}
 	before := l.count(p)
 	c, err := l.dial(p, 180*time.Millisecond)
 	if err == nil {
@@ -199,6 +227,9 @@ func (l *pfLink) probe(t *testing.T, p pfProbe, want bool) {
 	}
 	time.Sleep(60 * time.Millisecond)
 	seen := l.count(p) > before
+	if !want && pfDrops(t, anchor) <= drops {
+		t.Errorf("missing PF hit for IPv%d %s/%d", 4+2*p.family, p.proto, p.port)
+	}
 	if seen != want {
 		t.Errorf("%s IPv%d %s/%d observed=%v want=%v (socket: %v)", l.name, 4+2*p.family, p.proto, p.port, seen, want, err)
 	}
@@ -263,13 +294,26 @@ func pfCommand(t *testing.T, input string, args ...string) string {
 	return string(out)
 }
 
-func pfAnchor(t *testing.T) func(string) {
+func pfDrops(t *testing.T, anchor string) int {
+	t.Helper()
+	stats := pfCommand(t, "", "-a", anchor, "-vvsr")
+	total := 0
+	for _, match := range regexp.MustCompile(`Packets:\s*([0-9]+)`).FindAllStringSubmatch(stats, -1) {
+		n, err := strconv.Atoi(match[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += n
+	}
+	return total
+}
+
+func pfAnchor(t *testing.T, anchor string) func(string) {
 	t.Helper()
 	original := pfCommand(t, "", "-sr")
 	if !strings.Contains(original, `anchor "com.apple/*"`) {
 		t.Fatal("no active wildcard anchor; refusing to replace the system ruleset")
 	}
-	anchor := fmt.Sprintf("com.apple/poros-ci-%d", os.Getpid())
 	rules := func() string { return pfCommand(t, "", "-a", anchor, "-sr") }
 	if rules() != "" {
 		t.Fatal("test anchor already in use")
@@ -310,7 +354,8 @@ func TestScopedPF(t *testing.T) {
 	}
 	outside := newPFLink(t, "192.0.2.1/29", "2001:db8:1::1/64")
 	tunnel := newPFLink(t, "198.51.100.1/29", "2001:db8:2::1/64")
-	load := pfAnchor(t)
+	anchor := fmt.Sprintf("com.apple/poros-ci-%d", os.Getpid())
+	load := pfAnchor(t, anchor)
 	var seed, block strings.Builder
 	for i, local := range outside.local {
 		scope := fmt.Sprintf("out quick on %s inet%s proto { tcp udp } from %s to %s", outside.name, []string{"", "6"}[i], local, outside.remote[i])
@@ -323,9 +368,9 @@ func TestScopedPF(t *testing.T) {
 		for i := range 2 {
 			for _, proto := range []string{"tcp", "udp"} {
 				for _, port := range []int{53, 853, 42041, 42042} {
-					outside.probe(t, pfProbe{i, proto, port}, !blocked || port == 42042)
+					outside.probe(t, pfProbe{i, proto, port}, !blocked || port == 42042, anchor)
 				}
-				tunnel.probe(t, pfProbe{i, proto, 42041}, true)
+				tunnel.probe(t, pfProbe{i, proto, 42041}, true, anchor)
 			}
 		}
 	}
@@ -380,8 +425,17 @@ func TestScopedPF(t *testing.T) {
 	}
 	checkStates(true)
 	load(block.String())
-	t.Run("block", func(t *testing.T) { matrix(t, true) })
+	t.Run("block", func(t *testing.T) {
+		before := pfDrops(t, anchor)
+		matrix(t, true)
+		drops := pfDrops(t, anchor) - before
+		t.Logf("PF blocked %d packets for new flows", drops)
+		if drops < 12 {
+			t.Error("expected a PF hit for each denied combination of family, protocol and port")
+		}
+	})
 	t.Run("existing", func(t *testing.T) {
+		beforeDrops := pfDrops(t, anchor)
 		for p, s := range streams {
 			received := s.transfer(t, 2)
 			t.Logf("established IPv%d TCP tracked=%v delivered=%v", 4+2*p.family, p.port == 42043, received)
@@ -399,6 +453,11 @@ func TestScopedPF(t *testing.T) {
 				t.Errorf("existing IPv%d UDP/%d bypassed the block", 4+2*p.family, p.port)
 			}
 		}
+		drops := pfDrops(t, anchor) - beforeDrops
+		t.Logf("PF blocked %d packets for preexisting flows", drops)
+		if drops < 4 {
+			t.Error("missing block counters for untracked flows")
+		}
 	})
 	// A diagnostic comparison only. Never purge the global state table or
 	// target any host other than the two ends of our disposable test link.
@@ -407,6 +466,7 @@ func TestScopedPF(t *testing.T) {
 	}
 	checkStates(false)
 	t.Run("after-pair-removal", func(t *testing.T) {
+		beforeDrops := pfDrops(t, anchor)
 		for p, s := range streams {
 			if p.port == 42043 && s.transfer(t, 3) {
 				t.Errorf("tracked IPv%d TCP still delivered", 4+2*p.family)
@@ -421,6 +481,11 @@ func TestScopedPF(t *testing.T) {
 					t.Errorf("tracked IPv%d UDP still delivered", 4+2*p.family)
 				}
 			}
+		}
+		drops := pfDrops(t, anchor) - beforeDrops
+		t.Logf("PF blocked %d packets after test state removal", drops)
+		if drops < 4 {
+			t.Error("missing block counters after removing test states")
 		}
 	})
 	load("")
