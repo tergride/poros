@@ -92,8 +92,8 @@ The [Desktop build](.github/workflows/desktop.yml) workflow runs on pushes to `d
 |---|---|
 | `windows-amd64` | Portable ZIP, self-extracting EXE and `latest.json` |
 | `linux-amd64` | DEB built on Ubuntu 24.04 for Intel and AMD x64 |
-| `darwin-amd64` | DMG for Intel Macs |
-| `darwin-arm64` | DMG for Apple Silicon |
+| `darwin-amd64` | DMG for Intel Macs running macOS 13 Ventura or later |
+| `darwin-arm64` | DMG for Apple Silicon Macs running macOS 13 Ventura or later |
 
 Linux and macOS builds are experimental. Use test data only. Automatic updates are unavailable on these platforms. System proxy support in the development branch targets GNOME with GSettings and dconf, and Wi-Fi and Ethernet services on macOS. macOS may ask for permission to change network settings. These settings affect applications that honor the system proxy. Restart Poros after a crash to restore the previous settings. The Mac app has an ad hoc signature and is not notarized. macOS may block it. Run `bash script/build_unix.sh` on a matching system with the tools and system libraries listed in the workflow to build the package and test communication with the bundled core.
 

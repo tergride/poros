@@ -7,11 +7,13 @@ if [[ "$platform" != "${1:-$platform}" ]]; then
     echo "Expected $1, running on $platform" >&2
     exit 1
 fi
+config=src-tauri/tauri.unix.conf.json
 case "$platform" in
     linux-amd64) bundle=deb ;;
     darwin-amd64|darwin-arm64)
         bundle=app
-        export MACOSX_DEPLOYMENT_TARGET=12.0
+        MACOSX_DEPLOYMENT_TARGET=$(node -p "require('./$config').bundle.macOS.minimumSystemVersion")
+        export MACOSX_DEPLOYMENT_TARGET
         ;;
     *) echo "Unsupported platform: $platform" >&2; exit 1 ;;
 esac
@@ -72,7 +74,6 @@ const offset = icon.readUInt32LE(18)
 writeFileSync('deployment/icon.png', icon.subarray(offset, offset + icon.readUInt32LE(14)))
 JS
 npm run tauri -- icon "$out/icon.png" --output "$out/icons"
-config=src-tauri/tauri.unix.conf.json
 staging=$(mktemp -d "$out/check.XXXXXXXX")
 cleanup() {
     if [[ -d "$staging/mounted/Poros.app" ]]; then
@@ -158,14 +159,19 @@ else
     test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.tergride.poros
     test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
     test "$(plutil -extract CFBundleName raw "$plist")" = Poros
+    test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = "$MACOSX_DEPLOYMENT_TARGET"
     test "$(plutil -extract NSHumanReadableCopyright raw "$plist")" = "© 2026 Tergride"
     for language in en ru; do
         plutil -lint "$app/Contents/Resources/$language.lproj/InfoPlist.strings"
     done
     bin="$app/Contents/MacOS"
     test -x "$bin/Poros"
-    lipo "$bin/Poros" -verify_arch "$(uname -m)"
-    lipo "$bin/PorosCore" -verify_arch "$(uname -m)"
+    for executable in "$bin/Poros" "$bin/PorosCore" "$app/Contents/Resources/PorosNetwork.bin"; do
+        lipo "$executable" -verify_arch "$(uname -m)"
+        minimum=$(otool -l "$executable" | awk '$1 == "minos" {print $2}')
+        echo "$(basename "$executable") requires macOS $minimum"
+        test "$minimum" = "$MACOSX_DEPLOYMENT_TARGET" || test "$minimum" = "$MACOSX_DEPLOYMENT_TARGET.0"
+    done
 fi
 
 test -x "$bin/PorosCore"
