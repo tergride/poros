@@ -173,9 +173,49 @@ func TestRobustDBWriter(t *testing.T) {
 	}
 }
 
+// A kill can land between a commit and its progress line. Start each round from
+// the verified pairs on disk, including those additions and removals.
+func validWriterPairs(previous map[int]int, writes []int, actual map[int]int) bool {
+	want := maps.Clone(previous)
+	apply := func(n int) {
+		switch n % 4 {
+		case 1:
+			want[n] = 2
+		case 2:
+			if len(want) >= 3 {
+				delete(want, slices.Min(slices.Collect(maps.Keys(want))))
+			}
+		}
+	}
+	for _, n := range writes {
+		apply(n)
+	}
+	if maps.Equal(actual, want) {
+		return true
+	}
+	apply(writes[len(writes)-1] + 1)
+	return maps.Equal(actual, want)
+}
+
+func TestWriterPairsAcrossUnloggedCommits(t *testing.T) {
+	first := map[int]int{1: 2, 5: 2, 9: 2}
+	second := map[int]int{5: 2, 9: 2, 13: 2}
+	// Both writers committed their final addition before dying without logging it.
+	if !validWriterPairs(map[int]int{}, []int{1, 2, 3, 4, 5, 6, 7, 8}, first) ||
+		!validWriterPairs(first, []int{10, 11, 12}, second) ||
+		!validWriterPairs(second, []int{14}, map[int]int{9: 2, 13: 2}) {
+		t.Fatal("expected write 14 to remove the oldest pair, 5")
+	}
+	for _, bad := range []map[int]int{{13: 2}, {9: 1, 13: 2}, second} {
+		if validWriterPairs(second, []int{14}, bad) {
+			t.Errorf("accepted missing, partial or stale pairs: %v", bad)
+		}
+	}
+}
+
 // checkWrites checks the data after a killed writer against the writes it committed: each is there, the one it may
 // have been in the middle of is there whole or not at all, and nothing is half written.
-func checkWrites(t *testing.T, e *Engine, writes []int) {
+func checkWrites(t *testing.T, e *Engine, writes []int, before int, previous map[int]int) map[int]int {
 	t.Helper()
 	last := writes[len(writes)-1]
 	lastOf := func(kind int) int {
@@ -205,14 +245,10 @@ func checkWrites(t *testing.T, e *Engine, writes []int) {
 		t.Fatalf("the servers: %v", err)
 	}
 	pairs := writerPairs(servers)
-	for n, count := range pairs {
-		if count != 2 {
-			t.Errorf("the servers of write %d are there by half: %d of 2", n, count)
-		}
+	if !validWriterPairs(previous, writes[before:], pairs) {
+		t.Errorf("unexpected pairs after writes %d through %d: before %v, got %v", writes[before], last, previous, pairs)
 	}
-	if added := lastOf(1); added > 0 && pairs[added] == 0 {
-		t.Errorf("the servers of write %d committed but are not there", added)
-	}
+	return pairs
 }
 
 // A writer killed at random moments, dozens of times, leaves poros.db that opens, and its data is as before or after
@@ -229,6 +265,7 @@ func TestRobustDBSurvivesKills(t *testing.T) {
 	key := writerKey(t, dir)
 	defer clear(key)
 	var waits []time.Duration
+	pairs := map[int]int{}
 	for round := range kills {
 		before := len(committedWrites(dir))
 		var output bytes.Buffer
@@ -275,7 +312,7 @@ func TestRobustDBSurvivesKills(t *testing.T) {
 			t.Fatalf("round %d: open after the kill: %v", round, err)
 		}
 		writes := committedWrites(dir)
-		checkWrites(t, e, writes)
+		pairs = checkWrites(t, e, writes, before, pairs)
 		robustCheckData(t, e)
 		closeWithin(t, e, 30*time.Second)
 		if t.Failed() {
