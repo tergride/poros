@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.13.0
+
+<!-- ru -->
+- **Linux и macOS остаются экспериментальными.** Используйте только тестовые данные. Сетевые функции и защита ключей ещё проходят проверку. Автообновления недоступны. На Mac нужна macOS 13 Ventura или новее. Приложение подписано ad hoc без нотаризации Apple, поэтому macOS может заблокировать запуск.
+- **Перед обновлением** отключитесь вручную. На Linux и macOS сделайте резервную копию с паролем. При первом запуске Poros перенесёт ключ профиля в Secret Service или Связку ключей. Разблокируйте хранилище и не открывайте перенесённый профиль старой версией.
+- **Kill switch** теперь работает в режимах «Выключен» и «При подключении». Вместо «Всегда» Poros выберет «При подключении» и один раз предупредит об этом. До подтверждения защиты и после ручной остановки трафик может идти напрямую.
+- **На Linux и macOS** появились системный прокси, TUN с сетевым помощником, автозапуск и экспорт файлов. В Linux системный прокси рассчитан на GNOME. При остановке помощника блокировка TUN снимается.
+- **На Mac** для защиты TUN нужно отдельно разрешить сброс состояний PF. При каждом включении защиты он может прервать соединения всех программ и пользователей.
+- **При первом запуске** мастер предлагает выбрать режим интерфейса и параметры запуска. В Windows здесь же можно зарегистрировать ссылки `poros://`. Настройка «Восстанавливать подключение при запуске» возвращает прежний сервер, только если при выходе соединение было активно.
+- **Подключения.** Обновлены sing-box до 1.15.0-beta.6 и Xray-core до 26.12.22. Каждый пир WireGuard импортируется отдельным профилем. Для VLESS появились отдельные настройки Multiplex Xray. В OpenConnect появился вход в F5 через SAML. При первом подключении к F5 с TUN блокировка включается после входа.
+
+<!-- en -->
+- **Linux and macOS builds remain experimental.** Use test data only. Networking and key storage are still being tested. Automatic updates are unavailable. Macs require macOS 13 Ventura or later. The app is ad hoc signed without Apple notarization, so macOS may block it.
+- **Disconnect manually before updating.** On Linux and macOS, make a password-protected backup. On first launch, Poros moves the profile key to Secret Service or Keychain. Unlock the key store and avoid opening the migrated profile in older versions.
+- **Kill switch** now offers Off and While connected. Poros switches Always to While connected and shows a one-time notice. Traffic may go directly to the internet before protection is confirmed and after you stop the connection manually.
+- **Linux and macOS** now support the system proxy, TUN with a network helper, launch at login, and file exports. On Linux, system proxy support targets GNOME. If the helper stops, the TUN block is lifted.
+- **On a Mac**, protecting TUN requires separate permission to reset PF states. Each time protection starts, the reset can interrupt connections for all apps and users.
+- **First-time setup** now covers the interface mode and startup options. On Windows, you can also register `poros://` links here. Restore connection on startup reconnects to the previous server only if the connection was active when you quit.
+- **Connections.** Updated sing-box to 1.15.0-beta.6 and Xray-core to 26.12.22. Each WireGuard peer imports as a separate profile. VLESS now has separate Xray Multiplex settings. OpenConnect supports F5 SAML sign-in. On the first F5 connection with TUN, blocking starts after sign-in.
+
 ## 0.12.0
 
 <!-- ru -->
