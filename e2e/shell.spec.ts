@@ -44,11 +44,12 @@ test('the shell renders with its fonts and the system language', async ({ page }
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Свернуть' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Закрыть' })).toBeVisible()
-  const loaded = await page.evaluate(async () => {
-    await document.fonts.ready
-    return [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family.replaceAll('"', ''))
-  })
-  expect(loaded).toEqual(expect.arrayContaining(['Onest', 'Unbounded', 'JetBrains Mono']))
+  // The title bar mounts before the wizard requests its heading and step fonts.
+  await expect(page.getByRole('heading', { name: 'Выберите режим интерфейса' })).toBeVisible()
+  const loaded = () => page.evaluate(() =>
+    [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family.replaceAll('"', '')),
+  )
+  await expect.poll(loaded).toEqual(expect.arrayContaining(['Onest', 'Unbounded', 'JetBrains Mono']))
 })
 
 test('a first start goes through the wizard to the servers', async ({ page }) => {
