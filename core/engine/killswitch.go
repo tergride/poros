@@ -17,15 +17,12 @@ import (
 
 	"PorosCore/config"
 	"PorosCore/internal/boxmain"
-	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/marker"
 )
 
-// The kill switch keeps the traffic of the server from going out directly: after a lost connection, and in the
-// always mode while there is none, a refusal runs instead, the connection of the preset with a refusal in place of
-// the server, so that the TUN, the system proxy and the local proxy stay up and the rest of the preset still
-// works. Without the TUN it needs no rights. With the TUN a block of Windows covers the moments without Poros's
-// TUN: a reconnect, a core that failed, a core that came back without rights.
+// After a lost connection, the preset keeps working with a refusal in
+// place of the server. A system block can also cover gaps between TUNs
+// where the platform supports it.
 
 // Guard keeps the system block in a process of its own that lives as long as the Poros window: the block
 // outlasts a core that fails or is replaced, and the next core of the window joins it.
@@ -39,7 +36,7 @@ type Guard interface {
 	ArmLocal() (LocalBlock, error)
 }
 
-// LocalBlock covers a guard restart. Only the guard can protect a core restart or an update.
+// LocalBlock covers a guard restart. Only an independent guard can protect a core restart.
 type LocalBlock interface {
 	Lost() <-chan struct{}
 	Disarm()
@@ -58,9 +55,6 @@ type GuardLink interface {
 	Disarm() error
 	// Close lets go of the block and leaves it on.
 	Close() error
-	// KeepFor keeps the block on across an update: while the updater with that PID runs, and then for the window
-	// it starts.
-	KeepFor(updater int) error
 }
 
 var errGuardRights = errors.New("the kill switch needs administrator rights")
@@ -87,17 +81,17 @@ type killSwitch struct {
 	guarding, tun, activating bool
 	// failure is why the kill switch does not hold what its mode asks for, with the details in English.
 	failure, failureText string
-	state                KillSwitchState
-	closed               bool
+	// A lost acknowledgment is neither proof of protection nor permission to install an update.
+	releaseErr error
+	state      KillSwitchState
+	closed     bool
 	// rearmed is the last try to bring the block back, and rearm the next one, waiting for its turn.
 	rearmed time.Time
 	rearm   *time.Timer
 	// rearmEvery stands in for rearmInterval in tests.
 	rearmEvery time.Duration
-	// window is the PID of the Poros window, 0 without one, and previous that of the window before an update;
-	// resume is the mark of either found at the open.
-	window, previous int
-	resume           bool
+	window     int
+	resume     bool
 	// handover is a core that is being replaced: it leaves the system proxy and the mark to the next one.
 	handover atomic.Bool
 }
@@ -119,6 +113,9 @@ func (e *Engine) announceKillSwitch() {
 		Compatible: e.ks.link != nil && e.ks.link.Compatible(),
 		Error:      e.ks.failure,
 		ErrorText:  e.ks.failureText,
+	}
+	if e.ks.releaseErr != nil {
+		state.Error, state.ErrorText = ReasonKillSwitchReleaseFailed, e.ks.releaseErr.Error()
 	}
 	if state == e.ks.state {
 		return
@@ -170,8 +167,7 @@ func (e *Engine) writeMark(on bool) {
 	}
 }
 
-// readMark tells whether the mark names this window, or the one that installed the update this window started
-// after; one of another window, a Poros that is gone, is removed.
+// Only another core of this same window may resume its block.
 func (e *Engine) readMark() bool {
 	path := filepath.Join(e.dataDir, markFile)
 	data, err := os.ReadFile(path)
@@ -181,22 +177,22 @@ func (e *Engine) readMark() bool {
 	var mark struct {
 		Window int `json:"window"`
 	}
-	if json.Unmarshal(data, &mark) == nil && mark.Window != 0 && (mark.Window == e.ks.window || mark.Window == e.ks.previous) {
+	if json.Unmarshal(data, &mark) == nil && mark.Window != 0 && mark.Window == e.ks.window {
 		return true
 	}
 	_ = os.Remove(path)
 	return false
 }
 
-// syncStandby runs under the connection lifecycle. An idle guard has no link and must never
-// count as protection, including when a core or an update takes over.
+// syncStandby runs under the connection lifecycle. An idle guard has no link
+// and must never count as protection.
 func (e *Engine) syncStandby(settings Settings) {
 	g, ok := e.guard.(interface{ setStandby(bool) })
 	if !ok {
 		return
 	}
 	e.ks.mu.Lock()
-	free := !e.ks.closed && e.ks.link == nil && e.ks.local == nil
+	free := !e.ks.closed && e.ks.link == nil && e.ks.local == nil && e.ks.releaseErr == nil
 	e.ks.mu.Unlock()
 	g.setStandby(free && settings.Tun && settings.KillSwitch == KillSwitchConnected &&
 		(e.conn.running == nil || !e.conn.running.tun))
@@ -293,6 +289,7 @@ func (e *Engine) watchLocalBlock(local LocalBlock) {
 func (e *Engine) holdLink(link GuardLink) {
 	log.Print("kill switch: the system block is on")
 	e.ks.link = link
+	e.ks.releaseErr = nil
 	e.ks.failure, e.ks.failureText = "", ""
 	e.announceKillSwitch()
 	go e.watchLink(link)
@@ -377,48 +374,55 @@ func (e *Engine) rearmBlock() bool {
 	return e.armBlock() != nil
 }
 
-// disarmBlock turns the block of Windows off. The caller holds the lifecycle.
-func (e *Engine) disarmBlock() {
+// disarmBlock turns the system block off. The caller holds the lifecycle.
+func (e *Engine) disarmBlock() error {
 	e.ks.mu.Lock()
 	link := e.ks.link
 	e.ks.link = nil
 	local := e.ks.local
 	e.ks.local = nil
+	retry := e.ks.releaseErr != nil
 	e.ks.mu.Unlock()
-	if link == nil && local == nil {
-		return
+	if link == nil && local == nil && !retry {
+		return nil
 	}
 	log.Print("kill switch: turning the system block off")
 	if local != nil {
 		local.Disarm()
 	}
 	var err error
-	if link != nil {
+	if retry && link == nil {
+		// The old control channel was closed. Only look up this window's guard, never start a new one.
+		link, err = e.guard.Find()
+	}
+	if err == nil && link != nil {
 		err = link.Disarm()
+		if err != nil {
+			_ = link.Close()
+		}
 	}
 	if err != nil {
 		log.Printf("kill switch: %v", err)
 	}
 	e.ks.mu.Lock()
 	defer e.ks.mu.Unlock()
-	if err != nil {
-		e.ks.failure, e.ks.failureText = ReasonKillSwitchFailed, err.Error()
-	}
+	e.ks.releaseErr = err
 	e.announceKillSwitch()
+	return err
 }
 
 // releaseKillSwitch lets everything go: the connection or refusal, the system proxy, the block, the failure. The
 // caller holds the lifecycle.
 func (e *Engine) releaseKillSwitch() error {
 	err := e.stopRunning(false)
-	e.disarmBlock()
 	e.clearFailure()
+	err = errors.Join(err, e.disarmBlock())
 	e.setGuarding(false, false)
 	return err
 }
 
 // StartKillSwitch brings back what the previous core of this window held, the block it left on or the refusal its
-// mark tells of, and starts the refusal in the always mode. A block found with the setting off goes off.
+// mark tells of. A block found with the setting off goes off.
 func (e *Engine) StartKillSwitch() {
 	e.conn.lifecycle.Lock()
 	if e.helperGuard() {
@@ -444,9 +448,10 @@ func (e *Engine) restoreProtection() {
 	}
 	if settings.KillSwitch == KillSwitchOff {
 		if link != nil {
-			if err = link.Disarm(); err != nil {
-				log.Printf("kill switch: %v", err)
-			}
+			e.ks.mu.Lock()
+			e.ks.link = link
+			e.ks.mu.Unlock()
+			_ = e.disarmBlock()
 		}
 		return
 	}
@@ -455,19 +460,16 @@ func (e *Engine) restoreProtection() {
 		e.holdLink(link)
 		e.ks.mu.Unlock()
 	}
-	if settings.KillSwitch == KillSwitchAlways || e.ks.resume || link != nil {
-		if e.ks.resume || link != nil {
-			log.Print("kill switch: the previous core of this window held the traffic of the server")
-		}
+	if e.ks.resume || link != nil {
+		log.Print("kill switch: the previous core of this window held the traffic of the server")
 		e.startRefusal(settings)
 	} else {
 		e.syncStandby(settings)
 	}
 }
 
-// syncKillSwitch applies a new mode at once, without a reconnect: connected guards a running connection, always
-// the whole run of Poros.
-func (e *Engine) syncKillSwitch(previous string) {
+// syncKillSwitch applies the new mode without reconnecting.
+func (e *Engine) syncKillSwitch() {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
 	settings, err := e.Settings()
@@ -482,32 +484,25 @@ func (e *Engine) syncKillSwitch(previous string) {
 			_ = e.releaseKillSwitch()
 			return
 		}
-		e.disarmBlock()
 		e.clearFailure()
+		_ = e.disarmBlock()
 		e.setGuarding(false, false)
-	case running == nil && settings.KillSwitch == KillSwitchAlways:
-		e.startRefusal(settings)
-	case running == nil:
-	case running.refusing && previous == KillSwitchAlways && settings.KillSwitch == KillSwitchConnected:
-		// Without a lost connection there is nothing for the connected mode to hold.
-		_ = e.releaseKillSwitch()
-	default:
+	case running != nil:
 		if running.tun {
 			_ = e.armBlock()
 		}
-		e.setGuarding(true, running.tun)
+		e.setGuarding(running.protects(settings), running.tun)
 	}
 }
 
-// afterFailedStart decides what a failed start leaves. A kill switch that held traffic before, or holds it always,
-// brings the refusal up; otherwise no connection ran for it to guard, and everything goes. A cancelled start is
-// left to the request that cancelled it. The caller holds the lifecycle.
+// Only a previously protected connection needs a refusal after a failed
+// start. A cancelled start leaves that decision to the newer request.
 func (e *Engine) afterFailedStart(held, cancelled bool) {
 	if cancelled {
 		return
 	}
 	settings, err := e.Settings()
-	if err == nil && (settings.KillSwitch == KillSwitchAlways || held && settings.KillSwitch == KillSwitchConnected) {
+	if err == nil && held && settings.KillSwitch == KillSwitchConnected {
 		e.startRefusal(settings)
 		return
 	}
@@ -594,11 +589,12 @@ func (e *Engine) startRefusal(settings Settings) {
 		e.noteTun()
 	}
 	log.Printf("kill switch: refusing the traffic of the server, TUN %t, System %t", tun, settings.SystemProxy)
-	e.setGuarding(true, tun)
-	if !settings.Tun {
-		e.disarmBlock()
+	if tun {
+		e.setGuarding(true, true)
 	}
-	e.syncProxyOf(settings)
+	if err := e.syncProxyOf(settings); err != nil {
+		e.failKillSwitch(ReasonKillSwitchFailed, fmt.Errorf("system proxy: %w", err))
+	}
 }
 
 // restartRefusal brings a running refusal up again with the settings: no one is asked to apply them, as for a
@@ -662,31 +658,4 @@ func (e *Engine) closeKillSwitch() {
 func (e *Engine) HandOver() {
 	log.Print("handing over to the next core")
 	e.ks.handover.Store(true)
-}
-
-// HandOverUpdate leaves what the kill switch holds to the Poros the updater starts: the system proxy and the mark,
-// as for the next core of the window, and the block of Windows, which stays on while the updater runs and then for
-// the next window. With nothing held Poros goes as it does on exit.
-func (e *Engine) HandOverUpdate(updater int) error {
-	e.conn.lifecycle.Lock()
-	defer e.conn.lifecycle.Unlock()
-	if updater == 0 {
-		e.ks.handover.Store(false)
-		return nil
-	}
-	e.ks.mu.Lock()
-	guarding, tun, link, local := e.ks.guarding, e.ks.tun, e.ks.link, e.ks.local
-	e.ks.mu.Unlock()
-	if !guarding && link == nil && local == nil {
-		return nil
-	}
-	if link != nil {
-		if err := link.KeepFor(updater); err != nil {
-			return jsonrpc.Failed(ReasonUpdateProtection, "cannot keep the block during the update: %v", err)
-		}
-	} else if tun || local != nil {
-		return jsonrpc.Failed(ReasonUpdateProtection, "the block of Windows is missing")
-	}
-	e.HandOver()
-	return nil
 }

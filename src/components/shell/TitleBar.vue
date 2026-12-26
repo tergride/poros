@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CircleAlert, Download, EyeOff, Lock, Menu as MenuIcon, Minus, Plug, Plus, RefreshCw, ScrollText, Settings, ShieldCheck, Square, X, Zap } from '@lucide/vue'
+import { CircleAlert, Download, EyeOff, Lock, Menu as MenuIcon, Minus, Plug, Plus, RefreshCw, ScrollText, Settings, ShieldCheck, Square, X } from '@lucide/vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -8,20 +8,21 @@ import mark from '@/assets/img/mark.png'
 import wordmark from '@/assets/img/wordmark.png'
 import { Button, Menu, MenuItem, MenuSeparator, Segmented, vTooltip } from '@/components/ui'
 import { appControls, windowControls } from '@/platform'
-import { KillSwitchAlways, KillSwitchConnected } from '@/platform/core-types'
+import { KillSwitchConnected } from '@/platform/core-types'
 
 // The wizard has no menu: it leads through its own steps. Each chip tells what it means when the pointer rests on it.
 // killSwitch is the mode of the setting: its chip shows while it is on, turns red while it blocks (killSwitchBlocking:
-// held after a lost connection, or always without one; killSwitchFull: the whole internet) and opens its setting.
+// held after a lost connection; killSwitchFull: the whole internet) and opens its setting.
 // killSwitchCompatible: its block works around WinDivert, and a mark next to the chip tells it.
 // restartNeeded: saved settings wait for a restart of the running connection, and their chip asks for it. mode is the
 // mode of the interface: its chip offers the other one, the menu switches at once.
 const props = defineProps<{
   menu?: boolean
+  canUpdate?: boolean
   mode?: 'simple' | 'advanced'
   elevated?: boolean
   killSwitch?: string
-  killSwitchBlocking?: '' | 'held' | 'always'
+  killSwitchBlocking?: boolean
   killSwitchFull?: boolean
   killSwitchHelper?: boolean
   killSwitchCompatible?: boolean
@@ -41,12 +42,12 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const router = useRouter()
 
-const killSwitchOn = computed(() => props.killSwitch === KillSwitchConnected || props.killSwitch === KillSwitchAlways)
+const killSwitchOn = computed(() => props.killSwitch === KillSwitchConnected)
 const killSwitchHint = computed(() =>
   props.killSwitchBlocking
     ? props.killSwitchHelper
-      ? t(props.killSwitchBlocking === 'held' ? 'portal.heldFullTitle' : 'helper.alwaysBlocked')
-      : t(`window.killSwitchBlocking.${props.killSwitchBlocking}${props.killSwitchFull ? 'Full' : ''}`)
+      ? t('portal.heldFullTitle')
+      : t(props.killSwitchFull ? 'window.killSwitchBlocking.heldFull' : 'window.killSwitchBlocking.held')
     : props.killSwitch
       ? t(`window.killSwitchHint.${props.killSwitch}`)
       : '',
@@ -76,8 +77,6 @@ const windowButton = 'h-11 w-[46px] rounded-none border-0 text-t2 hover:bg-s4 ho
       </template>
       <MenuItem @select="emit('addSubscription')"><Plus />{{ t('menu.addSubscription') }}</MenuItem>
       <MenuSeparator />
-      <MenuItem @select="router.push('/wizard/1')"><Zap />{{ t('menu.wizard') }}</MenuItem>
-      <MenuSeparator />
       <div class="px-2 pt-1 pb-1.5 text-[11.5px] text-t3">{{ t('mode.menuLabel') }}</div>
       <div class="px-1.5 pb-1.5"><Segmented v-model="modeModel" :options="modes" :aria-label="t('mode.menuLabel')" /></div>
       <MenuSeparator />
@@ -85,7 +84,7 @@ const windowButton = 'h-11 w-[46px] rounded-none border-0 text-t2 hover:bg-s4 ho
       <MenuItem v-if="mode !== 'advanced'" @select="router.push('/settings/presets')"><Settings />{{ t('menu.settings') }}</MenuItem>
       <MenuItem @select="emit('logs')"><ScrollText />{{ t('menu.logs') }}</MenuItem>
       <MenuItem data-testid="menu-proxy" @select="emit('proxy')"><Plug />{{ t('menu.proxy') }}</MenuItem>
-      <MenuItem @select="emit('checkUpdates')"><Download />{{ t('menu.checkUpdates') }}</MenuItem>
+      <MenuItem v-if="canUpdate" @select="emit('checkUpdates')"><Download />{{ t('menu.checkUpdates') }}</MenuItem>
       <MenuSeparator />
       <MenuItem @select="appControls.hide()"><EyeOff />{{ t('menu.hide') }}</MenuItem>
       <MenuItem @select="appControls.exit()"><X />{{ t('menu.exit') }}</MenuItem>
@@ -107,7 +106,7 @@ const windowButton = 'h-11 w-[46px] rounded-none border-0 text-t2 hover:bg-s4 ho
           type="button"
           :class="[chip, 'cursor-pointer', killSwitchBlocking ? 'bg-bad/15 text-bad hover:bg-bad/25' : 'text-t2 hover:bg-s4']"
           v-tooltip="killSwitchHint"
-          :data-blocking="killSwitchBlocking || undefined"
+          :data-blocking="killSwitchBlocking ? 'held' : undefined"
           data-testid="kill-switch-chip"
           @click="emit('killSwitch')"
         >

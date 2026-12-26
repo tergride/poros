@@ -5,7 +5,6 @@ import {
   ConnectionRunning,
   ConnectionStarting,
   ConnectionStopping,
-  KillSwitchConnected,
 } from '@/platform/core-types'
 
 /** The tray menu as plain data; the platform turns it into the system menu. */
@@ -24,7 +23,7 @@ export interface TrayState {
   presets: Preset[]
   /** The codes of «Tools → OTP»: a click copies one. */
   otp?: OTPCode[]
-  /** The kill switch holds: after a lost connection until Stop, or in Always without one. */
+  /** The kill switch holds: after a lost connection until Stop. */
   blocked?: boolean
   /** Windows blocks everything, not just VPN traffic: Poros's TUN is down. */
   full?: boolean
@@ -49,7 +48,6 @@ export interface TrayWords {
   connecting(): string
   disconnected(): string
   blocked(full: boolean): string
-  blockedAlways(full: boolean): string
   coreDown(): string
   starting(): string
   connect(): string
@@ -69,7 +67,7 @@ const separator: TrayItem = { kind: 'separator' }
 
 /** The kill switch holds VPN traffic after a lost connection: only Stop lets it out directly. */
 function held(state: TrayState): boolean {
-  return !!state.blocked && state.connection.state === ConnectionIdle && state.settings.killSwitch === KillSwitchConnected
+  return !!state.blocked && state.connection.state === ConnectionIdle
 }
 
 export function statusText(state: TrayState, words: TrayWords): string {
@@ -78,7 +76,7 @@ export function statusText(state: TrayState, words: TrayWords): string {
   if (connection.state === ConnectionStarting || connection.state === ConnectionStopping) return words.connecting()
   if (held(state)) return words.blocked(!!state.full)
   if (connection.state !== ConnectionRunning) {
-    return state.blocked ? words.blockedAlways(!!state.full) : words.disconnected()
+    return words.disconnected()
   }
   const server = state.servers.find((s) => s.id === connection.serverId)
   return words.connected(server ? serverTitle(server.name, server.country) : '')

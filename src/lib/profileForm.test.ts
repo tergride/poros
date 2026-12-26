@@ -70,6 +70,24 @@ describe('the profile editor', () => {
     })
   })
 
+  it('preserves both multiplex configurations and encrypted Vision across editor changes', () => {
+    const p: Profile = {
+      type: 'vless', server: 'a.example', server_port: 443,
+      vless: {
+        uuid: 'id', encryption: 'example', flow: 'xtls-rprx-vision-udp443', transport: { type: 'xhttp' },
+        multiplex: { mode: 'on', protocol: 'smux' },
+        xray_multiplex: { enabled: true, xudp_max_inner_conns: 7, xudp_proxy_udp443: 'allow' },
+      },
+    }
+    expect(fieldState(field('vless.multiplex.protocol'), p)).toBe('hidden')
+    expect(fieldState(field('vless.xray_multiplex.xudp_max_inner_conns'), p)).toBe('active')
+    expect(cleanProfile(vlessForm, p)).toEqual(p)
+    delete p.vless!.xray_multiplex!.enabled
+    expect(fieldState(field('vless.multiplex.protocol'), p)).toBe('active')
+    expect(fieldState(field('vless.xray_multiplex.xudp_max_inner_conns'), p)).toBe('hidden')
+    expect(cleanProfile(vlessForm, p)).toEqual(p)
+  })
+
   it('tells a changed profile from one typed and erased again', () => {
     const saved = { type: 'vless', name: 'A', server: 'a.example', vless: { uuid: 'id', flow: '' } }
     const typed = JSON.parse(JSON.stringify(saved)) as Record<string, unknown>

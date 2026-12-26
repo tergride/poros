@@ -6,6 +6,7 @@
 //!
 //! `POROS_MULTI_INSTANCE=1` lets a build for development run beside the user's Poros: only the folder stays one.
 
+#[cfg(any(windows, test))]
 use std::path::Path;
 
 pub enum Claim {
@@ -14,8 +15,10 @@ pub enum Claim {
     /// The running Poros took the arguments.
     Handed,
     /// This user runs Poros from another folder: the path of its program.
+    #[cfg(windows)]
     OtherCopy(String),
     /// Another Windows user runs Poros from this folder.
+    #[cfg(windows)]
     OtherUser,
 }
 
@@ -24,6 +27,7 @@ pub enum Claim {
 const MULTI_INSTANCE: &str = "POROS_MULTI_INSTANCE";
 
 // FNV-1a: stable across Rust versions, unlike the standard hasher.
+#[cfg(any(windows, test))]
 fn fnv(text: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.bytes() {
@@ -34,6 +38,7 @@ fn fnv(text: &str) -> u64 {
 }
 
 /// The pipe name for a data folder: the same folder gives the same name in every build.
+#[cfg(any(windows, test))]
 pub fn pipe_name(data_dir: &Path) -> String {
     format!(
         r"\\.\pipe\poros-app-{:016x}",
@@ -42,7 +47,7 @@ pub fn pipe_name(data_dir: &Path) -> String {
 }
 
 /// The pipe name for a Windows account, from its SID.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(any(windows, test))]
 pub fn user_pipe_name(sid: &str) -> String {
     format!(r"\\.\pipe\poros-user-{:016x}", fnv(&sid.to_uppercase()))
 }
@@ -286,7 +291,7 @@ impl Incoming {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn claim(_data_dir: &Path, _args: &[String]) -> std::io::Result<Claim> {
+pub fn claim(_data_dir: &std::path::Path, _args: &[String]) -> std::io::Result<Claim> {
     Ok(Claim::Primary(Incoming))
 }
 

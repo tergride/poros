@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test'
 
+import { throughWizard } from './firstStart'
 import { restoreFromAnotherComputer } from './lost'
 
 // Data saved on another computer, as the core in memory restores it from a backup made so: what lost its secrets says
@@ -7,18 +8,6 @@ import { restoreFromAnotherComputer } from './lost'
 
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/shots/${name}.png`, animations: 'disabled' })
-
-async function throughWizard(page: Page): Promise<void> {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByLabel('Ссылка подписки').fill('https://sub.example.com/u/8f3a2c')
-  await page.getByLabel('Ссылка подписки').press('Enter')
-  await expect(page.getByTestId('link-found')).toBeVisible()
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByRole('button', { name: 'Готово' }).click()
-  await expect(page.getByTestId('portal')).toBeVisible()
-}
 
 /** The first Start asks for the modes; System alone needs no rights. */
 async function startWithSystem(page: Page): Promise<void> {

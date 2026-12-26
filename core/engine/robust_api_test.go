@@ -124,7 +124,7 @@ type contractMethod struct {
 // safeSettings turns off the kill switch in settings that turn it on: it would run a refusal with what else the
 // settings say, the network included.
 func safeSettings(s *Settings) bool {
-	if s.KillSwitch == KillSwitchConnected || s.KillSwitch == KillSwitchAlways {
+	if s.KillSwitch == KillSwitchConnected {
 		s.KillSwitch = KillSwitchOff
 		return true
 	}
@@ -228,11 +228,12 @@ func contractMethods() map[string]contractMethod {
 	none := contractMethod{}
 	net := contractMethod{onNet: true}
 	return map[string]contractMethod{
-		MethodAppInfo:       none,
-		MethodNetworkHelper: {params: NetworkAction{}, base: func(*contractFuzz) any { return NetworkAction{Action: "check"} }},
-		MethodAppHandOver:   none,
-		MethodAppDebugInfo:  none,
-		MethodSettingsGet:   none,
+		MethodAppInfo:                  none,
+		MethodAppAcknowledgeKillSwitch: none,
+		MethodNetworkHelper:            {params: NetworkAction{}, base: func(*contractFuzz) any { return NetworkAction{Action: "check"} }},
+		MethodAppHandOver:              none,
+		MethodAppDebugInfo:             none,
+		MethodSettingsGet:              none,
 		MethodSettingsSet: {params: Settings{}, sanitize: sanitizeSettings, base: func(f *contractFuzz) any {
 			s, _ := f.store.Settings()
 			switch f.r.IntN(5) {
@@ -349,6 +350,8 @@ func contractMethods() map[string]contractMethod {
 		MethodLogsGet:          {params: LogsQuery{}, base: func(f *contractFuzz) any { return LogsQuery{After: int64(f.r.IntN(1 << 20))} }},
 		MethodConnectionStart:  net,
 		MethodConnectionStop:   net,
+		MethodBrowserLogin:     {params: ByID{}, onNet: true},
+		MethodBrowserResult:    {params: browserResult{}, onNet: true},
 		MethodConnectionsList:  net,
 		MethodStatsNow:         net,
 		MethodStatsTraffic:     {params: TrafficQuery{}, onNet: true, base: func(f *contractFuzz) any { return TrafficQuery{Hours: 1 + f.r.IntN(48)} }},
@@ -363,11 +366,11 @@ func contractMethods() map[string]contractMethod {
 		MethodUpdatesCheck:   none,
 		MethodUpdatesInstall: none,
 		// Without a kill switch that holds anything it only leaves Poros to exit as usual.
-		MethodUpdatesHandOver: {params: UpdateHandOver{}},
-		MethodOTPList:         none,
-		MethodOTPGet:          {params: ByID{}, base: byID(codes)},
-		MethodOTPParse:        {params: OTPText{}, base: otpText},
-		MethodOTPImport:       {params: OTPText{}, base: otpText},
+		MethodUpdatesCancelInstall: none,
+		MethodOTPList:              none,
+		MethodOTPGet:               {params: ByID{}, base: byID(codes)},
+		MethodOTPParse:             {params: OTPText{}, base: otpText},
+		MethodOTPImport:            {params: OTPText{}, base: otpText},
 		MethodOTPSave: {params: OTPEntry{}, base: func(f *contractFuzz) any {
 			if entry, err := f.store.OTPEntry(f.pickID(f.pool.otp)); err == nil && f.chance(0.6) {
 				return entry

@@ -13,10 +13,10 @@ export const advancedSettings = ['conn', 'subs', 'start', 'look', 'help', 'backu
 /**
  * The screen of a mode that stands for path: the same settings page, the profiles for the servers, the same preset in
  * the editor of each mode. The simple mode has no page for a built-in preset, so its list stands for one; builtins
- * are their IDs. The wizard belongs to both.
+ * are their IDs.
  */
 export function routeInMode(mode: UiMode, path: string, builtins: string[] = []): string {
-  if (path.startsWith('/wizard') || path === '/') return path
+  if (path === '/') return path
   if (mode === 'advanced') {
     if (path.startsWith('/adv')) return path
     const preset = /^\/preset\/([^/]+)/.exec(path)?.[1]

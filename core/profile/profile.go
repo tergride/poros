@@ -32,10 +32,9 @@ const (
 	TypeDirect      = "direct"
 )
 
-// IsEndpointType tells a type of profile an endpoint may be: OpenVPN, OpenVPN|BY and OpenConnect, which bring the
-// networks of their servers along.
+// IsEndpointType reports whether a profile may run alongside the main server.
 func IsEndpointType(kind string) bool {
-	return kind == TypeOpenVPN || kind == TypeOpenVPNBY || kind == TypeOpenConnect
+	return kind == TypeOpenVPN || kind == TypeOpenVPNBY || kind == TypeOpenConnect || kind == TypeWireGuard
 }
 
 // PartOf names the part of a type of profile in its JSON: the type itself, and openvpn for OpenVPN|BY.
@@ -77,15 +76,26 @@ type Profile struct {
 
 type VLESS struct {
 	UUID string `json:"uuid"`
-	// Flow is "" or "xtls-rprx-vision"; Vision needs TLS or REALITY directly over TCP.
+	// Vision needs VLESS encryption or TLS/REALITY over TCP. Its UDP/443 variant requires Xray.
 	Flow string `json:"flow,omitempty"`
 	// Encryption is Xray's VLESS encryption; "" is none. Anything else runs on Xray.
 	Encryption string `json:"encryption,omitempty"`
 	// PacketEncoding is "", "packetaddr" or "xudp".
-	PacketEncoding string    `json:"packet_encoding,omitempty"`
-	TLS            TLS       `json:"tls,omitzero"`
-	Transport      Transport `json:"transport,omitzero"`
-	Multiplex      Multiplex `json:"multiplex,omitzero"`
+	PacketEncoding string        `json:"packet_encoding,omitempty"`
+	TLS            TLS           `json:"tls,omitzero"`
+	Transport      Transport     `json:"transport,omitzero"`
+	Multiplex      Multiplex     `json:"multiplex,omitzero"`
+	XrayMultiplex  XrayMultiplex `json:"xray_multiplex,omitzero"`
+}
+
+// XrayMultiplex configures Xray's native VLESS pools independently of sing-box and XHTTP XMUX.
+type XrayMultiplex struct {
+	Enabled           bool   `json:"enabled,omitempty"`
+	MaxInnerConns     int    `json:"max_inner_conns,omitempty"`
+	XUDPMaxInnerConns int    `json:"xudp_max_inner_conns,omitempty"`
+	MaxReuseTimes     int    `json:"max_reuse_times,omitempty"`
+	XUDPMaxReuseTimes int    `json:"xudp_max_reuse_times,omitempty"`
+	XUDPProxyUDP443   string `json:"xudp_proxy_udp443,omitempty"`
 }
 
 type VMess struct {
@@ -282,6 +292,8 @@ type OpenVPNControlWrap struct {
 type OpenConnect struct {
 	// Flavor is "", "anyconnect", "gp", "fortinet", "f5", "pulse" or "nc"; "" is AnyConnect.
 	Flavor string `json:"flavor,omitempty"`
+	// SAML starts an interactive F5 login before the tunnel takes over routing.
+	SAML bool `json:"saml,omitempty"`
 	// Path follows the host in the gateway's address, such as a group: /employees.
 	Path     string `json:"path,omitempty"`
 	Username string `json:"username,omitempty"`
@@ -308,9 +320,10 @@ type MASQUE struct {
 	Path     string            `json:"path,omitempty"`
 	Headers  map[string]string `json:"headers,omitempty"`
 	// Version is 0, HTTP/3 falling back to HTTP/2, or 1, 2 or 3 for that HTTP version alone.
-	Version int `json:"version,omitempty"`
-	MTU     int `json:"mtu,omitempty"`
-	TLS     TLS `json:"tls,omitzero"`
+	Version                 int  `json:"version,omitempty"`
+	DisableCapsuleContextID bool `json:"disable_capsule_context_id,omitempty"`
+	MTU                     int  `json:"mtu,omitempty"`
+	TLS                     TLS  `json:"tls,omitzero"`
 }
 
 type TUIC struct {

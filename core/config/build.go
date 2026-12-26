@@ -167,7 +167,7 @@ func ntpOptions(in Input) *option.NTPOptions {
 		ServerOptions: option.ServerOptions{Server: ace(in.NTP.Server), ServerPort: in.NTP.Port},
 	}
 	if in.NTP.Proxy {
-		options.Detour = TagProxy
+		options.Detour.Tag = TagProxy
 	}
 	return options
 }
@@ -292,7 +292,7 @@ func pinServers(options *option.Options, resolved map[string]netip.Addr, strateg
 		}
 		dialer := wrapper.TakeDialerOptions()
 		hosts := dialedNames(raw)
-		if dialer.Detour != "" || dialer.DomainResolver != nil || len(hosts) == 0 {
+		if dialer.Detour.Tag != "" || dialer.DomainResolver != nil || len(hosts) == 0 {
 			return
 		}
 		for _, host := range hosts {
@@ -358,7 +358,7 @@ func endpointParts(preset Preset, profiles []profile.Profile) ([]option.Endpoint
 	var endpoints []option.Endpoint
 	for i, p := range profiles {
 		if !profile.IsEndpointType(p.Type) {
-			return nil, fmt.Errorf("endpoint %d: %s is no OpenVPN or OpenConnect profile", i+1, p.Type)
+			return nil, fmt.Errorf("endpoint %d: unsupported profile type %s", i+1, p.Type)
 		}
 		if err := p.Validate(); err != nil {
 			return nil, fmt.Errorf("endpoint %d: %w", i+1, err)
@@ -484,9 +484,13 @@ func buildRoute(in Input, preset Preset) *option.RouteOptions {
 		rules = append(rules, routeRule(rule))
 	}
 	for i := range preset.Endpoints {
+		if in.Endpoints[i].Type == profile.TypeWireGuard {
+			// A peer carries only the routes the user assigned to its endpoint.
+			continue
+		}
 		tag := EndpointTag(i)
 		rules = append(rules, actionRule(option.RawDefaultRule{PreferredBy: badoption.Listable[string]{tag}},
-			option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: tag}}))
+			option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: option.OutboundReference{Tag: tag}}}))
 	}
 	for _, rule := range preset.Rules[head:] {
 		rules = append(rules, routeRule(rule))
@@ -502,7 +506,7 @@ func buildRoute(in Input, preset Preset) *option.RouteOptions {
 	resolver := &option.DomainResolveOptions{Server: TagDNSDirect, Strategy: addressStrategy(in)}
 	return &option.RouteOptions{
 		Rules:                 rules,
-		Final:                 final,
+		Final:                 option.OutboundReference{Tag: final},
 		AutoDetectInterface:   in.Tun,
 		DefaultDomainResolver: resolver,
 		FindProcess:           in.FindProcess,
@@ -580,7 +584,7 @@ func dnsHead(rules []Rule) int {
 func routeRule(rule Rule) option.Rule {
 	action := option.RuleAction{Action: rule.Action}
 	if rule.Action == ActionRoute {
-		action.RouteOptions.Outbound = rule.Outbound
+		action.RouteOptions.Outbound.Tag = rule.Outbound
 	}
 	conditions := rule.conditions()
 	if !rule.separate() {
@@ -660,6 +664,15 @@ func buildDNS(in Input, preset Preset, endpoints []profile.Profile) (*option.DNS
 	}
 	for i, p := range endpoints {
 		tag := dnsEndpointTag(i)
+		if p.Type == profile.TypeWireGuard {
+			// WireGuard has no pushed DNS. Resolve its rules through the same peer.
+			dns, err := dnsServer(text, tag, option.DialerOptions{Detour: option.OutboundReference{Tag: EndpointTag(i)}}, TagDNSDirect)
+			if err != nil {
+				return nil, err
+			}
+			servers = append(servers, dns)
+			continue
+		}
 		servers = append(servers, endpointDNS(p, i))
 		rules = append(rules, option.DNSRule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultDNSRule{
 			RawDefaultDNSRule: option.RawDefaultDNSRule{PreferredBy: badoption.Listable[string]{tag}},

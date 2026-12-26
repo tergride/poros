@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import { Button, Checkbox, Dialog, Input } from '@/components/ui'
 import { useFailure } from '@/composables/useReason'
-import { type BackupInfo, MethodBackupInspect, MethodBackupRestore } from '@/platform/core-types'
+import { type BackupInfo, MethodAppInfo, MethodBackupInspect, MethodBackupRestore } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // What the chosen backup holds, before anything is replaced: the advanced mode picks the parts, the simple one takes
@@ -74,6 +74,7 @@ async function restore(): Promise<void> {
     const done = await core.core().call(MethodBackupRestore, opened.value ? { text: props.text, parts, password: password.value } : { text: props.text, parts })
     open.value = false
     emit('restored', done)
+    if (done.parts.includes('settings')) core.info = await core.core().call(MethodAppInfo)
   } catch (e) {
     error.value = failure(e)
   } finally {

@@ -1,34 +1,27 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, Check } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
 
 import portal from '@/assets/img/portal.jpg'
 import wordmark from '@/assets/img/wordmark.png'
-import SubscriptionLink from '@/components/main/SubscriptionLink.vue'
 import { Button, Checkbox, RadioGroup, RadioItem } from '@/components/ui'
+import { useFailure } from '@/composables/useReason'
 import type { UiMode } from '@/composables/useUiMode'
 import { urlScheme } from '@/platform'
-import type { ServersAdded, SubscriptionUpdate } from '@/platform/core-types'
-import { MethodGroupsRemove, MethodServersRemove } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 const core = useCoreStore()
-const route = useRoute()
-const router = useRouter()
-const { t, te, tm, rt } = useI18n()
-
-const steps = ['mode', 'subscription', 'start', 'routing'] as const
-const step = computed(() => Math.min(Math.max(Number(route.params.step) || 1, 1), steps.length))
-const link = ref<InstanceType<typeof SubscriptionLink> | null>(null)
-
-// The mode applies at once: the wizard belongs to both, and the next steps already follow it.
+// Boot mounts this screen after loading settings. Keep the choices local until the user finishes.
+const initial = core.settings!
+const { t, tm, rt } = useI18n()
+const describe = useFailure()
+const steps = ['mode', 'start'] as const
+const step = ref(1)
+const busy = ref(false)
+const failure = ref('')
 const modes: UiMode[] = ['simple', 'advanced']
-const uiMode = computed({
-  get: (): UiMode => (core.settings?.uiMode === 'advanced' ? 'advanced' : 'simple'),
-  set: (mode: string) => void core.updateSettings({ uiMode: mode }).catch(() => undefined),
-})
+const uiMode = ref<UiMode>(initial.uiMode === 'advanced' ? 'advanced' : 'simple')
 const modeItems = (mode: UiMode): string[] => {
   const items: string[] = tm(`wizard.mode.${mode}Items`)
   return items.map((item) => rt(item))
@@ -39,44 +32,21 @@ const startOptions = [
   { key: 'autostart', label: unixDesktop ? 'wizard.start.login' : 'wizard.start.autostart', hint: 'wizard.start.autostartHint' },
   { key: 'autoConnect', label: 'wizard.start.autoConnect', hint: 'wizard.start.autoConnectHint' },
 ] as const
-// poros:// has no setting: the wizard takes the links for this copy once, when it finishes.
-const takeLinks = ref(!unixDesktop)
-
-const builtins = computed(() => core.presets.filter((p) => p.builtin))
-const presetName = (id: string, name: string) => (te(`presets.name.${id}`) ? t(`presets.name.${id}`) : name)
-
-const preset = computed({
-  get: () => core.settings?.preset ?? 'all',
-  set: (id: string) => void core.updateSettings({ preset: id }).catch(() => undefined),
-})
-
-// The wizard shows one subscription or server: a link put in after another one that worked replaces it, so that a
-// mistaken link does not stay behind unseen. A server goes alone: its group may hold the user's other servers.
-let earlier: { group?: string; servers?: string[] } = {}
-async function dropEarlier(): Promise<void> {
-  const { group, servers } = earlier
-  if (group) await core.core().call(MethodGroupsRemove, { id: group }).catch(() => undefined)
-  if (servers?.length) await core.core().call(MethodServersRemove, { ids: servers }).catch(() => undefined)
-}
-async function replaceEarlier(update: SubscriptionUpdate): Promise<void> {
-  await dropEarlier()
-  earlier = { group: update.group.id }
-}
-async function replaceEarlierServer(added: ServersAdded): Promise<void> {
-  await dropEarlier()
-  earlier = { servers: added.ids }
-}
-
-async function next(): Promise<void> {
-  // A link typed but not yet confirmed counts as given.
-  if (step.value === 2) await link.value?.add()
-  await router.push(`/wizard/${step.value + 1}`)
-}
+const start = reactive({ autostart: initial.autostart, autoConnect: initial.autoConnect })
+const takeLinks = ref(!!core.info?.urlSchemeSupported)
 
 async function finish(): Promise<void> {
-  if (takeLinks.value) await urlScheme.set(true).catch(() => undefined)
-  await core.updateSettings({ onboardingDone: true })
-  await router.push('/main')
+  if (busy.value) return
+  busy.value = true
+  failure.value = ''
+  try {
+    if (core.info?.urlSchemeSupported && takeLinks.value) await urlScheme.set(true)
+    await core.updateSettings({ ...start, uiMode: uiMode.value, onboardingDone: true })
+  } catch (error) {
+    failure.value = describe(error)
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
@@ -90,7 +60,7 @@ async function finish(): Promise<void> {
       </div>
     </aside>
     <section class="flex min-w-0 flex-1 flex-col bg-s1">
-      <nav class="flex flex-wrap items-center gap-y-2.5 px-11 pt-7" :aria-label="t('menu.wizard')">
+      <nav class="flex flex-wrap items-center gap-y-2.5 px-11 pt-7" :aria-label="t('wizard.title')">
         <template v-for="(name, i) in steps" :key="name">
           <div
             :class="['flex items-center gap-[9px] text-[13px] font-medium', i + 1 <= step ? 'text-t1' : 'text-t3']"
@@ -116,9 +86,9 @@ async function finish(): Promise<void> {
       </nav>
 
       <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-auto px-11 pt-10 pb-5">
-        <template v-if="step === 1 && core.settings">
+        <template v-if="step === 1">
           <h1 class="font-disp text-2xl leading-snug font-normal">{{ t('wizard.mode.title') }}</h1>
-          <RadioGroup v-model="uiMode" class="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3" :aria-label="t('mode.menuLabel')">
+          <RadioGroup v-model="uiMode" :disabled="busy" class="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3" :aria-label="t('mode.menuLabel')">
             <label
               v-for="mode in modes"
               :key="mode"
@@ -148,21 +118,7 @@ async function finish(): Promise<void> {
           <p class="text-xs text-t3">{{ t('wizard.mode.note') }}</p>
         </template>
 
-        <template v-else-if="step === 2">
-          <h1 class="font-disp text-2xl leading-snug font-normal">{{ t('wizard.subscription.title') }}</h1>
-          <p class="max-w-[560px] text-t2">{{ t('wizard.subscription.text') }}</p>
-          <SubscriptionLink
-            ref="link"
-            large
-            scan
-            :servers="uiMode === 'advanced'"
-            :single-hint="t('wizard.subscription.singleServer')"
-            @added="replaceEarlier"
-            @server="replaceEarlierServer"
-          />
-        </template>
-
-        <template v-else-if="step === 3 && core.settings">
+        <template v-else>
           <h1 class="font-disp text-2xl leading-snug font-normal">{{ t('wizard.start.title') }}</h1>
           <div class="grid gap-2.5">
             <label
@@ -170,17 +126,14 @@ async function finish(): Promise<void> {
               :key="option.key"
               class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2"
             >
-              <Checkbox
-                :model-value="core.settings[option.key]"
-                @update:model-value="(on: boolean) => core.updateSettings({ [option.key]: on })"
-              />
+              <Checkbox v-model="start[option.key]" :disabled="busy" :data-testid="`wizard-${option.key}`" />
               <span>
                 <strong class="mb-0.5 block font-medium">{{ t(option.label) }}</strong>
                 <span class="text-xs text-t3">{{ t(option.hint) }}</span>
               </span>
             </label>
-            <label v-if="!unixDesktop" class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">
-              <Checkbox v-model="takeLinks" data-testid="wizard-links" />
+            <label v-if="core.info?.urlSchemeSupported" class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">
+              <Checkbox v-model="takeLinks" :disabled="busy" data-testid="wizard-links" />
               <span>
                 <strong class="mb-0.5 block font-medium">{{ t('wizard.start.urlScheme') }}</strong>
                 <span class="text-xs text-t3">{{ t('wizard.start.urlSchemeHint') }}</span>
@@ -190,34 +143,18 @@ async function finish(): Promise<void> {
           <p class="text-xs text-t3">{{ t(unixDesktop ? 'wizard.start.loginNote' : 'wizard.start.note') }}</p>
         </template>
 
-        <template v-else-if="step === 4">
-          <h1 class="font-disp text-2xl leading-snug font-normal">{{ t('wizard.routing.title') }}</h1>
-          <RadioGroup v-model="preset" class="grid gap-2.5" :aria-label="t('wizard.steps.routing')">
-            <label
-              v-for="p in builtins"
-              :key="p.id"
-              class="flex cursor-pointer items-start gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2"
-            >
-              <RadioItem :value="p.id" class="mt-0.5" />
-              <span>
-                <strong class="mb-0.5 block font-medium">{{ presetName(p.id, p.name) }}</strong>
-                <span class="text-xs text-t3">{{ te(`presets.about.${p.id}`) ? t(`presets.about.${p.id}`) : '' }}</span>
-              </span>
-            </label>
-          </RadioGroup>
-          <p class="text-xs text-t3">{{ t('wizard.routing.note') }}</p>
-        </template>
+        <p v-if="failure" role="alert" class="text-sm text-warn">{{ failure }}</p>
       </div>
 
       <div class="flex items-center gap-2 border-t border-line px-11 py-4">
-        <Button variant="ghost" class="mr-auto" @click="finish">{{ t('common.skip') }}</Button>
-        <Button v-if="step > 1" variant="ghost" @click="router.push(`/wizard/${step - 1}`)">
+        <Button variant="ghost" class="mr-auto" :disabled="busy" @click="finish">{{ t('common.skip') }}</Button>
+        <Button v-if="step > 1" variant="ghost" :disabled="busy" @click="step--">
           <ArrowLeft />{{ t('common.back') }}
         </Button>
-        <Button v-if="step < steps.length" variant="primary" :disabled="link?.busy" @click="next">
+        <Button v-if="step < steps.length" variant="primary" :disabled="busy" @click="step++">
           {{ t('common.next') }}<ArrowRight />
         </Button>
-        <Button v-else variant="primary" @click="finish">{{ t('common.done') }}<Check /></Button>
+        <Button v-else variant="primary" :disabled="busy" @click="finish">{{ t('common.done') }}<Check /></Button>
       </div>
     </section>
   </div>

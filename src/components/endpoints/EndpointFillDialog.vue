@@ -9,7 +9,7 @@ import { useEndpointDraft } from '@/composables/useEndpointDraft'
 import { useProfileForms } from '@/composables/useProfileForms'
 import { partOf } from '@/lib/profileForm'
 import type { Field, Profile } from '@/platform/profile-types'
-import { SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInOTP, SignInPassword, SignInUsername, SignInWrapKey } from '@/platform/core-types'
+import { SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInOTP, SignInPassword, SignInPreSharedKey, SignInPrivateKey, SignInUsername, SignInWrapKey } from '@/platform/core-types'
 
 // The data for signing in an endpoint's file came without: only the fields of what it needs, written into the draft
 // of the editor. Later puts them back as they were; Done saves the endpoint, which stays as on or off as it was.
@@ -36,6 +36,8 @@ const keyOf: Record<string, string> = {
   [SignInKeyPassword]: 'key_password',
   [SignInWrapKey]: 'control_wrap.key',
   [SignInOTP]: 'otp',
+  [SignInPrivateKey]: 'private_key',
+  [SignInPreSharedKey]: 'pre_shared_key',
 }
 const profile = computed(() => entry.value?.profile as unknown as Record<string, unknown> | undefined)
 const fields = computed<Field[]>(() => {

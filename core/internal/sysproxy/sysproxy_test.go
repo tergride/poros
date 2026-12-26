@@ -17,6 +17,7 @@ type fakeBackend struct {
 	settings  map[string]fakeSetting
 	order     []string
 	failSet   map[string]bool
+	ignoreSet bool
 	announced int
 }
 
@@ -32,6 +33,9 @@ func (f *fakeBackend) announce()                      { f.announced++ }
 func (f *fakeBackend) set(name string, flags uint32, server string) error {
 	if f.failSet[name] {
 		return errors.New("refused")
+	}
+	if f.ignoreSet {
+		return nil
 	}
 	f.settings[name] = fakeSetting{flags, server}
 	return nil
@@ -72,6 +76,21 @@ func TestApplyAndClearGiveTheSettingsBack(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Clear must remove the state: %v", err)
+	}
+}
+
+func TestApplyRequiresAnEnabledProxyAtTheRequestedAddress(t *testing.T) {
+	for _, before := range []fakeSetting{{flagDirect, "127.0.0.1:2090"}, {flagProxy, "other.example:3128"}} {
+		b := newFake(map[string]fakeSetting{"": before}, "")
+		b.ignoreSet = true
+		p, _ := testProxy(t, b)
+		if err := p.Apply("127.0.0.1", 2090); err == nil {
+			t.Fatal("an ignored proxy write must not count as confirmation")
+		}
+		b.ignoreSet = false
+		if err := p.Clear(); err != nil || b.settings[""] != before {
+			t.Fatalf("the previous setting changed: %+v, %v", b.settings[""], err)
+		}
 	}
 }
 

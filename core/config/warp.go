@@ -149,7 +149,7 @@ func isPublicKey(raw []byte) bool {
 
 // warpEndpoint builds WARP behind the server: its connection to Cloudflare goes through the proxy outbound.
 func warpEndpoint(w *WARP) (option.Endpoint, error) {
-	dialer := option.DialerOptions{Detour: TagProxy}
+	dialer := option.DialerOptions{Detour: option.OutboundReference{Tag: TagProxy}}
 	if w.Mode == WARPWireGuard {
 		return option.Endpoint{Type: C.TypeWireGuard, Tag: TagWARP, Options: &option.WireGuardEndpointOptions{
 			MTU:        warpMTU,
@@ -159,7 +159,6 @@ func warpEndpoint(w *WARP) (option.Endpoint, error) {
 				Address:                     w.Server,
 				Port:                        w.Port,
 				PublicKey:                   w.PeerKey,
-				AllowedIPs:                  option.LegacyListable[netip.Prefix]{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
 				PersistentKeepaliveInterval: 25,
 				Reserved:                    w.Reserved,
 			}},

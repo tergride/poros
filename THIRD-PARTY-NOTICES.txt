@@ -61,6 +61,14 @@ sing-tun, the TUN library of sing-box
     Its internal/wintun is Wintun, Copyright (C) 2017-2021 WireGuard LLC: the Go code under MIT, the signed wintun.dll
     unmodified and used through its API only, under the Prebuilt Binaries License of Wintun at https://www.wintun.net.
 
+sing-tailscale
+    GPL-3.0-or-later. Material adapted from Tailscale and Tailcat is covered by the BSD 3-Clause License below.
+    Copyright (c) 2020 Tailscale Inc & contributors.
+
+sing-wireguard
+    GPL-3.0-or-later. The Windows Registered I/O code adapted from wireguard-go is covered by the MIT License below.
+    Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.
+
 sing-openvpn, the OpenVPN library of sing-box
     GPL-3.0-or-later. Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>. Poros builds it from a copy in
     third_party/sing-openvpn with points where other TLS, data ciphers and digests plug in, which Poros uses for the

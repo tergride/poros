@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router'
 import { type TrayActions, type TrayState, type TrayWords, presetMenu, statusText, trayFallback, trayMenu } from '@/lib/trayMenu'
 import { useAttempt } from '@/composables/useAttempt'
 import { appControls, hotkeys, onTrayMenu, popupMenu, setTrayTooltip } from '@/platform'
-import { ConnectionIdle, KillSwitchConnected, MethodOTPCode, type OTPCode, type Preset } from '@/platform/core-types'
+import { ConnectionIdle, MethodOTPCode, type OTPCode, type Preset } from '@/platform/core-types'
 import { useConnect } from '@/composables/useConnect'
 import { useCoreStore } from '@/stores/core'
 
@@ -29,7 +29,6 @@ export function useTray(): void {
     connecting: () => t('tray.connecting'),
     disconnected: () => t('tray.disconnected'),
     blocked: (full) => t(full ? 'tray.blockedFull' : 'tray.blocked'),
-    blockedAlways: (full) => t(full ? 'tray.blockedAlwaysFull' : 'tray.blockedAlways'),
     coreDown: () => t('tray.coreDown'),
     starting: () => t('boot.starting'),
     connect: () => t('tray.connect'),
@@ -105,7 +104,7 @@ export function useTray(): void {
         break
       case 'start': {
         // As the first item of the tray: Stop while a connection runs or the kill switch holds after a lost one.
-        const held = !!state.blocked && connection.state === ConnectionIdle && settings.killSwitch === KillSwitchConnected
+        const held = !!state.blocked && connection.state === ConnectionIdle
         if (held || connection.state !== ConnectionIdle) actions.disconnect()
         else if (settings.server) actions.connect()
         break

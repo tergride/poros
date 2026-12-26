@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { DatabaseBackup, LoaderCircle, LogOut, RefreshCw } from '@lucide/vue'
-import { computed, ref, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -11,6 +11,7 @@ import { useFailure } from '@/composables/useReason'
 import { StatusDataDamaged, StatusKeyUnavailable, appControls } from '@/platform'
 import { useCoreStore } from '@/stores/core'
 
+const WizardView = defineAsyncComponent(() => import('./WizardView.vue'))
 const core = useCoreStore()
 const router = useRouter()
 const attempt = useAttempt()
@@ -22,7 +23,6 @@ const failed = ref('')
 
 watchEffect(() => {
   if (core.homeReady && core.settings?.onboardingDone) void router.replace('/main')
-  else if (core.loaded && core.settings) void router.replace('/wizard/1')
 })
 
 const damaged = computed(() => core.status.reason === StatusDataDamaged)
@@ -42,7 +42,8 @@ async function run(action: () => Promise<unknown>): Promise<void> {
 </script>
 
 <template>
-  <section class="grid flex-1 place-items-center p-8">
+  <WizardView v-if="core.loaded && core.settings && !core.settings.onboardingDone" />
+  <section v-else class="grid flex-1 place-items-center p-8">
     <div class="flex max-w-xl flex-col items-center gap-4 text-center">
       <img :src="mark" alt="" class="h-16 w-auto opacity-90" />
       <template v-if="core.loadFailed && core.status.state !== 'down'">

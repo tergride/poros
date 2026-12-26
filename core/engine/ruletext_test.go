@@ -46,7 +46,7 @@ func TestRuleTextShowsTheMatchedPath(t *testing.T) {
 		{"all but a pattern", inverted, `!(process_path_regex=other\.exe$)`},
 	} {
 		options := c.rule
-		action := option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: "direct"}}
+		action := option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: option.OutboundReference{Tag: "direct"}}}
 		options.DefaultOptions.RuleAction, options.LogicalOptions.RuleAction = action, action
 		rule, err := R.NewRule(include.Context(t.Context()), log.NewNOPFactory().Logger(), options, false)
 		if err != nil {

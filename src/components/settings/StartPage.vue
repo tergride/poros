@@ -24,7 +24,7 @@ const runAsAdmin = useSetting('runAsAdmin')
 // The switch shows what Windows holds and changes it at once.
 const scheme = ref<UrlScheme | null>(null)
 onMounted(async () => {
-  if (!unixDesktop) scheme.value = await urlScheme.get()
+  if (core.info?.urlSchemeSupported) scheme.value = await urlScheme.get()
 })
 const schemeOn = computed({
   get: () => scheme.value?.owner === 'this',
@@ -62,13 +62,15 @@ const schemeHint = computed(() =>
     <OptionRow v-if="core.info?.canElevate" :title="t('settings.start.runAsAdmin')" :hint="t('settings.start.runAsAdminHint')">
       <Switch v-model="runAsAdmin" data-testid="run-as-admin" />
     </OptionRow>
-    <OptionRow :title="t('wizard.start.autoConnect')"><Switch v-model="autoConnect" /></OptionRow>
-    <OptionRow v-if="!unixDesktop && advanced" :title="t('settings.start.urlSchemeTitle')" :hint="schemeState">
+    <OptionRow :title="t('wizard.start.autoConnect')" :hint="t('wizard.start.autoConnectHint')">
+      <Switch v-model="autoConnect" data-testid="restore-connection" />
+    </OptionRow>
+    <OptionRow v-if="core.info?.urlSchemeSupported && advanced" :title="t('settings.start.urlSchemeTitle')" :hint="schemeState">
       <Button size="sm" :disabled="!scheme" data-testid="url-scheme-action" @click="schemeOn = !schemeOn">
         {{ schemeOn ? t('settings.start.urlSchemeRemove') : t('settings.start.urlSchemeInstall') }}
       </Button>
     </OptionRow>
-    <OptionRow v-else-if="!unixDesktop" :title="t('wizard.start.urlScheme')" :hint="schemeHint">
+    <OptionRow v-else-if="core.info?.urlSchemeSupported" :title="t('wizard.start.urlScheme')" :hint="schemeHint">
       <Switch v-model="schemeOn" :disabled="!scheme" data-testid="url-scheme" />
     </OptionRow>
     <OptionRow :title="t('settings.start.closeToTray')" :hint="t('settings.start.closeToTrayHint')">

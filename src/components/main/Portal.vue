@@ -31,7 +31,6 @@ const {
   blocked,
   full,
   held,
-  blockedIdle,
   cancellable,
   stateText,
   address,
@@ -55,6 +54,8 @@ const hint = computed(() => {
   if (!s) return ''
   if (s.tun && core.info && !core.info.tunSupported) return t('modes.tunUnavailable')
   if (s.systemProxy && core.info && !core.info.systemProxySupported) return t('modes.systemUnavailable')
+  if (core.pendingProtection === 'system') return t('portal.hint.pendingSystem')
+  if (core.pendingProtection === 'tun') return t('portal.hint.pendingTun')
   if (s.tun && s.systemProxy) return t('portal.hint.both')
   if (s.tun) return t('portal.hint.tun')
   if (s.systemProxy) return t('portal.hint.system')
@@ -82,7 +83,7 @@ const wireGuard = computed(() => core.info?.canElevate && server.value?.protocol
     </div>
 
     <div
-      :class="['relative flex items-center gap-2 text-[13px]', on ? 'text-ok' : held || blockedIdle ? 'text-warn' : 'text-t2']"
+      :class="['relative flex items-center gap-2 text-[13px]', on ? 'text-ok' : held ? 'text-warn' : 'text-t2']"
       data-testid="portal-state"
     >
       <span
@@ -90,7 +91,7 @@ const wireGuard = computed(() => core.info?.canElevate && server.value?.protocol
           'size-2 rounded-full',
           on
             ? 'bg-ok shadow-[0_0_0_4px_color-mix(in_srgb,var(--ok)_16%,transparent)]'
-            : held || blockedIdle
+            : held
               ? 'bg-warn'
               : busy
                 ? 'bg-blue'

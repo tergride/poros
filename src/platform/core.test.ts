@@ -17,9 +17,7 @@ import {
   EventServersTested,
   EventUpdatesChanged,
   GroupManual,
-  KillSwitchAlways,
   KillSwitchConnected,
-  KillSwitchOff,
   LinkPreset,
   LinkServer,
   LinkSubscription,
@@ -68,7 +66,6 @@ import {
   MethodSettingsSet,
   MethodSubscriptionsAdd,
   MethodUpdatesCheck,
-  MethodUpdatesInstall,
   MethodUpdatesState,
   MethodWARPRegister,
   ReasonAdvancedOnly,
@@ -78,7 +75,6 @@ import {
   ReasonInvalidEntry,
   ReasonInvalidLink,
   ReasonInvalidValue,
-  ReasonKillSwitchNeedsElevation,
   ReasonNeedsElevation,
   ReasonNoPrefix,
   ReasonInvalidURL,
@@ -90,7 +86,6 @@ import {
   ReasonSignInMissing,
   ReasonSingleServer,
   ReasonSubscriptionURL,
-  ReasonUpdateNotReady,
   UpdateChecking,
   UpdateReady,
 } from './core-types'
@@ -275,11 +270,9 @@ ${vless('se.example.com', 'Sweden')}` })
     const states = vi.fn()
     core.on(EventUpdatesChanged, states)
     expect(await core.call(MethodUpdatesState)).toEqual(expect.objectContaining({ available: true, current: '0.1.0' }))
-    expect(await reasonOf(core.call(MethodUpdatesInstall))).toBe(ReasonUpdateNotReady)
     expect((await core.call(MethodUpdatesCheck)).state).toBe(UpdateChecking)
     await new Promise((resolve) => setTimeout(resolve, 80))
     expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ state: UpdateReady, version: '0.1.1' }))
-    expect((await core.call(MethodUpdatesInstall)).archive).toContain('Poros-0.1.1-windows-amd64.zip')
   })
 
   it('keeps the kill switch block as the engine does', async () => {
@@ -303,30 +296,8 @@ ${vless('se.example.com', 'Sweden')}` })
     await settle()
     expect(await core.call(MethodKillSwitchState)).toEqual({ on: false, full: false, compatible: false, error: '', errorText: '' })
 
-    // Always: the refusal runs at once, and Stop keeps it.
-    await core.call(MethodSettingsSet, { ...settings, killSwitch: KillSwitchAlways })
-    await settle()
-    expect((await core.call(MethodKillSwitchState)).on).toBe(true)
-    await core.call(MethodConnectionStop)
-    await settle()
-    expect((await core.call(MethodKillSwitchState)).on).toBe(true)
-    await core.call(MethodSettingsSet, { ...settings, killSwitch: KillSwitchOff })
-    await settle()
     expect(blocks).toHaveBeenLastCalledWith({ on: false, full: false, compatible: false, error: '', errorText: '' })
-
-    // Always with TUN asks for rights: without them the refusal runs without its TUN.
-    await core.call(MethodSettingsSet, { ...settings, tun: true, killSwitch: KillSwitchAlways })
-    await settle()
-    expect(await core.call(MethodKillSwitchState)).toEqual({
-      on: true,
-      full: false,
-      compatible: false,
-      error: ReasonKillSwitchNeedsElevation,
-      errorText: expect.any(String) as string,
-    })
-    await core.elevate()
-    await settle()
-    expect(await core.call(MethodKillSwitchState)).toEqual({ on: true, full: false, compatible: false, error: '', errorText: '' })
+    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, killSwitch: 'always' }))).toBe(ReasonInvalidValue)
   })
 
   it('answers a start at once and settles it the way the engine does', async () => {

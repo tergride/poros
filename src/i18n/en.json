@@ -37,20 +37,16 @@
     "killSwitchCompatible": "Kill switch in compatible mode",
     "killSwitchCompatibleHint": "Conflict found: the WinDivert driver, used by zapret and GoodbyeDPI, is loaded. The kill switch works in compatible mode: it lets out the packets WinDivert sends on and blocks the rest as usual.",
     "killSwitchHint": {
-      "connected": "Kill switch on connection: if the connection to the server drops, VPN traffic does not go directly until you press Stop. Click to open its setting.",
-      "always": "Kill switch always: while Poros runs, VPN traffic goes only through the server and is closed without a connection. Click to open its setting."
+      "connected": "Kill switch on connection: if the connection to the server drops, VPN traffic does not go directly until you press Stop. Click to open its setting."
     },
     "killSwitchBlocking": {
       "held": "The kill switch blocks VPN traffic now: the connection to the server dropped. Poros refuses the connections meant for the server, and what the preset sends directly works. Stop opens all traffic without the VPN. Click to open the kill switch setting.",
-      "heldFull": "The kill switch blocks the whole internet now: the Poros core restarted without rights, and TUN is down. Until it is back, Windows lets only Poros and the local network out. Connect again with rights or press Stop to open the internet without the VPN. Click to open the kill switch setting.",
-      "always": "The kill switch blocks VPN traffic now: there is no connection, and in Always VPN traffic goes only through the server. Poros refuses the connections meant for the server, and what the preset sends directly works. Connect so that the traffic goes through the server. Click to open the kill switch setting.",
-      "alwaysFull": "The kill switch blocks the whole internet now: the Poros core restarted without rights, and TUN is down. Until it is back, Windows lets only Poros and the local network out. Connect again with rights. Click to open the kill switch setting."
+      "heldFull": "The kill switch blocks the whole internet now: the Poros core restarted without rights, and TUN is down. Until it is back, Windows lets only Poros and the local network out. Connect again with rights or press Stop to open the internet without the VPN. Click to open the kill switch setting."
     }
   },
   "menu": {
     "open": "Menu",
     "addSubscription": "Add subscription…",
-    "wizard": "Quick setup…",
     "settings": "Settings",
     "logs": "Log",
     "proxy": "Local proxy…",
@@ -70,8 +66,6 @@
     "exit": "Exit",
     "blocked": "Connection lost — VPN traffic closed",
     "blockedFull": "Connection lost — internet closed",
-    "blockedAlways": "VPN traffic closed until you connect",
-    "blockedAlwaysFull": "Internet closed until you connect",
     "coreDown": "The Poros core has stopped",
     "stop": "Stop",
     "otp": "OTP codes",
@@ -130,12 +124,11 @@
     "warp": "Through WARP"
   },
   "wizard": {
+    "title": "Quick setup",
     "tagline": "Quick setup takes less than a minute.",
     "steps": {
       "mode": "Mode",
-      "subscription": "Subscription",
-      "start": "Start",
-      "routing": "Routing"
+      "start": "Start"
     },
     "mode": {
       "title": "Choose the interface mode",
@@ -145,30 +138,17 @@
       "advancedItems": ["Everything of the simple mode", "Your own groups and profiles added by hand", "Routing rules, DNS, WARP", "Log, connections, tools"],
       "note": "The mode can be changed at any time in the app menu."
     },
-    "subscription": {
-      "title": "Add a subscription",
-      "text": "Paste the link from your provider, and Poros will load its servers.",
-      "label": "Subscription link",
-      "checking": "Loading the subscription…",
-      "found": "Subscription found: {servers}, “{name}”",
-      "server": "This is a link to one server. Poros added it as a profile to “{group}”.",
-      "singleServer": "This is a link to one server, not a subscription. Servers are added by hand in the advanced mode, which you can choose in step 1."
-    },
     "start": {
       "title": "How to start Poros",
       "autostart": "Start with Windows",
       "login": "Start Poros at login",
       "loginNote": "Login startup applies to this user account. Unlock the system key store to open your profile.",
       "autostartHint": "Poros opens when you sign in.",
-      "autoConnect": "Connect to the last server",
-      "autoConnectHint": "Right after it starts, Poros connects to the server that worked last time.",
+      "autoConnect": "Restore connection on startup",
+      "autoConnectHint": "Poros reconnects to the same server only if the connection was active when you quit.",
       "urlScheme": "Open poros:// links",
       "urlSchemeHint": "poros:// links will open in Poros.",
       "note": "Autostart and opening poros:// links are recorded in Windows, outside the Poros folder. They can be turned off in the settings."
-    },
-    "routing": {
-      "title": "Which traffic goes through the server",
-      "note": "The preset can be changed at any time on the main screen."
     }
   },
   "servers": {
@@ -199,11 +179,11 @@
       "both": "TUN routes traffic through the server. System also sets Poros as the system proxy.",
       "tun": "All of the computer's traffic goes through the server, programs without proxy settings included.",
       "system": "Programs that use the system proxy go through the server.",
+      "pendingSystem": "Once the system proxy is active, programs that use it will send traffic through the server.",
+      "pendingTun": "Once TUN starts, programs without proxy settings can use the server too.",
       "none": "Without TUN and System only programs set to the proxy {address} go through the server.",
       "wireguard": "With WireGuard, Windows Firewall may ask about PorosCore on the first connection: no need to allow it, the VPN works either way."
     },
-    "blockedAlways": "VPN traffic closed until you connect",
-    "blockedAlwaysFull": "Internet closed until you connect",
     "heldTitle": "The kill switch keeps VPN traffic from going out directly until the connection is back. What the preset sends directly still works. Stop lets all traffic out without the VPN.",
     "heldFullTitle": "TUN is down. Kill switch blocks direct internet access while keeping local devices reachable. Reconnect or press Stop to lift the block.",
     "cancel": "Cancel",
@@ -219,7 +199,6 @@
     "nothingFound": "No servers found.",
     "emptyTitle": "No servers yet",
     "emptyText": "Paste a subscription link, and its servers will show up here.",
-    "runWizard": "Run quick setup",
     "group": "{servers} · updated {when}",
     "groupNever": "{servers}",
     "needsLink": "{servers} · waiting for its link",
@@ -262,6 +241,9 @@
     "ms": "{n} ms"
   },
   "add": {
+    "label": "Subscription link",
+    "checking": "Loading the subscription…",
+    "found": "Subscription found: {servers}, “{name}”",
     "title": "Add a subscription",
     "link": "Link",
     "name": "Name",
@@ -277,9 +259,17 @@
     "systemUnavailable": "The system proxy is unavailable in this session. You can turn it off and configure the local proxy in individual programs.",
     "localNote": "Without TUN or System, only programs configured to use the Poros proxy go through the server.",
     "proxyOnly": "If the connection drops, Poros can reject requests to its proxy. There is no system-wide block. Other programs can still connect directly.",
+    "systemUnconfirmed": "System protection is not active yet. Traffic may go directly to the internet until the operating system confirms the proxy is on.",
     "note": "Both can be on. The choice is remembered; the switches are on the main screen under Start.",
     "connect": "Connect",
     "none": "Without TUN and System"
+  },
+  "browserLogin": {
+    "title": "Sign in to F5 with SAML",
+    "beforeBlock": "During sign-in, the kill switch does not block traffic from other apps. Once you sign in, Poros will enable protection and start TUN.",
+    "gateway": "Check the VPN gateway address before signing in.",
+    "hint": "Poros will open a private window. Once you sign in, the core will receive a session for this connection. The session won’t be saved in the profile.",
+    "allow": "Open sign-in window"
   },
   "helper": {
     "pfTitle": "Allow PF state resets",
@@ -292,8 +282,7 @@
     "pfActivating": "Enabling protection… Traffic may go out directly until confirmed.",
     "linuxInstall": "Poros needs administrator approval to install the TUN helper in a protected system folder. The core and window keep running without administrator privileges.",
     "installTun": "Install and enable TUN",
-    "alwaysBlocked": "In Always mode, Kill switch blocks direct internet access until you connect. Local devices remain reachable. Click to open settings.",
-    "guardHint": "Always protects the network while Poros is open. Connected releases the block when you disconnect manually.",
+    "guardHint": "Protection stays on if the connection drops or restarts. Stop releases the block.",
     "stopFirst": "Disconnect TUN before changing protection.",
     "guardNote": "Kill switch blocks direct internet access for other apps. Local devices remain reachable except for direct DNS on ports 53 and 853. If the helper stops, the block is lifted and traffic may leak.",
     "guardDns": "Kill switch blocks other apps from sending DNS requests outside the tunnel.",
@@ -323,25 +312,23 @@
     "failed": "TUN did not start without administrator rights.",
     "spoofFailed": "TLS spoofing did not start without administrator rights, which its WinDivert driver needs.",
     "useSystemShort": "Use System",
-    "killSwitchTitle": "The kill switch with TUN needs administrator rights",
-    "killSwitchText": "In the Always mode Poros keeps TUN up even without a connection, so that VPN traffic does not go around the server. TUN creates a network adapter in Windows, which only an administrator may do.",
     "killSwitchFailed": "The kill switch did not turn on without administrator rights."
   },
   "killSwitch": {
-    "broken": "The kill switch is not working, so VPN traffic can go out directly. The reason is in the log."
+    "migratedTitle": "Kill switch mode changed",
+    "migratedText": "The Always setting has changed to While connected. Traffic can go directly before you connect and after you press Stop. Protection stays on if the connection drops or restarts.",
+    "acknowledge": "Got it",
+    "broken": "The kill switch is unavailable and VPN traffic may go directly. See the log for details."
   },
   "updates": {
     "whatsNew": "What's new",
     "installed": "Installed",
     "pending": "Ready to install",
     "ready": "Poros {version} is ready to install.",
-    "killSwitch": "While Poros restarts, the kill switch keeps VPN traffic from going out directly.",
-    "reconnect": "The connection comes back by itself.",
+    "disconnectHint": "Press Stop before installing.",
     "install": "Restart and update",
-    "confirmTitle": "Restart and update?",
-    "confirmText": "Poros will close, install version {version} and start again. Meanwhile the VPN connection drops and traffic goes directly. Poros reconnects by itself once it starts.",
-    "confirmTextKillSwitch": "Poros will close, install version {version} and start again. Meanwhile the VPN connection drops, but the kill switch keeps its traffic from going out directly. Poros reconnects by itself once it starts.",
-    "confirmKillSwitch": "With TUN, the whole internet except the local network is closed meanwhile.",
+    "disconnectTitle": "Disconnect before updating",
+    "disconnectText": "Press Stop and wait for the connection to close. Then choose Restart and update again. The kill switch is off during installation. Poros will stay disconnected after the restart.",
     "installFailed": "The update did not start: {reason}.",
     "failed": {
       "busy": "The update to {version} did not install: a file is held by another program. Poros runs the previous version.",
@@ -449,12 +436,10 @@
       "killSwitch": "Kill switch",
       "killSwitchHint": {
         "off": "The internet is not blocked, even if the connection to the server breaks.",
-        "connected": "If the connection to the server breaks, VPN traffic does not go out directly until you press Stop. The rest of the internet works.",
-        "always": "While Poros runs, VPN traffic goes only through the server and is closed without a connection. The rest of the internet works. With TUN, needs administrator rights from the start of Poros."
+        "connected": "If the connection drops or restarts, Poros blocks VPN traffic from going directly. Press Stop to release the block."
       },
       "killSwitchOff": "Off",
       "killSwitchConnected": "While connected",
-      "killSwitchAlways": "Always",
       "proxy": "Local proxy",
       "proxyHint": "{address}: HTTP and SOCKS5 on one port, for programs set to a proxy by hand.",
       "proxyShow": "Address and links…",
@@ -467,7 +452,7 @@
       "ipv6Hint": "Lets connections use IPv6. Off, sites resolve to IPv4 addresses only, and IPv6 connections are refused rather than going past the server.",
       "reality": "REALITY on Xray",
       "realityHint": "VLESS servers with REALITY run on Xray. Off, they run on sing-box.",
-      "killSwitchNote": "How the kill switch works: VPN traffic is what the preset sends through the server. If the connection breaks, Poros keeps TUN and System on and refuses the connections meant for the server: sites and programs the preset sends directly still work. With TUN, while the Poros core restarts or Poros installs an update, Windows closes the whole internet except Poros and the local network. While the WinDivert driver (used by zapret and GoodbyeDPI) is loaded, the kill switch works in compatible mode: the block also lets out raw TCP and UDP packets of the System process, which is how Windows sees the packets WinDivert sends on. Stop lifts the kill switch in the While connected mode, and so does choosing Off."
+      "killSwitchNote": "If the server connection drops, Poros keeps TUN and System running and blocks traffic routed through the server. Direct routes in the preset keep working. During a reconnect or a core restart with TUN, the Windows guard temporarily allows only Poros and local network traffic. With the WinDivert driver loaded, compatibility mode also allows TCP and UDP packets reinjected by the System process. Press Stop to release the block."
     },
     "dns": {
       "lead": "How Poros learns the addresses of sites and who sees these queries.",
@@ -547,7 +532,7 @@
       "deviceDataHint": "Replace the HWID, system and device model that Poros sends providers with “Send device information”. A group may have its own."
     },
     "start": {
-      "lead": "Autostart, connecting at start, the window and poros:// links.",
+      "lead": "Autostart, connection restoration, window behavior, and poros:// links.",
       "startMinimized": "Start minimized",
       "startMinimizedHint": "The window does not open, Poros stays in the tray.",
       "closeToTray": "Hide to the tray on close",
@@ -556,7 +541,7 @@
       "autostartOnly": "Works when Poros starts with Windows.",
       "loginOnly": "Available when Poros starts at login.",
       "runAsAdmin": "Run with administrator rights",
-      "runAsAdminHint": "Windows asks for permission at every start, and then TUN and the kill switch ask nothing. The Poros window runs without rights.",
+      "runAsAdminHint": "Windows asks for permission when Poros starts. TUN will then work without another prompt. Only the core gets administrator rights.",
       "urlSchemeTitle": "poros:// links",
       "urlSchemeThis": "poros:// links open in this copy of Poros.",
       "urlSchemeOtherCopy": "poros:// links open in another copy of Poros: {program}.",
@@ -573,12 +558,10 @@
       "large": "Large"
     },
     "help": {
-      "lead": "The quick setup, the log, resetting the connection, updates and removing the traces of Poros.",
-      "wizard": "Quick setup",
-      "wizardHint": "Go through the first-start steps again.",
-      "run": "Run",
+      "lead": "View logs, reset the connection, install updates, or remove Poros data.",
       "logs": "Log",
       "logsHint": "What Poros did and what went wrong. The files are in the config\\logs folder next to the program.",
+      "desktopLogsHint": "Poros activity and errors for the current user account.",
       "open": "Open",
       "reset": "Reset the connection",
       "resetHint": "Restarts the Poros core. A running connection comes back.",
@@ -606,6 +589,7 @@
       "copied": "Copied",
       "dataFolder": "Data folder",
       "dataFolderHint": "Poros keeps its data next to the program.",
+      "desktopDataFolderHint": "Profiles and settings are stored in the current user's data folder.",
       "updatesTitle": "Updates",
       "beta": "Get beta versions",
       "betaHint": "Beta versions come out earlier and may work worse.",
@@ -624,6 +608,7 @@
       "cleanupTitle": "Removal",
       "cleanup": "Remove Poros traces",
       "cleanupHint": "Removes from Windows what Poros left outside its folder: the start with Windows, poros:// links, shortcuts, firewall rules, the TUN network. Then Poros exits, and the folder can be deleted.",
+      "desktopCleanupHint": "Disables login startup, restores previous system proxy settings and closes Poros. Your data and the network helper stay in place.",
       "cleanupButton": "Remove traces…"
     },
     "inbound": {
@@ -745,8 +730,7 @@
         "startStop": "Start/stop",
         "reset": "Reset the connection",
         "settings": "Settings",
-        "logs": "Log",
-        "wizard": "Quick setup"
+        "logs": "Log"
       },
       "onProfiles": "On the «Profiles» screen",
       "defaults": "Restore defaults",
@@ -1025,10 +1009,10 @@
   "endpoints": {
     "title": "Endpoints",
     "empty": "No endpoints",
-    "emptyText": "An endpoint is an OpenVPN, OpenVPN{'|'}BY or OpenConnect connection that runs alongside the server. The networks its server announces go through it, and so does the traffic of its rules, with any preset.",
+    "emptyText": "An endpoint uses OpenVPN, OpenVPN{'|'}BY, OpenConnect, or WireGuard alongside the main server. Its rules apply to every preset.",
     "add": "Add",
     "copyOf": "Copy of a profile",
-    "noProfiles": "There are no OpenVPN, OpenVPN{'|'}BY or OpenConnect profiles",
+    "noProfiles": "There are no OpenVPN, OpenVPN{'|'}BY, OpenConnect, or WireGuard profiles",
     "import": "Import",
     "importFile": "Import a file",
     "on": "On",
@@ -1042,11 +1026,15 @@
     "tabRules": "Rules",
     "tabConnection": "Connection",
     "rulesHint": "The networks its server announces and the rules below go through the endpoint, with any preset and before its rules. The first that matches decides; when rules of two endpoints match, the upper one in the list does.",
+    "wireGuardRulesHint": "Only traffic matching the rules below goes through this peer. These rules take precedence over the preset. When several endpoints match, the first one in the list wins.",
+    "wireGuardServerHint": "Poros connects directly to the peer on the first request. When DNS follows the routing rules, queries for these domains go through the peer to the preset’s remote DNS server.",
     "networks": "Server networks",
     "networksValue": "those the server announces on connecting",
     "ruleThrough": "What matches goes through “{name}”.",
     "needBanner": "No data for signing in: {list}. Until it is there, the endpoint is off.",
     "needOf": {
+      "privateKey": "WireGuard private key",
+      "preSharedKey": "WireGuard pre-shared key",
       "username": "the user name",
       "password": "the password",
       "ca": "the authority certificate (CA)",
@@ -1068,10 +1056,10 @@
     "removeText": "“{name}” goes from Poros with its rules.",
     "exportTitle": "Export “{name}”",
     "withoutSignIn": "Without the data for signing in",
-    "withoutSignInText": "The file has the server, its certificate and the rules. The user name, password, client certificate and key are not in it: on import Poros asks for them.",
+    "withoutSignInText": "The file contains the server settings and rules. Poros will ask for any missing credentials on import, including WireGuard private and pre-shared keys.",
     "withSignIn": "With the data for signing in",
-    "withSignInText": "The file has everything needed to connect, with the user name, password, client certificate and key.",
-    "withSignInWarn": "The password, client certificate and key will be in the file as plain text. Keep it like a password.",
+    "withSignInText": "The file contains the server settings, rules, saved credentials, and client keys.",
+    "withSignInWarn": "Passwords and keys will be in plain text. Keep the file as safe as a password.",
     "otpNote": "The OTP code does not go into the file: it is kept in Tools → OTP.",
     "saveFile": "Save the file…",
     "fileKind": "Poros endpoint",
@@ -1173,6 +1161,11 @@
     }
   },
   "reason": {
+    "login_cancelled": "F5 sign-in canceled",
+    "login_failed": "F5 sign-in failed. Check the gateway address and certificate",
+    "login_blocked": "the active kill switch blocks the F5 sign-in window. Protection remains on",
+    "login_timeout": "F5 sign-in timed out. Connect again",
+    "login_before_tun": "the F5 gateway requested browser sign-in. Enable “Sign in with SAML” in the profile and reconnect",
     "start_failed": "the core could not connect",
     "port_busy": "the port of the local proxy is taken by another program",
     "port_poros": "the port of the local proxy is taken by another Poros on this computer, such as one of another Windows user",
@@ -1188,6 +1181,7 @@
     "spoof_needs_elevation": "TLS spoofing needs administrator rights",
     "kill_switch_needs_elevation": "the kill switch needs administrator rights",
     "kill_switch_failed": "the kill switch did not turn on",
+    "kill_switch_release_failed": "Poros could not confirm that the kill switch released the network. Press Stop again. If the error persists, quit and reopen Poros",
     "stop_timeout": "the connection did not close in time; reset it in Help",
     "test_network_changed": "The network changed during the server test. Poros skipped removal and sorting.",
     "test_incomplete": "Some servers could not be tested. Poros skipped removal and sorting.",
@@ -1208,7 +1202,8 @@
     "invalid_link": "this is no Poros preset link",
     "invalid_value": "invalid value",
     "unknown": "something went wrong",
-    "update_protection": "the kill switch could not stay on during the update",
+    "update_disconnect": "press Stop and wait for the connection to close before installing the update",
+    "update_installing": "Poros is installing an update",
     "update_failed": "the update check did not work",
     "update_unavailable": "this build does not update itself",
     "update_not_ready": "no update is downloaded, or it changed after the download",
@@ -1701,12 +1696,15 @@
       "spoof_no_sni": "TLS spoofing needs the SNI, and “Do not send SNI” is on",
       "spoof_same_sni": "the Spoof SNI must differ from the SNI",
       "spoof_no_name": "TLS spoofing has no name: set the Spoof SNI of the profile or of “Protocols and bypass”",
+      "f5_saml": "SAML requires a direct F5 gateway with certificate verification",
+      "xray_mux_empty": "set the number of TCP or XUDP streams for Xray multiplex",
       "xray_transport": "Xray no longer runs the {value} transport",
       "xray_insecure": "Xray no longer skips the certificate check: pin the server certificate",
       "xray_key_pin": "Xray pins only the certificate, not the server key",
       "xray_sni": "Xray always sends the SNI",
       "xray_ech": "Xray needs the ECH config itself: it does not ask DNS for it",
       "xhttp_vless": "XHTTP works only with VLESS",
+      "xhttp_h2_params": "h2Params must be an object with valid HTTP/2 settings",
       "xhttp_download": "the XHTTP download leg needs an address, a port and the xhttp network",
       "xhttp_download_insecure": "Xray no longer skips the certificate check of the XHTTP download leg",
       "http_header_tls": "HTTP obfuscation under TLS works only with VLESS",
@@ -1846,7 +1844,8 @@
         "heartbeat": "Heartbeat"
       },
       "masque": {
-        "version": "HTTP"
+        "version": "HTTP",
+        "disableCapsuleContextId": "Omit the context ID in capsules"
       },
       "wireguard": {
         "privateKey": "Private key",
@@ -1886,6 +1885,7 @@
       },
       "openconnect": {
         "flavor": "Gateway",
+        "saml": "Sign in with SAML",
         "group": "Group",
         "fingerprint": "Gateway fingerprints",
         "noUdp": "No DTLS (TCP only)"
@@ -1933,8 +1933,16 @@
         "spoof": "TLS spoofing",
         "spoofSni": "Spoof SNI"
       },
+      "xrayMux": {
+        "enabled": "Xray multiplex",
+        "maxInnerConns": "Streams per TCP connection",
+        "xudpMaxInnerConns": "Streams per XUDP connection",
+        "maxReuseTimes": "TCP reuse limit",
+        "xudpMaxReuseTimes": "XUDP reuse limit",
+        "udp443": "UDP/443 traffic"
+      },
       "mux": {
-        "mode": "Multiplex",
+        "mode": "sing-box multiplex",
         "protocol": "Protocol",
         "maxConnections": "At most connections",
         "minStreams": "At least streams",
@@ -1948,6 +1956,9 @@
       "packetEncoding": "None",
       "vless": {
         "flow": "None"
+      },
+      "xrayMux": {
+        "udp443": "Default (reject)"
       },
       "mux": {
         "protocol": "As by default",
@@ -2018,6 +2029,13 @@
           "nc": "Juniper Network Connect"
         }
       },
+      "xrayMux": {
+        "udp443": {
+          "reject": "Reject",
+          "allow": "Use multiplex",
+          "skip": "Skip multiplex"
+        }
+      },
       "mux": {
         "mode": {
           "on": "On",
@@ -2041,6 +2059,14 @@
       "auto": "Auto"
     },
     "hint": {
+      "openconnect": {
+        "saml": "Opens a private window before TUN starts. The system must trust the gateway certificate. On the first connection, the kill switch activates after sign-in. Existing protection stays on."
+      },
+      "xrayMux": {
+        "enabled": "Uses Xray for this profile. Set TCP or XUDP streams to a number from 1 to 32767. Adding multiplex to XHTTP can slow down the connection.",
+        "maxReuseTimes": "Default 1024",
+        "xudpMaxReuseTimes": "Default 1024"
+      },
       "hysteria": {
         "ports": "Ranges split by commas: 20000:30000",
         "hopInterval": "Such as 30s",
@@ -2092,6 +2118,7 @@
     "otpGone": "Code removed"
   },
   "cleanup": {
+    "desktopLead": "Poros will disconnect, disable login startup, restore the proxy settings it changed and quit. Profiles, settings and the network helper will stay on this computer.",
     "title": "Remove Poros traces",
     "lead": "Poros disconnects, turns off the start with Windows, removes from Windows what it left outside its folder, and exits. The folder with the program and its data stays; you can delete it yourself.",
     "scanning": "Looking for traces of Poros…",
@@ -2105,9 +2132,9 @@
     "leftError": "failed: {error}",
     "exit": "Exit",
     "kind": {
-      "autostart": "Start with Windows",
+      "autostart": "Start at login",
       "urlScheme": "Opening poros:// links",
-      "systemProxy": "Windows proxy: the previous settings come back",
+      "systemProxy": "Restore previous system proxy settings",
       "proxyRecovery": "Windows proxy recovery at the next sign-in",
       "shortcuts": "Shortcuts on the desktop and in the Start menu",
       "tempFiles": "Temporary files",
@@ -2128,7 +2155,6 @@
     "scan": "Scan QR code",
     "scanScreen": "Scan a QR code on the screen",
     "notFound": "No QR code found on the screen. Show it whole on the screen and try again.",
-    "notFoundWizard": "No QR code found on the screen. Show it whole on the screen and press the button again.",
     "profileNote": "The QR code holds the same profile link as below."
   }
 }

@@ -242,6 +242,14 @@ func TestXrayRestartsAfterPartialStart(t *testing.T) {
 }
 
 func TestConnectionThroughXray(t *testing.T) {
+	for _, mux := range []bool{false, true} {
+		t.Run(fmt.Sprintf("multiplex=%t", mux), func(t *testing.T) {
+			testConnectionThroughXray(t, mux)
+		})
+	}
+}
+
+func testConnectionThroughXray(t *testing.T, mux bool) {
 	e, states := openConnectionTest(t)
 	page := webPage(t)
 	port := freePort(t)
@@ -249,7 +257,7 @@ func TestConnectionThroughXray(t *testing.T) {
 		`"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s"}],"decryption":"none"},`+
 		`"streamSettings":{"network":"xhttp","xhttpSettings":{"path":"/x"}}}],`+
 		// Xray's freedom refuses private targets unless told otherwise; the page is on loopback.
-		`"outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.0/8"]}]}}]}`, port, testUUID))
+		`"outbounds":[{"protocol":"freedom","settings":{"firewall":[{"action":"allow","ip":["127.0.0.0/8"]}]}}]}`, port, testUUID))
 	if err != nil {
 		t.Fatalf("the test server: %v", err)
 	}
@@ -257,9 +265,17 @@ func TestConnectionThroughXray(t *testing.T) {
 		t.Fatalf("the test server: %v", err)
 	}
 	t.Cleanup(func() { server.Close() })
-	useServer(t, e, fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&path=%%2Fx&security=none#xhttp", testUUID, port))
+	if mux {
+		useServer(t, e, fmt.Sprintf(`{"protocol":"vless","settings":{"address":"127.0.0.1","port":%d,"id":"%s","encryption":"none",`+
+			`"multiplex":{"maxInnerConns":4,"xudpMaxInnerConns":2}},"streamSettings":{"network":"xhttp","xhttpSettings":{"path":"/x"}}}`, port, testUUID))
+	} else {
+		useServer(t, e, fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&path=%%2Fx&security=none#xhttp", testUUID, port))
+	}
 
 	connectAndFetch(t, e, states, page)
+	if body, err := fetchThrough(e, page); err != nil || body != "through the server" {
+		t.Fatalf("second request through Poros: %q, %v", body, err)
+	}
 	e.StopConnection()
 	if state := waitState(t, states); state.State != ConnectionIdle {
 		t.Fatalf("stop: %+v", state)

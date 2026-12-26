@@ -18,11 +18,11 @@ func detourOf(t *testing.T, options any) string {
 	t.Helper()
 	switch o := options.(type) {
 	case *option.TrojanOutboundOptions:
-		return o.Detour
+		return o.Detour.Tag
 	case *option.WireGuardEndpointOptions:
-		return o.Detour
+		return o.Detour.Tag
 	case *option.SOCKSOutboundOptions:
-		return o.Detour
+		return o.Detour.Tag
 	}
 	t.Fatalf("no detour in %T", options)
 	return ""

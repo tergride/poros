@@ -17,7 +17,7 @@ import { useCoreStore } from '@/stores/core'
 // lock around the user's: the DNS queries Poros answers and the endpoints that are on before them, the local networks
 // and, in an advanced preset, the rest after them. The rules of an endpoint have no «Where» and follow the networks its
 // server announces.
-const props = defineProps<{ advanced: boolean }>()
+const props = defineProps<{ advanced: boolean; explicitOnly?: boolean }>()
 const { draft, endpoint, apply, checked, ruleOpen, targets: targetsOf } = useRuleDraft()
 const core = useCoreStore()
 const { t, te } = useI18n()
@@ -105,7 +105,7 @@ const blur = (event: KeyboardEvent) => (event.target as HTMLInputElement).blur()
 
 <template>
   <SettingsCard v-if="draft" :title="t('rules.title')" class="@container" data-testid="rules">
-    <p class="mt-1.5 mb-1 text-xs text-t3">{{ t(endpoint ? 'endpoints.rulesHint' : 'rules.hint') }}</p>
+    <p class="mt-1.5 mb-1 text-xs text-t3">{{ t(explicitOnly ? 'endpoints.wireGuardRulesHint' : endpoint ? 'endpoints.rulesHint' : 'rules.hint') }}</p>
     <!-- Two lines in a narrow card too: the kind and «Where» first, the value and «Add» under them. -->
     <div
       v-if="!locked"
@@ -166,7 +166,7 @@ const blur = (event: KeyboardEvent) => (event.target as HTMLInputElement).blur()
       <span class="truncate pl-[11px] text-[12.5px]">{{ t('action.endpoint') }}</span>
       <span /><span /><span />
     </div>
-    <div v-if="endpoint" :class="['grid items-center gap-2 border-t border-line py-1.5 text-t3', columns]" data-testid="rule-networks">
+    <div v-if="endpoint && !explicitOnly" :class="['grid items-center gap-2 border-t border-line py-1.5 text-t3', columns]" data-testid="rule-networks">
       <span />
       <span class="flex items-center gap-1.5"><Lock class="size-3.5" />{{ t('endpoints.networks') }}</span>
       <span :class="['truncate text-[12.5px]', valueCell]" v-tooltip.cut="t('endpoints.networksValue')">{{ t('endpoints.networksValue') }}</span>

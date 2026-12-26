@@ -24,6 +24,7 @@ import (
 	"PorosCore/config"
 	"PorosCore/internal/boxbox"
 	"PorosCore/internal/boxmain"
+	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/marker"
 	"PorosCore/internal/netmon"
 	"PorosCore/internal/network"
@@ -56,10 +57,13 @@ func singBoxLogLevel(debug bool) string {
 type connection struct {
 	// mu guards state, serial and cancelStart. A newer start or a stop raises serial and cancels the start that
 	// runs, and a request that is no longer the last one leaves the state to the one that is.
-	mu          sync.Mutex
-	state       ConnectionState
-	serial      uint64
-	cancelStart context.CancelFunc
+	mu           sync.Mutex
+	state        ConnectionState
+	serial       uint64
+	resumeServer string
+	installing   bool
+	cancelStart  context.CancelFunc
+	login        *pendingLogin
 	// lifecycle runs one start or stop at a time and guards running.
 	lifecycle sync.Mutex
 	running   *runningConnection
@@ -84,6 +88,8 @@ type runningConnection struct {
 	// iface is the interface Xray's sockets are bound to.
 	iface string
 	tun   bool
+	// A recovery file may already exist after a partial or unconfirmed proxy change.
+	systemProxy bool
 	// refusing is the refusal of the kill switch, which has no server.
 	refusing bool
 	// stopTraffic ends the speed and delay reports.
@@ -173,6 +179,10 @@ func (e *Engine) setState(state ConnectionState) {
 // StartConnection connects with the current settings in the background; a running connection is replaced.
 func (e *Engine) StartConnection() (ConnectionState, error) {
 	e.conn.mu.Lock()
+	if e.conn.installing {
+		e.conn.mu.Unlock()
+		return ConnectionState{}, jsonrpc.Failed(ReasonUpdateInstalling, "Poros is installing an update")
+	}
 	serial := e.nextRequest()
 	ctx, cancel := context.WithCancel(context.Background())
 	e.conn.cancelStart = cancel
@@ -186,6 +196,7 @@ func (e *Engine) StartConnection() (ConnectionState, error) {
 // nextRequest makes a request the last one and cancels a start that runs; the caller holds conn.mu.
 func (e *Engine) nextRequest() uint64 {
 	e.conn.serial++
+	e.conn.resumeServer = ""
 	if e.conn.cancelStart != nil {
 		e.conn.cancelStart()
 		e.conn.cancelStart = nil
@@ -201,6 +212,7 @@ func (e *Engine) StopConnection() (ConnectionState, error) {
 	if active {
 		state := e.conn.state
 		state.State = ConnectionStopping
+		state.Login = nil
 		e.setState(state)
 	}
 	state := e.conn.state
@@ -218,8 +230,11 @@ func (e *Engine) runStart(ctx context.Context, serial uint64) {
 	}
 	// The kill switch keeps the system proxy through a reconnect: in between, programs are refused, not let out.
 	held := e.KillSwitchState().On
-	settings, _ := e.Settings()
-	stopErr := e.stopRunning(settings.KillSwitch == KillSwitchConnected || settings.KillSwitch == KillSwitchAlways)
+	var stopErr error
+	if e.conn.running != nil || e.sysProxy.Active() {
+		settings, _ := e.Settings()
+		stopErr = e.stopRunning(settings.KillSwitch == KillSwitchConnected)
+	}
 	began := time.Now()
 	state, err := e.startRunning(ctx)
 	if err == nil && stopErr != nil {
@@ -264,18 +279,14 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 		return
 	}
 	state := ConnectionState{State: ConnectionIdle}
-	// In the always mode the refusal takes the connection's place; otherwise everything goes.
-	var err error
 	settings, _ := e.Settings()
-	if settings.KillSwitch == KillSwitchAlways {
-		err = e.stopRunning(true)
-		e.startRefusal(settings)
-	} else {
-		err = e.releaseKillSwitch()
-		e.syncStandby(settings)
-	}
+	err := e.releaseKillSwitch()
+	e.syncStandby(settings)
 	if err != nil {
 		state.Error, state.ErrorText = ReasonStopTimeout, err.Error()
+		if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
+			state.Error = ReasonKillSwitchReleaseFailed
+		}
 		log.Printf("connection: stop: %v", err)
 	}
 	e.conn.mu.Lock()
@@ -297,6 +308,9 @@ func (e *Engine) isLatest(serial uint64) bool {
 // startRunning brings a connection up; the caller holds the lifecycle and nothing runs. Cancelling ctx stops it at
 // the next step: sing-box opening the TUN cannot be interrupted, so what it opened is closed again.
 func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
+	if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
+		return ConnectionState{}, failure(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
+	}
 	// Keep the settings snapshot and its event ordered with settings.changed.
 	e.writeMu.Lock()
 	settings, err := e.Settings()
@@ -318,13 +332,8 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if settings.SystemProxy && !e.sysProxy.Supported() {
 		return ConnectionState{}, failure(ReasonSystemProxyUnavailable, "the system proxy is not available in this session")
 	}
-	// The connected mode has no block between Stop and Start. Confirm it before looking up
-	// the server or waiting for adapter cleanup, without blocking a different Poros's TUN.
-	if settings.Tun && settings.KillSwitch == KillSwitchConnected && (elevated() || e.helperGuard()) {
-		if marker.Taken(marker.Tun) {
-			return ConnectionState{}, tunTaken()
-		}
-		if err = e.armBlock(); err != nil {
+	if settings.Tun && settings.KillSwitch == KillSwitchConnected && (elevated() || e.helperGuard()) && !e.mayNeedBrowserLogin() {
+		if err = e.armBeforeTunnel(); err != nil {
 			return ConnectionState{}, err
 		}
 	}
@@ -363,6 +372,12 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	}
 	if settings.Tun && windowsTun && !elevated() {
 		return ConnectionState{}, failure(ReasonNeedsElevation, "TUN needs administrator rights")
+	}
+	// Only the local profile selection precedes this point. Before any DNS lookup
+	// or adapter cleanup, finish explicit F5 sign-ins and confirm the TUN block.
+	logins, err := e.prepareLogins(ctx, settings, config.F5Gateways(server, links, endpoints))
+	if err != nil {
+		return ConnectionState{}, err
 	}
 	tune := tuningOf(settings)
 	entry := config.Entry(server, links)
@@ -503,6 +518,9 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if err != nil {
 		return ConnectionState{}, failure(ReasonStartFailed, "%v", err)
 	}
+	if err = logins.apply(&configs.SingBox); err != nil {
+		return ConnectionState{}, err
+	}
 	singBox, err := configs.SingBoxJSON()
 	if err != nil {
 		return ConnectionState{}, err
@@ -581,10 +599,8 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	e.conn.tracker.Store(tracker)
 	e.conn.history.Store(history)
 	e.conn.onXray.Store(configs.Xray != nil)
-	e.setGuarding(guarded, settings.Tun)
-	if !settings.Tun {
-		// A block for the TUN of before is no longer needed: without the TUN the kill switch is the system proxy.
-		e.disarmBlock()
+	if settings.Tun {
+		e.setGuarding(guarded, true)
 	}
 	trafficCtx, stopTraffic := context.WithCancel(context.Background())
 	running.stopTraffic = stopTraffic
@@ -608,14 +624,19 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	go e.pingConnection(trafficCtx, running.box, settings.Server)
 
 	// OpenVPN and OpenConnect refuse connections until their handshake is done: the connection is up only then.
-	if err = probe.AwaitTunnels(ctx, running.box, config.TagProxy); err != nil && ctx.Err() == nil {
+	auth := e.handleF5(logins, settings.Tun)
+	if err = probe.AwaitTunnelsWithAuth(ctx, running.box, config.TagProxy, auth); err != nil && ctx.Err() == nil {
 		_ = e.stopRunning(true)
-		return ConnectionState{}, failure(ReasonStartFailed, "%v", err)
+		return ConnectionState{}, err
 	}
 	// So do the endpoints, and the start fails with the one that did not come up.
 	for i, endpoint := range endpointsOn {
-		if err = probe.AwaitTunnels(ctx, running.box, config.EndpointTag(i)); err != nil && ctx.Err() == nil {
+		if err = probe.AwaitTunnelsWithAuth(ctx, running.box, config.EndpointTag(i), auth); err != nil && ctx.Err() == nil {
 			_ = e.stopRunning(true)
+			var problem connError
+			if errors.As(err, &problem) {
+				return ConnectionState{}, problem
+			}
 			return ConnectionState{}, failure(ReasonEndpointFailed, "%s: %v", endpoint.Profile.Name, err)
 		}
 	}
@@ -624,7 +645,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		return ConnectionState{}, ctx.Err()
 	}
 	state := ConnectionState{State: ConnectionRunning, ServerID: settings.Server, Tun: settings.Tun, Servers: e.serversThrough(settings.Server),
-		Endpoints: preset.Endpoints, Preset: settings.Preset, Since: e.now().UnixMilli()}
+		Endpoints: preset.Endpoints, Preset: settings.Preset}
 	if err = e.syncProxyOf(settings); err != nil {
 		if settings.SystemProxy && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 			stopErr := e.stopRunning(false)
@@ -633,7 +654,8 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
 		log.Printf("connection: system proxy: %v", err)
 	}
-	state.SystemProxy = settings.SystemProxy && err == nil
+	state.SystemProxy = running.systemProxy
+	state.Since = e.now().UnixMilli()
 	return state, nil
 }
 
@@ -653,10 +675,27 @@ func (e *Engine) tellPreset(ctx context.Context, id string) {
 // syncProxyOf points the system proxy at Poros when the settings ask for it and gives it back otherwise. Apply may
 // set some connections before failing on others, and Clear still sees them. The caller holds the lifecycle.
 func (e *Engine) syncProxyOf(settings Settings) error {
+	var err error
 	if settings.SystemProxy {
-		return e.applySystemProxy()
+		err = e.applySystemProxy()
+	} else {
+		err = e.sysProxy.Clear()
 	}
-	return e.sysProxy.Clear()
+	running := e.conn.running
+	running.systemProxy = settings.SystemProxy && err == nil
+	if !running.tun {
+		// Keep any previous block through the handshake and the OS proxy change.
+		// On a cold start, nothing protects System until that change is confirmed.
+		e.setGuarding(running.protects(settings), false)
+		if !settings.Tun && (!settings.SystemProxy || err == nil || settings.KillSwitch == KillSwitchOff) {
+			_ = e.disarmBlock()
+		}
+	}
+	return err
+}
+
+func (r *runningConnection) protects(settings Settings) bool {
+	return settings.KillSwitch == KillSwitchConnected && (r.tun || !settings.SystemProxy || r.systemProxy)
 }
 
 // stopRunning brings the connection or the refusal down, the system proxy first: nothing may lead to a closed
@@ -723,7 +762,7 @@ func (e *Engine) syncSystemProxy() {
 	defer e.conn.lifecycle.Unlock()
 	running := e.conn.running
 	settings, err := e.Settings()
-	if running == nil || err != nil || settings.SystemProxy == e.sysProxy.Active() {
+	if running == nil || err != nil || settings.SystemProxy == running.systemProxy && settings.SystemProxy == e.sysProxy.Active() {
 		return
 	}
 	err = e.syncProxyOf(settings)
@@ -735,7 +774,7 @@ func (e *Engine) syncSystemProxy() {
 	}
 	state := e.ConnectionState()
 	state.Error, state.ErrorText = "", ""
-	state.SystemProxy = settings.SystemProxy && err == nil
+	state.SystemProxy = running.systemProxy
 	if err != nil {
 		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
 	}
@@ -829,13 +868,35 @@ func coreName(onXray bool) string {
 	return "sing-box"
 }
 
+// A clean exit can restore one launch. A failed start, a crash or a later
+// manual stop must never reuse the previous session's intent.
+func (e *Engine) takeResumeServer() error {
+	return e.db.Update(func(tx *bbolt.Tx) error {
+		meta := tx.Bucket(bucketMeta)
+		e.conn.resumeServer = string(meta.Get(keyResumeServer))
+		return meta.Delete(keyResumeServer)
+	})
+}
+
 func (e *Engine) closeConnection() error {
 	e.conn.mu.Lock()
+	state := e.conn.state
 	e.nextRequest()
 	e.conn.mu.Unlock()
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
-	return e.stopRunning(e.ks.handover.Load())
+	handover := e.ks.handover.Load()
+	var err error
+	if !handover && e.conn.running != nil && !e.conn.running.refusing && state.State == ConnectionRunning && state.ServerID != "" {
+		err = e.db.Update(func(tx *bbolt.Tx) error {
+			settings, err := readSettings(tx)
+			if err != nil || !settings.AutoConnect || settings.Server != state.ServerID {
+				return err
+			}
+			return tx.Bucket(bucketMeta).Put(keyResumeServer, []byte(state.ServerID))
+		})
+	}
+	return errors.Join(err, e.stopRunning(handover))
 }
 
 func (e *Engine) serverProfile(id string) (p profile.Profile, found bool, err error) {

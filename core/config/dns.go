@@ -22,7 +22,7 @@ import (
 // remoteDNS reads the remote DNS server of a preset into the dns-remote server, dialed through the server. A name
 // in its address is resolved with the DNS of direct traffic: the remote one cannot resolve its own address.
 func remoteDNS(text string) (option.DNSServerOptions, error) {
-	return dnsServer(text, TagDNSRemote, option.DialerOptions{Detour: TagProxy}, TagDNSDirect)
+	return dnsServer(text, TagDNSRemote, option.DialerOptions{Detour: option.OutboundReference{Tag: TagProxy}}, TagDNSDirect)
 }
 
 // directDNS reads the direct DNS server of a preset into the dns-direct server, dialed past the server. A name in

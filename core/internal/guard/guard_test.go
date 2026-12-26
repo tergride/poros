@@ -5,9 +5,7 @@ package guard
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"io"
-	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -16,25 +14,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestGuardImageAfterUpdate(t *testing.T) {
+func TestGuardRequiresCurrentExecutable(t *testing.T) {
 	const self = `C:\Poros\PorosCore.exe`
-	for _, tt := range []struct {
-		image    string
-		outdated bool
-		valid    bool
-	}{
-		{self, false, true},
-		{self + ".previous", true, true},
-		{`C:\Poros\update-stage\previous\PorosCore.exe`, true, true},
-		{`c:\poros\UPDATE-STAGE\previous\poroscore.exe`, true, true},
-		{`C:\Other\update-stage\previous\PorosCore.exe`, false, false},
-		{`C:\Poros\update-stage\incoming\PorosCore.exe`, false, false},
-		{`C:\Poros\update-stage\previous\other.exe`, false, false},
-		{self + ".previous.exe", false, false},
-	} {
-		outdated, err := verifyImage(self, tt.image)
-		if (err == nil) != tt.valid || outdated != tt.outdated {
-			t.Errorf("%s: outdated %v, error %v", tt.image, outdated, err)
+	if err := verifyImage(self, `C:\POROS\PorosCore.exe`); err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range []string{self + ".previous", `C:\Poros\update-stage\previous\PorosCore.exe`, `C:\Other\PorosCore.exe`} {
+		if err := verifyImage(self, image); err == nil {
+			t.Errorf("trusted another executable: %s", image)
 		}
 	}
 }
@@ -42,7 +29,7 @@ func TestGuardImageAfterUpdate(t *testing.T) {
 func TestOptions(t *testing.T) {
 	want := options{
 		hostPID: 42, hostUser: "S-1-5-21-1-2-3-1001", logPath: `C:\Poros Data\logs\guard.log`,
-		config: Config{AllowLAN: true, TunName: "poros-net"}, replace: true,
+		config: Config{AllowLAN: true, TunName: "poros-net"},
 	}
 	args := want.args()
 	if args[0] != "--guard" {
@@ -52,11 +39,11 @@ func TestOptions(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("parseOptions(%q) = %+v, %v", args, got, err)
 	}
-	want.replace, want.standby = false, true
+	want.standby = true
 	if got, err := parseOptions(want.args()[1:]); err != nil || got != want {
 		t.Fatalf("standby options: %+v, %v", got, err)
 	}
-	for _, bad := range [][]string{{}, {"--host-pid", "0"}, {"--host-pid", "x"}, {"--host-pid", "1", "--other"}, {"--host-pid", "1", "--replace", "--standby"}} {
+	for _, bad := range [][]string{{}, {"--host-pid", "0"}, {"--host-pid", "x"}, {"--host-pid", "1", "--other"}, {"--host-pid", "1", "--replace"}} {
 		if _, err := parseOptions(bad); ErrorCode(err) != CodeConfig {
 			t.Errorf("parseOptions(%q): %v, want a %s error", bad, err, CodeConfig)
 		}
@@ -139,16 +126,10 @@ type served struct {
 	events  chan Event
 	stop    chan string
 	exit    chan int
-	// window is closed when the window goes; processes are what the guard may follow, by PID; wait is how long the
-	// block waits for the next window.
-	window    chan struct{}
-	processes map[int]chan struct{}
-	wait      time.Duration
+	window  chan struct{}
 }
 
-// startServe runs the guard's pipe with a block that only counts how often it was turned off. The test runs
-// without rights, so its pipe gives this account everything the guard's gives administrators. The window and the
-// processes are channels the test closes; the pipe of a window is the test's pipe with its PID.
+// The fake backend counts disarms and a channel stands in for the window.
 func startServe(t *testing.T) served {
 	t.Helper()
 	b := make([]byte, 8)
@@ -160,42 +141,15 @@ func startServe(t *testing.T) served {
 	s := served{
 		name: `\\.\pipe\poros-guard-test-` + hex.EncodeToString(b), backend: &fakeBackend{},
 		events: make(chan Event, 1), stop: make(chan string, 1), exit: make(chan int, 1),
-		window: make(chan struct{}), processes: map[int]chan struct{}{7: make(chan struct{}), 8: make(chan struct{})},
-		wait: 300 * time.Millisecond,
+		window: make(chan struct{}),
 	}
 	sddl := "D:P(A;;GA;;;" + user.User.Sid.String() + ")"
 	listener, err := listen(s.name, sddl)
 	if err != nil {
 		t.Fatal(err)
 	}
-	place := hosts{
-		window: s.window,
-		open: func(pid int) (<-chan struct{}, error) {
-			if gone, ok := s.processes[pid]; ok {
-				return gone, nil
-			}
-			return nil, newError(CodeConfig, "the process %d is no program of this Poros", pid)
-		},
-		listen: func(pid int) (net.Listener, error) { return listen(s.pipeOf(pid), sddl) },
-		wait:   s.wait,
-	}
-	go func() { s.exit <- serve(s.backend, listener, s.events, s.stop, place) }()
+	go func() { s.exit <- serve(s.backend, listener, s.events, s.stop, s.window) }()
 	return s
-}
-
-func (s served) pipeOf(window int) string { return fmt.Sprintf("%s-%d", s.name, window) }
-
-// running tells that the guard holds its block a while after.
-func (s served) running(t *testing.T, what string) {
-	t.Helper()
-	select {
-	case <-s.exit:
-		t.Fatalf("%s: the guard exited", what)
-	case <-time.After(100 * time.Millisecond):
-	}
-	if s.backend.count() != 0 {
-		t.Fatalf("%s: the block went off", what)
-	}
 }
 
 func (s served) join(t *testing.T) *Link {
@@ -280,84 +234,6 @@ func TestTheWindowGoing(t *testing.T) {
 	lost(t, link)
 	if link.Reason() != "" {
 		t.Errorf("a block turned off is no failure: %q", link.Reason())
-	}
-}
-
-// Across an update the block outlives the window and then the updater, and the window the updater started takes it:
-// it is found by that window from then on, and goes with it.
-func TestTheBlockGoesOnAcrossAnUpdate(t *testing.T) {
-	s := startServe(t)
-	old := s.join(t)
-	if err := old.KeepFor(9); ErrorCode(err) != CodeConfig {
-		t.Fatalf("a process that is no program of this Poros: %v", err)
-	}
-	if err := old.KeepFor(7); err != nil {
-		t.Fatalf("KeepFor: %v", err)
-	}
-	old.Close()
-	close(s.window)
-	s.running(t, "the window went while the update installs")
-	close(s.processes[7])
-	s.running(t, "the updater is done")
-
-	next, err := adopt(s.name, 8)
-	if err != nil || next == nil {
-		t.Fatalf("adopt: %v, %v", next, err)
-	}
-	defer next.Close()
-	time.Sleep(2 * s.wait)
-	s.running(t, "the next window took the block")
-	joined, err := dial(s.pipeOf(8))
-	if err != nil || joined == nil {
-		t.Fatalf("a core of the next window finds the block: %v, %v", joined, err)
-	}
-	defer joined.Close()
-
-	close(s.processes[8])
-	if code := s.exitCode(t); code != 0 || s.backend.count() != 1 {
-		t.Errorf("the block goes with the next window: exit code %d, disarms %d", code, s.backend.count())
-	}
-	lost(t, next)
-}
-
-// A block that no window takes after the updater is done goes in a while.
-func TestTheBlockGoesWithoutTheNextWindow(t *testing.T) {
-	s := startServe(t)
-	link := s.join(t)
-	if err := link.KeepFor(7); err != nil {
-		t.Fatalf("KeepFor: %v", err)
-	}
-	close(s.processes[7])
-	close(s.window)
-	s.running(t, "the updater and the window are gone")
-	if code := s.exitCode(t); code != 0 || s.backend.count() != 1 {
-		t.Errorf("exit code %d, disarms %d", code, s.backend.count())
-	}
-}
-
-// Only a block that an update hands over goes to another window.
-func TestAdoptNeedsAnUpdate(t *testing.T) {
-	s := startServe(t)
-	if link, err := adopt(s.name, 8); link != nil || ErrorCode(err) != CodeConfig {
-		t.Fatalf("adopt without an update: %v, %v", link, err)
-	}
-	link := s.join(t)
-	defer link.Close()
-	if err := link.ask(lineUpdate + " x"); ErrorCode(err) != CodeConfig {
-		t.Errorf("a request without a PID: %v", err)
-	}
-	close(s.window)
-	if code := s.exitCode(t); code != 0 || s.backend.count() != 1 {
-		t.Errorf("without an update the block goes with the window: exit code %d, disarms %d", code, s.backend.count())
-	}
-}
-
-// A guard that holds its block across an update runs the program file the updater moved away: a core of the next
-// release still joins it, knows it is outdated, and does not keep it for another update.
-func TestTheGuardOfTheReleaseBefore(t *testing.T) {
-	link := &Link{outdated: true}
-	if err := link.KeepFor(7); err == nil {
-		t.Fatal("the block of the release before must go with its window")
 	}
 }
 

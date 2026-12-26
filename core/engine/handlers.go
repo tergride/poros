@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"runtime"
 
+	"github.com/sagernet/bbolt"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/xtls/xray-core/core"
 
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/network"
+	"PorosCore/internal/qr"
 	"PorosCore/profile"
 )
 
@@ -38,11 +40,23 @@ func (e *Engine) helperGuard() bool {
 
 func (e *Engine) Info() AppInfo {
 	helper := network.Status()
+	e.conn.mu.Lock()
+	resume := e.conn.resumeServer
+	e.conn.mu.Unlock()
+	var migrated bool
+	_ = e.db.View(func(tx *bbolt.Tx) error {
+		migrated = tx.Bucket(bucketMeta).Get(keyKillSwitchNotice) != nil
+		return nil
+	})
 	return AppInfo{
+		ResumeServer: resume, KillSwitchMigrated: migrated,
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
 		TunSupported: windowsTun || helper != "", NetworkHelper: helper,
 		HelperGuard: e.helperGuard(), PFReset: e.pfReset(), SystemProxySupported: e.sysProxy.Supported(),
+		ScreenScanSupported:    qr.ScreenSupported,
+		GlobalHotkeysSupported: runtime.GOOS == "windows",
+		URLSchemeSupported:     runtime.GOOS == "windows",
 	}
 }
 
@@ -97,7 +111,12 @@ func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, e
 // Handlers maps the methods of api.go onto the engine.
 func (e *Engine) Handlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
-		MethodAppInfo:             noParams(func() (AppInfo, error) { return e.Info(), nil }),
+		MethodAppInfo: noParams(func() (AppInfo, error) { return e.Info(), nil }),
+		MethodAppAcknowledgeKillSwitch: noParams(func() (any, error) {
+			return nil, e.db.Update(func(tx *bbolt.Tx) error {
+				return tx.Bucket(bucketMeta).Delete(keyKillSwitchNotice)
+			})
+		}),
 		MethodNetworkHelper:       withContext(e.networkHelper),
 		MethodAppHandOver:         noParams(func() (any, error) { e.HandOver(); return nil, nil }),
 		MethodAppDebugInfo:        noParams(e.DebugInfo),
@@ -125,68 +144,70 @@ func (e *Engine) Handlers() map[string]jsonrpc.Handler {
 		MethodServersForms: noParams(func() (ServerForms, error) {
 			return ServerForms{Forms: profile.Forms(), New: profile.NewProfiles()}, nil
 		}),
-		MethodServersCheck:        withParams(e.CheckServer),
-		MethodPresetsList:         noParams(e.Presets),
-		MethodPresetsGet:          withParams(func(p ByID) (PresetCopy, error) { return e.PresetCopy(p.ID) }),
-		MethodPresetsSave:         withParams(e.SavePreset),
-		MethodPresetsRemove:       withParams(func(p ByID) (any, error) { return nil, e.RemovePreset(p.ID) }),
-		MethodPresetsExport:       withParams(func(p ByID) (PresetLink, error) { return e.ExportPreset(p.ID) }),
-		MethodPresetsFile:         withParams(func(p ByID) (PresetFile, error) { return e.ExportPresetFile(p.ID) }),
-		MethodPresetsImport:       withParams(e.ImportPreset),
-		MethodPresetsRead:         withParams(e.ReadPreset),
-		MethodPresetsReplace:      withParams(e.ReplacePreset),
-		MethodPresetsCheck:        withParams(CheckPresetRules),
-		MethodPresetsWriteLists:   withParams(WritePresetLists),
-		MethodPresetsReadLists:    withParams(ReadPresetLists),
-		MethodLinksParse:          withParams(e.ParseLink),
-		MethodServersTest:         withParams(e.TestServers),
-		MethodServersSpeedTest:    withParams(e.SpeedTestServers),
-		MethodServersIPTest:       withParams(e.IPTestServers),
-		MethodServersResolve:      withContext(e.resolveServers),
-		MethodServersClearResults: withParams(func(p ServersQuery) (any, error) { return nil, e.ClearResults(p) }),
-		MethodServersStopTests:    noParams(func() (any, error) { e.tests.stopAll(); return nil, nil }),
-		MethodServersResetTraffic: withParams(func(p ServersQuery) (any, error) { return nil, e.ResetTraffic(p) }),
-		MethodServersClean:        withParams(e.CleanServers),
-		MethodLogsGet:             withParams(e.Logs),
-		MethodConnectionStart:     noParams(e.StartConnection),
-		MethodConnectionStop:      noParams(e.StopConnection),
-		MethodConnectionsList:     noParams(e.Connections),
-		MethodStatsNow:            noParams(e.StatsNow),
-		MethodStatsTraffic:        withParams(e.TrafficHistory),
-		MethodConnectionsClose:    withParams(func(p ByID) (any, error) { return nil, e.CloseConnections(p) }),
-		MethodConnectionState:     noParams(func() (ConnectionState, error) { return e.ConnectionState(), nil }),
-		MethodNetworkCheck:        noParams(e.CheckNetwork),
-		MethodNetworkState:        noParams(func() (NetworkState, error) { return e.NetworkState(), nil }),
-		MethodKillSwitchState:     noParams(func() (KillSwitchState, error) { return e.KillSwitchState(), nil }),
-		MethodCleanupScan:         noParams(func() (CleanupReport, error) { return e.ScanCleanup(), nil }),
-		MethodCleanupRun:          noParams(e.RunCleanup),
-		MethodUpdatesState:        noParams(func() (UpdateState, error) { return e.UpdatesState(), nil }),
-		MethodUpdatesCheck:        noParams(e.CheckUpdates),
-		MethodUpdatesInstall:      noParams(e.InstallUpdate),
-		MethodUpdatesHandOver:     withParams(func(p UpdateHandOver) (any, error) { return nil, e.HandOverUpdate(p.Updater) }),
-		MethodOTPList:             noParams(e.OTPCodes),
-		MethodOTPGet:              withParams(func(p ByID) (OTPEntry, error) { return e.OTPEntry(p.ID) }),
-		MethodOTPParse:            withParams(e.ParseOTP),
-		MethodOTPImport:           withParams(e.ImportOTP),
-		MethodOTPSave:             withParams(e.SaveOTP),
-		MethodOTPRemove:           withParams(func(p ByID) (any, error) { return nil, e.RemoveOTP(p.ID) }),
-		MethodOTPMove:             withParams(func(p OTPMove) (any, error) { return nil, e.MoveOTP(p) }),
-		MethodOTPCode:             withParams(func(p ByID) (OTPCode, error) { return e.OTPCodeNow(p.ID) }),
-		MethodOTPLink:             withParams(func(p ByID) (OTPLink, error) { return e.OTPLink(p.ID) }),
-		MethodQREncode:            withParams(e.EncodeQR),
-		MethodQRScan:              noParams(e.ScanQR),
-		MethodProgramsRunning:     noParams(RunningPrograms),
-		MethodQRRead:              withParams(e.ReadQR),
-		MethodBackupCreate:        withParams(e.CreateBackup),
-		MethodBackupInspect:       withParams(e.InspectBackup),
-		MethodBackupRestore:       withParams(e.RestoreBackup),
-		MethodEndpointsList:       noParams(e.Endpoints),
-		MethodEndpointsGet:        withParams(func(p ByID) (EndpointEntry, error) { return e.EndpointEntry(p.ID) }),
-		MethodEndpointsSave:       withParams(e.SaveEndpoint),
-		MethodEndpointsRemove:     withParams(func(p ByID) (any, error) { return nil, e.RemoveEndpoint(p.ID) }),
-		MethodEndpointsMove:       withParams(func(p EndpointMove) (any, error) { return nil, e.MoveEndpoint(p) }),
-		MethodEndpointsExport:     withParams(e.ExportEndpoint),
-		MethodEndpointsImport:     withParams(e.ImportEndpoint),
+		MethodServersCheck:         withParams(e.CheckServer),
+		MethodPresetsList:          noParams(e.Presets),
+		MethodPresetsGet:           withParams(func(p ByID) (PresetCopy, error) { return e.PresetCopy(p.ID) }),
+		MethodPresetsSave:          withParams(e.SavePreset),
+		MethodPresetsRemove:        withParams(func(p ByID) (any, error) { return nil, e.RemovePreset(p.ID) }),
+		MethodPresetsExport:        withParams(func(p ByID) (PresetLink, error) { return e.ExportPreset(p.ID) }),
+		MethodPresetsFile:          withParams(func(p ByID) (PresetFile, error) { return e.ExportPresetFile(p.ID) }),
+		MethodPresetsImport:        withParams(e.ImportPreset),
+		MethodPresetsRead:          withParams(e.ReadPreset),
+		MethodPresetsReplace:       withParams(e.ReplacePreset),
+		MethodPresetsCheck:         withParams(CheckPresetRules),
+		MethodPresetsWriteLists:    withParams(WritePresetLists),
+		MethodPresetsReadLists:     withParams(ReadPresetLists),
+		MethodLinksParse:           withParams(e.ParseLink),
+		MethodServersTest:          withParams(e.TestServers),
+		MethodServersSpeedTest:     withParams(e.SpeedTestServers),
+		MethodServersIPTest:        withParams(e.IPTestServers),
+		MethodServersResolve:       withContext(e.resolveServers),
+		MethodServersClearResults:  withParams(func(p ServersQuery) (any, error) { return nil, e.ClearResults(p) }),
+		MethodServersStopTests:     noParams(func() (any, error) { e.tests.stopAll(); return nil, nil }),
+		MethodServersResetTraffic:  withParams(func(p ServersQuery) (any, error) { return nil, e.ResetTraffic(p) }),
+		MethodServersClean:         withParams(e.CleanServers),
+		MethodLogsGet:              withParams(e.Logs),
+		MethodConnectionStart:      noParams(e.StartConnection),
+		MethodBrowserLogin:         withParams(e.claimBrowserLogin),
+		MethodBrowserResult:        withParams(e.finishBrowserLogin),
+		MethodConnectionStop:       noParams(e.StopConnection),
+		MethodConnectionsList:      noParams(e.Connections),
+		MethodStatsNow:             noParams(e.StatsNow),
+		MethodStatsTraffic:         withParams(e.TrafficHistory),
+		MethodConnectionsClose:     withParams(func(p ByID) (any, error) { return nil, e.CloseConnections(p) }),
+		MethodConnectionState:      noParams(func() (ConnectionState, error) { return e.ConnectionState(), nil }),
+		MethodNetworkCheck:         noParams(e.CheckNetwork),
+		MethodNetworkState:         noParams(func() (NetworkState, error) { return e.NetworkState(), nil }),
+		MethodKillSwitchState:      noParams(func() (KillSwitchState, error) { return e.KillSwitchState(), nil }),
+		MethodCleanupScan:          noParams(func() (CleanupReport, error) { return e.ScanCleanup(), nil }),
+		MethodCleanupRun:           noParams(e.RunCleanup),
+		MethodUpdatesState:         noParams(func() (UpdateState, error) { return e.UpdatesState(), nil }),
+		MethodUpdatesCheck:         noParams(e.CheckUpdates),
+		MethodUpdatesInstall:       noParams(e.InstallUpdate),
+		MethodUpdatesCancelInstall: noParams(func() (any, error) { e.cancelInstall(); return nil, nil }),
+		MethodOTPList:              noParams(e.OTPCodes),
+		MethodOTPGet:               withParams(func(p ByID) (OTPEntry, error) { return e.OTPEntry(p.ID) }),
+		MethodOTPParse:             withParams(e.ParseOTP),
+		MethodOTPImport:            withParams(e.ImportOTP),
+		MethodOTPSave:              withParams(e.SaveOTP),
+		MethodOTPRemove:            withParams(func(p ByID) (any, error) { return nil, e.RemoveOTP(p.ID) }),
+		MethodOTPMove:              withParams(func(p OTPMove) (any, error) { return nil, e.MoveOTP(p) }),
+		MethodOTPCode:              withParams(func(p ByID) (OTPCode, error) { return e.OTPCodeNow(p.ID) }),
+		MethodOTPLink:              withParams(func(p ByID) (OTPLink, error) { return e.OTPLink(p.ID) }),
+		MethodQREncode:             withParams(e.EncodeQR),
+		MethodQRScan:               noParams(e.ScanQR),
+		MethodProgramsRunning:      noParams(RunningPrograms),
+		MethodQRRead:               withParams(e.ReadQR),
+		MethodBackupCreate:         withParams(e.CreateBackup),
+		MethodBackupInspect:        withParams(e.InspectBackup),
+		MethodBackupRestore:        withParams(e.RestoreBackup),
+		MethodEndpointsList:        noParams(e.Endpoints),
+		MethodEndpointsGet:         withParams(func(p ByID) (EndpointEntry, error) { return e.EndpointEntry(p.ID) }),
+		MethodEndpointsSave:        withParams(e.SaveEndpoint),
+		MethodEndpointsRemove:      withParams(func(p ByID) (any, error) { return nil, e.RemoveEndpoint(p.ID) }),
+		MethodEndpointsMove:        withParams(func(p EndpointMove) (any, error) { return nil, e.MoveEndpoint(p) }),
+		MethodEndpointsExport:      withParams(e.ExportEndpoint),
+		MethodEndpointsImport:      withParams(e.ImportEndpoint),
 	}
 }
 

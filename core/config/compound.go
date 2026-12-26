@@ -5,7 +5,6 @@ import (
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"strconv"
 	"sync"
 
@@ -39,17 +38,14 @@ func (b boxServer) dialer() any {
 	return b.outbounds[len(b.outbounds)-1].Options
 }
 
-// setDetour dials through another outbound: every sing-box option struct embeds DialerOptions.
 func setDetour(options any, detour string) error {
-	value := reflect.ValueOf(options)
-	if value.Kind() == reflect.Pointer {
-		value = value.Elem()
-	}
-	field := value.FieldByName("DialerOptions")
-	if !field.IsValid() {
+	wrapper, ok := options.(option.DialerOptionsWrapper)
+	if !ok {
 		return fmt.Errorf("a %T cannot be dialled through another server", options)
 	}
-	field.FieldByName("Detour").SetString(detour)
+	dialer := wrapper.TakeDialerOptions()
+	dialer.Detour = option.OutboundReference{Tag: detour}
+	wrapper.ReplaceDialerOptions(dialer)
 	return nil
 }
 
@@ -75,6 +71,8 @@ func chainServer(links []profile.Profile, tag string, entry *option.Outbound, tu
 			return boxServer{}, profile.NewProblem(profile.ProblemChainInChain, "a chain cannot hold another chain").In("chain.servers").AsUnsupported()
 		case link.Type == profile.TypeDirect:
 			return boxServer{}, profile.NewProblem(profile.ProblemChainDirect, "a chain goes through servers, and Direct is none").In("chain.servers").AsUnsupported()
+		case i > 0 && link.OpenConnect != nil && link.OpenConnect.SAML:
+			return boxServer{}, profile.NewProblem(profile.ProblemF5SAML, "F5 browser login requires a direct gateway").In("openconnect.saml").AsUnsupported()
 		case link.VLESS != nil && link.VLESS.NeedsXray():
 			return boxServer{}, profile.NewProblem(profile.ProblemChainXray, "a server only Xray runs can be only the first in a chain: Xray dials the network itself").In("chain.servers").AsUnsupported()
 		default:
@@ -115,6 +113,13 @@ func customServer(raw stdjson.RawMessage, tag string) (boxServer, error) {
 	}
 	if err := stdjson.Unmarshal(raw, &head); err != nil {
 		return boxServer{}, profile.NewProblem(profile.ProblemNotJSONObject, "the custom outbound is not a JSON object").In("custom.json")
+	}
+	if head.Type == C.TypeMASQUEClient {
+		var err error
+		raw, err = profile.MASQUEOptions(raw)
+		if err != nil {
+			return boxServer{}, profile.NewProblem(profile.ProblemSingBoxRefused, "invalid MASQUE options: %v", err).In("custom.json").About(err)
+		}
 	}
 	ctx := include.Context(context.Background())
 	if endpointTypes()[head.Type] {

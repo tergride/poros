@@ -25,7 +25,6 @@ var singBoxParsers = map[string]func(json.RawMessage) (Profile, error){
 	TypeSOCKS:        singBoxSOCKSOutbound,
 	TypeHTTP:         singBoxHTTPOutbound,
 	TypeAnyTLS:       singBoxAnyTLSOutbound,
-	TypeWireGuard:    singBoxWireGuardOutbound,
 	TypeHysteria:     singBoxHysteriaOutbound,
 	TypeNaive:        singBoxNaiveOutbound,
 	TypeSSH:          singBoxSSHOutbound,
@@ -38,19 +37,19 @@ var singBoxParsers = map[string]func(json.RawMessage) (Profile, error){
 // singBoxOutbound reads one outbound or endpoint of a sing-box config. What is not an object is left out.
 // A plain field of the wrong type makes the entry broken, as sing-box would refuse it too; only the
 // shapes sing-box itself lets vary are lenient.
-func singBoxOutbound(raw json.RawMessage) (p Profile, tag string, proxy bool, err error) {
+func singBoxOutbound(raw json.RawMessage) (servers serverSet, tag string) {
 	return singBoxConfigOutbound(raw, nil)
 }
 
 // singBoxConfigOutbound reads an outbound of a whole config, whose ShadowTLS outbounds shadowTLS holds by tag. A
 // ShadowTLS outbound is part of the Shadowsocks server that goes through it, not a server of its own.
-func singBoxConfigOutbound(raw json.RawMessage, shadowTLS map[string]json.RawMessage) (p Profile, tag string, proxy bool, err error) {
+func singBoxConfigOutbound(raw json.RawMessage, shadowTLS map[string]json.RawMessage) (servers serverSet, tag string) {
 	var head struct {
 		Type any `json:"type"`
 		Tag  any `json:"tag"`
 	}
 	if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &head) != nil {
-		return Profile{}, "", false, nil
+		return serverSet{}, ""
 	}
 	tag, _ = head.Tag.(string)
 	tag = strings.TrimSpace(tag)
@@ -58,32 +57,32 @@ func singBoxConfigOutbound(raw json.RawMessage, shadowTLS map[string]json.RawMes
 	// sing-box matches types exactly; a capitalised one is still clear.
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	if slices.Contains(singBoxInfraTypes, kind) {
-		return Profile{}, tag, false, nil
+		return serverSet{}, tag
 	}
 	if kind == "" {
-		return Profile{}, tag, true, errors.New("the sing-box outbound has no type")
+		return oneServer(Profile{}, errors.New("the sing-box outbound has no type")), tag
 	}
 	if kind == "shadowtls" {
-		return Profile{}, tag, false, nil
+		return serverSet{}, tag
+	}
+	if kind == TypeWireGuard {
+		return singBoxWireGuardOutbound(raw), tag
 	}
 	if kind == TypeShadowsocks {
 		var detour struct {
-			Detour string `json:"detour"`
+			Detour singBoxDetour `json:"detour"`
 		}
-		_ = json.Unmarshal(raw, &detour)
-		if through, ok := shadowTLS[strings.TrimSpace(detour.Detour)]; ok {
-			p, err = singBoxShadowsocksOverShadowTLS(raw, through)
-			return p, tag, true, err
+		if json.Unmarshal(raw, &detour) == nil && !detour.Detour.parameters && detour.Detour.tag != "" {
+			if through, ok := shadowTLS[detour.Detour.tag]; ok {
+				return oneServer(singBoxShadowsocksOverShadowTLS(raw, through)), tag
+			}
 		}
 	}
 	parse, ok := singBoxParsers[kind]
 	if !ok {
-		return Profile{}, tag, true, unsupported("the sing-box type %q is not supported", kind)
+		return oneServer(Profile{}, unsupported("the sing-box type %q is not supported", kind)), tag
 	}
-	if p, err = parse(raw); err != nil {
-		return Profile{}, tag, true, err
-	}
-	return p, tag, true, nil
+	return oneServer(parse(raw)), tag
 }
 
 // singBoxDecode fills one of the option structs. Its errors name the field, never the value: it may be a password.
@@ -172,15 +171,42 @@ func singBoxCount(value int) int {
 	return min(max(value, 0), math.MaxInt32)
 }
 
+// A parameterized reference can select a particular peer. Never flatten one to a plain tag.
+type singBoxDetour struct {
+	tag        string
+	parameters bool
+}
+
+func (d *singBoxDetour) UnmarshalJSON(raw []byte) error {
+	var tag string
+	fields := jsonFields(raw)
+	if fields == nil {
+		if err := json.Unmarshal(raw, &tag); err != nil {
+			return err
+		}
+	} else if json.Unmarshal(fields["tag"], &tag) != nil || strings.TrimSpace(tag) == "" {
+		return errors.New("missing outbound reference tag")
+	}
+	*d = singBoxDetour{tag: strings.TrimSpace(tag), parameters: len(fields) > 1}
+	return nil
+}
+
 type singBoxServerOptions struct {
-	Detour     string `json:"detour"`
-	Server     string `json:"server"`
-	ServerPort int    `json:"server_port"`
+	Detour     singBoxDetour `json:"detour"`
+	Server     string        `json:"server"`
+	ServerPort int           `json:"server_port"`
+}
+
+func (o singBoxServerOptions) checkDetour() error {
+	if o.Detour.tag != "" {
+		return unsupported("the server is reached through the outbound %q, and chains are not supported", o.Detour.tag)
+	}
+	return nil
 }
 
 func (o singBoxServerOptions) profile(kind string) (Profile, error) {
-	if detour := strings.TrimSpace(o.Detour); detour != "" {
-		return Profile{}, unsupported("the server is reached through the outbound %q, and chains are not supported", detour)
+	if err := o.checkDetour(); err != nil {
+		return Profile{}, err
 	}
 	host := strings.TrimSpace(o.Server)
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
@@ -777,6 +803,7 @@ func (r *singBoxReserved) UnmarshalJSON(data []byte) error {
 }
 
 type singBoxWireGuardPeer struct {
+	Tag                 string          `json:"tag"`
 	Address             string          `json:"address"`
 	Port                int             `json:"port"`
 	PublicKey           string          `json:"public_key"`
@@ -789,45 +816,51 @@ type singBoxWireGuardPeer struct {
 // peer at the top: server, local_address, peer_public_key.
 type singBoxWireGuardOptions struct {
 	singBoxServerOptions
-	Address       singBoxList            `json:"address"`
-	LocalAddress  singBoxList            `json:"local_address"`
-	PrivateKey    string                 `json:"private_key"`
-	PeerPublicKey string                 `json:"peer_public_key"`
-	PreSharedKey  string                 `json:"pre_shared_key"`
-	Reserved      singBoxReserved        `json:"reserved"`
-	MTU           int                    `json:"mtu"`
-	Peers         []singBoxWireGuardPeer `json:"peers"`
+	Address       singBoxList       `json:"address"`
+	LocalAddress  singBoxList       `json:"local_address"`
+	PrivateKey    string            `json:"private_key"`
+	PeerPublicKey string            `json:"peer_public_key"`
+	PreSharedKey  string            `json:"pre_shared_key"`
+	Reserved      singBoxReserved   `json:"reserved"`
+	MTU           int               `json:"mtu"`
+	Peers         []json.RawMessage `json:"peers"`
 }
 
-func singBoxWireGuardOutbound(raw json.RawMessage) (Profile, error) {
+func singBoxWireGuardOutbound(raw json.RawMessage) serverSet {
 	var o singBoxWireGuardOptions
 	if err := singBoxDecode(raw, &o); err != nil {
-		return Profile{}, err
+		return oneServer(Profile{}, err)
 	}
-	w := &WireGuard{
-		PrivateKey:    strings.TrimSpace(o.PrivateKey),
-		PeerPublicKey: strings.TrimSpace(o.PeerPublicKey),
-		PreSharedKey:  strings.TrimSpace(o.PreSharedKey),
-		Reserved:      o.Reserved,
-		MTU:           singBoxCount(o.MTU),
+	if err := o.checkDetour(); err != nil {
+		return oneServer(Profile{}, err)
 	}
-	if len(o.Peers) > 0 {
-		peer := o.Peers[0]
-		o.Server, o.ServerPort = peer.Address, peer.Port
+	addresses, err := wireGuardAddresses(append(o.Address, o.LocalAddress...))
+	if err != nil {
+		return oneServer(Profile{}, err)
+	}
+	tunnel := WireGuard{PrivateKey: strings.TrimSpace(o.PrivateKey), Address: addresses, MTU: singBoxCount(o.MTU)}
+	if len(o.Peers) == 0 {
+		p, err := o.profile(TypeWireGuard)
+		tunnel.PeerPublicKey = strings.TrimSpace(o.PeerPublicKey)
+		tunnel.PreSharedKey = strings.TrimSpace(o.PreSharedKey)
+		tunnel.Reserved = o.Reserved
+		p.WireGuard = &tunnel
+		return oneServer(p, err)
+	}
+	return wireGuardPeers(tunnel, len(o.Peers), func(i int, w *WireGuard) (Profile, error) {
+		var peer singBoxWireGuardPeer
+		if err := singBoxDecode(o.Peers[i], &peer); err != nil {
+			return Profile{}, err
+		}
+		server := singBoxServerOptions{Server: peer.Address, ServerPort: peer.Port}
+		p, err := server.profile(TypeWireGuard)
+		p.Name = strings.TrimSpace(peer.Tag)
 		w.PeerPublicKey = strings.TrimSpace(peer.PublicKey)
 		w.PreSharedKey = strings.TrimSpace(peer.PreSharedKey)
 		w.PersistentKeepalive = singBoxCount(peer.PersistentKeepalive)
 		w.Reserved = peer.Reserved
-	}
-	p, err := o.profile(TypeWireGuard)
-	if err != nil {
-		return Profile{}, err
-	}
-	if w.Address, err = wireGuardAddresses(append(o.Address, o.LocalAddress...)); err != nil {
-		return Profile{}, err
-	}
-	p.WireGuard = w
-	return p, nil
+		return p, err
+	})
 }
 
 type singBoxHysteriaOptions struct {
@@ -1014,8 +1047,8 @@ func singBoxShadowsocksOverShadowTLS(raw, shadowTLS json.RawMessage) (Profile, e
 	if err != nil {
 		return Profile{}, err
 	}
-	if o.Detour != "" {
-		return Profile{}, unsupported("the server is reached through the outbound %q, and chains are not supported", o.Detour)
+	if err := o.checkDetour(); err != nil {
+		return Profile{}, err
 	}
 	tls, err := singBoxTLS(o.TLS, true)
 	if err != nil {
@@ -1188,8 +1221,7 @@ func singBoxOpenVPNEndpoint(raw json.RawMessage) (Profile, error) {
 }
 
 type singBoxOpenConnectOptions struct {
-	Detour    string `json:"detour"`
-	Server    string `json:"server"`
+	singBoxServerOptions
 	Flavor    string `json:"flavor"`
 	Username  string `json:"username"`
 	Password  string `json:"password"`
@@ -1221,8 +1253,8 @@ func singBoxOpenConnectEndpoint(raw json.RawMessage) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	if detour := strings.TrimSpace(o.Detour); detour != "" {
-		return Profile{}, unsupported("the server is reached through the outbound %q, and chains are not supported", detour)
+	if err := o.checkDetour(); err != nil {
+		return Profile{}, err
 	}
 	p.OpenConnect = &OpenConnect{
 		Flavor:          strings.ToLower(strings.TrimSpace(o.Flavor)),
@@ -1267,16 +1299,48 @@ func openConnectGateway(server string) (Profile, string, error) {
 
 type singBoxMASQUEOptions struct {
 	singBoxServerOptions
-	Username string             `json:"username"`
-	Password string             `json:"password"`
-	Path     string             `json:"path"`
-	Headers  singBoxHeaders     `json:"headers"`
-	Version  int                `json:"version"`
-	MTU      int                `json:"mtu"`
-	TLS      *singBoxTLSOptions `json:"tls"`
+	DisableCapsuleContextID bool               `json:"disable_capsule_context_id"`
+	Username                string             `json:"username"`
+	Password                string             `json:"password"`
+	Path                    string             `json:"path"`
+	Headers                 singBoxHeaders     `json:"headers"`
+	Version                 int                `json:"version"`
+	MTU                     int                `json:"mtu"`
+	TLS                     *singBoxTLSOptions `json:"tls"`
+}
+
+// MASQUEOptions converts the inverted flag used before sing-box 1.15 beta 5. Custom
+// endpoints keep their original JSON, including fields outside the profile model.
+func MASQUEOptions(raw json.RawMessage) (json.RawMessage, error) {
+	fields := jsonFields(raw)
+	old, ok := fields["capsule_include_context_id"]
+	if !ok {
+		return raw, nil
+	}
+	var include, disable *bool
+	if json.Unmarshal(old, &include) != nil {
+		return nil, errors.New("the sing-box option capsule_include_context_id has the wrong type")
+	}
+	if value, ok := fields["disable_capsule_context_id"]; ok {
+		if json.Unmarshal(value, &disable) != nil {
+			return nil, errors.New("the sing-box option disable_capsule_context_id has the wrong type")
+		}
+		if include != nil && disable != nil && *include == *disable {
+			return nil, errors.New("the MASQUE capsule context ID options conflict")
+		}
+	}
+	delete(fields, "capsule_include_context_id")
+	if include != nil {
+		fields["disable_capsule_context_id"], _ = json.Marshal(!*include)
+	}
+	return json.Marshal(fields)
 }
 
 func singBoxMASQUEEndpoint(raw json.RawMessage) (Profile, error) {
+	raw, err := MASQUEOptions(raw)
+	if err != nil {
+		return Profile{}, err
+	}
 	var o singBoxMASQUEOptions
 	if err := singBoxDecode(raw, &o); err != nil {
 		return Profile{}, err
@@ -1289,6 +1353,7 @@ func singBoxMASQUEEndpoint(raw json.RawMessage) (Profile, error) {
 		return Profile{}, err
 	}
 	m := &MASQUE{Username: o.Username, Password: o.Password, Path: o.Path, Headers: o.Headers.first(), Version: o.Version, MTU: singBoxCount(o.MTU)}
+	m.DisableCapsuleContextID = o.DisableCapsuleContextID
 	if m.TLS, err = singBoxTLS(o.TLS, true); err != nil {
 		return Profile{}, err
 	}

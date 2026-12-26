@@ -324,7 +324,10 @@ func tunnelEndpoints(i Box, tag string) []adapter.Endpoint {
 	return tunnels
 }
 
-func awaitHandshake(ctx context.Context, tunnel adapter.VPNEndpoint) error {
+// BrowserAuth handles a gateway challenge for a user-initiated connection only.
+type BrowserAuth func(context.Context, string, *adapter.VPNBrowserRequest) (*adapter.VPNBrowserResult, error)
+
+func awaitHandshake(ctx context.Context, tunnel adapter.VPNEndpoint, timer *time.Timer, auth BrowserAuth) error {
 	for {
 		// Subscribed before the snapshot, so a change in between still wakes us.
 		updated := tunnel.StatusUpdated()
@@ -335,10 +338,36 @@ func awaitHandshake(ctx context.Context, tunnel adapter.VPNEndpoint) error {
 		case adapter.VPNStateError:
 			return errors.New(status.Error)
 		case adapter.VPNStateAuthPending:
-			return errors.New("waiting for authentication")
+			challenge := status.AuthChallenge
+			endpoint, ok := tunnel.(adapter.VPNAuthEndpoint)
+			if !ok || auth == nil || challenge.Browser == nil || challenge.ID == "" {
+				return errors.New("waiting for authentication")
+			}
+			// A browser login has its own deadline.
+			loginCtx := ctx
+			if !challenge.Deadline.IsZero() {
+				var cancel context.CancelFunc
+				loginCtx, cancel = context.WithDeadline(ctx, challenge.Deadline)
+				defer cancel()
+			}
+			response, err := auth(loginCtx, tunnel.Tag(), challenge.Browser)
+			if err == nil {
+				err = loginCtx.Err()
+			}
+			if err == nil {
+				err = endpoint.CompleteAuthChallenge(challenge.ID, adapter.VPNAuthResponse{Browser: response})
+			}
+			if err != nil {
+				_ = endpoint.CancelAuthChallenge(challenge.ID)
+				return err
+			}
+			timer.Reset(TunnelHandshakeTimeout)
+			continue
 		}
 		select {
 		case <-updated:
+		case <-timer.C:
+			return fmt.Errorf("handshake: %w", context.DeadlineExceeded)
 		case <-ctx.Done():
 			return fmt.Errorf("handshake: %w", ctx.Err())
 		}
@@ -348,14 +377,18 @@ func awaitHandshake(ctx context.Context, tunnel adapter.VPNEndpoint) error {
 // AwaitTunnels waits for the tunnels behind tag that refuse dials until their handshake completes, OpenVPN and
 // OpenConnect, to come up.
 func AwaitTunnels(ctx context.Context, i Box, tag string) error {
-	ctx, cancel := context.WithTimeout(ctx, TunnelHandshakeTimeout)
-	defer cancel()
+	return AwaitTunnelsWithAuth(ctx, i, tag, nil)
+}
+
+func AwaitTunnelsWithAuth(ctx context.Context, i Box, tag string, auth BrowserAuth) error {
+	timer := time.NewTimer(TunnelHandshakeTimeout)
+	defer timer.Stop()
 	for _, endpoint := range tunnelEndpoints(i, tag) {
 		tunnel, ok := endpoint.(adapter.VPNEndpoint)
 		if !ok {
 			continue
 		}
-		if err := awaitHandshake(ctx, tunnel); err != nil {
+		if err := awaitHandshake(ctx, tunnel, timer, auth); err != nil {
 			return fmt.Errorf("%s: %w", endpoint.Type(), err)
 		}
 	}

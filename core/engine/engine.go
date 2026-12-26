@@ -41,11 +41,8 @@ type Config struct {
 	ForeignUser bool
 	// Guard holds the block of the kill switch; nil has no kill switch.
 	Guard Guard
-	// Window is the PID of the Poros window the core serves, 0 without one: what the kill switch held goes on with
-	// the next core of the same window. PreviousWindow is the window that installed the update this one started
-	// after: what its kill switch held goes on here.
-	Window         int
-	PreviousWindow int
+	// Window identifies the shell across restarts of its core.
+	Window int
 	// UpdateFeed is latest.json of the releases, "" for those of tergride/poros, and UpdateReleases the Atom list
 	// of all of them, pre-releases too, that beta versions come from; ProgramDir is the folder of the programs of
 	// Poros, with updater.exe, "" for the folder of this program.
@@ -151,7 +148,7 @@ func Open(cfg Config) (*Engine, error) {
 		db.Close()
 		return nil, err
 	}
-	if err = dropAdminAutostart(db, cfg.DataDir); err != nil {
+	if err = migrateSettings(db, cfg.DataDir); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -195,7 +192,10 @@ func Open(cfg Config) (*Engine, error) {
 	e.openUpdates(cfg)
 	e.latency.results = map[string]int{}
 	e.results.speed, e.results.ip = map[string]ServerSpeed{}, map[string]ServerIP{}
-	if err = e.loadTraffic(); err != nil {
+	if err = e.loadTraffic(); err == nil {
+		err = e.takeResumeServer()
+	}
+	if err != nil {
 		boxes.Delete(db)
 		db.Close()
 		return nil, err
@@ -207,9 +207,7 @@ func Open(cfg Config) (*Engine, error) {
 		e.sysProxy.OnPending(hook)
 	}
 	// Only now, with the data folder locked: the proxy of another core on the folder is not this one's to clear.
-	// A core of the same window that the kill switch held traffic in left it for this one, and so did the window
-	// that installed an update.
-	e.ks.window, e.ks.previous = cfg.Window, cfg.PreviousWindow
+	e.ks.window = cfg.Window
 	if settings, _ := e.Settings(); e.readMark() && settings.KillSwitch != KillSwitchOff {
 		e.ks.resume = true
 		err = e.sysProxy.Adopt()

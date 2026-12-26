@@ -296,21 +296,15 @@ for (const { lang, locale } of languages) {
         await expect(page.getByTestId('wizard-mode-simple')).toBeVisible()
         await step('wizard-1')
         await next.click()
-        const link = page.getByLabel(s.wizard.subscription.label, { exact: true })
-        await expect(link).toBeVisible()
+        await expect(page.getByTestId('wizard-links')).toBeVisible()
         await step('wizard-2')
+        await page.getByRole('button', { name: s.common.done, exact: true }).click()
+        const link = page.getByLabel(s.add.label, { exact: true })
+        await expect(link).toBeVisible()
+        await step('main-empty')
         await link.fill('https://sub.example.com/u/8f3a2c')
         await link.press('Enter')
-        await expect(page.getByTestId('link-found')).toBeVisible()
-        await step('wizard-2-found')
-        await next.click()
-        await expect(page.getByTestId('wizard-links')).toBeVisible()
-        await step('wizard-3')
-        await next.click()
-        await expect(page.getByRole('radiogroup', { name: s.wizard.steps.routing })).toBeVisible()
-        await step('wizard-4')
-        await page.getByRole('button', { name: s.common.done, exact: true }).click()
-        await expect(page.getByTestId('portal')).toBeVisible()
+        await expect(page.getByTestId('portal-server')).toHaveText('Germany')
       }
 
       /** The large text of «Appearance», which the settings of both modes share. */
@@ -332,7 +326,6 @@ for (const { lang, locale } of languages) {
         await throughWizard(page, !size.large)
         if (size.large) {
           await largeText(page)
-          for (const step of [1, 2, 3, 4]) await visit(page, `/wizard/${step}`)
           await visit(page, '/main', false)
         }
         await check(page, 'main')

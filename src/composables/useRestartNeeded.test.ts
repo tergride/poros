@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { ConnectionRunning, ConnectionStarting, KillSwitchAlways, MethodPresetsSave, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { ConnectionRunning, ConnectionStarting, KillSwitchOff, MethodPresetsSave, MethodSubscriptionsAdd } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 import { useConnect } from './useConnect'
@@ -33,7 +33,7 @@ describe('settings saved under a running connection', () => {
     expect(restart.needed).toBe(false)
 
     // On the fly: no restart is needed for the kill switch or System.
-    await core.updateSettings({ killSwitch: KillSwitchAlways, systemProxy: false })
+    await core.updateSettings({ killSwitch: KillSwitchOff, systemProxy: false })
     expect(restart.needed).toBe(false)
 
     await core.updateSettings({ allowLan: true })

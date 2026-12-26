@@ -11,7 +11,15 @@ import { useConnect } from '@/composables/useConnect'
 import { useProfileActions } from '@/composables/useProfileActions'
 import { sentence, useFailure, useReason } from '@/composables/useReason'
 import { useUpdates } from '@/composables/useUpdates'
-import { GroupManual, ReasonKillSwitchFailed, ReasonKillSwitchNeedsElevation, ReasonKillSwitchTaken, ReasonSecretsLost } from '@/platform/core-types'
+import {
+  ConnectionIdle,
+  GroupManual,
+  ReasonKillSwitchFailed,
+  ReasonKillSwitchNeedsElevation,
+  ReasonKillSwitchReleaseFailed,
+  ReasonKillSwitchTaken,
+  ReasonSecretsLost,
+} from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -31,16 +39,10 @@ const { t } = useI18n()
 // The connection's failure stays until the next start, or until the user closes it.
 const errorClosed = ref('')
 
-// The offer tells what the restart takes away for a moment and what comes back by itself.
-const updateText = computed(() =>
-  [
-    t('updates.ready', { version: core.updates.version }),
-    core.killSwitch.on ? t('updates.killSwitch') : '',
-    core.running ? t('updates.reconnect') : '',
-  ]
-    .filter(Boolean)
-    .join(' '),
-)
+const updateText = computed(() => {
+  const ready = t('updates.ready', { version: core.updates.version })
+  return updates.mustDisconnect ? `${ready} ${t('updates.disconnectHint')}` : ready
+})
 
 async function installUpdate(): Promise<void> {
   try {
@@ -51,7 +53,7 @@ async function installUpdate(): Promise<void> {
 }
 
 // The kill switch has banners of its own; a failed start for its sake is told there, not twice.
-const killSwitchReasons = [ReasonKillSwitchNeedsElevation, ReasonKillSwitchFailed, ReasonKillSwitchTaken]
+const killSwitchReasons = [ReasonKillSwitchNeedsElevation, ReasonKillSwitchFailed, ReasonKillSwitchTaken, ReasonKillSwitchReleaseFailed]
 const killSwitchBroken = computed(() => core.killSwitch.error === ReasonKillSwitchFailed)
 // Another Poros on the computer holds the block of Windows: rights would not help, only its own Stop.
 const killSwitchTaken = computed(() => core.killSwitch.error === ReasonKillSwitchTaken)
@@ -110,6 +112,14 @@ const lostGroup = computed(() => {
     <template #actions>
       <Button size="sm" @click="attempt(() => connect.elevateForKillSwitch())">{{ t('admin.restart') }}</Button>
       <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.killSwitchFailed = false"><X /></Button>
+    </template>
+  </Banner>
+  <Banner v-if="core.killSwitch.error === ReasonKillSwitchReleaseFailed" data-testid="kill-switch-release-failed">
+    {{ sentence(t('reason.kill_switch_release_failed')) }}
+    <template #actions>
+      <Button v-if="core.connection.state === ConnectionIdle" size="sm" :disabled="!core.ready" @click="attempt(() => connect.stop())">
+        {{ t('portal.stop') }}
+      </Button>
     </template>
   </Banner>
   <Banner v-if="killSwitchBroken" data-testid="kill-switch-broken">

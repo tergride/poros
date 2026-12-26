@@ -97,7 +97,7 @@ func BuildTest(in TestInput) (TestConfigs, error) {
 		Outbounds: append(outbounds, option.Outbound{Type: C.TypeDirect, Tag: TagDirect, Options: &option.DirectOutboundOptions{}}),
 		Endpoints: endpoints,
 		Route: &option.RouteOptions{
-			Final:                 TagDirect,
+			Final:                 option.OutboundReference{Tag: TagDirect},
 			AutoDetectInterface:   true,
 			DefaultDomainResolver: &option.DomainResolveOptions{Server: resolver},
 		},

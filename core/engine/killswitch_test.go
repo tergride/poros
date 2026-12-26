@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,13 +22,12 @@ type fakeGuard struct {
 	local   *fakeLocalBlock
 	waiting atomic.Bool
 	// taken is the block of another Poros on the computer.
-	taken    bool
-	arms     int
-	disarms  int
-	whileRun bool
-	engine   *Engine
-	// keptFor is the updater the block was kept for.
-	keptFor int
+	taken      bool
+	arms       int
+	disarms    int
+	failDisarm atomic.Bool
+	whileRun   bool
+	engine     *Engine
 }
 
 type fakeLink struct {
@@ -99,13 +97,6 @@ func (l *fakeLink) Close() error          { return nil }
 func (l *fakeLink) Compatible() bool         { return l.compatible.Load() }
 func (l *fakeLink) Changed() <-chan struct{} { return l.changed }
 
-func (l *fakeLink) KeepFor(updater int) error {
-	l.guard.mu.Lock()
-	defer l.guard.mu.Unlock()
-	l.guard.keptFor = updater
-	return nil
-}
-
 // setCompatible is the guard finding or losing the driver of WinDivert.
 func (l *fakeLink) setCompatible(on bool) {
 	l.compatible.Store(on)
@@ -116,6 +107,9 @@ func (l *fakeLink) Disarm() error {
 	l.guard.mu.Lock()
 	defer l.guard.mu.Unlock()
 	l.guard.disarms++
+	if l.guard.failDisarm.Load() {
+		return errors.New("missing acknowledgment")
+	}
 	l.guard.block = nil
 	l.once.Do(func() { close(l.lost) })
 	return nil
@@ -165,18 +159,12 @@ func openKillSwitchTest(t *testing.T, g *fakeGuard, dir, mode string) ksTest {
 // openWindowTest opens the engine as a core of the Poros window with the PID window.
 func openWindowTest(t *testing.T, g *fakeGuard, dir, mode string, window int) ksTest {
 	t.Helper()
-	return openUpdatedWindowTest(t, g, dir, mode, window, 0)
-}
-
-// openUpdatedWindowTest opens the engine as a core of the window that the update of the window previous started.
-func openUpdatedWindowTest(t *testing.T, g *fakeGuard, dir, mode string, window, previous int) ksTest {
-	t.Helper()
 	k := ksTest{states: make(chan ConnectionState, 64), blocks: make(chan KillSwitchState, 64)}
 	var guard Guard
 	if g != nil {
 		guard = g
 	}
-	e, err := Open(Config{DataDir: dir, MixedPort: freePort(t), Guard: guard, Window: window, PreviousWindow: previous, Notify: func(method string, params any) {
+	e, err := Open(Config{DataDir: dir, MixedPort: freePort(t), Guard: guard, Window: window, Notify: func(method string, params any) {
 		switch method {
 		case EventConnectionChanged:
 			k.states <- params.(ConnectionState)
@@ -287,6 +275,26 @@ func TestKillSwitchTellsTheCompatibleMode(t *testing.T) {
 	wait(false)
 }
 
+func TestSystemProtectionWaitsForProxyConfirmation(t *testing.T) {
+	k := openKillSwitchTest(t, nil, tempDir(t), KillSwitchConnected)
+	if !k.sysProxy.Supported() {
+		t.Skip("no system proxy in this session")
+	}
+	// Refuse Apply before it can touch the real system proxy.
+	k.foreignUser = true
+	setSettings(t, k.Engine, func(s *Settings) { s.SystemProxy = true })
+	k.StartConnection()
+	state := waitState(t, k.states)
+	if state.Error != ReasonSystemProxyFailed || state.SystemProxy || k.KillSwitchState().On {
+		t.Fatalf("unconfirmed system proxy: %+v, %+v", state, k.KillSwitchState())
+	}
+	for len(k.blocks) > 0 {
+		if (<-k.blocks).On {
+			t.Fatal("protection was announced before confirmation")
+		}
+	}
+}
+
 func TestKillSwitchWithoutTunNeedsNoRights(t *testing.T) {
 	g := &fakeGuard{}
 	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
@@ -384,34 +392,33 @@ func TestKillSwitchStandbyOnlyBetweenTunConnections(t *testing.T) {
 	waitIdle(false)
 }
 
-func TestKillSwitchAlways(t *testing.T) {
-	k := openKillSwitchTest(t, &fakeGuard{}, tempDir(t), KillSwitchAlways)
-	k.StartKillSwitch()
-	if !refusing(k.Engine) || !k.KillSwitchState().On {
-		t.Fatalf("the always mode refuses from the start: %+v", k.KillSwitchState())
+// Simulate the mark that the previous core of a window left on failure.
+func restoreHeldConnection(t *testing.T, e *Engine) {
+	t.Helper()
+	setMode(t, e, KillSwitchConnected)
+	e.ks.resume = true
+	e.StartKillSwitch()
+	if !refusing(e) {
+		t.Fatal("the previous connection must be held until Stop")
 	}
-	k.StartConnection()
-	if state := waitState(t, k.states); state.State != ConnectionRunning || refusing(k.Engine) {
-		t.Fatalf("the connection replaces the refusal: %+v", state)
-	}
-	k.StopConnection()
-	waitState(t, k.states)
-	if !refusing(k.Engine) {
-		t.Fatal("Stop brings the refusal back in the always mode")
-	}
+}
 
-	// Connected without a lost connection holds nothing; always refuses again; off lets everything go.
-	setMode(t, k.Engine, KillSwitchConnected)
-	waitBlock(t, k.Engine, false)
-	setMode(t, k.Engine, KillSwitchAlways)
-	waitBlock(t, k.Engine, true)
-	if !refusing(k.Engine) {
-		t.Fatal("always without a connection refuses at once")
+func TestKillSwitchConnectedWaitsForAConnection(t *testing.T) {
+	k := openKillSwitchTest(t, &fakeGuard{}, tempDir(t), KillSwitchConnected)
+	k.StartKillSwitch()
+	if k.KillSwitchState().On || refusing(k.Engine) {
+		t.Fatal("an idle launch must not block")
 	}
-	setMode(t, k.Engine, KillSwitchOff)
+	settings, _ := k.Settings()
+	settings.KillSwitch = legacyKillSwitch
+	if _, err := k.SetSettings(settings); reason(err) != ReasonInvalidValue {
+		t.Fatalf("retired mode accepted: %v", err)
+	}
+	restoreHeldConnection(t, k.Engine)
+	k.StopConnection()
 	waitBlock(t, k.Engine, false)
 	if refusing(k.Engine) {
-		t.Fatal("off left the refusal running")
+		t.Fatal("Stop must release held traffic")
 	}
 }
 
@@ -446,11 +453,10 @@ func TestKillSwitchWithTunWithoutItsTun(t *testing.T) {
 		t.Fatal("a start that never ran left a block")
 	}
 
-	// Always with TUN holds the block of Windows while its TUN cannot come up: the whole internet waits.
-	setMode(t, k.Engine, KillSwitchAlways)
+	restoreHeldConnection(t, k.Engine)
 	state := waitBlock(t, k.Engine, true)
 	if !g.on() || !state.Full || !refusing(k.Engine) {
-		t.Fatalf("always with TUN and no TUN: %+v, block %v", state, g.on())
+		t.Fatalf("held without TUN privileges: %+v, block %v", state, g.on())
 	}
 	// Without TUN in the settings the refusal comes again without the block.
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
@@ -463,11 +469,11 @@ func TestKillSwitchWithTunWithoutItsTun(t *testing.T) {
 	}
 }
 
-func TestKillSwitchAlwaysWithTunAsksForRights(t *testing.T) {
+func TestKillSwitchHeldTunAsksForRights(t *testing.T) {
 	g := &fakeGuard{}
 	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchOff)
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	setMode(t, k.Engine, KillSwitchAlways)
+	restoreHeldConnection(t, k.Engine)
 	deadline := time.Now().Add(5 * time.Second)
 	for !refusing(k.Engine) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -479,7 +485,7 @@ func TestKillSwitchAlwaysWithTunAsksForRights(t *testing.T) {
 
 	unsupported := openKillSwitchTest(t, nil, tempDir(t), KillSwitchOff)
 	setSettings(t, unsupported.Engine, func(s *Settings) { s.Tun = true })
-	setMode(t, unsupported.Engine, KillSwitchAlways)
+	restoreHeldConnection(t, unsupported.Engine)
 	deadline = time.Now().Add(5 * time.Second)
 	for unsupported.KillSwitchState().Error == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -491,13 +497,65 @@ func TestKillSwitchAlwaysWithTunAsksForRights(t *testing.T) {
 	// The block of another Poros on the computer: rights would not help, and the reason says whose it is.
 	taken := openKillSwitchTest(t, &fakeGuard{taken: true, rights: true}, tempDir(t), KillSwitchOff)
 	setSettings(t, taken.Engine, func(s *Settings) { s.Tun = true })
-	setMode(t, taken.Engine, KillSwitchAlways)
+	restoreHeldConnection(t, taken.Engine)
 	deadline = time.Now().Add(5 * time.Second)
 	for taken.KillSwitchState().Error == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if state := taken.KillSwitchState(); state.Error != ReasonKillSwitchTaken {
 		t.Errorf("the block of another Poros: %+v", state)
+	}
+}
+
+func TestRestoreConnectionOnLaunch(t *testing.T) {
+	for _, action := range []string{"exit", "stop", "disabled", "handover", "other-server", "held"} {
+		t.Run(action, func(t *testing.T) {
+			dir := tempDir(t)
+			g := &fakeGuard{}
+			first := openWindowTest(t, g, dir, KillSwitchConnected, 42)
+			if first.Info().ResumeServer != "" {
+				t.Fatal("a new profile has no previous connection")
+			}
+			first.StartConnection()
+			state := waitState(t, first.states)
+			if state.State != ConnectionRunning || state.ServerID == "" {
+				t.Fatalf("first connection: %v", state.Error)
+			}
+			switch action {
+			case "stop":
+				first.StopConnection()
+			case "disabled":
+				setSettings(t, first.Engine, func(s *Settings) { s.AutoConnect = false })
+			case "handover":
+				first.HandOver()
+			case "other-server":
+				useServer(t, first.Engine, "trojan://test@127.0.0.1:12345?security=none#other")
+			case "held":
+				setSettings(t, first.Engine, func(s *Settings) { s.Server = "" })
+				first.StartConnection()
+				if waitState(t, first.states).State != ConnectionIdle || !refusing(first.Engine) {
+					t.Fatal("the failed reconnect did not hold traffic")
+				}
+				setSettings(t, first.Engine, func(s *Settings) { s.Server = state.ServerID })
+			}
+			first.close()
+			next := openWindowTest(t, g, dir, KillSwitchConnected, 43)
+			want := ""
+			if action == "exit" {
+				want = state.ServerID
+			}
+			if got := next.Info().ResumeServer; got != want {
+				t.Fatalf("resume server %q, want %q", got, want)
+			}
+			next.StopConnection()
+			if next.Info().ResumeServer != "" {
+				t.Fatal("a manual action must consume the startup request")
+			}
+			next.close()
+			if last := openWindowTest(t, g, dir, KillSwitchConnected, 44); last.Info().ResumeServer != "" {
+				t.Fatal("a second launch without a connection reused a stale request")
+			}
+		})
 	}
 }
 
@@ -539,74 +597,36 @@ func TestKillSwitchGoesOnWithTheNextCoreOfTheWindow(t *testing.T) {
 	}
 }
 
-type unavailableUpdateGuard struct{ GuardLink }
-
-func (unavailableUpdateGuard) KeepFor(int) error { return errors.New("guard refused update") }
-
-func TestKillSwitchRejectsUnprotectedUpdate(t *testing.T) {
-	e := &Engine{}
-	e.ks.guarding, e.ks.tun = true, true
-	for _, link := range []GuardLink{nil, unavailableUpdateGuard{}} {
-		e.ks.link = link
-		_, err := e.Handlers()[MethodUpdatesHandOver](t.Context(), json.RawMessage(`{"updater":7}`))
-		if reason(err) != ReasonUpdateProtection || e.ks.handover.Load() {
-			t.Fatalf("failed transfer must leave the session intact: %v", err)
-		}
-	}
-	e.ks.link, e.ks.tun = nil, false
-	if err := e.HandOverUpdate(7); err != nil || !e.ks.handover.Load() {
-		t.Fatalf("proxy without TUN: %v", err)
-	}
-	if err := e.HandOverUpdate(0); err != nil || e.ks.handover.Load() {
-		t.Fatalf("canceled update: %v", err)
-	}
-}
-
-// An update leaves what the kill switch holds to the window the updater starts, and the block of Windows to the
-// updater meanwhile; with nothing held Poros goes as on exit.
-func TestKillSwitchGoesOnAfterAnUpdate(t *testing.T) {
+func TestKillSwitchUnconfirmedStopPreventsInstallation(t *testing.T) {
 	g := &fakeGuard{rights: true}
-	dir := tempDir(t)
-	first := openWindowTest(t, g, dir, KillSwitchConnected, 42)
-	first.HandOverUpdate(7)
-	if first.ks.handover.Load() {
-		t.Fatal("the connected mode holds nothing without a connection, yet the core handed it over")
-	}
-	first.StartConnection()
-	waitState(t, first.states)
-	// The block of a connection with TUN, which runs without it here: the tests have no rights.
-	first.conn.lifecycle.Lock()
-	err := first.armBlock()
-	first.conn.lifecycle.Unlock()
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	k.conn.lifecycle.Lock()
+	err := k.armBlock()
+	k.conn.lifecycle.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.HandOverUpdate(7)
-	first.close()
-	g.mu.Lock()
-	keptFor := g.keptFor
-	g.mu.Unlock()
-	if keptFor != 7 || !g.on() {
-		t.Fatalf("the block must stay for the updater: kept for %d, on %v", keptFor, g.on())
+	g.failDisarm.Store(true)
+	k.StopConnection()
+	if state := waitState(t, k.states); state.Error != ReasonKillSwitchReleaseFailed {
+		t.Fatalf("stop: %+v", state)
 	}
-
-	next := openUpdatedWindowTest(t, g, dir, KillSwitchConnected, 43, 42)
-	next.StartKillSwitch()
-	if !refusing(next.Engine) || !next.KillSwitchState().On {
-		t.Fatalf("the window after the update refuses: %+v", next.KillSwitchState())
+	if block := k.KillSwitchState(); !g.on() || block.On || block.Error != ReasonKillSwitchReleaseFailed {
+		t.Fatalf("an unconfirmed block must not be reported as active or cleared: %+v", block)
 	}
-	// The mark is of the new window from then on, for its next core.
-	next.HandOver()
-	next.close()
-	again := openWindowTest(t, g, dir, KillSwitchConnected, 43)
-	again.StartKillSwitch()
-	if !refusing(again.Engine) {
-		t.Fatalf("the next core of the new window refuses: %+v", again.KillSwitchState())
+	if err := k.reserveInstall(); reason(err) != ReasonKillSwitchReleaseFailed {
+		t.Fatalf("an update must wait for the block to be removed: %v", err)
 	}
-	again.StopConnection()
-	waitState(t, again.states)
-	if refusing(again.Engine) || again.KillSwitchState().On {
-		t.Fatalf("Stop lets it go: %+v", again.KillSwitchState())
+	g.failDisarm.Store(false)
+	k.StopConnection()
+	if state := waitState(t, k.states); state.Error != "" || g.on() || k.KillSwitchState().Error != "" {
+		t.Fatalf("retry: %+v, %+v", state, k.KillSwitchState())
+	}
+	if err := k.reserveInstall(); err != nil {
+		t.Fatal(err)
+	}
+	if arms, disarms := g.counts(); arms != 1 || disarms != 2 {
+		t.Fatalf("expected a retry on the existing guard, got %d starts and %d stops", arms, disarms)
 	}
 }
 
@@ -632,8 +652,8 @@ func TestKillSwitchLocalBlockOutlivesTheGuard(t *testing.T) {
 			t.Fatal("the core missed the guard failure")
 		}
 	}
-	if !k.KillSwitchState().Full || reason(k.HandOverUpdate(7)) != ReasonUpdateProtection {
-		t.Fatal("the local block must hold but cannot protect an update")
+	if !k.KillSwitchState().Full || reason(k.reserveInstall()) != ReasonUpdateDisconnect {
+		t.Fatal("a local block must prevent installation")
 	}
 	arm()
 	if g.local != local || k.KillSwitchState().Error != "" {
@@ -659,7 +679,7 @@ func TestKillSwitchRestoresTheLocalBlock(t *testing.T) {
 	g := &fakeGuard{rights: true}
 	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchOff)
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	setMode(t, k.Engine, KillSwitchAlways)
+	restoreHeldConnection(t, k.Engine)
 	waitBlock(t, k.Engine, true)
 	if !refusing(k.Engine) {
 		t.Fatal("the refusal did not start")
@@ -696,7 +716,7 @@ func TestKillSwitchBlockComesBackAfterAFailure(t *testing.T) {
 	k.ks.rearmEvery = time.Second
 	k.ks.mu.Unlock()
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	setMode(t, k.Engine, KillSwitchAlways)
+	restoreHeldConnection(t, k.Engine)
 	waitBlock(t, k.Engine, true)
 	for !g.on() {
 		time.Sleep(10 * time.Millisecond)
@@ -739,7 +759,7 @@ func TestKillSwitchBlockTriesAgainWhileItFails(t *testing.T) {
 	k.ks.rearmEvery = 200 * time.Millisecond
 	k.ks.mu.Unlock()
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	setMode(t, k.Engine, KillSwitchAlways)
+	restoreHeldConnection(t, k.Engine)
 	waitBlock(t, k.Engine, true)
 	for !g.on() {
 		time.Sleep(10 * time.Millisecond)

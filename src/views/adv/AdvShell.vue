@@ -48,7 +48,6 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
     [k.reset, app.reset],
     [k.settings, app.settings],
     [k.logs, app.logs],
-    [k.wizard, app.wizard],
   ]
   const action = actions.find(([shortcut]) => isShortcut(event, shortcut))?.[1]
   if (!action) return

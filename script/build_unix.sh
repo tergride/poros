@@ -34,7 +34,7 @@ export VITE_POROS_UNIX_VERSION="$version"
         tags+=,with_purego
         cronet=github.com/sagernet/cronet-go/lib/linux_amd64
         go mod download "$cronet"
-        cp "$(go list -m -f '{{.Dir}}' "$cronet")/libcronet.so" "$out/"
+        install -m644 "$(go list -m -f '{{.Dir}}' "$cronet")/libcronet.so" "$out/libcronet.so"
     else
         export CGO_ENABLED=1
     fi
@@ -47,8 +47,13 @@ export VITE_POROS_UNIX_VERSION="$version"
     fi
     digest=$(shasum -a 256 "$out/PorosNetwork.bin" | cut -d ' ' -f1)
     flags+=" -X PorosCore/internal/network.Digest=$digest"
-    go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine \
-        -run '^(TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced|TestTrustedNetworkTool|TestTunSubnetConflict|TestLinuxGuardLossClearsProtection|TestLinuxGuardStartupAllowsHandshake|TestPFActivationRequiresConfirmation|TestMacResetPermission)$'
+    desktop_tests='TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced|TestTrustedNetworkTool|TestTunSubnetConflict'
+    desktop_tests+='|TestLinuxGuardLossClearsProtection|TestLinuxGuardStartupAllowsHandshake|TestPFActivationRequiresConfirmation|TestMacResetPermission'
+    desktop_tests+='|TestConnectionThroughSingBox|TestConnectionThroughXray|TestConnectionThroughWireGuard'
+    desktop_tests+='|TestF5Login|TestF5LoginScope|TestF5LoginProtection|TestBrowserLoginCancellation'
+    desktop_tests+='|TestMissingTunnelSecrets|TestF5EndpointWithoutStoredPassword|TestWireGuardEndpointFile|TestUpdateKeepsWireGuardPeersDistinct'
+    desktop_tests+='|TestKillSwitchMigration|TestRestoreConnectionOnLaunch|TestKillSwitchUnconfirmedStopPreventsInstallation|TestUpdateReservesIdleDuringBackgroundWork'
+    go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine -run "^($desktop_tests)$"
     if [[ "${POROS_CHECK_TUN:-}" == 1 ]]; then
         go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -c -o "$out/handoff.test" ./internal/boxmain
         if [[ "$bundle" == deb ]]; then
@@ -86,6 +91,9 @@ release=src-tauri/target/release
 if [[ "$bundle" == deb ]]; then
     npm run tauri -- build --config "$config" --no-bundle -- --locked
     # Keep Cronet next to its loader without installing a shared library in /usr/bin.
+    # Installed files must be readable by the desktop user even under a private build umask.
+    build_umask=$(umask)
+    umask 022
     root="$staging/deb"
     mkdir -p "$root"/{DEBIAN,usr/bin,usr/lib/poros,usr/share/doc/poros}
     install -m755 "$release/Poros" "$root/usr/lib/poros/"
@@ -116,9 +124,10 @@ Description: Open-source VPN and proxy client
  Experimental build for testing only. System proxy requires GNOME with
  GSettings and dconf. Profiles require an unlocked Secret Service collection.
  Experimental TUN requires the optional network helper, iproute2,
- nftables and systemd-resolved. System-wide blocking and updates
- are unavailable.
+ nftables and systemd-resolved. The TUN kill switch uses nftables.
+ Automatic updates are unavailable.
 EOF
+    umask "$build_umask"
     dpkg-deb --build --root-owner-group "$root" "$package.deb"
     dpkg-deb --info "$package.deb"
     test "$(dpkg-deb --field "$package.deb" Architecture)" = amd64
@@ -178,8 +187,19 @@ test -x "$bin/PorosCore"
 export POROS_TEST_CORE="$bin/PorosCore"
 export TAURI_CONFIG
 TAURI_CONFIG=$(cat "$config")
-ipc_test=(cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib --
-    core_process::tests::calls_the_core_and_receives_its_events data_dir::tests:: instance::desktop::tests:: system::desktop::tests:: savefile::tests:: --nocapture)
+ipc_cases=(
+    core_process::tests::calls_the_core_and_receives_its_events
+    browser_login::tests::only_the_approved_gateway_starts_a_private_session
+    browser_login::tests::only_the_two_secure_gateway_cookies_complete_a_login
+    data_dir::tests::imports_once_without_changing_the_previous_profile
+    data_dir::tests::keeps_both_profiles_on_conflict
+    data_dir::tests::refuses_links_without_installing_a_partial_copy
+    instance::desktop::tests::forwards_links_and_reclaims_stale_socket
+    instance::desktop::tests::refuses_redirected_socket_directory
+    system::desktop::tests::owns_only_the_login_entry_of_this_executable
+    savefile::tests::exports_are_private_and_reject_links
+)
+ipc_test=(cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib -- --exact "${ipc_cases[@]}" --nocapture)
 if [[ "$bundle" == deb ]]; then
     # Keep both the D-Bus service and its files separate from the desktop session.
     mkdir -m 700 "$staging/home" "$staging/run"
@@ -195,8 +215,4 @@ if [[ "$bundle" == deb ]]; then
 else
     "${ipc_test[@]}"
 fi | tee "$staging/ipc.log"
-grep -q 'test core_process::tests::calls_the_core_and_receives_its_events ... ok' "$staging/ipc.log"
-grep -q 'test instance::desktop::tests::forwards_links_and_reclaims_stale_socket ... ok' "$staging/ipc.log"
-grep -q 'test system::desktop::tests::owns_only_the_login_entry_of_this_executable ... ok' "$staging/ipc.log"
-grep -q 'test savefile::tests::exports_are_private_and_reject_links ... ok' "$staging/ipc.log"
-grep -q 'test result: ok. 8 passed' "$staging/ipc.log"
+grep -Fq "test result: ok. ${#ipc_cases[@]} passed;" "$staging/ipc.log"

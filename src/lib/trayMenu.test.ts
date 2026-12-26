@@ -11,7 +11,6 @@ const words: TrayWords = {
   connecting: () => 'connecting',
   disconnected: () => 'off',
   blocked: (full) => (full ? 'all closed until Stop' : 'blocked until Stop'),
-  blockedAlways: () => 'blocked',
   coreDown: () => 'core down',
   starting: () => 'starting',
   connect: () => 'Connect',
@@ -104,9 +103,6 @@ describe('the tray menu', () => {
     if (stop?.kind !== 'item') throw new Error('no Stop')
     stop.action?.()
     expect(act.disconnect).toHaveBeenCalled()
-    // In Always the block stays without a connection, and Connect is what lifts it.
-    const always = trayMenu({ ...state({ killSwitch: 'always' }), blocked: true }, actions(), words)
-    expect(texts(always).slice(0, 2)).toEqual(['blocked', 'Connect'])
     // Without Poros's TUN Windows blocks everything, and the tray says so.
     const full = trayMenu({ ...state({ killSwitch: 'connected' }), blocked: true, full: true }, actions(), words)
     expect(texts(full)[0]).toBe('all closed until Stop')

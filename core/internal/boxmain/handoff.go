@@ -100,7 +100,7 @@ func CreateNetwork(parent context.Context, content []byte, guarded bool, created
 		protect := func(options any) {
 			if w, ok := options.(option.DialerOptionsWrapper); ok {
 				d := w.TakeDialerOptions()
-				if d.Detour == "" {
+				if d.Detour.Tag == "" {
 					d.ProtectPath = path
 					w.ReplaceDialerOptions(d)
 				}

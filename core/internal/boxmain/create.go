@@ -9,7 +9,6 @@ import (
 
 	"PorosCore/internal/boxbox"
 
-	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -83,11 +82,9 @@ func create(ctx context.Context, options *option.Options, onCreated func(*boxbox
 }
 
 func closeMonitor(ctx context.Context) {
-	time.Sleep(C.FatalStopTimeout)
 	select {
 	case <-ctx.Done():
-		return
-	default:
+	case <-time.After(10 * time.Second):
+		log.Fatal("sing-box did not close!")
 	}
-	log.Fatal("sing-box did not close!")
 }

@@ -231,6 +231,34 @@ func TestUpdateSubscriptionKeepsServerIDs(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsWireGuardPeersDistinct(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	p := newProvider(t)
+	key := func(c string) string { return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(c, 32))) }
+	const endpoint = `{"type":"wireguard","tag":"VPN","address":["10.0.0.2/32"],`
+	header := endpoint + `"private_key":"` + key("P") + `","peers":[`
+	a := `{"tag":"A","address":"wg.example","port":51820,"public_key":"` + key("A") + `"}`
+	b := `{"tag":"B","address":"wg.example","port":51820,"public_key":"` + key("B") + `"}`
+	p.serve(http.StatusOK, header+a+","+b+"]}")
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.Servers(ServersQuery{})
+	if err != nil || len(before) != 2 {
+		t.Fatalf("expected two peer profiles: %v", err)
+	}
+	p.serve(http.StatusOK, header+b+","+strings.Replace(a, `"tag":"A"`, `"tag":"Renamed"`, 1)+"]}")
+	update, err := e.UpdateSubscription(t.Context(), added.Group.ID)
+	if err != nil || update.Added != 0 || update.Removed != 0 || update.Changed != 1 {
+		t.Fatalf("peer update: %+v, %v", update, err)
+	}
+	after, err := e.Servers(ServersQuery{})
+	if err != nil || len(after) != 2 || after[0].ID != before[1].ID || after[1].ID != before[0].ID {
+		t.Fatal("peer IDs changed after reordering")
+	}
+}
+
 func TestUpdateKeepsSSHAccountsDistinct(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	p := newProvider(t)

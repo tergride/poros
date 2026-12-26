@@ -123,6 +123,32 @@ func TestOpenVPNBYConfigFile(t *testing.T) {
 	}
 }
 
+func TestMASQUEContextID(t *testing.T) {
+	for _, tt := range []struct {
+		field   string
+		disable bool
+		invalid bool
+	}{
+		{`"capsule_include_context_id":false`, true, false},
+		{`"capsule_include_context_id":true`, false, false},
+		{`"disable_capsule_context_id":true`, true, false},
+		{`"capsule_include_context_id":null`, false, false},
+		{`"disable_capsule_context_id":false,"capsule_include_context_id":false`, false, true},
+		{`"capsule_include_context_id":"false"`, false, true},
+	} {
+		d := mustParseDocument(t, `{"type":"masque-client","server":"a.example","tls":{"enabled":true},`+tt.field+`}`)
+		if tt.invalid {
+			if d.SkippedCount != 1 {
+				t.Errorf("accepted conflicting or invalid flags: %s", tt.field)
+			}
+			continue
+		}
+		if len(d.Profiles) != 1 || d.Profiles[0].MASQUE.DisableCapsuleContextID != tt.disable {
+			t.Errorf("wrong context ID for %s: %+v", tt.field, d.Skipped)
+		}
+	}
+}
+
 func TestReadVPNEndpoints(t *testing.T) {
 	body := `{"endpoints": [
 		{"type": "openvpn-client", "tag": "OVPN", "servers": [{"server": "o1.example.com", "server_port": 1194, "network": "tcp"},

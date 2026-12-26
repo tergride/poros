@@ -66,11 +66,11 @@ const busy = computed(() => core.updates.state === UpdateChecking || core.update
     <Button v-if="core.updates.state === UpdateReady" variant="primary" @click="install()">
       <RefreshCw />{{ t('updates.install') }}
     </Button>
-    <Button v-else :disabled="!core.updates.available || busy" @click="attempt(() => updates.check())">
+    <Button v-else-if="core.updates.available" :disabled="busy" @click="attempt(() => updates.check())">
       <Download />{{ t('settings.help.check') }}
     </Button>
   </OptionRow>
-  <OptionRow :title="t('settings.help.autoCheck')" :hint="t('settings.help.autoCheckHint')">
+  <OptionRow v-if="core.updates.available" :title="t('settings.help.autoCheck')" :hint="t('settings.help.autoCheckHint')">
     <Switch v-model="updateCheck" />
   </OptionRow>
 </template>

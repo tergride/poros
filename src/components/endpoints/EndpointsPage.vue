@@ -24,7 +24,7 @@ import type { Profile } from '@/platform/profile-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
-// «Routing → Endpoints»: OpenVPN and OpenConnect connections of their own beside the server, with any preset. The
+// «Routing → Endpoints»: tunnels alongside the server, with any preset. The
 // list is their order, which decides when the rules of two match the same traffic; the editor beside it has the
 // rules and the connection. A change waits for «Save», and leaving with one asks first, as for the presets.
 const core = useCoreStore()
@@ -236,7 +236,7 @@ onBeforeRouteUpdate(ask)
               <Button size="sm" data-testid="rule-new" @click="ruleOpen = -1"><Plus />{{ t('rules.withConditions') }}</Button>
               <Button size="sm" data-testid="endpoint-lists" @click="listsOpen = true"><TextAlignStart />{{ t('presetLists.open') }}</Button>
             </div>
-            <RuleList advanced />
+            <RuleList advanced :explicit-only="entry.profile.type === 'wireguard'" />
           </TabsContent>
           <TabsContent value="connection">
             <EndpointConnection />

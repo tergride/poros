@@ -64,6 +64,7 @@ import {
   LinkServer,
   MethodAppDebugInfo,
   MethodAppInfo,
+  MethodAppAcknowledgeKillSwitch,
   MethodNetworkHelper,
   MethodBackupCreate,
   MethodBackupInspect,
@@ -146,7 +147,6 @@ import {
   MethodSubscriptionsAdd,
   MethodSubscriptionsUpdate,
   MethodUpdatesCheck,
-  MethodUpdatesInstall,
   MethodUpdatesState,
   ReasonCheckOff,
   SpeedTestFull,
@@ -156,10 +156,11 @@ import {
   ReasonInvalidLink,
   ReasonInvalidURL,
   ReasonInvalidValue,
-  KillSwitchAlways,
   KillSwitchConnected,
   KillSwitchOff,
   ReasonKillSwitchNeedsElevation,
+  ReasonLoginBlocked,
+  ReasonLoginCancelled,
   ReasonNeedsElevation,
   ReasonSpoofNeedsElevation,
   ReasonTestNetworkChanged,
@@ -177,7 +178,6 @@ import {
   ReasonPresetNameTaken,
   ReasonAdvancedOnly,
   ReasonUnknownPreset,
-  ReasonUpdateNotReady,
   ReasonUpdateUnavailable,
   UpdateChecking,
   UpdateDownloading,
@@ -186,7 +186,7 @@ import {
 } from './core-types'
 import type { CoreClient, CoreError, CoreEvent, CoreEvents, CoreMethod, CoreMethods, CoreStatus } from './core'
 import type { Profile } from './profile-types'
-import { ProblemChainShort, ProblemMissing, ProblemUnknownType } from './profile-types'
+import { ProblemChainShort, ProblemF5SAML, ProblemMissing, ProblemUnknownType, ProblemXrayMuxEmpty } from './profile-types'
 import stubForms from './stubForms.json'
 import { checkDnsObject, checkDnsSettings } from './stubDns'
 import { createStubEndpoints, partKey, readOpenVPN } from './stubEndpoints'
@@ -248,7 +248,7 @@ const defaultSettings: Settings = {
   logLines: 500,
   updateBeta: false,
   hotkeys: { show: '', presets: '', system: '', tun: '', start: '' },
-  menuKeys: { search: 'Ctrl+K', paste: 'Ctrl+V', newProfile: '', scanQr: '', updateAll: '', testGroup: '', startStop: '', reset: '', settings: '', logs: '', wizard: '' },
+  menuKeys: { search: 'Ctrl+K', paste: 'Ctrl+V', newProfile: '', scanQr: '', updateAll: '', testGroup: '', startStop: '', reset: '', settings: '', logs: '' },
   ipv6: false,
   realityOnXray: true,
   dnsRemote: '',
@@ -553,11 +553,19 @@ const forms = stubForms as ServerForms
 function checkProfile(p: Profile): ServerCheck {
   const vless = p.vless
   const verification = vless?.tls?.use_system_ca || vless?.tls?.reality?.mldsa65_verify || vless?.tls?.verify_peer_cert_by_name?.length
-  const core = vless && (verification || vless.encryption || vless.transport?.type === 'xhttp') ? CoreXray : CoreSingBox
+  const mux = vless?.xray_multiplex
+  const xray = mux?.enabled || vless?.flow === 'xtls-rprx-vision-udp443' || verification || vless?.encryption || vless?.transport?.type === 'xhttp'
+  const core = xray ? CoreXray : CoreSingBox
   if (!forms.forms.some((f) => f.type === p.type)) {
     return { core, problem: { reason: ProblemUnknownType, value: p.type, text: `unknown server type "${p.type}"` }, link: '' }
   }
   if (!validProfile(p)) return { core, problem: { reason: ProblemMissing, field: 'server', text: 'the server address is missing' }, link: '' }
+  if (mux?.enabled && !mux.max_inner_conns && !mux.xudp_max_inner_conns) {
+    return { core, problem: { reason: ProblemXrayMuxEmpty, field: 'xrayMux.enabled', text: 'enable at least one TCP or XUDP pool' }, link: '' }
+  }
+  if (p.openconnect?.saml && (p.openconnect.flavor !== 'f5' || p.openconnect.insecure)) {
+    return { core, problem: { reason: ProblemF5SAML, field: 'openconnect.saml', text: 'SAML needs F5 with certificate verification' }, link: '' }
+  }
   if (p.type === 'chain' && (p.chain?.servers?.length ?? 0) < 2) {
     return { core, problem: { reason: ProblemChainShort, field: 'chain.servers', text: 'a chain needs at least two servers' }, link: '' }
   }
@@ -601,12 +609,13 @@ function writeShareLink(p: Profile): string {
   const scheme = Object.keys(shareSchemes).find((key) => shareSchemes[key] === p.type)!
   const host = p.server.includes(':') ? `[${p.server}]` : p.server
   const tls = p.vless?.tls
-  if (tls?.use_system_ca) return 'poros://add/' + encodeBase64(JSON.stringify(p))
-  if (p.vless && (tls?.verify_peer_cert_by_name?.length || tls?.reality?.mldsa65_verify)) {
+  if (tls?.use_system_ca || p.vless?.xray_multiplex) return 'poros://add/' + encodeBase64(JSON.stringify(p))
+  if (p.vless && tls && (p.vless.flow || tls.verify_peer_cert_by_name?.length || tls.reality?.mldsa65_verify)) {
     const url = new URL(`vless://${host}:${p.server_port}`)
     url.username = p.vless.uuid
     url.hash = p.name ?? ''
     url.searchParams.set('security', tls.reality?.enabled ? 'reality' : 'tls')
+    if (p.vless.flow) url.searchParams.set('flow', p.vless.flow)
     if (tls.server_name) url.searchParams.set('sni', tls.server_name)
     if (tls.reality?.public_key) url.searchParams.set('pbk', tls.reality.public_key)
     if (tls.reality?.mldsa65_verify) url.searchParams.set('pqv', tls.reality.mldsa65_verify)
@@ -626,12 +635,13 @@ function readShareLink(line: string): Profile | null {
     if (!type || !url.hostname || !url.port) return null
     const name = decodeURIComponent(url.hash.slice(1))
     const q = url.searchParams
-    if (type === 'vless' && (q.get('pqv') || q.get('vcn'))) {
+    if (type === 'vless' && (q.get('pqv') || q.get('vcn') || q.get('flow'))) {
       const reality = q.get('security') === 'reality'
       return {
         type, name, server: url.hostname, server_port: Number(url.port),
         vless: {
           uuid: url.username,
+          flow: q.get('flow') || undefined,
           tls: {
             enabled: true,
             server_name: q.get('sni') || undefined,
@@ -729,6 +739,7 @@ export function createStubCore(): CoreClient {
   const profiles = new Map<string, Profile>()
   let copies: PresetCopy[] = []
   let connection = { ...idle }
+  let afterLogin: ConnectionState | undefined
   let network = { ...noCheck }
   // The block outlives a core, as the guard process does: a new core of the stub keeps it.
   let block = { ...noBlock }
@@ -817,6 +828,7 @@ export function createStubCore(): CoreClient {
   // Like the engine, a start or stop answers at once and settles a moment later; the latest request wins.
   let serial = 0
   const setConnection = (next: ConnectionState) => {
+    if (!next.login) afterLogin = undefined
     connection = next
     emit(EventConnectionChanged, { ...connection })
     clearInterval(traffic)
@@ -885,17 +897,11 @@ export function createStubCore(): CoreClient {
     return true
   }
   const disarm = () => setBlock({ ...noBlock })
-  const syncBlock = (previous: string) => {
+  const syncBlock = () => {
     if (settings.killSwitch === KillSwitchOff) disarm()
-    else if (settings.killSwitch === KillSwitchAlways) arm()
-    else if (connection.state === ConnectionRunning) arm()
-    else if (previous === KillSwitchAlways) disarm()
+    else if (connection.state === ConnectionRunning || block.on) arm()
   }
-  // A new core refuses in the always mode; the connected mode starts with nothing to hold.
-  const startBlock = () => {
-    if (settings.killSwitch === KillSwitchAlways) arm()
-    else disarm()
-  }
+  let killSwitchMigrated = false
   const setUpdates = (next: UpdateState) => {
     updates = next
     emit(EventUpdatesChanged, { ...updates })
@@ -1003,9 +1009,15 @@ export function createStubCore(): CoreClient {
 
   const methods: { [M in CoreMethod]: (params: CoreMethods[M]['params']) => CoreMethods[M]['result'] } = {
     [MethodAppInfo]: () => ({
+      killSwitchMigrated,
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated,
       canElevate: true, tunSupported: true, helperGuard: false, networkHelper: '', systemProxySupported: true,
+      screenScanSupported: true, globalHotkeysSupported: true, urlSchemeSupported: true,
     }),
+    [MethodAppAcknowledgeKillSwitch]: () => {
+      killSwitchMigrated = false
+      return null
+    },
     [MethodNetworkHelper]: () => methods[MethodAppInfo](undefined),
     [MethodAppDebugInfo]: () => {
       const shown = { ...settings, proxyPassword: '', fakeIpExceptions: '', fakeIpDnsServers: '' }
@@ -1014,16 +1026,20 @@ export function createStubCore(): CoreClient {
     [MethodSettingsGet]: () => ({ ...settings }),
     [MethodSettingsSet]: (patch) => {
       const next = { ...settings, ...patch }
+      next.onboardingDone ||= settings.onboardingDone
       if (!presetList().some((p) => p.id === next.preset)) throw failed(ReasonUnknownPreset, `there is no preset "${next.preset}"`)
       if (next.server && !servers.some((s) => s.id === next.server)) throw failed(ReasonNotFound, `there is no server "${next.server}"`)
-      if (![KillSwitchOff, KillSwitchConnected, KillSwitchAlways].includes(next.killSwitch)) {
-        throw failed(ReasonInvalidValue, `killSwitch must be off, connected or always, not "${next.killSwitch}"`)
+      if (![KillSwitchOff, KillSwitchConnected].includes(next.killSwitch)) {
+        throw failed(ReasonInvalidValue, `killSwitch must be off or connected, not "${next.killSwitch}"`)
       }
       checkDnsSettings(next)
       const previous = settings.killSwitch
       settings = { ...next }
       emit(EventSettingsChanged, { ...settings })
-      if (settings.killSwitch !== previous) setTimeout(() => syncBlock(previous), 0)
+      if (connection.state === ConnectionRunning && connection.systemProxy !== settings.systemProxy) {
+        setConnection({ ...connection, systemProxy: settings.systemProxy })
+      }
+      if (settings.killSwitch !== previous) setTimeout(syncBlock, 0)
       return { ...settings }
     },
     [MethodGroupsList]: () => groupList(),
@@ -1394,6 +1410,11 @@ export function createStubCore(): CoreClient {
       }
       if (chosen.includes('otp')) otp.replace(file.otp ?? [])
       const next = chosen.includes('settings') && file.settings ? { ...defaultSettings, ...file.settings } : { ...settings }
+      next.onboardingDone ||= settings.onboardingDone
+      if (next.killSwitch === 'always') {
+        killSwitchMigrated = true
+        next.killSwitch = KillSwitchConnected
+      }
       if (!presetList().some((p) => p.id === next.preset)) next.preset = 'all'
       if (next.server && !servers.some((s) => s.id === next.server)) next.server = ''
       settings = next
@@ -1417,8 +1438,7 @@ export function createStubCore(): CoreClient {
         if (settings.spoofDefault && !status.elevated) {
           return { ...idle, error: ReasonSpoofNeedsElevation, errorText: 'a forged TLS handshake needs administrator rights' }
         }
-        if (settings.killSwitch !== KillSwitchOff) arm()
-        return {
+        const running: ConnectionState = {
           ...idle,
           state: ConnectionRunning,
           serverId: settings.server,
@@ -1432,14 +1452,26 @@ export function createStubCore(): CoreClient {
           systemProxy: settings.systemProxy,
           since: Date.now(),
         }
+        const profile = profiles.get(settings.server)
+        if (profile?.openconnect?.saml) {
+          if (settings.tun && block.on) {
+            return { ...idle, error: ReasonLoginBlocked }
+          }
+          afterLogin = running
+          const host = profile.server.includes(':') ? `[${profile.server}]` : profile.server
+          const beforeBlock = settings.tun && settings.killSwitch === KillSwitchConnected
+          const login = { id: String(serial), gateway: `${host}:${profile.server_port}`, opened: false, beforeBlock }
+          return { ...idle, state: ConnectionStarting, preset, login }
+        }
+        if (settings.killSwitch !== KillSwitchOff) arm()
+        return running
       })
       return { ...connection }
     },
     [MethodConnectionStop]: () => {
-      if (connection.state !== ConnectionIdle) setConnection({ ...connection, state: ConnectionStopping })
+      if (connection.state !== ConnectionIdle) setConnection({ ...connection, state: ConnectionStopping, login: undefined })
       settle(() => {
-        if (settings.killSwitch === KillSwitchAlways) arm()
-        else disarm()
+        disarm()
         return { ...idle }
       })
       return { ...connection }
@@ -1509,10 +1541,6 @@ export function createStubCore(): CoreClient {
       }
       return { ...updates }
     },
-    [MethodUpdatesInstall]: () => {
-      if (updates.state !== UpdateReady) throw failed(ReasonUpdateNotReady, 'no update is downloaded')
-      return { archive: `browser/update/Poros-${updates.version}-windows-amd64.zip` }
-    },
   }
 
   return {
@@ -1537,7 +1565,7 @@ export function createStubCore(): CoreClient {
       setConnection({ ...idle })
       // As in the core, the block is settled before the new core answers.
       setTimeout(() => {
-        startBlock()
+        syncBlock()
         setStatus({ state: 'ready', elevated: true })
       }, 0)
     },
@@ -1547,12 +1575,17 @@ export function createStubCore(): CoreClient {
       setConnection({ ...idle })
       // As in the core, the block is settled before the new core answers.
       setTimeout(() => {
-        startBlock()
+        syncBlock()
         setStatus({ state: 'ready', elevated: false })
       }, 0)
     },
     async resetData() {
       await this.restart()
+    },
+    async browserLogin(id, allow) {
+      if (!afterLogin || connection.login?.id !== id) return
+      if (allow && settings.killSwitch !== KillSwitchOff) arm()
+      setConnection(allow ? { ...afterLogin, since: Date.now() } : { ...idle, error: ReasonLoginCancelled })
     },
   }
 }

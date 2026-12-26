@@ -34,10 +34,9 @@ describe('TitleBar', () => {
       mount(TitleBar, { props, global: { plugins: [createAppI18n(['ru-RU'])] } })
 
     expect(mountBar({ killSwitch: 'off' }).find('[data-testid="kill-switch-chip"]').exists()).toBe(false)
-    const always = mountBar({ killSwitch: 'always', elevated: true })
-    expect(always.get('[data-testid="kill-switch-chip"]').text()).toBe('Kill switch')
-    expect(always.get('[data-testid="kill-switch-chip"]').attributes('data-tooltip')).toMatch(/^Kill switch всегда: /)
-    expect(always.get('[data-testid="admin-chip"]').attributes('data-tooltip')).toMatch(/^Ядро Poros работает с правами администратора/)
+    const enabled = mountBar({ killSwitch: 'connected', elevated: true })
+    expect(enabled.get('[data-testid="kill-switch-chip"]').text()).toBe('Kill switch')
+    expect(enabled.get('[data-testid="admin-chip"]').attributes('data-tooltip')).toMatch(/^Ядро Poros работает с правами администратора/)
     expect(mountBar({ killSwitch: 'connected' }).get('[data-testid="kill-switch-chip"]').attributes('data-tooltip')).toMatch(
       /^Kill switch при подключении: /,
     )
@@ -50,11 +49,11 @@ describe('TitleBar', () => {
     await guarding.get('[data-testid="kill-switch-chip"]').trigger('click')
     expect(guarding.emitted('killSwitch')).toHaveLength(1)
 
-    const held = mount(TitleBar, { props: { killSwitch: 'connected', killSwitchBlocking: 'held' }, global: { plugins } })
+    const held = mount(TitleBar, { props: { killSwitch: 'connected', killSwitchBlocking: true }, global: { plugins } })
     const chip = held.get('[data-testid="kill-switch-chip"]')
     expect(chip.classes()).toContain('text-bad')
     expect(chip.attributes('data-tooltip')).toMatch(/^Kill switch сейчас блокирует трафик VPN: соединение с сервером прервано/)
-    const full = mount(TitleBar, { props: { killSwitch: 'always', killSwitchBlocking: 'always', killSwitchFull: true }, global: { plugins } })
+    const full = mount(TitleBar, { props: { killSwitch: 'connected', killSwitchBlocking: true, killSwitchFull: true }, global: { plugins } })
     expect(full.get('[data-testid="kill-switch-chip"]').attributes('data-tooltip')).toMatch(/^Kill switch сейчас блокирует весь интернет/)
   })
 

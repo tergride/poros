@@ -65,7 +65,7 @@ type Preset struct {
 	// SystemDNS are the system's DNS.
 	DirectDNS string `json:"direct_dns,omitempty"`
 	Rules     []Rule `json:"rules"`
-	// Endpoints are the IDs of the OpenVPN and OpenConnect endpoints that connect alongside the server: the
+	// Endpoints are the IDs of the endpoints that connect alongside the server: the
 	// connection adds them to whatever preset it runs, gives their profiles as Input.Endpoints in this order, and
 	// a rule reaches one through its EndpointTag. No preset file has them.
 	Endpoints []string `json:"-"`

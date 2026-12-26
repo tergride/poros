@@ -16,11 +16,6 @@ pub fn portable() -> Option<PathBuf> {
     Some(exe.parent()?.join("config"))
 }
 
-#[cfg(not(windows))]
-pub fn portable() -> Option<PathBuf> {
-    None
-}
-
 #[cfg(windows)]
 pub fn resolve(_app: &AppHandle) -> Result<(PathBuf, Option<Conflict>), PathBuf> {
     let dir = portable().unwrap_or_else(|| PathBuf::from("config"));

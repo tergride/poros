@@ -182,11 +182,43 @@ describe('TLS spoofing', () => {
   })
 })
 
+describe('restoring the last session', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('does not connect on a first launch or ask for TUN rights after Stop', async () => {
+    const core = await prepare({ tun: true })
+    await useConnect().autoStart()
+    expect(core.status.elevated).toBe(false)
+    expect(core.connection.state).toBe(ConnectionIdle)
+  })
+
+  it('restores the same running server even for a local-only connection', async () => {
+    const core = await prepare({ systemProxy: false })
+    core.info!.resumeServer = core.settings!.server
+    await useConnect().autoStart()
+    await settle()
+    expect(core.connection.serverId).toBe(core.settings!.server)
+    expect(core.connection.state).not.toBe(ConnectionIdle)
+  })
+
+  it('respects disabled restoration and skips a different selected server', async () => {
+    const core = await prepare({ autoConnect: false })
+    core.info!.resumeServer = core.settings!.server
+    await useConnect().autoStart()
+    expect(core.connection.state).toBe(ConnectionIdle)
+    await core.updateSettings({ autoConnect: true })
+    core.info!.resumeServer = 'other'
+    await useConnect().autoStart()
+    expect(core.connection.state).toBe(ConnectionIdle)
+  })
+})
+
 describe('rights at launch', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
   it('runs with rights from the launch and connects in the new core', async () => {
     const core = await prepare({ runAsAdmin: true })
+    core.info!.resumeServer = core.settings!.server
     await useConnect().autoStart()
     await settle()
     expect(core.status.elevated).toBe(true)
@@ -195,6 +227,7 @@ describe('rights at launch', () => {
 
   it('connects without rights when the prompt is declined and the connection needs none', async () => {
     const core = await prepare({ runAsAdmin: true })
+    core.info!.resumeServer = core.settings!.server
     const connect = useConnect()
     await declining(core, () => connect.autoStart())
     await settle()

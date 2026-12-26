@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { ArrowUpRight, Check, Copy, Eraser, FolderOpen, RefreshCw, ScrollText, Zap } from '@lucide/vue'
+import { ArrowUpRight, Check, Copy, Eraser, FolderOpen, RefreshCw, ScrollText } from '@lucide/vue'
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
 
 import CleanupDialog from '@/components/settings/CleanupDialog.vue'
 import OptionRow from '@/components/settings/OptionRow.vue'
@@ -21,8 +20,8 @@ import { useUiStore } from '@/stores/ui'
 // «Help»: what to do when something does not work, updates, and the removal of what Poros left outside its folder before it is deleted. The
 // advanced mode gives each its card and adds the debug information for a report, the data folder and beta versions.
 const core = useCoreStore()
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const ui = useUiStore()
-const router = useRouter()
 const { t, locale } = useI18n()
 const advanced = useSettingsPage() !== null
 const { reset, resetting } = useResetConnection()
@@ -59,10 +58,7 @@ async function copyDebugInfo(): Promise<void> {
   <h2 :class="['font-disp text-[19px] font-normal', advanced ? 'mb-4' : 'mb-1']">{{ t('settings.nav.help') }}</h2>
   <p v-if="!advanced" class="mb-4 max-w-[640px] text-t2">{{ t('settings.help.lead') }}</p>
   <SettingsCard :title="advanced ? t('settings.help.trouble') : undefined">
-    <OptionRow :title="t('settings.help.wizard')" :hint="t('settings.help.wizardHint')">
-      <Button @click="router.push('/wizard/1')"><Zap />{{ t('settings.help.run') }}</Button>
-    </OptionRow>
-    <OptionRow :title="t('settings.help.logs')" :hint="t('settings.help.logsHint')">
+    <OptionRow :title="t('settings.help.logs')" :hint="t(unixDesktop ? 'settings.help.desktopLogsHint' : 'settings.help.logsHint')">
       <Button @click="ui.logs = true"><ScrollText />{{ t('settings.help.open') }}</Button>
       <Button @click="openLogs"><FolderOpen />{{ t('settings.help.logsFolder') }}</Button>
     </OptionRow>
@@ -78,7 +74,7 @@ async function copyDebugInfo(): Promise<void> {
           <Check v-if="copied" /><Copy v-else />{{ t(copied ? 'settings.help.copied' : 'settings.help.copy') }}
         </Button>
       </OptionRow>
-      <OptionRow :title="t('settings.help.dataFolder')" :hint="t('settings.help.dataFolderHint')">
+      <OptionRow :title="t('settings.help.dataFolder')" :hint="t(unixDesktop ? 'settings.help.desktopDataFolderHint' : 'settings.help.dataFolderHint')">
         <Button @click="openData"><FolderOpen />{{ t('settings.help.open') }}</Button>
       </OptionRow>
     </template>
@@ -86,12 +82,12 @@ async function copyDebugInfo(): Promise<void> {
   </SettingsCard>
   <SettingsCard v-if="advanced" :title="t('settings.help.updatesTitle')">
     <UpdateRows :title="t('settings.help.poros')" />
-    <OptionRow :title="t('settings.help.beta')" :hint="t('settings.help.betaHint')">
+    <OptionRow v-if="core.updates.available" :title="t('settings.help.beta')" :hint="t('settings.help.betaHint')">
       <Switch v-model="beta" data-testid="update-beta" />
     </OptionRow>
   </SettingsCard>
   <SettingsCard :title="advanced ? t('settings.help.cleanupTitle') : undefined">
-    <OptionRow :title="t('settings.help.cleanup')" :hint="t('settings.help.cleanupHint')">
+    <OptionRow :title="t('settings.help.cleanup')" :hint="t(unixDesktop ? 'settings.help.desktopCleanupHint' : 'settings.help.cleanupHint')">
       <Button data-testid="cleanup-open" @click="cleaning = true"><Eraser />{{ t('settings.help.cleanupButton') }}</Button>
     </OptionRow>
   </SettingsCard>

@@ -57,6 +57,8 @@ type Field struct {
 	// When are the conditions the field means something under, all of them; otherwise it is inactive and its value
 	// is not used. A field that a choice of another field rules out is not shown at all.
 	When []FieldCondition `json:"when,omitempty"`
+	// Show only changes visibility. The hidden values are retained when saving.
+	Show *FieldCondition `json:"show,omitempty"`
 }
 
 // FieldCondition makes a field depend on another one: the value at Path is one of In, or, with no In, set at all;
@@ -103,6 +105,11 @@ func (f Field) when(path string, in ...string) Field {
 
 func (f Field) unless(path string, in ...string) Field {
 	f.When = append(f.When, FieldCondition{Path: path, In: in, Not: true})
+	return f
+}
+
+func (f Field) hideWhen(path string) Field {
+	f.Show = &FieldCondition{Path: path, Not: true}
 	return f
 }
 
@@ -225,6 +232,26 @@ func transportFields(prefix string, xhttp bool) []Field {
 	}
 }
 
+func vlessMuxFields() []Field {
+	const toggle = "vless.xray_multiplex.enabled"
+	fields := []Field{field(toggle, "xrayMux.enabled", FieldBool, TabMux)}
+	for _, f := range []Field{
+		field("vless.xray_multiplex.max_inner_conns", "xrayMux.maxInnerConns", FieldNumber, TabMux),
+		field("vless.xray_multiplex.xudp_max_inner_conns", "xrayMux.xudpMaxInnerConns", FieldNumber, TabMux),
+		field("vless.xray_multiplex.max_reuse_times", "xrayMux.maxReuseTimes", FieldNumber, TabMux),
+		field("vless.xray_multiplex.xudp_max_reuse_times", "xrayMux.xudpMaxReuseTimes", FieldNumber, TabMux),
+		field("vless.xray_multiplex.xudp_proxy_udp443", "xrayMux.udp443", FieldSelect, TabMux).options("", "reject", "allow", "skip"),
+	} {
+		f.Show = &FieldCondition{Path: toggle}
+		fields = append(fields, f)
+	}
+	for _, f := range muxFields("vless.multiplex") {
+		f = f.hideWhen(toggle)
+		fields = append(fields, f)
+	}
+	return fields
+}
+
 func muxFields(prefix string) []Field {
 	fields := []Field{field(prefix+".mode", "mux.mode", FieldSelect, TabMux).options("", SwitchOn, SwitchOff)}
 	for _, f := range []Field{
@@ -307,13 +334,15 @@ func openVPNFields(by bool) []Field {
 // links and subscriptions.
 func Forms() []ProfileForm {
 	shadowTLS := "shadowsocks.shadowtls.version"
+	flow := field("vless.flow", "vless.flow", FieldSelect, TabCommon).options("", vlessFlowVision, vlessFlowVisionUDP443)
 	return []ProfileForm{
 		{Type: TypeVLESS, Fields: join(addressFields(), []Field{
 			field("vless.uuid", "uuid", FieldText, TabCommon),
-			field("vless.flow", "vless.flow", FieldSelect, TabCommon).options("", "xtls-rprx-vision").when("vless.transport.type", TransportTCP),
+			flow.when("vless.transport.type", TransportTCP),
+			flow.unless("vless.transport.type", TransportTCP).unless("vless.encryption", ""),
 			field("vless.packet_encoding", "packetEncoding", FieldSelect, TabAdvanced).options("", "packetaddr", "xudp"),
 			field("vless.encryption", "vless.encryption", FieldText, TabAdvanced),
-		}, transportFields("vless.transport", true), tlsFields("vless.tls", tlsOptional, true), muxFields("vless.multiplex"))},
+		}, transportFields("vless.transport", true), tlsFields("vless.tls", tlsOptional, true), vlessMuxFields())},
 		{Type: TypeVMess, Fields: join(addressFields(), []Field{
 			field("vmess.uuid", "uuid", FieldText, TabCommon),
 			field("vmess.security", "vmess.security", FieldSelect, TabCommon).options("auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero"),
@@ -415,6 +444,7 @@ func Forms() []ProfileForm {
 			field("masque.version", "masque.version", FieldSelect, TabCommon).numeric("0", "3", "2", "1"),
 			field("masque.headers", "transport.headers", FieldHeaders, TabAdvanced),
 			field("masque.mtu", "mtu", FieldNumber, TabAdvanced),
+			field("masque.disable_capsule_context_id", "masque.disableCapsuleContextId", FieldBool, TabAdvanced),
 		}, tlsFields("masque.tls", tlsQUIC, false))},
 		{Type: TypeWireGuard, Fields: join(addressFields(), []Field{
 			field("wireguard.private_key", "wireguard.privateKey", FieldSecret, TabCommon),
@@ -429,10 +459,11 @@ func Forms() []ProfileForm {
 		{Type: TypeOpenVPNBY, Fields: openVPNFields(true)},
 		{Type: TypeOpenConnect, Fields: join(addressFields(), []Field{
 			field("openconnect.flavor", "openconnect.flavor", FieldSelect, TabCommon).options(openConnectFlavors...),
+			field("openconnect.saml", "openconnect.saml", FieldBool, TabCommon).when("openconnect.flavor", "f5"),
 			field("openconnect.path", "transport.path", FieldText, TabCommon),
-			field("openconnect.username", "username", FieldText, TabCommon),
-			field("openconnect.password", "password", FieldSecret, TabCommon),
-			field("openconnect.otp", "otp", FieldOTP, TabCommon),
+			field("openconnect.username", "username", FieldText, TabCommon).hideWhen("openconnect.saml"),
+			field("openconnect.password", "password", FieldSecret, TabCommon).hideWhen("openconnect.saml"),
+			field("openconnect.otp", "otp", FieldOTP, TabCommon).hideWhen("openconnect.saml"),
 			field("openconnect.auth_group", "openconnect.group", FieldText, TabCommon),
 			field("openconnect.peer_fingerprint", "openconnect.fingerprint", FieldList, TabSecurity),
 			field("openconnect.insecure", "tls.insecure", FieldBool, TabSecurity).unless("openconnect.peer_fingerprint"),

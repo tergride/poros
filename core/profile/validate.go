@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -58,8 +59,11 @@ func (p Profile) Validate() error {
 		if err := requiredField(p.VLESS.UUID, "uuid", "the VLESS UUID"); err != nil {
 			return err
 		}
+		if err := p.VLESS.XrayMultiplex.validate(); err != nil {
+			return err
+		}
 		if p.VLESS.Transport.Type == TransportXHTTP {
-			if err := validateDownloadVerification(p.VLESS.Transport.XHTTP); err != nil {
+			if err := validateXHTTP(p.VLESS.Transport.XHTTP); err != nil {
 				return err
 			}
 		}
@@ -270,6 +274,8 @@ func (o *OpenConnect) validate() error {
 	switch {
 	case !slices.Contains(openConnectFlavors, o.Flavor):
 		return NewProblem(ProblemUnsupportedValue, "the OpenConnect gateway %q is not supported", o.Flavor).In("openconnect.flavor").About(o.Flavor).AsUnsupported()
+	case o.SAML && (o.Flavor != "f5" || o.Insecure):
+		return NewProblem(ProblemF5SAML, "SAML requires an F5 gateway with certificate verification").In("openconnect.saml")
 	case o.Path != "" && !strings.HasPrefix(o.Path, "/"):
 		return NewProblem(ProblemPathSlash, "the gateway's path starts with /").In("transport.path")
 	case (o.Cert == "") != (o.Key == ""):
@@ -394,9 +400,35 @@ func invalidPeerNames() error {
 	return NewProblem(ProblemPeerNames, "expected certificate names or IP addresses").In("tls.verifyPeerCertByName")
 }
 
-// NeedsXray keeps VLESS-specific verification intact even if REALITY would ordinarily run on sing-box.
+func (m XrayMultiplex) validate() error {
+	for _, limit := range []struct {
+		field      string
+		value, max int
+	}{
+		{"xrayMux.maxInnerConns", m.MaxInnerConns, math.MaxInt16},
+		{"xrayMux.xudpMaxInnerConns", m.XUDPMaxInnerConns, math.MaxInt16},
+		{"xrayMux.maxReuseTimes", m.MaxReuseTimes, math.MaxInt32},
+		{"xrayMux.xudpMaxReuseTimes", m.XUDPMaxReuseTimes, math.MaxInt32},
+	} {
+		if limit.value < 0 || limit.value > limit.max {
+			return NewProblem(ProblemUnsupportedValue, "the multiplex limit must be between 0 and %d", limit.max).In(limit.field).About(limit.value)
+		}
+	}
+	switch m.XUDPProxyUDP443 {
+	case "", "reject", "allow", "skip":
+	default:
+		return NewProblem(ProblemUnsupportedValue, "invalid multiplex UDP/443 policy").In("xrayMux.udp443").About(m.XUDPProxyUDP443)
+	}
+	if m.Enabled && m.MaxInnerConns == 0 && m.XUDPMaxInnerConns == 0 {
+		return NewProblem(ProblemXrayMuxEmpty, "enable at least one TCP or XUDP pool").In("xrayMux.enabled")
+	}
+	return nil
+}
+
+// NeedsXray keeps Xray-only VLESS options intact even if REALITY ordinarily runs on sing-box.
 func (v *VLESS) NeedsXray() bool {
-	return v.TLS.needsXrayVerification() || v.Encryption != "" || v.Transport.Type == TransportXHTTP || (v.Transport.HeaderType == "http" && v.TLS.Enabled)
+	return v.Flow == vlessFlowVisionUDP443 || v.XrayMultiplex.Enabled || v.TLS.needsXrayVerification() ||
+		v.Encryption != "" || v.Transport.Type == TransportXHTTP || (v.Transport.HeaderType == "http" && v.TLS.Enabled)
 }
 
 // validateSingBox refuses the Xray transports of a protocol only sing-box runs.
@@ -727,8 +759,8 @@ var customInfraTypes = []string{"direct", "block", "dns", "selector", "urltest"}
 // validate checks the shape of a custom outbound; whether sing-box takes it, its check tells when it is saved.
 func (c *Custom) validate() error {
 	var head struct {
-		Type   any    `json:"type"`
-		Detour string `json:"detour"`
+		Type   any           `json:"type"`
+		Detour singBoxDetour `json:"detour"`
 	}
 	if trimmed := bytes.TrimSpace(c.JSON); len(trimmed) == 0 || trimmed[0] != '{' || json.Unmarshal(c.JSON, &head) != nil {
 		return NewProblem(ProblemNotJSONObject, "the custom outbound is not a JSON object").In("custom.json")
@@ -739,7 +771,7 @@ func (c *Custom) validate() error {
 		return NewProblem(ProblemCustomType, "the custom outbound has no type").In("custom.json")
 	case slices.Contains(customInfraTypes, kind):
 		return NewProblem(ProblemCustomNotServer, "a %s outbound is no server", kind).In("custom.json").About(kind)
-	case strings.TrimSpace(head.Detour) != "":
+	case head.Detour.tag != "":
 		return NewProblem(ProblemCustomDetour, "Poros dials the custom outbound itself; to go through another server, make a chain").In("custom.json")
 	}
 	return nil

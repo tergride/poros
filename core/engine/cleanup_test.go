@@ -4,7 +4,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/sagernet/bbolt"
 )
@@ -117,7 +116,7 @@ func TestCleanupRemovesWhatItMay(t *testing.T) {
 
 func TestCleanupTurnsOffTheStartAndStopsTheKillSwitch(t *testing.T) {
 	dir := tempDir(t)
-	k := openKillSwitchTest(t, &fakeGuard{}, dir, KillSwitchAlways)
+	k := openKillSwitchTest(t, &fakeGuard{}, dir, KillSwitchConnected)
 	shortcuts := &fakeTrace{kind: CleanupShortcuts, profile: true, count: 1}
 	k.traces = tracesOf(shortcuts)
 	settings, _ := k.Settings()
@@ -125,14 +124,7 @@ func TestCleanupTurnsOffTheStartAndStopsTheKillSwitch(t *testing.T) {
 	if err := k.db.Update(func(tx *bbolt.Tx) error { return putJSON(tx, bucketSettings, keySettings, settings) }); err != nil {
 		t.Fatal(err)
 	}
-	// The mode the test set brings the refusal up.
-	deadline := time.Now().Add(5 * time.Second)
-	for !refusing(k.Engine) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !refusing(k.Engine) {
-		t.Fatal("the always mode refuses")
-	}
+	restoreHeldConnection(t, k.Engine)
 
 	report, err := k.RunCleanup()
 	if err != nil {
@@ -148,7 +140,7 @@ func TestCleanupTurnsOffTheStartAndStopsTheKillSwitch(t *testing.T) {
 	if got.Autostart {
 		t.Errorf("the start with Windows stays on: %+v", got)
 	}
-	if got.KillSwitch != KillSwitchAlways {
+	if got.KillSwitch != KillSwitchConnected {
 		t.Error("the cleanup changes only the start with Windows")
 	}
 }

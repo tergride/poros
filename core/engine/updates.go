@@ -493,16 +493,60 @@ func dropOtherArchives(dir, keep string) {
 	}
 }
 
-// InstallUpdate checks the downloaded release once more and gives its archive to the shell, which starts the
-// updater and exits.
+// Reject an active connection immediately, including a pending sign-in.
+// Reserve idle before waiting for background work that also uses lifecycle.
+func (e *Engine) reserveInstall() (err error) {
+	e.conn.mu.Lock()
+	if e.conn.installing {
+		e.conn.mu.Unlock()
+		return jsonrpc.Failed(ReasonUpdateInstalling, "Poros is installing an update")
+	}
+	if e.conn.state.State != ConnectionIdle {
+		e.conn.mu.Unlock()
+		return jsonrpc.Failed(ReasonUpdateDisconnect, "stop the connection before installing")
+	}
+	e.conn.installing = true
+	e.conn.mu.Unlock()
+	defer func() {
+		if err != nil {
+			e.cancelInstall()
+		}
+	}()
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	block := e.KillSwitchState()
+	if block.Error == ReasonKillSwitchReleaseFailed {
+		return jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
+	}
+	state := e.ConnectionState()
+	if state.Error == ReasonStopTimeout {
+		return jsonrpc.Failed(ReasonStopTimeout, "reset the connection before installing")
+	}
+	if state.State != ConnectionIdle || e.conn.running != nil || block.On || block.Activating || e.sysProxy.Active() {
+		return jsonrpc.Failed(ReasonUpdateDisconnect, "stop the connection before installing")
+	}
+	return nil
+}
+
+func (e *Engine) cancelInstall() {
+	e.conn.mu.Lock()
+	e.conn.installing = false
+	e.conn.mu.Unlock()
+}
+
+// InstallUpdate verifies the downloaded release and gives its archive to the shell.
 func (e *Engine) InstallUpdate() (UpdateInstall, error) {
 	e.upd.mu.Lock()
 	defer e.upd.mu.Unlock()
 	if e.upd.state.State != UpdateReady {
 		return UpdateInstall{}, jsonrpc.Failed(ReasonUpdateNotReady, "no update is downloaded")
 	}
+	if err := e.reserveInstall(); err != nil {
+		return UpdateInstall{}, err
+	}
 	path := filepath.Join(e.updateDir(), e.upd.ready.File)
 	if err := archiveIntact(path, e.upd.ready); err != nil {
+		e.cancelInstall()
 		_ = os.Remove(path)
 		_ = os.Remove(filepath.Join(e.updateDir(), readyFile))
 		e.setUpdates(func(s *UpdateState) {

@@ -8,10 +8,10 @@ import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Button, Dialog, Segmented, Switch } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
-import { useSetting, useSettingAction } from '@/composables/useSetting'
+import { useSetting } from '@/composables/useSetting'
 import { useSettingsPage } from '@/composables/useSettingsBlock'
 import { localProxyHost } from '@/platform/core'
-import { KillSwitchAlways, KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
+import { KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -42,10 +42,9 @@ function allowReset(): void {
 const modes = computed(() => [
   { value: KillSwitchOff, label: t('settings.conn.killSwitchOff') },
   { value: KillSwitchConnected, label: t('settings.conn.killSwitchConnected') },
-  { value: KillSwitchAlways, label: t('settings.conn.killSwitchAlways') },
 ])
 // Turning it on may ask for rights.
-const killSwitch = useSettingAction('killSwitch', (mode) => connect.setKillSwitch(mode))
+const killSwitch = useSetting('killSwitch')
 const protectionHint = computed(() => {
   if (core.killSwitch.activating) return t('helper.pfActivating')
   if (core.info?.canElevate) return t(`settings.conn.killSwitchHint.${killSwitch.value}`)
@@ -80,7 +79,6 @@ const protectionHint = computed(() => {
       :title="t('settings.conn.killSwitch')"
       :hint="protectionHint"
       :note="core.info?.canElevate ? t('settings.conn.killSwitchNote') : core.info?.helperGuard && core.settings?.tun ? t('helper.guardNote') : undefined"
-      :shield="core.info?.canElevate && !core.status.elevated && !!core.settings?.tun"
       data-testid="kill-switch"
     >
       <Segmented v-if="!core.info?.networkHelper || !core.settings?.tun || core.info.helperGuard" v-model="killSwitch" :disabled="core.killSwitch.activating || (core.info?.helperGuard && core.connection.tun)" :options="modes" :aria-label="t('settings.conn.killSwitch')" />

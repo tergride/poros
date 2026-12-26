@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -16,7 +18,7 @@ const (
 	FormatSingBox = "sing-box"
 	FormatXray    = "xray"
 	FormatSIP008  = "sip008"
-	// FormatWireGuard is a wg-quick config of one server.
+	// FormatWireGuard is a wg-quick config.
 	FormatWireGuard = "wireguard"
 	// FormatOpenVPN is a .ovpn file of one server.
 	FormatOpenVPN = "openvpn"
@@ -28,8 +30,9 @@ type Document struct {
 	Profiles []Profile
 	// Skipped lists, in document order, the first maxSkipped items that did not become servers; SkippedCount counts
 	// them all.
-	Skipped      []Skipped
-	SkippedCount int
+	Skipped       []Skipped
+	SkippedCount  int
+	peerExpansion int
 }
 
 // maxSkipped bounds the reasons kept: a hostile body of a million bad lines would otherwise hold them all.
@@ -38,7 +41,7 @@ const maxSkipped = 1000
 // Skipped is an item that did not become a server. It never holds the item's text: links carry passwords.
 type Skipped struct {
 	// Index is the item's place from 1: a line of a list, a proxy of a Clash config, an outbound of a JSON config,
-	// a config of a list of Xray configs.
+	// a config in a list of Xray configs, or an interface in a sequence of wg-quick configs.
 	Index int
 	Name  string
 	// Unsupported is a server neither core can run, as opposed to a broken one.
@@ -65,8 +68,7 @@ func ParseDocument(body []byte) (Document, error) {
 		parseOpenVPNConfig(text, &d)
 		return d, nil
 	}
-	if isWireGuardConfig(text) {
-		parseWireGuardConfig(text, &d)
+	if parseWireGuardConfig(text, &d) {
 		return d, nil
 	}
 	if bytes.Contains(text, []byte("proxies:")) {
@@ -84,14 +86,29 @@ func ParseDocument(body []byte) (Document, error) {
 // add keeps a valid profile or records why the item was skipped. name labels a skipped item, and a kept profile
 // without a name of its own takes it.
 func (d *Document) add(index int, name string, p Profile, err error) {
+	d.addProfile(index, name, p, err, 0)
+}
+
+func (d *Document) addProfile(index int, name string, p Profile, err error, peer int) {
 	if err == nil {
 		err = p.Validate()
 	}
 	if err != nil {
 		if d.SkippedCount++; len(d.Skipped) < maxSkipped {
+			if peer != 0 {
+				err = fmt.Errorf("WireGuard peer %d: %w", peer, err)
+			}
 			d.Skipped = append(d.Skipped, Skipped{Index: index, Name: name, Unsupported: errors.Is(err, ErrUnsupported), Reason: err.Error()})
 		}
 		return
+	}
+	if peer != 0 {
+		if p.Name == "" {
+			p.Name = net.JoinHostPort(p.Server, strconv.Itoa(p.ServerPort))
+		}
+		if name != "" {
+			p.Name = name + " · " + p.Name
+		}
 	}
 	if p.Name == "" {
 		p.Name = name
@@ -187,6 +204,12 @@ func (d *Document) addLink(index int, line string) {
 	}
 	_, fragment, _ := strings.Cut(line, "#")
 	name := strings.TrimSpace(unescapeLinkText(fragment))
+	if strings.EqualFold(scheme, "throne") {
+		if servers, tag, err := throneServers(line); err == nil {
+			d.addServers(index, tag, servers)
+			return
+		}
+	}
 	p, err := ParseLink(line)
 	if errors.Is(err, ErrNotLink) {
 		err = unsupported("%s:// links are not supported", strings.ToLower(scheme))
@@ -209,10 +232,42 @@ func isWebAddress(line string) bool {
 	return err == nil && (l.scheme == "http" || l.scheme == "https") && l.port == "" && l.user == "" && l.password == ""
 }
 
-// jsonOutbound reads one outbound of a JSON config into a profile without a name. proxy is false for what is not
-// a server, such as direct, block, dns or a group, which is left out silently. tag is the outbound's tag, also
-// next to an error.
-type jsonOutbound func(raw json.RawMessage) (p Profile, tag string, proxy bool, err error)
+// An outbound yields no servers for infrastructure, one for a proxy, or one per WireGuard peer.
+// Read peers individually so a broken one does not discard the others.
+type serverSet struct {
+	count  int
+	shared int
+	read   func(int) (Profile, error)
+}
+
+func oneServer(p Profile, err error) serverSet {
+	return serverSet{count: 1, read: func(int) (Profile, error) { return p, err }}
+}
+
+func (d *Document) addServers(index int, name string, servers serverSet) {
+	if servers.count > 1 {
+		shared := servers.shared + len(name)
+		if shared > (maxPeerExpansion-d.peerExpansion)/servers.count {
+			d.add(index, "", Profile{}, errPeerExpansion)
+			return
+		}
+		d.peerExpansion += shared * servers.count
+	}
+	start := len(d.Profiles)
+	for i := range servers.count {
+		p, err := servers.read(i)
+		peer := 0
+		if servers.count > 1 {
+			peer = i + 1
+		}
+		d.addProfile(index, name, p, err, peer)
+	}
+	if len(d.Profiles)-start > 1 {
+		nameWireGuardPeers(d.Profiles[start:])
+	}
+}
+
+type jsonOutbound func(raw json.RawMessage) (servers serverSet, tag string)
 
 // parseJSONDocument tells Xray from sing-box by the key that names an outbound's protocol: Xray's "protocol",
 // sing-box's "type". Both wrap them into "outbounds", so Xray goes first.
@@ -238,7 +293,7 @@ func parseJSONDocument(text []byte, d *Document) error {
 		case first["type"] != nil:
 			d.Format = FormatSingBox
 			shadowTLS := singBoxShadowTLSTags(items)
-			d.addOutbounds(items, 0, func(raw json.RawMessage) (Profile, string, bool, error) { return singBoxConfigOutbound(raw, shadowTLS) })
+			d.addOutbounds(items, 0, func(raw json.RawMessage) (serverSet, string) { return singBoxConfigOutbound(raw, shadowTLS) })
 		default:
 			return errors.New("the JSON list holds neither sing-box nor Xray outbounds")
 		}
@@ -263,7 +318,7 @@ func parseJSONDocument(text []byte, d *Document) error {
 			return fmt.Errorf("the sing-box endpoints are not a list: %w", err)
 		}
 		shadowTLS := singBoxShadowTLSTags(outbounds)
-		read := func(raw json.RawMessage) (Profile, string, bool, error) { return singBoxConfigOutbound(raw, shadowTLS) }
+		read := func(raw json.RawMessage) (serverSet, string) { return singBoxConfigOutbound(raw, shadowTLS) }
 		d.addOutbounds(outbounds, 0, read)
 		d.addOutbounds(endpoints, len(outbounds), read)
 	case fields["type"] != nil:
@@ -315,9 +370,8 @@ func isXrayConfig(fields map[string]json.RawMessage) bool {
 // addOutbounds adds the servers among outbounds, which start at index offset+1, named by their tags.
 func (d *Document) addOutbounds(outbounds []json.RawMessage, offset int, read jsonOutbound) {
 	for i, raw := range outbounds {
-		if p, tag, proxy, err := read(raw); proxy {
-			d.add(offset+i+1, tag, p, err)
-		}
+		servers, tag := read(raw)
+		d.addServers(offset+i+1, tag, servers)
 	}
 }
 
@@ -336,21 +390,20 @@ func (d *Document) addXrayConfig(index int, raw json.RawMessage) {
 	type server struct {
 		at  int
 		tag string
-		p   Profile
-		err error
+		set serverSet
 	}
 	var servers []server
 	direct := xrayDirectTags(config.Outbounds)
 	for i, outbound := range config.Outbounds {
-		p, tag, proxy, err := xrayConfigOutbound(outbound, direct)
-		if !proxy {
+		set, tag := xrayConfigOutbound(outbound, direct)
+		if set.count == 0 {
 			continue
 		}
 		at := index
 		if at == 0 {
 			at = i + 1
 		}
-		servers = append(servers, server{at, tag, p, err})
+		servers = append(servers, server{at, tag, set})
 	}
 	remarks := strings.TrimSpace(config.Remarks)
 	for _, s := range servers {
@@ -361,8 +414,7 @@ func (d *Document) addXrayConfig(index int, raw json.RawMessage) {
 		case len(servers) > 1 && s.tag != "":
 			name += " · " + s.tag
 		}
-		s.p.Name = name
-		d.add(s.at, name, s.p, s.err)
+		d.addServers(s.at, name, s.set)
 	}
 }
 

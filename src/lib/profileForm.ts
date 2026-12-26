@@ -1,5 +1,7 @@
 import type { Field, FieldCondition, Profile, ProfileForm } from '@/platform/profile-types'
-import { TypeOpenVPN, TypeOpenVPNBY } from '@/platform/profile-types'
+import { TypeOpenConnect, TypeOpenVPN, TypeOpenVPNBY, TypeWireGuard } from '@/platform/profile-types'
+
+export const endpointTypes: string[] = [TypeOpenVPN, TypeOpenVPNBY, TypeOpenConnect, TypeWireGuard]
 
 type Json = Record<string, unknown>
 
@@ -67,6 +69,11 @@ export function holds(condition: FieldCondition, profile: unknown): boolean {
 export type FieldState = 'active' | 'inactive' | 'hidden'
 
 export function fieldState(field: Field, profile: unknown): FieldState {
+  if (field.show && !holds(field.show, profile)) return 'hidden'
+  return valueState(field, profile)
+}
+
+function valueState(field: Field, profile: unknown): FieldState {
   let state: FieldState = 'active'
   for (const condition of field.when ?? []) {
     if (holds(condition, profile)) continue
@@ -96,7 +103,7 @@ export function cleanProfile(form: ProfileForm | undefined, profile: Profile): P
   const clean = JSON.parse(JSON.stringify(profile)) as Json
   if (!form) return clean as unknown as Profile
   for (let pass = 0; pass < 4; pass++) {
-    const states = form.fields.map((f) => fieldState(f, clean))
+    const states = form.fields.map((f) => valueState(f, clean))
     const active = new Set(form.fields.filter((_, i) => states[i] === 'active').map((f) => f.path))
     const unused = form.fields.filter((f, i) => states[i] !== 'active' && !active.has(f.path) && isSet(getAt(clean, f.path)))
     if (unused.length === 0) break

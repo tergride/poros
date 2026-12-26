@@ -136,6 +136,106 @@ func TestWireGuardConfigFile(t *testing.T) {
 	}
 }
 
+func TestWireGuardInterfacesKeepTheirOwnKeysAndAddresses(t *testing.T) {
+	config := "[Interface]\nPrivateKey = " + testWGPrivate + "\nAddress = 10.1.0.2/32\n" +
+		"[Peer]\nPublicKey = " + testWGPublic + "\nEndpoint = first.example:51820\n" +
+		"[Interface]\nPrivateKey = " + testWGPublic + "\nAddress = 10.2.0.2/32\n" +
+		"[Peer]\nPublicKey = " + testWGPrivate + "\nEndpoint = second.example:51820\n"
+	for _, body := range []string{
+		config,
+		strings.NewReplacer("[Interface]", "[interface] # VPN", "[Peer]", "[PEER]").Replace(config),
+		strings.ReplaceAll(config, "[Interface]", "\uFEFF[Interface]"),
+	} {
+		d := mustParseDocument(t, body)
+		if len(d.Profiles) != 2 || d.SkippedCount != 0 {
+			t.Fatalf("got %d profiles and %d skipped", len(d.Profiles), d.SkippedCount)
+		}
+		first, second := d.Profiles[0].WireGuard, d.Profiles[1].WireGuard
+		if first.PrivateKey != testWGPrivate || second.PrivateKey != testWGPublic ||
+			!reflect.DeepEqual(first.Address, []string{"10.1.0.2/32"}) || !reflect.DeepEqual(second.Address, []string{"10.2.0.2/32"}) {
+			t.Fatal("WireGuard settings crossed an interface boundary")
+		}
+	}
+}
+
+func TestWireGuardPeersBecomeIndependentProfiles(t *testing.T) {
+	singBox := `{"type":"wireguard","tag":"VPN","address":["10.0.0.2/32"],"private_key":"` + testWGPrivate + `","peers":[
+		{"tag":"East","address":"a.example","port":51820,"public_key":"` + testWGPublic + `","pre_shared_key":"` + testWGPublic + `","persistent_keepalive_interval":25},
+		{"address":"bad.example","port":"secret","public_key":"secret"},
+		{"tag":"West","address":"2001:db8::1","port":51821,"public_key":"` + testWGPrivate + `"}]}`
+	xray := `{"protocol":"wireguard","tag":"VPN","settings":{"secretKey":"` + testWGPrivate + `","address":["10.0.0.2"],"peers":[
+		{"endpoint":"a.example:51820","publicKey":"` + testWGPublic + `","preSharedKey":"` + testWGPublic + `","keepAlive":25},
+		{"endpoint":"secret","publicKey":"secret"},
+		{"endpoint":"[2001:db8::1]:51821","publicKey":"` + testWGPrivate + `"}]}}`
+	clash := `proxies:
+  - name: VPN
+    type: wireguard
+    ip: 10.0.0.2
+    private-key: ` + testWGPrivate + `
+    peers:
+      - {server: a.example, port: 51820, public-key: ` + testWGPublic + `, pre-shared-key: ` + testWGPublic + `, persistent-keepalive: 25}
+      - {server: bad.example, port: 100, public-key: secret}
+      - {server: "2001:db8::1", port: 51821, public-key: ` + testWGPrivate + `}`
+	quick := `[Interface]
+Address = 10.0.0.2
+PrivateKey = ` + testWGPrivate + `
+[Peer]
+PublicKey = ` + testWGPublic + `
+PresharedKey = ` + testWGPublic + `
+PersistentKeepalive = 25
+Endpoint = a.example:51820
+[Peer]
+PublicKey = secret
+[Peer]
+PublicKey = ` + testWGPrivate + `
+Endpoint = [2001:db8::1]:51821`
+	for _, tt := range []struct{ format, body, first, last string }{
+		{"sing-box", `{"endpoints":[` + singBox + `]}`, "VPN · East", "VPN · West"},
+		{"link", "throne://add/" + base64.RawURLEncoding.EncodeToString([]byte(singBox)), "VPN · East", "VPN · West"},
+		{"Xray", xray, "VPN · a.example:51820", "VPN · [2001:db8::1]:51821"},
+		{"Xray list", `[{"remarks":"WG","outbounds":[` + xray + `]}]`, "WG · a.example:51820", "WG · [2001:db8::1]:51821"},
+		{"Clash", clash, "VPN · a.example:51820", "VPN · [2001:db8::1]:51821"},
+		{"wg-quick", quick, "a.example:51820", "[2001:db8::1]:51821"},
+	} {
+		t.Run(tt.format, func(t *testing.T) {
+			d := mustParseDocument(t, tt.body)
+			if len(d.Profiles) != 2 || d.SkippedCount != 1 || !strings.Contains(d.Skipped[0].Reason, "peer 2") ||
+				strings.Contains(d.Skipped[0].Reason, "secret") {
+				t.Fatalf("profiles %q, skipped %+v", names(d.Profiles), d.Skipped)
+			}
+			a, b := d.Profiles[0], d.Profiles[1]
+			if a.Name != tt.first || b.Name != tt.last || a.Server != "a.example" || b.Server != "2001:db8::1" ||
+				a.ServerPort != 51820 || b.ServerPort != 51821 {
+				t.Fatalf("unexpected peers %q", names(d.Profiles))
+			}
+			wa, wb := a.WireGuard, b.WireGuard
+			if wa.PrivateKey != testWGPrivate || wb.PrivateKey != testWGPrivate || wa.PeerPublicKey != testWGPublic || wb.PeerPublicKey != testWGPrivate ||
+				wa.PersistentKeepalive != 25 || wb.PersistentKeepalive != 0 || wa.PreSharedKey != testWGPublic || wb.PreSharedKey != "" {
+				t.Fatal("the peers did not keep their own keys and keepalive")
+			}
+			wa.Address[0] = "10.0.0.1/32"
+			if wb.Address[0] != "10.0.0.2/32" {
+				t.Fatal("editing one peer changed another")
+			}
+		})
+	}
+	same := mustParseDocument(t, strings.Replace(quick, "[2001:db8::1]:51821", "a.example:51820", 1))
+	if len(same.Profiles) != 2 || same.Profiles[0].Name != "a.example:51820" || same.Profiles[1].Name != "a.example:51820 · 2" {
+		t.Fatal("indistinguishable peers at the same address")
+	}
+}
+
+func TestWireGuardDocumentExpansion(t *testing.T) {
+	const count = 2048
+	// Each set fits on its own. The second must not get a fresh expansion budget.
+	shared := strings.Repeat("x", maxPeerExpansion/count/2)
+	outbound := `{"type":"wireguard","private_key":"` + shared + `","address":["10.0.0.1/32"],"peers":[` + strings.Repeat(`{},`, count-1) + `{}]}`
+	d := mustParseDocument(t, `{"endpoints":[`+outbound+`,`+outbound+`]}`)
+	if d.SkippedCount != count+1 || len(d.Profiles) != 0 {
+		t.Fatal("the shared settings limit was not applied to the whole document")
+	}
+}
+
 func TestValidateMoreProtocols(t *testing.T) {
 	base := func(kind string) Profile { return Profile{Type: kind, Server: "x.example.com", ServerPort: 443} }
 	shadowTLS := base(TypeShadowsocks)

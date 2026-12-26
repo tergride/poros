@@ -43,10 +43,10 @@ func parseClashDocument(text []byte, d *Document) error {
 		switch {
 		case !entry.read:
 			d.add(i+1, "", Profile{}, errors.New("the proxy is empty"))
-		case entry.profile != nil:
-			d.add(i+1, entry.name, *entry.profile, nil)
-		case !entry.infra:
+		case entry.err != nil:
 			d.add(i+1, entry.name, Profile{}, entry.err)
+		default:
+			d.addServers(i+1, entry.name, entry.servers)
 		}
 	}
 	return nil
@@ -118,12 +118,11 @@ func (p *clashPresence) UnmarshalYAML(func(any) error) error {
 
 // clashEntry is what one item of proxies became. Each is read as it is decoded, so that only the profiles stay in
 // memory, not a clashProxy of several KB for each item. read is false for a null item, which yaml.v2 leaves without
-// a call; infra is an item that is not a server, such as direct or a group.
+// a call.
 type clashEntry struct {
 	read    bool
-	infra   bool
 	name    string
-	profile *Profile
+	servers serverSet
 	err     error
 }
 
@@ -142,10 +141,14 @@ func (e *clashEntry) UnmarshalYAML(unmarshal func(any) error) error {
 	switch {
 	case err == nil, errors.As(err, &typeErr):
 		// A type error in a map is a key that is itself a list or a map: only that key is lost.
+		if strings.EqualFold(strings.TrimSpace(string(p.Type)), TypeWireGuard) {
+			e.servers = p.wireGuard()
+			return nil
+		}
 		profile, proxy, err := p.profile()
-		e.infra, e.err = !proxy, err
+		e.err = err
 		if proxy && err == nil {
-			e.profile = &profile
+			e.servers = oneServer(profile, nil)
 		}
 	case clashAliasing(err):
 		return err
@@ -352,13 +355,14 @@ type clashProxy struct {
 	ObfsOpts             clashMap[clashPluginOpts] `yaml:"obfs-opts"`
 }
 
-// clashWireGuardPeer is mihomo's peer list; Poros keeps one peer.
 type clashWireGuardPeer struct {
-	Server       clashString `yaml:"server"`
-	Port         clashInt    `yaml:"port"`
-	PublicKey    clashString `yaml:"public-key"`
-	PreSharedKey clashString `yaml:"pre-shared-key"`
-	Reserved     clashList   `yaml:"reserved"`
+	Name                clashString `yaml:"name"`
+	PersistentKeepalive *clashInt   `yaml:"persistent-keepalive"`
+	Server              clashString `yaml:"server"`
+	Port                clashInt    `yaml:"port"`
+	PublicKey           clashString `yaml:"public-key"`
+	PreSharedKey        clashString `yaml:"pre-shared-key"`
+	Reserved            clashList   `yaml:"reserved"`
 }
 
 type clashRealityOpts struct {
@@ -479,7 +483,6 @@ var clashBuilders = map[string]func(*clashProxy, *Profile) error{
 	"socks5":    (*clashProxy).socks5,
 	"http":      (*clashProxy).http,
 	"anytls":    (*clashProxy).anyTLS,
-	"wireguard": (*clashProxy).wireGuard,
 	"hysteria":  (*clashProxy).hysteria,
 	"ssh":       (*clashProxy).ssh,
 	"snell":     (*clashProxy).snell,
@@ -770,46 +773,42 @@ func (p *clashProxy) anyTLS(out *Profile) (err error) {
 	return nil
 }
 
-// wireGuard reads mihomo's WireGuard: the server and keys at the top, or a list of peers, of which the first counts.
-func (p *clashProxy) wireGuard(out *Profile) (err error) {
+// wireGuard reads mihomo's server and keys at the top or in a list of peers.
+func (p *clashProxy) wireGuard() serverSet {
 	if p.AmneziaWG {
-		return unsupported("AmneziaWG servers are not supported")
+		return oneServer(Profile{}, unsupported("AmneziaWG servers are not supported"))
 	}
-	w := &WireGuard{
-		PrivateKey:          strings.TrimSpace(string(p.PrivateKey)),
-		PeerPublicKey:       strings.TrimSpace(string(p.PublicKey)),
-		PreSharedKey:        strings.TrimSpace(string(p.PreSharedKey)),
-		MTU:                 int(p.MTU),
+	addresses, err := wireGuardAddresses([]string{string(p.IP), string(p.IPv6)})
+	if err != nil {
+		return oneServer(Profile{}, err)
+	}
+	tunnel := WireGuard{
+		PrivateKey: strings.TrimSpace(string(p.PrivateKey)), Address: addresses, MTU: int(p.MTU),
 		PersistentKeepalive: int(p.PersistentKeepalive),
 	}
-	reserved := p.Reserved
-	if len(p.Peers) > 0 {
-		peer := p.Peers[0]
-		if out.Server, err = clashHost(string(peer.Server)); err != nil {
-			return err
+	peers := p.Peers
+	if len(peers) == 0 {
+		peers = []clashWireGuardPeer{{
+			Server: p.Server, Port: p.Port, PublicKey: p.PublicKey, PreSharedKey: p.PreSharedKey, Reserved: p.Reserved,
+		}}
+	}
+	return wireGuardPeers(tunnel, len(peers), func(i int, w *WireGuard) (Profile, error) {
+		peer := peers[i]
+		host, err := clashHost(string(peer.Server))
+		if err != nil {
+			return Profile{}, err
 		}
-		out.ServerPort = int(peer.Port)
 		w.PeerPublicKey = strings.TrimSpace(string(peer.PublicKey))
 		w.PreSharedKey = strings.TrimSpace(string(peer.PreSharedKey))
-		reserved = peer.Reserved
-	}
-	if err = reserved.check("reserved"); err != nil {
-		return err
-	}
-	if w.Reserved, err = wireGuardReserved(strings.Join(reserved.items, ",")); err != nil {
-		return err
-	}
-	var addresses []string
-	for _, address := range []clashString{p.IP, p.IPv6} {
-		if text := strings.TrimSpace(string(address)); text != "" {
-			addresses = append(addresses, text)
+		if peer.PersistentKeepalive != nil {
+			w.PersistentKeepalive = int(*peer.PersistentKeepalive)
 		}
-	}
-	if w.Address, err = wireGuardAddresses(addresses); err != nil {
-		return err
-	}
-	out.Type, out.WireGuard = TypeWireGuard, w
-	return nil
+		if err := peer.Reserved.check("reserved"); err != nil {
+			return Profile{}, err
+		}
+		w.Reserved, err = wireGuardReserved(strings.Join(peer.Reserved.items, ","))
+		return Profile{Name: strings.TrimSpace(string(peer.Name)), Server: host, ServerPort: int(peer.Port)}, err
+	})
 }
 
 // hysteria reads Hysteria v1; auth is the password in base64, auth-str in plain text.

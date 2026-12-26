@@ -83,6 +83,7 @@ pub struct CoreError {
 const CODE_NOT_RUNNING: i64 = -33000;
 const CODE_TIMEOUT: i64 = -33001;
 /// The user declined the UAC prompt; the running core stays.
+#[cfg(windows)]
 pub const CODE_ELEVATION_CANCELLED: i64 = -33002;
 /// The core could not be started, with or without rights.
 pub const CODE_START_FAILED: i64 = -33003;
@@ -108,8 +109,6 @@ pub trait Sink: Send + Sync + 'static {
 pub struct CoreConfig {
     pub program: PathBuf,
     pub data_dir: PathBuf,
-    /// The window that installed the update this shell started after.
-    pub previous_window: Option<u32>,
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, CoreError>>>>>;
@@ -386,10 +385,10 @@ async fn supervise(
                 }
             },
         };
-        shared.set_status(CoreState::Starting, prepared.process.elevated(), None);
+        let via_uac = prepared.process.via_uac();
+        shared.set_status(CoreState::Starting, via_uac, None);
         let started = Instant::now();
         let outcome = run_once(&config, &shared, &mut stop, &mut requests, prepared).await;
-        let elevated = shared.status.lock().unwrap().elevated;
         if *stop.borrow() {
             shared.set_status(CoreState::Down, false, None);
             return;
@@ -425,7 +424,7 @@ async fn supervise(
         restarts += 1;
         // An elevated core comes back without rights: asking for them again after every failure would put a UAC
         // prompt in front of the user each time. The interface offers to turn TUN back on.
-        let reason = if elevated {
+        let reason = if via_uac {
             format!(
                 "the core with administrator rights stopped, so TUN is off: {}",
                 outcome.reason
@@ -522,7 +521,6 @@ async fn prepare(
             format!("cannot create the core channel: {err}"),
         )
     })?;
-    let previous_window = config.previous_window;
     let mut process = if elevated {
         let program = config.program.clone();
         let data_dir = config.data_dir.clone();
@@ -536,13 +534,13 @@ async fn prepare(
                 token: &token,
                 data_dir: &data_dir,
                 wait_pid: replaces,
-                previous_window,
             };
             core_launch::spawn_elevated(&program, &args)
         })
         .await
         .map_err(|err| CoreError::local(CODE_START_FAILED, err.to_string()))?;
         started.map_err(|err| match err {
+            #[cfg(windows)]
             ElevationError::Cancelled => CoreError::local(
                 CODE_ELEVATION_CANCELLED,
                 "administrator rights were not given",
@@ -556,7 +554,6 @@ async fn prepare(
             token: &token,
             data_dir: &config.data_dir,
             wait_pid: replaces,
-            previous_window,
         };
         core_launch::spawn(&config.program, &args, stdin).map_err(|err| {
             CoreError::local(
@@ -651,7 +648,11 @@ async fn run_once(
     let outcome = match handshake {
         Err(outcome) => outcome,
         Ok(()) => {
-            let elevated = process.elevated();
+            // The core knows its actual token, including rights inherited from an elevated shell.
+            let elevated = ask(&tx, &pending, shared, "app.info")
+                .await
+                .and_then(|info| info["elevated"].as_bool())
+                .unwrap_or_else(|| process.via_uac());
             *shared.link.lock().unwrap() = Some(Link {
                 tx: tx.clone(),
                 pending: pending.clone(),
@@ -670,10 +671,10 @@ async fn run_once(
                             Ok(next) => {
                                 // The old core leaves the system proxy and what the kill switch holds to the new
                                 // one: nothing goes out directly in between.
-                                asks(&tx, &pending, shared, "app.handOver").await;
+                                let _ = ask(&tx, &pending, shared, "app.handOver").await;
                                 // Calls wait for the new core from here on; the status says so before the reply.
                                 shared.link.lock().unwrap().take();
-                                shared.set_status(CoreState::Starting, next.process.elevated(), None);
+                                shared.set_status(CoreState::Starting, next.process.via_uac(), None);
                                 let _ = request.reply.send(Ok(()));
                                 break Outcome { reason: "replaced".to_string(), kind: None, next: Some(next) };
                             }
@@ -684,7 +685,7 @@ async fn run_once(
                     }
                     _ = heartbeat.tick() => {
                         let answered = tokio::select! {
-                            answered = answers(&tx, &pending, shared) => answered,
+                            answer = ask(&tx, &pending, shared, "app.info") => answer.is_some(),
                             _ = stopped(stop) => break "stopped".to_string().into(),
                         };
                         if answered {
@@ -735,34 +736,28 @@ async fn run_once(
     outcome
 }
 
-/// Asks the core for its version and tells whether the answer came in time.
-async fn answers(tx: &mpsc::UnboundedSender<String>, pending: &Pending, shared: &Shared) -> bool {
-    asks(tx, pending, shared, "app.info").await
-}
-
-/// Calls `method` without parameters and tells whether the answer came in time.
-async fn asks(
+/// A bounded request from the supervisor, including before the link is published.
+async fn ask(
     tx: &mpsc::UnboundedSender<String>,
     pending: &Pending,
     shared: &Shared,
     method: &str,
-) -> bool {
+) -> Option<Value> {
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
     let (reply_tx, reply_rx) = oneshot::channel();
     pending.lock().unwrap().insert(id, reply_tx);
     let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": null });
     if tx.send(message.to_string()).is_err() {
         pending.lock().unwrap().remove(&id);
-        return false;
+        return None;
     }
-    let answered = matches!(
-        tokio::time::timeout(HEARTBEAT_TIMEOUT, reply_rx).await,
-        Ok(Ok(Ok(_)))
-    );
-    if !answered {
-        pending.lock().unwrap().remove(&id);
+    match tokio::time::timeout(HEARTBEAT_TIMEOUT, reply_rx).await {
+        Ok(Ok(Ok(value))) => Some(value),
+        _ => {
+            pending.lock().unwrap().remove(&id);
+            None
+        }
     }
-    answered
 }
 
 fn collect_stderr(process: &mut Process) -> Tail {
@@ -1037,7 +1032,6 @@ mod tests {
             CoreConfig {
                 program: program.into(),
                 data_dir,
-                previous_window: None,
             },
             Channel(tx),
         );
@@ -1055,6 +1049,7 @@ mod tests {
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
 
         let info = core.call("app.info", Value::Null).await.expect("app.info");
+        assert_eq!(info["elevated"], Value::Bool(core.status().elevated));
         assert!(
             info["singBox"].as_str().is_some_and(|v| !v.is_empty()),
             "{info}"

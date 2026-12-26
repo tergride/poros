@@ -21,7 +21,6 @@ describe('the screen of the other mode', () => {
 
   it('leaves alone what both modes share and what is already right', () => {
     for (const mode of ['simple', 'advanced'] as const) {
-      expect(routeInMode(mode, '/wizard/2')).toBe('/wizard/2')
       expect(routeInMode(mode, '/')).toBe('/')
     }
     expect(routeInMode('advanced', '/adv/tools')).toBe('/adv/tools')

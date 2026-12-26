@@ -34,7 +34,8 @@
           "tab": "common",
           "options": [
             "",
-            "xtls-rprx-vision"
+            "xtls-rprx-vision",
+            "xtls-rprx-vision-udp443"
           ],
           "when": [
             {
@@ -42,6 +43,33 @@
               "in": [
                 ""
               ]
+            }
+          ]
+        },
+        {
+          "path": "vless.flow",
+          "label": "vless.flow",
+          "kind": "select",
+          "tab": "common",
+          "options": [
+            "",
+            "xtls-rprx-vision",
+            "xtls-rprx-vision-udp443"
+          ],
+          "when": [
+            {
+              "path": "vless.transport.type",
+              "in": [
+                ""
+              ],
+              "not": true
+            },
+            {
+              "path": "vless.encryption",
+              "in": [
+                ""
+              ],
+              "not": true
             }
           ]
         },
@@ -632,6 +660,63 @@
           ]
         },
         {
+          "path": "vless.xray_multiplex.enabled",
+          "label": "xrayMux.enabled",
+          "kind": "bool",
+          "tab": "mux"
+        },
+        {
+          "path": "vless.xray_multiplex.max_inner_conns",
+          "label": "xrayMux.maxInnerConns",
+          "kind": "number",
+          "tab": "mux",
+          "show": {
+            "path": "vless.xray_multiplex.enabled"
+          }
+        },
+        {
+          "path": "vless.xray_multiplex.xudp_max_inner_conns",
+          "label": "xrayMux.xudpMaxInnerConns",
+          "kind": "number",
+          "tab": "mux",
+          "show": {
+            "path": "vless.xray_multiplex.enabled"
+          }
+        },
+        {
+          "path": "vless.xray_multiplex.max_reuse_times",
+          "label": "xrayMux.maxReuseTimes",
+          "kind": "number",
+          "tab": "mux",
+          "show": {
+            "path": "vless.xray_multiplex.enabled"
+          }
+        },
+        {
+          "path": "vless.xray_multiplex.xudp_max_reuse_times",
+          "label": "xrayMux.xudpMaxReuseTimes",
+          "kind": "number",
+          "tab": "mux",
+          "show": {
+            "path": "vless.xray_multiplex.enabled"
+          }
+        },
+        {
+          "path": "vless.xray_multiplex.xudp_proxy_udp443",
+          "label": "xrayMux.udp443",
+          "kind": "select",
+          "tab": "mux",
+          "options": [
+            "",
+            "reject",
+            "allow",
+            "skip"
+          ],
+          "show": {
+            "path": "vless.xray_multiplex.enabled"
+          }
+        },
+        {
           "path": "vless.multiplex.mode",
           "label": "mux.mode",
           "kind": "select",
@@ -640,7 +725,11 @@
             "",
             "on",
             "off"
-          ]
+          ],
+          "show": {
+            "path": "vless.xray_multiplex.enabled",
+            "not": true
+          }
         },
         {
           "path": "vless.multiplex.protocol",
@@ -661,7 +750,11 @@
               ],
               "not": true
             }
-          ]
+          ],
+          "show": {
+            "path": "vless.xray_multiplex.enabled",
+            "not": true
+          }
         },
         {
           "path": "vless.multiplex.max_connections",
@@ -676,7 +769,11 @@
               ],
               "not": true
             }
-          ]
+          ],
+          "show": {
+            "path": "vless.xray_multiplex.enabled",
+            "not": true
+          }
         },
         {
           "path": "vless.multiplex.min_streams",
@@ -691,7 +788,11 @@
               ],
               "not": true
             }
-          ]
+          ],
+          "show": {
+            "path": "vless.xray_multiplex.enabled",
+            "not": true
+          }
         },
         {
           "path": "vless.multiplex.max_streams",
@@ -706,7 +807,11 @@
               ],
               "not": true
             }
-          ]
+          ],
+          "show": {
+            "path": "vless.xray_multiplex.enabled",
+            "not": true
+          }
         },
         {
           "path": "vless.multiplex.padding",
@@ -721,7 +826,11 @@
               ],
               "not": true
             }
-          ]
+          ],
+          "show": {
+            "path": "vless.xray_multiplex.enabled",
+            "not": true
+          }
         }
       ]
     },
@@ -3626,6 +3735,12 @@
           "tab": "advanced"
         },
         {
+          "path": "masque.disable_capsule_context_id",
+          "label": "masque.disableCapsuleContextId",
+          "kind": "bool",
+          "tab": "advanced"
+        },
+        {
           "path": "masque.tls.server_name",
           "label": "tls.serverName",
           "kind": "text",
@@ -4342,6 +4457,20 @@
           ]
         },
         {
+          "path": "openconnect.saml",
+          "label": "openconnect.saml",
+          "kind": "bool",
+          "tab": "common",
+          "when": [
+            {
+              "path": "openconnect.flavor",
+              "in": [
+                "f5"
+              ]
+            }
+          ]
+        },
+        {
           "path": "openconnect.path",
           "label": "transport.path",
           "kind": "text",
@@ -4351,19 +4480,31 @@
           "path": "openconnect.username",
           "label": "username",
           "kind": "text",
-          "tab": "common"
+          "tab": "common",
+          "show": {
+            "path": "openconnect.saml",
+            "not": true
+          }
         },
         {
           "path": "openconnect.password",
           "label": "password",
           "kind": "secret",
-          "tab": "common"
+          "tab": "common",
+          "show": {
+            "path": "openconnect.saml",
+            "not": true
+          }
         },
         {
           "path": "openconnect.otp",
           "label": "otp",
           "kind": "otp",
-          "tab": "common"
+          "tab": "common",
+          "show": {
+            "path": "openconnect.saml",
+            "not": true
+          }
         },
         {
           "path": "openconnect.auth_group",

@@ -6,7 +6,7 @@ import { useProfileActions } from '@/composables/useProfileActions'
 import { useResetConnection } from '@/composables/useResetConnection'
 import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
 import { useUpdates } from '@/composables/useUpdates'
-import { ConnectionIdle, KillSwitchConnected } from '@/platform/core-types'
+import { ConnectionIdle } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 /** The actions of the advanced mode that the search and the shortcuts of the window share; a failure is told. */
@@ -30,12 +30,11 @@ export function useAppActions() {
     startStop: () =>
       attempt(() => {
         const idle = core.connection.state === ConnectionIdle
-        const held = core.killSwitch.on && idle && core.settings?.killSwitch === KillSwitchConnected
+        const held = core.killSwitch.on && idle
         return held || !idle ? connect.stop() : connect.start()
       }),
     reset: () => attempt(reset),
     checkUpdates: () => attempt(() => updates.check()),
-    wizard: () => router.push('/wizard/1'),
     settings: () => router.push('/adv/settings'),
     logs: () => router.push('/adv/logs'),
   }

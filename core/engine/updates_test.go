@@ -106,6 +106,43 @@ func settled(state UpdateState) bool {
 	return state.State == UpdateIdle || state.State == UpdateReady
 }
 
+func TestUpdateReservesIdleDuringBackgroundWork(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	e.conn.lifecycle.Lock()
+	unlock := sync.OnceFunc(e.conn.lifecycle.Unlock)
+	defer unlock()
+	result := make(chan error, 1)
+	go func() { result <- e.reserveInstall() }()
+	timeout := time.After(5 * time.Second)
+	for {
+		e.conn.mu.Lock()
+		reserved := e.conn.installing
+		e.conn.mu.Unlock()
+		if reserved {
+			break
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("an idle network check must not look like a connection: %v", err)
+		case <-timeout:
+			t.Fatal("the idle session was not reserved")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if _, err := e.StartConnection(); reason(err) != ReasonUpdateInstalling {
+		t.Fatalf("a connection slipped into the reservation: %v", err)
+	}
+	unlock()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-timeout:
+		t.Fatal("the update never resumed")
+	}
+}
+
 func TestUpdatesDownloadAndInstall(t *testing.T) {
 	releases := newReleaseServer(t, "0.1.1")
 	dir := tempDir(t)
@@ -126,9 +163,43 @@ func TestUpdatesDownloadAndInstall(t *testing.T) {
 		t.Fatalf("the downloaded release's notes: %+v", state.Notes)
 	}
 	archive := filepath.Join(dir, updateFolder, "Poros-0.1.1-windows-amd64.zip")
+	for _, connection := range []string{ConnectionStarting, ConnectionRunning, ConnectionStopping} {
+		e.conn.mu.Lock()
+		e.conn.state.State = connection
+		e.conn.mu.Unlock()
+		if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateDisconnect {
+			t.Fatalf("installation while %s: %v", connection, err)
+		}
+	}
+	e.conn.mu.Lock()
+	e.conn.state = ConnectionState{State: ConnectionIdle, Error: ReasonStopTimeout}
+	e.conn.mu.Unlock()
+	if _, err := e.InstallUpdate(); reason(err) != ReasonStopTimeout {
+		t.Fatalf("installation after a failed stop: %v", err)
+	}
+	e.conn.mu.Lock()
+	e.conn.state = ConnectionState{State: ConnectionIdle}
+	e.conn.mu.Unlock()
+	e.setGuarding(true, false)
+	if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateDisconnect {
+		t.Fatalf("installation with a held connection: %v", err)
+	}
+	e.setGuarding(false, false)
 	install, err := e.InstallUpdate()
 	if err != nil || install.Archive != archive {
 		t.Fatalf("install: %+v, %v", install, err)
+	}
+	if _, err := e.StartConnection(); reason(err) != ReasonUpdateInstalling {
+		t.Fatalf("connection during installation: %v", err)
+	}
+	if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateInstalling {
+		t.Fatalf("duplicate installation: %v", err)
+	}
+	if _, err := e.Handlers()[MethodUpdatesCancelInstall](t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.InstallUpdate(); err != nil {
+		t.Fatalf("could not retry after an updater launch failure: %v", err)
 	}
 	// A release waiting for its install is not looked for again.
 	e.CheckUpdates()

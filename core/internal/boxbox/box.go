@@ -231,6 +231,19 @@ func New(options Options) (box *Box, err error) {
 		return nil, E.Cause(err, "initialize network manager")
 	}
 	service.MustRegister[adapter.NetworkManager](ctx, networkManager)
+	for _, detour := range []option.OutboundReference{
+		common.PtrValueOrDefault(routeOptions.GeoIP).DownloadDetour,
+		common.PtrValueOrDefault(routeOptions.Geosite).DownloadDetour,
+	} {
+		if err = outboundManager.BindReference(detour, nil); err != nil {
+			return nil, err
+		}
+	}
+	for _, client := range options.HTTPClients {
+		if err = outboundManager.BindReference(client.Detour, nil); err != nil {
+			return nil, E.Cause(err, "http_client[", client.Tag, "]")
+		}
+	}
 	// Must register after ConnectionManager: the Apple HTTP engine's proxy bridge reads it from the context when Manager.Start resolves the default client.
 	httpClientManager := httpclient.NewManager(ctx, logFactory.NewLogger("httpclient"), options.HTTPClients, routeOptions.DefaultHTTPClient)
 	service.MustRegister[adapter.HTTPClientManager](ctx, httpClientManager)
@@ -422,6 +435,28 @@ func New(options Options) (box *Box, err error) {
 			service.MustRegister[adapter.V2RayServer](ctx, v2rayServer)
 		}
 	}
+	var ntpService *ntp.Service
+	if ntpOptions.Enabled {
+		if ntpOptions.WriteToSystem {
+			err = adapter.CheckSecurityFeature(ctx, "NTP `write_to_system`")
+			if err != nil {
+				return nil, err
+			}
+		}
+		ntpDialer, err := dialer.New(ctx, ntpOptions.DialerOptions, ntpOptions.ServerIsDomain())
+		if err != nil {
+			return nil, E.Cause(err, "create NTP service")
+		}
+		ntpService = ntp.NewService(ntp.Options{
+			Context:       ctx,
+			Dialer:        ntpDialer,
+			Logger:        logFactory.NewLogger("ntp"),
+			Server:        ntpOptions.ServerOptions.Build(),
+			Interval:      time.Duration(ntpOptions.Interval),
+			WriteToSystem: ntpOptions.WriteToSystem,
+		})
+		timeService.TimeService = ntpService
+	}
 	err = outboundManager.Initialize(func() (adapter.Outbound, error) {
 		return direct.NewOutbound(
 			ctx,
@@ -452,28 +487,6 @@ func New(options Options) (box *Box, err error) {
 	err = router.ValidateRuleActions()
 	if err != nil {
 		return nil, E.Cause(err, "initialize router")
-	}
-	var ntpService *ntp.Service
-	if ntpOptions.Enabled {
-		if ntpOptions.WriteToSystem {
-			err = adapter.CheckSecurityFeature(ctx, "NTP `write_to_system`")
-			if err != nil {
-				return nil, err
-			}
-		}
-		ntpDialer, err := dialer.New(ctx, ntpOptions.DialerOptions, ntpOptions.ServerIsDomain())
-		if err != nil {
-			return nil, E.Cause(err, "create NTP service")
-		}
-		ntpService = ntp.NewService(ntp.Options{
-			Context:       ctx,
-			Dialer:        ntpDialer,
-			Logger:        logFactory.NewLogger("ntp"),
-			Server:        ntpOptions.ServerOptions.Build(),
-			Interval:      time.Duration(ntpOptions.Interval),
-			WriteToSystem: ntpOptions.WriteToSystem,
-		})
-		timeService.TimeService = ntpService
 	}
 	return &Box{
 		ctx:                 ctx,
@@ -610,7 +623,6 @@ func (s *Box) start() error {
 		s.scope.Add(s.ntpService.Close)
 	}
 	err = s.startComponents(adapter.StartStateStart,
-		boxComponent{"endpoint", s.endpoint},
 		boxComponent{"certificate-provider", s.certificateProvider},
 		boxComponent{"inbound", s.inbound},
 		boxComponent{"service", s.service},

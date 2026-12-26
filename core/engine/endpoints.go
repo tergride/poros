@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -90,12 +91,16 @@ func (e *Engine) EndpointEntry(id string) (EndpointEntry, error) {
 }
 
 // signInOrder is the order Need names the data for signing in in.
-var signInOrder = []string{SignInUsername, SignInPassword, SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInWrapKey, SignInOTP}
+var signInOrder = []string{SignInUsername, SignInPassword, SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInWrapKey, SignInOTP, SignInPrivateKey, SignInPreSharedKey}
 
 // signInFields gives the data for signing in of a profile by the names Need takes, as pointers into a copy of its part
 // that the profile now holds.
 func signInFields(p *profile.Profile) map[string]*string {
 	switch {
+	case p.Type == profile.TypeWireGuard && p.WireGuard != nil:
+		w := *p.WireGuard
+		p.WireGuard = &w
+		return map[string]*string{SignInPrivateKey: &w.PrivateKey, SignInPreSharedKey: &w.PreSharedKey}
 	case (p.Type == profile.TypeOpenVPN || p.Type == profile.TypeOpenVPNBY) && p.OpenVPN != nil:
 		o := *p.OpenVPN
 		p.OpenVPN = &o
@@ -117,6 +122,10 @@ func signInFields(p *profile.Profile) map[string]*string {
 	return map[string]*string{}
 }
 
+func passwordSignIn(name string) bool {
+	return name == SignInUsername || name == SignInPassword || name == SignInOTP
+}
+
 // stillNeeded is what of need the profile lacks yet, in signInOrder; a name it has no such data for is dropped. A code
 // of OTP is needed only while {otp} may sign in: the name or the password has it or is still missing. The password of
 // the key is needed only while the key is protected by one, or is not there to tell.
@@ -130,6 +139,7 @@ func stillNeeded(need []string, p profile.Profile) []string {
 	for _, name := range signInOrder {
 		switch {
 		case !missing(name):
+		case p.OpenConnect != nil && p.OpenConnect.SAML && passwordSignIn(name):
 		case name == SignInOTP && !usesOTP(fields) && !missing(SignInUsername) && !missing(SignInPassword):
 		case name == SignInKeyPassword && *fields[SignInKey] != "" && !strings.Contains(*fields[SignInKey], "ENCRYPTED"):
 		default:
@@ -149,13 +159,12 @@ func usesOTP(fields map[string]*string) bool {
 	return false
 }
 
-// checkEndpoint reads an endpoint as it is kept: an OpenVPN, OpenVPN|BY or OpenConnect profile with a name, rules of
-// an endpoint, and what it still needs to sign in. It cannot be on while it needs any.
+// checkEndpoint validates the saved profile and rules. An endpoint missing credentials cannot be enabled.
 func checkEndpoint(entry EndpointEntry) (endpointRecord, error) {
 	p := entry.Profile
 	p.Name = strings.TrimSpace(p.Name)
 	if !profile.IsEndpointType(p.Type) {
-		return endpointRecord{}, jsonrpc.Failed(ReasonInvalidValue, "an endpoint is an OpenVPN, OpenVPN|BY or OpenConnect connection, not %q", p.Type)
+		return endpointRecord{}, jsonrpc.Failed(ReasonInvalidValue, "unsupported endpoint type %q", p.Type)
 	}
 	if p.Name == "" {
 		return endpointRecord{}, jsonrpc.Failed(ReasonInvalidValue, "the endpoint needs a name")
@@ -175,10 +184,13 @@ func checkEndpoint(entry EndpointEntry) (endpointRecord, error) {
 	return record, nil
 }
 
-// waiting is the profile as it is checked while it needs data of an OpenVPN file: what it waits for is checked once it
-// is in, so the CA and the client's pair stand in as empty PEM blocks of their kind, and the protection of the control
-// channel waits whole for its key.
+// Only the copy used for validation gets placeholders for credentials omitted at export.
 func waiting(p profile.Profile, need []string) profile.Profile {
+	if p.WireGuard != nil && slices.Contains(need, SignInPrivateKey) {
+		w := *p.WireGuard
+		w.PrivateKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
+		p.WireGuard = &w
+	}
 	if p.OpenVPN == nil {
 		return p
 	}

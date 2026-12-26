@@ -23,7 +23,8 @@ describe('the core store over a new core', () => {
   it('distinguishes confirmed helper protection from proxy mode and helper loss', () => {
     const core = useCoreStore()
     core.info = { singBox: '', xray: '', dataDir: '', elevated: false, canElevate: false, tunSupported: true,
-      helperGuard: true, networkHelper: 'ready', systemProxySupported: true }
+      helperGuard: true, networkHelper: 'ready', systemProxySupported: true,
+      screenScanSupported: false, globalHotkeysSupported: false, urlSchemeSupported: false }
     core.killSwitch.on = true
     expect(core.helperBlocking).toBe(false)
     core.connection.tun = true
@@ -212,6 +213,16 @@ describe('the core store over a new core', () => {
       await vi.waitFor(() => expect(core.status).toMatchObject({ state: 'ready', elevated }))
     })
     await core.restartCore(elevated)
+  })
+
+  it('accepts a restarted child that inherited administrator rights from the window', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const client = core.core()
+    vi.spyOn(client, 'restart').mockImplementation(() => client.elevate())
+    await core.restartCore(false)
+    expect(core.status.elevated).toBe(true)
+    expect(core.info?.elevated).toBe(true)
   })
 
   it('stops waiting when a replacement never becomes ready', async () => {

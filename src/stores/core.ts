@@ -21,6 +21,7 @@ import type {
 import {
   ConnectionIdle,
   ConnectionRunning,
+  ConnectionStarting,
   EventConnectionChanged,
   EventConnectionTraffic,
   EventEndpointsChanged,
@@ -35,6 +36,7 @@ import {
   EventServersTested,
   EventSettingsChanged,
   EventUpdatesChanged,
+  KillSwitchConnected,
   MethodAppInfo,
   MethodConnectionState,
   MethodEndpointsList,
@@ -138,6 +140,18 @@ export const useCoreStore = defineStore('core', () => {
   let serverRequest = 0
 
   const running = computed(() => connection.value.state === ConnectionRunning)
+  const pendingProtection = computed(() => {
+    const active = connection.value
+    const guard = killSwitch.value
+    const wanted = settings.value
+    if (guard.activating) return 'tun'
+    if (!wanted || guard.full || active.tun || active.systemProxy) return undefined
+    if (active.state === ConnectionStarting) {
+      if (guard.on) return undefined
+      if (wanted.tun && wanted.killSwitch === KillSwitchConnected) return 'tun'
+    } else if (!running.value) return undefined
+    return wanted.systemProxy ? 'system' : undefined
+  })
   // The helper may be missing or denied. A saved mode alone is not evidence of system protection.
   const helperBlocking = computed(() => !!info.value?.helperGuard && killSwitch.value.on && (connection.value.tun || killSwitch.value.full))
   /** The core answers: a call now gets a reply. */
@@ -351,7 +365,8 @@ export const useCoreStore = defineStore('core', () => {
     const epoch = generation.value
     const client = core()
     await (elevated ? client.elevate() : client.restart())
-    const readyAgain = () => generation.value !== epoch && ready.value && synchronized.value && status.value.elevated === elevated
+    // A regular restart inherits the shell's rights when Poros itself was started as administrator.
+    const readyAgain = () => generation.value !== epoch && ready.value && synchronized.value && (!elevated || status.value.elevated)
     if (readyAgain()) return
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -441,6 +456,7 @@ export const useCoreStore = defineStore('core', () => {
     loaded,
     loadFailed,
     running,
+    pendingProtection,
     helperBlocking,
     ready,
     server,

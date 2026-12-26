@@ -1,33 +1,12 @@
 import { type Page, expect, test } from '@playwright/test'
 
+import { setupSimple, throughWizard } from './firstStart'
+
 // The simple mode against the core in memory: a first start through the wizard, then the main screen, the dialogs
 // around Start and the settings. Screenshots go to test-results/shots for a look.
 
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `test-results/shots/${name}.png`, animations: 'disabled' })
-
-async function throughWizard(page: Page): Promise<void> {
-  await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Выберите режим интерфейса' })).toBeVisible()
-  await expect(page.getByTestId('wizard-mode-simple').getByRole('radio')).toBeChecked()
-  await shot(page, 'wizard-0-mode')
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await expect(page.getByRole('heading', { name: 'Добавьте подписку' })).toBeVisible()
-  await shot(page, 'wizard-1')
-  await page.getByLabel('Ссылка подписки').fill('https://sub.example.com/u/8f3a2c')
-  await page.getByLabel('Ссылка подписки').press('Enter')
-  await expect(page.getByTestId('link-found')).toContainText('Подписка найдена: 3 сервера, «sub.example.com»')
-  await shot(page, 'wizard-1-found')
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await expect(page.getByRole('heading', { name: 'Как запускать Poros' })).toBeVisible()
-  await shot(page, 'wizard-2')
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await expect(page.getByRole('heading', { name: 'Какой трафик пускать через сервер' })).toBeVisible()
-  await expect(page.getByText('Усиленный обход')).toBeVisible()
-  await shot(page, 'wizard-3')
-  await page.getByRole('button', { name: 'Готово' }).click()
-  await expect(page.getByTestId('portal')).toBeVisible()
-}
 
 test('macOS requires explicit PF consent and marks the pending block', async ({ page }) => {
   await throughWizard(page)
@@ -57,7 +36,7 @@ test('macOS requires explicit PF consent and marks the pending block', async ({ 
   await expect(toggle).toBeChecked()
   await expect(toggle).toBeDisabled()
   await expect(page.getByTestId('helper-remove')).toBeDisabled()
-  await expect(page.getByTestId('pf-activating')).toContainText('Включение защиты')
+  await expect(page.getByTestId('guard-activating')).toContainText('Включение защиты')
   await shot(page, 'mac-pf-activating')
 })
 
@@ -73,9 +52,9 @@ test('the shell renders with its fonts and the system language', async ({ page }
 })
 
 test('a first start goes through the wizard to the servers', async ({ page }) => {
-  await throughWizard(page)
+  await page.goto('/')
+  await setupSimple(page, (name) => shot(page, name))
   await expect(page.getByTestId('server')).toHaveCount(3)
-  await expect(page.getByTestId('portal-server')).toHaveText('Germany')
   await shot(page, 'main-off')
 
   await page.getByRole('button', { name: 'Проверить серверы' }).click()
@@ -83,15 +62,32 @@ test('a first start goes through the wizard to the servers', async ({ page }) =>
   await expect(page.getByTestId('server').nth(2)).toContainText('нет ответа')
 })
 
-test('the wizard of the simple mode points a link to one server to the advanced mode', async ({ page }) => {
+test('a completed setup cannot be opened through the former URL, menu or help', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Далее' }).click()
+  await page.getByRole('button', { name: 'Пропустить' }).click()
+  await expect(page).toHaveURL(/#\/main$/)
+  await page.evaluate(() => { location.hash = '/wizard/1' })
+  await expect(page).toHaveURL(/#\/main$/)
+  await expect(page.getByTestId('wizard-mode-simple')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Меню', exact: true }).click()
+  await expect(page.getByRole('menu')).toBeVisible()
+  await expect(page.getByText(/Быстрая настройка/)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('portal-settings').click()
+  await page.getByRole('link', { name: 'Помощь', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Помощь' })).toBeVisible()
+  await expect(page.getByText(/Быстрая настройка/)).toHaveCount(0)
+})
+
+test('the empty list in simple mode explains how to add a single server', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Пропустить' }).click()
   await page.getByLabel('Ссылка подписки').fill('trojan://p@tr.example.com:443#Home')
   await page.getByLabel('Ссылка подписки').press('Enter')
   await expect(page.getByTestId('link-failure')).toHaveText(
-    'Это ссылка на один сервер, а не подписка. Серверы вручную добавляются в расширенном режиме, его можно выбрать на шаге 1.',
+    'Это ссылка на один сервер, а не подписка. Серверы вручную добавляются в расширенном режиме.',
   )
-  await shot(page, 'wizard-1-single')
+  await shot(page, 'main-empty-single')
 })
 
 test('the address of the local proxy says what it is and copies its links', async ({ page }) => {
@@ -135,6 +131,31 @@ test('the local proxy opens from the app menu and «Connection» with System on 
   await page.getByRole('button', { name: 'Меню' }).click()
   await page.getByTestId('menu-proxy').click()
   await expect(dialog).toContainText('socks5://127.0.0.1:2090')
+})
+
+test('a legacy backup replaces Always with While connected and explains the change once', async ({ page }) => {
+  await throughWizard(page)
+  await page.getByTestId('portal-settings').click()
+  await page.getByRole('link', { name: 'Резервная копия', exact: true }).click()
+  const saving = page.waitForEvent('download')
+  await page.getByTestId('backup-create').click()
+  const file = JSON.parse((await import('node:fs')).readFileSync(await (await saving).path(), 'utf8')) as {
+    settings: { killSwitch: string; onboardingDone?: boolean }
+  }
+  delete file.settings.onboardingDone
+  file.settings.killSwitch = 'always'
+  await page.getByTestId('backup-file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) })
+  await expect(page.getByTestId('kill-switch-migration')).toHaveCount(0)
+  await page.getByTestId('restore-confirm').click()
+  await expect(page.getByTestId('kill-switch-migration')).toContainText('До подключения')
+  await shot(page, 'settings-kill-switch-migration')
+  await page.getByTestId('kill-switch-ack').click()
+  await page.getByRole('link', { name: 'Подключение', exact: true }).click()
+  await expect(page.getByTestId('segment-connected')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('kill-switch-migration')).toHaveCount(0)
+  await page.evaluate(() => { location.hash = '/' })
+  await expect(page.getByTestId('portal')).toBeVisible()
+  await expect(page.getByTestId('wizard-mode-simple')).toHaveCount(0)
 })
 
 test('the message, the site and the support of a provider show with its subscription in both modes', async ({ page }) => {
@@ -271,6 +292,8 @@ test('starting minimized comes with autostart', async ({ page }) => {
   await autostart.click()
   await expect(minimized).toBeEnabled()
   await expect(page.getByTestId('run-as-admin')).toHaveAttribute('data-state', 'unchecked')
+  await expect(page.getByText('Восстанавливать подключение при запуске', { exact: true })).toBeVisible()
+  await expect(page.getByText(/только если при выходе соединение было активно/)).toBeVisible()
   await shot(page, 'settings-start')
 })
 
@@ -889,7 +912,35 @@ test('settings of a running connection offer a restart', async ({ page }) => {
   await expect(page.getByTestId('restart-text')).toBeHidden()
 })
 
-test('the kill switch guards System without rights and asks for them only for TUN in Always', async ({ page }) => {
+test('System warns before OS confirmation and preserves an existing block on restart', async ({ page }) => {
+  await throughWizard(page)
+  await page.getByTestId('system').click()
+  const pending = page.getByTestId('system-unconfirmed')
+  const showStart = (protectedAlready: boolean, tun = false) => page.evaluate(async ({ protectedAlready, tun }) => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.settings = { ...core.settings!, systemProxy: true, tun }
+    core.connection = { ...core.connection, state: 'starting' }
+    core.killSwitch.on = protectedAlready
+  }, { protectedAlready, tun })
+  await showStart(false)
+  await expect(pending).toContainText('трафик может идти напрямую')
+  await expect(page.getByTestId('portal')).toContainText('После включения прокси')
+  await expect(page.getByTestId('kill-switch-chip')).toBeHidden()
+  await shot(page, 'main-system-before-proxy')
+  await showStart(true)
+  await expect(pending).toBeHidden()
+  await expect(page.getByTestId('kill-switch-chip')).toBeVisible()
+  await showStart(false, true)
+  await expect(page.getByTestId('guard-activating')).toContainText('До подтверждения')
+  await expect(page.getByTestId('portal')).toContainText('После запуска TUN')
+  await expect(pending).toBeHidden()
+  await showStart(true, true)
+  await expect(page.getByTestId('guard-activating')).toBeHidden()
+})
+
+test('the kill switch guards System without rights and releases on Stop', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('system').click()
   await page.getByRole('button', { name: 'Меню' }).click()
@@ -900,19 +951,19 @@ test('the kill switch guards System without rights and asks for them only for TU
   await shot(page, 'settings-conn')
 
   // With System alone the kill switch needs no rights; how it works shows while the pointer rests on the setting.
-  await expect(page.getByTestId('kill-switch')).not.toContainText('Как работает Kill switch')
+  await expect(page.getByTestId('kill-switch')).not.toContainText('Если связь с сервером пропадёт')
   await page.getByTestId('kill-switch').getByTestId('option-text').hover()
-  await expect(page.getByTestId('tooltip')).toContainText('Как работает Kill switch')
+  await expect(page.getByTestId('tooltip')).toContainText('Если связь с сервером пропадёт')
   await shot(page, 'settings-conn-note')
   await page.mouse.move(0, 0)
   await expect(page.getByTestId('tooltip')).toBeHidden()
   // The keyboard shows it too, and it goes with the focus.
   await page.keyboard.press('Shift')
   await page.getByTestId('kill-switch').getByTestId('option-text').focus()
-  await expect(page.getByTestId('tooltip')).toContainText('Как работает Kill switch')
+  await expect(page.getByTestId('tooltip')).toContainText('Если связь с сервером пропадёт')
   await page.keyboard.press('Tab')
   await expect(page.getByTestId('tooltip')).toBeHidden()
-  await expect(page.getByTestId('kill-switch')).toContainText('трафик VPN не пойдёт напрямую')
+  await expect(page.getByTestId('kill-switch')).toContainText('Poros блокирует прямой выход трафика VPN')
 
   await page.getByRole('link', { name: 'К серверам' }).click()
   await page.getByTestId('start').click()
@@ -929,36 +980,18 @@ test('the kill switch guards System without rights and asks for them only for TU
   await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
   await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
 
-  // Always with TUN keeps the TUN up without a connection, which takes rights: Cancel puts the mode back.
   await page.getByTestId('tun').click()
-  await page.getByRole('button', { name: 'Меню' }).click()
-  await page.getByRole('menuitem', { name: 'Настройки' }).click()
-  await page.getByRole('link', { name: 'Подключение', exact: true }).click()
-  await page.getByTestId('segment-always').click()
-  await expect(page.getByRole('dialog', { name: 'Для Kill switch с TUN нужны права администратора' })).toBeVisible()
-  await shot(page, 'settings-conn-admin')
-  await page.getByRole('button', { name: 'Отмена' }).click()
-  await expect(page.getByTestId('segment-connected')).toHaveAttribute('data-state', 'checked')
-
-  // Without rights the refusal runs without its TUN, and the banner offers them.
-  await page.getByTestId('segment-always').click()
-  await page.getByRole('button', { name: 'Попробовать без прав' }).click()
-  await page.getByRole('link', { name: 'К серверам' }).click()
-  await expect(page.getByTestId('kill-switch-failed')).toContainText('Kill switch не включился без прав администратора.')
-  await expect(page.getByTestId('portal-state')).toHaveText('Трафик VPN закрыт до подключения')
-  // Blocking, the chip is red and says so; it opens the setting.
-  await expect(chip).toHaveAttribute('data-blocking', 'always')
-  await expect(chip).toHaveAttribute('data-tooltip', /^Kill switch сейчас блокирует трафик VPN/)
-  await shot(page, 'main-ks-failed')
   await chip.click()
   await expect(page.getByTestId('kill-switch')).toBeVisible()
+  await expect(page.getByTestId('segment-always')).toHaveCount(0)
+  await page.getByTestId('segment-off').click()
+  await expect(chip).toBeHidden()
+  await page.getByTestId('segment-connected').click()
+  await expect(chip).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('link', { name: 'К серверам' }).click()
-
-  await page.getByTestId('kill-switch-failed').getByRole('button', { name: 'Перезапустить с правами' }).click()
-  await expect(page.getByTestId('admin-chip')).toBeVisible()
-  await expect(page.getByTestId('kill-switch-failed')).toBeHidden()
-  await expect(page.getByTestId('start').getByTestId('kill-switch-lock')).toBeVisible()
-  await expect(page.getByTestId('portal-state')).toHaveText('Трафик VPN закрыт до подключения')
+  await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
+  await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
 })
 
 test('a mark next to the kill switch chip tells its compatible mode', async ({ page }) => {
@@ -1034,11 +1067,11 @@ test('an update is checked from the menu, downloaded and offered over the server
   await shot(page, 'settings-help-ready')
   // Without a connection the update installs at once, without a question.
   await page.getByTestId('updates').getByRole('button', { name: 'Перезапустить и обновить' }).click()
-  await expect(page.getByRole('dialog', { name: 'Перезапустить и обновить?' })).toBeHidden()
+  await expect(page.getByRole('dialog', { name: 'Сначала отключитесь' })).toBeHidden()
 
   await page.getByRole('link', { name: 'К серверам' }).click()
   await expect(page.getByTestId('update-ready')).toHaveText(/Готово обновление Poros 0\.1\.1\./)
-  await expect(page.getByTestId('update-ready')).not.toContainText('Подключение вернётся само')
+  await expect(page.getByTestId('update-ready')).not.toContainText('Перед установкой')
   const notes = page.getByRole('dialog', { name: 'Что нового' })
   await expect(notes).toBeHidden()
   await page.getByTestId('update-ready').getByRole('button', { name: 'Что нового' }).click()
@@ -1053,23 +1086,22 @@ test('an update is checked from the menu, downloaded and offered over the server
   await expect(page.getByTestId('update-ready')).toBeVisible()
   await page.getByTestId('system').click()
   await page.getByTestId('start').click()
-  await expect(page.getByTestId('update-ready')).toContainText('Подключение вернётся само.')
-  // The kill switch is on by default and holds VPN traffic through the restart too.
-  await expect(page.getByTestId('update-ready')).toContainText('Пока Poros перезапускается, Kill switch не выпустит трафик VPN напрямую.')
+  await expect(page.getByTestId('update-ready')).toContainText('Перед установкой нажмите «Стоп».')
   await shot(page, 'main-update-ready')
-  // A running connection drops for the restart: Poros asks first, and Cancel leaves everything as it was.
-  await page.getByTestId('update-ready').getByRole('button', { name: 'Перезапустить и обновить' }).click()
-  const confirm = page.getByRole('dialog', { name: 'Перезапустить и обновить?' })
-  await expect(confirm).toContainText('подключение к VPN прервётся, но Kill switch не выпустит его трафик напрямую')
-  // Only TUN closes the whole internet meanwhile; this connection is System alone.
-  await expect(confirm).not.toContainText('С TUN')
-  await shot(page, 'main-update-confirm')
-  await confirm.getByRole('button', { name: 'Отмена' }).click()
-  await expect(confirm).toBeHidden()
+  const install = page.getByTestId('update-ready').getByRole('button', { name: 'Перезапустить и обновить' })
+  await install.click()
+  const notice = page.getByRole('dialog', { name: 'Сначала отключитесь' })
+  await expect(notice).toContainText('Во время установки Kill switch не действует.')
+  await expect(notice.getByRole('button', { name: 'Перезапустить и обновить' })).toHaveCount(0)
+  await shot(page, 'main-update-disconnect')
+  await page.getByTestId('update-dismiss').click()
+  await expect(notice).toBeHidden()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
-  await page.getByTestId('update-ready').getByRole('button', { name: 'Перезапустить и обновить' }).click()
-  await page.getByTestId('update-confirm').click()
-  await expect(confirm).toBeHidden()
+  await page.getByTestId('stop').click()
+  await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
+  await expect(page.getByTestId('update-ready')).not.toContainText('Перед установкой')
+  await install.click()
+  await expect(notice).toBeHidden()
   await page.getByTestId('update-ready').getByRole('button', { name: 'Позже' }).click()
   await expect(page.getByTestId('update-ready')).toBeHidden()
 })

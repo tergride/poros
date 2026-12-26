@@ -180,7 +180,9 @@ const keys = computed(() => core.settings?.menuKeys)
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
   const k = keys.value
   if (!k || event.defaultPrevented || inField(event.target) || document.querySelector('[role="dialog"]')) return
-  const action = isShortcut(event, k.paste) ? fromClipboard : isShortcut(event, k.scanQr) ? fromScreen : isShortcut(event, k.testGroup) ? testGroup : null
+  const action = isShortcut(event, k.paste) ? fromClipboard
+    : core.info?.screenScanSupported && isShortcut(event, k.scanQr) ? fromScreen
+    : isShortcut(event, k.testGroup) ? testGroup : null
   if (!action) return
   event.preventDefault()
   void action()
@@ -395,7 +397,9 @@ async function importEntered(): Promise<void> {
             </template>
             <MenuItem :shortcut="keys?.paste" @select="fromClipboard()"><ClipboardPaste />{{ t('profiles.fromClipboard') }}</MenuItem>
             <MenuItem @select="fileInput?.click()"><FileUp />{{ t('profiles.fromFiles') }}</MenuItem>
-            <MenuItem :disabled="scanning || !core.ready" :shortcut="keys?.scanQr" data-testid="import-scan" @select="fromScreen()"><ScanLine />{{ t('qr.scan') }}</MenuItem>
+            <MenuItem v-if="core.info?.screenScanSupported" :disabled="scanning || !core.ready" :shortcut="keys?.scanQr" data-testid="import-scan" @select="fromScreen()">
+              <ScanLine />{{ t('qr.scan') }}
+            </MenuItem>
             <MenuItem @select="importOpen = true"><SquarePen />{{ t('profiles.enterLink') }}</MenuItem>
           </Menu>
           <Menu align="end">

@@ -107,6 +107,10 @@ export interface Field {
    * is not used. A field that a choice of another field rules out is not shown at all.
    */
   when?: FieldCondition[];
+  /**
+   * Show only changes visibility. The hidden values are retained when saving.
+   */
+  show?: FieldCondition;
 }
 /**
  * FieldCondition makes a field depend on another one: the value at Path is one of In, or, with no In, set at all;
@@ -274,6 +278,14 @@ export const ProblemMASQUEHTTP = "masque_http";
 /**
  * Reasons of a Problem.
  */
+export const ProblemXrayMuxEmpty = "xray_mux_empty";
+/**
+ * Reasons of a Problem.
+ */
+export const ProblemF5SAML = "f5_saml";
+/**
+ * Reasons of a Problem.
+ */
 export const ProblemRealityQUIC = "reality_quic";
 /**
  * Reasons of a Problem.
@@ -347,6 +359,10 @@ export const ProblemXrayECH = "xray_ech";
  * Reasons of a Problem.
  */
 export const ProblemXHTTPVLESS = "xhttp_vless";
+/**
+ * Reasons of a Problem.
+ */
+export const ProblemXHTTPH2Params = "xhttp_h2_params";
 /**
  * Reasons of a Problem.
  */
@@ -618,7 +634,7 @@ export interface Profile {
 export interface VLESS {
   uuid: string;
   /**
-   * Flow is "" or "xtls-rprx-vision"; Vision needs TLS or REALITY directly over TCP.
+   * Vision needs VLESS encryption or TLS/REALITY over TCP. Its UDP/443 variant requires Xray.
    */
   flow?: string;
   /**
@@ -632,6 +648,18 @@ export interface VLESS {
   tls?: TLS;
   transport?: Transport;
   multiplex?: Multiplex;
+  xray_multiplex?: XrayMultiplex;
+}
+/**
+ * XrayMultiplex configures Xray's native VLESS pools independently of sing-box and XHTTP XMUX.
+ */
+export interface XrayMultiplex {
+  enabled?: boolean;
+  max_inner_conns?: number /* int */;
+  xudp_max_inner_conns?: number /* int */;
+  max_reuse_times?: number /* int */;
+  xudp_max_reuse_times?: number /* int */;
+  xudp_proxy_udp443?: string;
 }
 export interface VMess {
   uuid: string;
@@ -894,6 +922,10 @@ export interface OpenConnect {
    */
   flavor?: string;
   /**
+   * SAML starts an interactive F5 login before the tunnel takes over routing.
+   */
+  saml?: boolean;
+  /**
    * Path follows the host in the gateway's address, such as a group: /employees.
    */
   path?: string;
@@ -931,6 +963,7 @@ export interface MASQUE {
    * Version is 0, HTTP/3 falling back to HTTP/2, or 1, 2 or 3 for that HTTP version alone.
    */
   version?: number /* int */;
+  disable_capsule_context_id?: boolean;
   mtu?: number /* int */;
   tls?: TLS;
 }

@@ -30,7 +30,7 @@ $deployment = Join-Path $root 'deployment\windows-amd64'
 $output = Join-Path $root 'deployment\release'
 # The archive is flat: the program, its license and the notices; the data folder is never in it.
 $programFiles = 'Poros.exe', 'PorosCore.exe', 'updater.exe', 'libcronet.dll'
-$licenseFile = '^(licen[cs]e|copying|notice|unlicense)'
+$licenseFile = '^(licen[cs]e|copying|notice|unlicense|(tailscale|wireguard)-license$)'
 # The license texts in the first part of THIRD-PARTY-NOTICES.txt, for a package without a license file of its own.
 $licenseTexts = @{
     'MIT'          = 'MIT License'
@@ -135,7 +135,7 @@ function Add-Packages([Text.StringBuilder]$Text, [string]$Title, [object[]]$Pack
             $texts[$body].Add("$($package.Name), $(Split-Path $file -Leaf)")
         }
         if ($package.Files) { continue }
-        $ids = @([regex]::Matches([string]$package.License, '[\w.+-]+').Value | Where-Object { $_ -notin 'AND', 'OR', 'WITH' })
+        $ids = @([regex]::Matches([string]$package.License, '[\w.+-]+').Value | Where-Object { $_ -and $_ -notin 'AND', 'OR', 'WITH' })
         $known = @($ids | Where-Object { $licenseTexts.Contains($_) })
         # Under "A OR B" one text is enough, under "A AND B" every one is needed.
         $enough = if ($package.License -match '\bAND\b') { $known -and $known.Count -eq $ids.Count } else { $known }

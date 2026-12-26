@@ -10,7 +10,7 @@ func TestShortcutsAreCheckedAsAWhole(t *testing.T) {
 	}
 	settings.Hotkeys = Hotkeys{Show: "Ctrl+Alt+P", Start: "Ctrl+Shift+Win+F12", Tun: "Win+Up"}
 	settings.MenuKeys.Logs = "F7"
-	settings.MenuKeys.Wizard = "Alt+Shift+1"
+	settings.MenuKeys.UpdateAll = "Alt+Shift+1"
 	if _, err := e.SetSettings(settings); err != nil {
 		t.Fatalf("good shortcuts: %v", err)
 	}

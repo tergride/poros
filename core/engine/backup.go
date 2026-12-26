@@ -200,6 +200,9 @@ func (e *Engine) readBackup(text, password string) (backupFile, error) {
 		}
 		// Whether the preset and the server are there is settled when the parts are in place.
 		check := *file.Settings
+		if check.KillSwitch == legacyKillSwitch {
+			check.KillSwitch = KillSwitchConnected
+		}
 		check.Preset, check.Server = standardPreset, ""
 		if err := e.validateSettings(check); err != nil {
 			return file, invalidBackup("settings: %v", err)
@@ -389,6 +392,13 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 		settings = previous
 		if has(BackupSettings) {
 			settings = *file.Settings
+			settings.OnboardingDone = previous.OnboardingDone || settings.OnboardingDone
+			if settings.KillSwitch == legacyKillSwitch {
+				settings.KillSwitch = KillSwitchConnected
+				if err := tx.Bucket(bucketMeta).Put(keyKillSwitchNotice, []byte{1}); err != nil {
+					return err
+				}
+			}
 		}
 		if _, found, err := e.presetTx(tx, settings.Preset); err != nil || !found {
 			settings.Preset = standardPreset

@@ -53,8 +53,10 @@ const (
 	ProblemBeltCipher        = "belt_cipher"
 	ProblemBashDigest        = "bash_digest"
 	// ProblemNeedsTLS is a protocol or transport Value that runs only over TLS.
-	ProblemNeedsTLS   = "needs_tls"
-	ProblemMASQUEHTTP = "masque_http"
+	ProblemNeedsTLS     = "needs_tls"
+	ProblemMASQUEHTTP   = "masque_http"
+	ProblemXrayMuxEmpty = "xray_mux_empty"
+	ProblemF5SAML       = "f5_saml"
 
 	ProblemRealityQUIC          = "reality_quic"
 	ProblemRealityKey           = "reality_key"
@@ -76,6 +78,7 @@ const (
 	ProblemXraySNI               = "xray_sni"
 	ProblemXrayECH               = "xray_ech"
 	ProblemXHTTPVLESS            = "xhttp_vless"
+	ProblemXHTTPH2Params         = "xhttp_h2_params"
 	ProblemXHTTPDownload         = "xhttp_download"
 	ProblemXHTTPDownloadInsecure = "xhttp_download_insecure"
 	ProblemHTTPHeaderTLS         = "http_header_tls"

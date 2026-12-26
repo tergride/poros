@@ -237,6 +237,65 @@ func TestRunsOnXray(t *testing.T) {
 	}
 }
 
+func TestXrayVLESSOptions(t *testing.T) {
+	for _, transport := range []string{
+		"security=tls&flow=xtls-rprx-vision-udp443",
+		"type=xhttp&path=%2Fx&extra=" + url.QueryEscape(`{"h2Params":{"MaxReadFrameSize":65536},"xmux":{"maxConcurrency":3}}`),
+		"security=tls",
+	} {
+		p := mustParse(t, "vless://"+testUUID+"@a.example:443?"+transport)
+		p.VLESS.XrayMultiplex = profile.XrayMultiplex{
+			MaxInnerConns: 7, XUDPMaxInnerConns: 4, MaxReuseTimes: 32, XUDPMaxReuseTimes: 16, XUDPProxyUDP443: "allow",
+		}
+		for _, enabled := range []bool{false, true} {
+			p.VLESS.XrayMultiplex.Enabled = enabled
+			configs, err := Build(Input{Server: p, Preset: allPreset, MixedPort: 2090, Bridge: testBridge})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if transport == "security=tls" && !enabled {
+				if configs.Xray != nil {
+					t.Fatal("disabled pools selected Xray")
+				}
+				continue
+			}
+			if err := xray.CheckXrayConfig(string(configs.Xray)); err != nil {
+				t.Fatalf("Xray rejected VLESS settings: %v", err)
+			}
+			text := string(configs.Xray)
+			if strings.Contains(text, `"multiplex":`) != enabled {
+				t.Fatal("unexpected multiplex state")
+			}
+			if enabled {
+				for _, field := range []string{`"maxInnerConns":7`, `"xudpMaxInnerConns":4`, `"maxReuseTimes":32`, `"xudpMaxReuseTimes":16`, `"xudpProxyUDP443":"allow"`} {
+					if !strings.Contains(text, field) {
+						t.Errorf("missing %s", field)
+					}
+				}
+			}
+			if p.VLESS.Flow != "" && !strings.Contains(text, `"flow":"xtls-rprx-vision-udp443"`) {
+				t.Error("Vision lost the UDP/443 flow")
+			}
+			if p.VLESS.Transport.Type == profile.TransportXHTTP && (!strings.Contains(text, `"h2Params":{"MaxReadFrameSize":65536}`) || !strings.Contains(text, `"xmux":{"maxConcurrency":3}`)) {
+				t.Error("XHTTP lost its HTTP/2 or XMUX options")
+			}
+		}
+	}
+}
+
+func TestLegacyMASQUEEndpoint(t *testing.T) {
+	const old = `{"type":"masque-client","server":"a.example","server_port":443,"tls":{"enabled":true},"capsule_include_context_id":false,"on_demand":true}`
+	p := profile.Profile{Type: profile.TypeCustom, Custom: &profile.Custom{JSON: json.RawMessage(old)}}
+	server, err := singBoxServer(p, TagProxy, Tuning{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := server.endpoints[0].Options.(*option.MASQUEClientEndpointOptions)
+	if !m.DisableCapsuleContextID || !m.OnDemand || string(p.Custom.JSON) != old {
+		t.Fatal("legacy custom JSON was changed or lost its settings")
+	}
+}
+
 func TestXrayResolvedServer(t *testing.T) {
 	server := mustParse(t, sampleLinks(t)["vless xhttp download leg"])
 	if hosts := XrayHosts(server, false); !slices.Equal(hosts, []string{"up.example.com", "dl.example.com"}) {
@@ -546,7 +605,7 @@ func TestAdvancedRules(t *testing.T) {
 	// sniff, the DNS rule, then the user's.
 	words, web, notMine := route[2], route[3], route[4]
 	if words.Type != C.RuleTypeLogical || words.LogicalOptions.Mode != C.LogicalTypeAnd || len(words.LogicalOptions.Rules) != 2 ||
-		words.LogicalOptions.RouteOptions.Outbound != TagDirect {
+		words.LogicalOptions.RouteOptions.Outbound.Tag != TagDirect {
 		t.Errorf("a site and a word must both match: %+v", words)
 	}
 	if web.Type != C.RuleTypeDefault || len(web.DefaultOptions.Port) != 1 || web.DefaultOptions.PortRange[0] != "8000:8080" {
@@ -566,7 +625,7 @@ func TestAdvancedRules(t *testing.T) {
 	if len(servers) != 3 || servers[1].Tag != TagDNSDirect || servers[1].Type != C.DNSTypeTLS || servers[2].Tag != tagDNSSystem {
 		t.Fatalf("the direct DNS of the preset, its name from the system's: %+v", servers)
 	}
-	if tls := servers[1].Options.(*option.RemoteTLSDNSServerOptions); tls.Detour != "" || tls.DomainResolver.Server != tagDNSSystem {
+	if tls := servers[1].Options.(*option.RemoteTLSDNSServerOptions); tls.Detour.Tag != "" || tls.DomainResolver.Server != tagDNSSystem {
 		t.Errorf("the direct DNS goes past the server: %+v", tls)
 	}
 
@@ -575,6 +634,39 @@ func TestAdvancedRules(t *testing.T) {
 	}}
 	if excluded := tunExcluded(inverted, TunOptions{}); len(excluded) != 1 {
 		t.Errorf("an inverted rule on addresses takes the private ranges too: %v", excluded)
+	}
+}
+
+func TestWireGuardEndpointRules(t *testing.T) {
+	links := sampleLinks(t)
+	in := Input{
+		Server: mustParse(t, links["trojan tcp"]), MixedPort: 2090,
+		Preset: Preset{Name: "Peer", DefaultOutbound: OutboundProxy, DNS: "https://dns.example.org/resolve", Endpoints: []string{"peer"},
+			Rules: []Rule{{Name: "Lab", Action: ActionRoute, Outbound: EndpointTag(0), DomainSuffix: []string{"lab.example"}}}},
+		Endpoints: []profile.Profile{mustParse(t, links["wireguard"])},
+	}
+	configs, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := configs.SingBoxJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = boxmain.Check(data); err != nil {
+		t.Fatalf("WireGuard endpoint: %v", err)
+	}
+	route, dns := configs.SingBox.Route, configs.SingBox.DNS
+	if len(route.Rules) != 2 || len(route.Rules[1].DefaultOptions.PreferredBy) != 0 ||
+		route.Rules[1].DefaultOptions.RouteOptions.Outbound.Tag != EndpointTag(0) || route.Final.Tag != TagProxy {
+		t.Fatal("only the user rule must go through the WireGuard peer")
+	}
+	if len(dns.Rules) != 1 || dns.Rules[0].DefaultOptions.RouteOptions.Server != dnsEndpointTag(0) {
+		t.Fatal("the peer rule lost its DNS")
+	}
+	server, ok := dns.Servers[2].Options.(*option.RemoteHTTPSDNSServerOptions)
+	if !ok || server.Detour.Tag != EndpointTag(0) || server.Server != "dns.example.org" || server.Path != "/resolve" || server.DomainResolver.Server != TagDNSDirect {
+		t.Fatal("the preset's DNS must go through the same peer")
 	}
 }
 
@@ -616,11 +708,11 @@ func TestEndpoints(t *testing.T) {
 	// sniff, the DNS rule, the networks of each endpoint, then the user's.
 	for i, tag := range []string{"endpoint-1", "endpoint-2"} {
 		rule := route[2+i].DefaultOptions
-		if len(rule.PreferredBy) != 1 || rule.PreferredBy[0] != tag || rule.RouteOptions.Outbound != tag {
+		if len(rule.PreferredBy) != 1 || rule.PreferredBy[0] != tag || rule.RouteOptions.Outbound.Tag != tag {
 			t.Errorf("the networks of %s go through it: %+v", tag, rule)
 		}
 	}
-	if wiki := route[4].DefaultOptions; wiki.RouteOptions.Outbound != "endpoint-2" || wiki.DomainSuffix[0] != "wiki.example" {
+	if wiki := route[4].DefaultOptions; wiki.RouteOptions.Outbound.Tag != "endpoint-2" || wiki.DomainSuffix[0] != "wiki.example" {
 		t.Errorf("a rule sends a site to an endpoint: %+v", wiki)
 	}
 	dns := configs.SingBox.DNS
@@ -649,7 +741,7 @@ func TestEndpoints(t *testing.T) {
 	if len(refusing.SingBox.Endpoints) != 0 || len(refusing.SingBox.DNS.Servers) != 2 {
 		t.Errorf("a refusal has no endpoints: %+v", refusing.SingBox.Endpoints)
 	}
-	if wiki := refusing.SingBox.Route.Rules[2].DefaultOptions; wiki.RouteOptions.Outbound != TagProxy {
+	if wiki := refusing.SingBox.Route.Rules[2].DefaultOptions; wiki.RouteOptions.Outbound.Tag != TagProxy {
 		t.Errorf("a refusal refuses what goes to an endpoint: %+v", wiki)
 	}
 	data, _ = refusing.SingBoxJSON()
@@ -821,10 +913,10 @@ func TestWARP(t *testing.T) {
 	options := build(in)
 	warp := options.Endpoints[len(options.Endpoints)-1]
 	wg, ok := warp.Options.(*option.WireGuardEndpointOptions)
-	if warp.Tag != TagWARP || !ok || wg.Detour != TagProxy || len(wg.Peers) != 1 || !slices.Equal(wg.Peers[0].Reserved, []uint8{12, 85, 201}) || wg.MTU != 1280 {
+	if warp.Tag != TagWARP || !ok || wg.Detour.Tag != TagProxy || len(wg.Peers) != 1 || !slices.Equal(wg.Peers[0].Reserved, []uint8{12, 85, 201}) || wg.MTU != 1280 {
 		t.Fatalf("WireGuard behind the server: %+v", warp)
 	}
-	if rule := options.Route.Rules[2].DefaultOptions; rule.RouteOptions.Outbound != TagWARP {
+	if rule := options.Route.Rules[2].DefaultOptions; rule.RouteOptions.Outbound.Tag != TagWARP {
 		t.Errorf("a rule sends a site through WARP: %+v", rule)
 	}
 
@@ -844,14 +936,14 @@ func TestWARP(t *testing.T) {
 	}
 	options = build(in)
 	masque, ok := options.Endpoints[len(options.Endpoints)-1].Options.(*option.MASQUEClientEndpointOptions)
-	if !ok || masque.Detour != TagProxy || masque.TLS.ServerName != warpServerName || len(masque.TLS.ClientCertificate) != 1 ||
+	if !ok || masque.Detour.Tag != TagProxy || masque.TLS.ServerName != warpServerName || len(masque.TLS.ClientCertificate) != 1 ||
 		len(masque.TLS.CertificatePublicKeySHA256) != 1 || masque.Version != 3 || !masque.DisableVersionFallback {
 		t.Fatalf("MASQUE behind the server: %+v", masque)
 	}
 
 	// Off, and in a refusal, WARP's rules go to the server.
 	in.WARP = nil
-	if options = build(in); options.Route.Rules[2].DefaultOptions.RouteOptions.Outbound != TagProxy || len(options.Endpoints) != 0 {
+	if options = build(in); options.Route.Rules[2].DefaultOptions.RouteOptions.Outbound.Tag != TagProxy || len(options.Endpoints) != 0 {
 		t.Errorf("without WARP: %+v", options.Route.Rules[2])
 	}
 	in.WARP, in.Refuse, in.Server = wireGuard, true, profile.Profile{}
@@ -1011,7 +1103,7 @@ func TestNTPAndCertificates(t *testing.T) {
 			t.Fatalf("sing-box refuses the clock: %v\n%s", err, data)
 		}
 		ntp := configs.SingBox.NTP
-		if ntp == nil || !ntp.Enabled || ntp.Server != "time.example.com" || ntp.ServerPort != 123 || (ntp.Detour == TagProxy) != proxy {
+		if ntp == nil || !ntp.Enabled || ntp.Server != "time.example.com" || ntp.ServerPort != 123 || (ntp.Detour.Tag == TagProxy) != proxy {
 			t.Errorf("the clock through the server %v: %+v", proxy, ntp)
 		}
 	}

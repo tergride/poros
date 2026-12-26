@@ -107,9 +107,8 @@ func (g *GuardLink) Changed() <-chan struct{} { return nil }
 func (g *GuardLink) Reason() string {
 	return "network helper stopped; traffic may leave outside the tunnel"
 }
-func (g *GuardLink) Compatible() bool  { return false }
-func (g *GuardLink) KeepFor(int) error { return errors.New("guard handover unavailable") }
-func (g *GuardLink) Close() error      { return g.c.Close() }
+func (g *GuardLink) Compatible() bool { return false }
+func (g *GuardLink) Close() error     { return g.c.Close() }
 func (g *GuardLink) Disarm() error {
 	activeGuard.CompareAndSwap(g, nil)
 	g.c.SetWriteDeadline(time.Now().Add(2 * time.Second))

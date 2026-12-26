@@ -166,6 +166,105 @@ func TestHandlersDecodeParamsStrictly(t *testing.T) {
 	}
 }
 
+func TestFirstRunShortcutMigration(t *testing.T) {
+	dir := tempDir(t)
+	e, _ := openTest(t, dir)
+	if err := e.db.Update(func(tx *bbolt.Tx) error {
+		return tx.Bucket(bucketSettings).Put(keySettings, []byte(`{
+			"onboardingDone":true,"uiMode":"advanced",
+			"menuKeys":{"wizard":"F6","logs":"F7","other":"F8"}
+		}`))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e, _ = openTest(t, dir)
+	got, err := e.Settings()
+	if err != nil || !got.OnboardingDone || got.UIMode != "advanced" || got.MenuKeys.Logs != "F7" || e.Info().KillSwitchMigrated {
+		t.Fatal("removing the shortcut changed other settings or repeated first run")
+	}
+	if err := e.db.View(func(tx *bbolt.Tx) error {
+		raw := tx.Bucket(bucketSettings).Get(keySettings)
+		if bytes.Contains(raw, []byte(`"wizard"`)) || !bytes.Contains(raw, []byte(`"other":"F8"`)) {
+			t.Error("only the obsolete shortcut should be removed")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFirstRunSurvivesStaleSettings(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	settings := DefaultSettings()
+	settings.OnboardingDone = true
+	if _, err := e.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	settings.OnboardingDone = false
+	settings.UIMode = "advanced"
+	updated, err := e.SetSettings(settings)
+	if err != nil || !updated.OnboardingDone || updated.UIMode != "advanced" {
+		t.Fatal("a stale write must apply other preferences without repeating first run")
+	}
+}
+
+func TestKillSwitchMigration(t *testing.T) {
+	dir := tempDir(t)
+	e, _ := openTest(t, dir)
+	want := DefaultSettings()
+	want.ProxyAuth, want.ProxyUsername, want.ProxyPassword = true, "user", "migration-test-secret"
+	if _, err := e.SetSettings(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(bucketSettings)
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(bucket.Get(keySettings), &fields); err != nil {
+			return err
+		}
+		fields["killSwitch"] = json.RawMessage(`"always"`)
+		fields["unknown"] = json.RawMessage(`{"kept":true}`)
+		data, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		return bucket.Put(keySettings, data)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e, _ = openTest(t, dir)
+	if got, err := e.Settings(); err != nil || got != want || got.KillSwitch != KillSwitchConnected {
+		t.Fatal("migration changed unrelated settings or secrets")
+	}
+	if err := e.db.View(func(tx *bbolt.Tx) error {
+		data := tx.Bucket(bucketSettings).Get(keySettings)
+		if !bytes.Contains(data, []byte(`"kept":true`)) || bytes.Contains(data, []byte(want.ProxyPassword)) {
+			t.Error("missing unknown field or unsealed proxy secret")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if info := e.Info(); !info.KillSwitchMigrated || info.ResumeServer != "" {
+		t.Fatal("missing migration notice or an unexpected connection")
+	}
+	e.Close()
+	e, _ = openTest(t, dir)
+	if !e.Info().KillSwitchMigrated {
+		t.Fatal("an unacknowledged notice was lost on restart")
+	}
+	if _, err := e.Handlers()[MethodAppAcknowledgeKillSwitch](t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e, _ = openTest(t, dir)
+	if e.Info().KillSwitchMigrated {
+		t.Fatal("the notice was shown twice")
+	}
+}
+
 // Earlier versions stored rights at sign-in: the setting goes from the data, the other settings stay with their
 // secrets sealed, and a task of the setting that may be there is marked for removal.
 func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {

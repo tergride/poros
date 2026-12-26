@@ -214,7 +214,7 @@ func TestFakeIPExceptionResolvers(t *testing.T) {
 			continue
 		}
 		options := server.Options.(*option.RemoteDNSServerOptions)
-		if options.Server != exceptions.Servers[count].String() || options.Detour != "" {
+		if options.Server != exceptions.Servers[count].String() || options.Detour.Tag != "" {
 			t.Fatalf("wrong exception DNS: %+v", options)
 		}
 		count++

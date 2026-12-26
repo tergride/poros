@@ -238,6 +238,32 @@ func errorsOf(errs ...error) error {
 	return nil
 }
 
+func TestMissingTunnelSecrets(t *testing.T) {
+	box, err := secrets.New(make([]byte, secrets.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lost = secrets.Prefix + "invalid"
+	f5 := func(saml bool) profile.Profile {
+		return profile.Profile{Type: profile.TypeOpenConnect, OpenConnect: &profile.OpenConnect{Flavor: "f5", SAML: saml, Password: lost}}
+	}
+	servers := []serverRecord{{Profile: f5(true)}, {Profile: f5(false)}}
+	openValue(box, &servers)
+	if len(servers[0].Lost) != 0 || !slices.Equal(servers[1].Lost, []string{"openconnect.password"}) {
+		t.Fatal("only password sign-in requires the saved password")
+	}
+	endpoints := []endpointRecord{
+		{Profile: f5(true)}, {Profile: f5(false)},
+		{Profile: profile.Profile{Type: profile.TypeWireGuard, WireGuard: &profile.WireGuard{PrivateKey: lost, PreSharedKey: lost}}},
+	}
+	endpoints[0].Profile.OpenConnect.Key = lost
+	openValue(box, &endpoints)
+	if !slices.Equal(endpoints[0].Need, []string{SignInKey}) || !slices.Equal(endpoints[1].Need, []string{SignInPassword}) ||
+		!slices.Equal(endpoints[2].Need, []string{SignInPrivateKey, SignInPreSharedKey}) {
+		t.Fatal("wrong endpoint credentials requested after transfer")
+	}
+}
+
 // A data folder brought from another computer: its data key does not open, so its secrets are lost and their
 // records wait for them, the start and the updates refuse with secrets_lost, and what is typed in again works.
 func TestSecretsOfAnotherComputer(t *testing.T) {

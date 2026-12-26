@@ -62,7 +62,7 @@ func singBoxServer(p profile.Profile, tag string, tune Tuning) (boxServer, error
 		if err != nil {
 			return boxServer{}, err
 		}
-		ss.Options.(*option.ShadowsocksOutboundOptions).Detour = tag + tagShadowTLS
+		ss.Options.(*option.ShadowsocksOutboundOptions).Detour.Tag = tag + tagShadowTLS
 		shadowTLS := option.Outbound{Type: C.TypeShadowTLS, Tag: tag + tagShadowTLS, Options: &option.ShadowTLSOutboundOptions{
 			ServerOptions:               option.ServerOptions{Server: ace(p.Server), ServerPort: uint16(p.ServerPort)},
 			Version:                     s.Version,
@@ -74,9 +74,6 @@ func singBoxServer(p profile.Profile, tag string, tune Tuning) (boxServer, error
 	outbound, err := singBoxOutbound(p, tag, tune)
 	return boxServer{outbounds: []option.Outbound{outbound}}, err
 }
-
-// Everything goes into the tunnel: the routes are the preset's business, not the peer's.
-var wireGuardAllowedIPs = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
 
 func wireGuardEndpoint(p profile.Profile, tag string) (option.Endpoint, error) {
 	w := p.WireGuard
@@ -101,7 +98,6 @@ func wireGuardEndpoint(p profile.Profile, tag string) (option.Endpoint, error) {
 			Port:                        uint16(p.ServerPort),
 			PublicKey:                   w.PeerPublicKey,
 			PreSharedKey:                w.PreSharedKey,
-			AllowedIPs:                  wireGuardAllowedIPs,
 			PersistentKeepaliveInterval: uint16(w.PersistentKeepalive),
 			Reserved:                    reserved,
 		}},

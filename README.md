@@ -36,12 +36,22 @@ Take one of two files from the [latest release](https://github.com/tergride/poro
 
 ## What it does
 
-- **Simple mode:** a first-run wizard, subscriptions and servers with latency tests, TUN and the system proxy each on its own, routing presets with your own lists, an IP and DNS leak check.
-- **Advanced mode:** your own groups and profiles, the profile editor, chains, routing rules, OpenVPN, OpenVPN|BY and OpenConnect endpoints, DNS with FakeIP exceptions, WARP, settings for inbounds, TUN, protocols, network and security, connections, the log and traffic statistics.
+On the first launch, choose the interface mode and startup options. On Windows, the second step also lets you register `poros://` links. You can change the mode from the menu and the startup options in Settings.
+
+- **Simple mode:** subscriptions and servers with latency tests, TUN and the system proxy each on its own, routing presets with your own lists, an IP and DNS leak check.
+- **Advanced mode:** your own groups and profiles, the profile editor, chains, routing rules, OpenVPN, OpenVPN|BY, OpenConnect, and WireGuard endpoints, DNS with FakeIP exceptions, WARP, settings for inbounds, TUN, protocols, network and security, connections, the log and traffic statistics.
 - **Protocols:** VLESS with REALITY and XHTTP, VMess, Trojan, Shadowsocks and ShadowTLS, Hysteria and Hysteria2, TUIC, AnyTLS, WireGuard, Naive, SSH, Snell, SOCKS and HTTP, OpenVPN, OpenVPN|BY with the Belarusian BTLS, belt and bash, OpenConnect, MASQUE. Subscriptions come as links, base64, Clash YAML and sing-box or Xray JSON.
-- **Kill switch:** when the connection drops, VPN traffic does not go around the server. It is on while connected by default and can stay on always. It works next to zapret and GoodbyeDPI: while their WinDivert driver is loaded, it works in compatible mode: it lets out the raw TCP and UDP packets of the Windows System process, which is how the driver sends packets on, and marks it in the title bar.
+- **Kill switch.** In While connected mode, Poros blocks VPN traffic if the server connection drops or restarts. Direct routes in the preset keep working. When you start TUN, traffic may go directly to the network until the filters are active. On Windows, a separate process holds the TUN block across core restarts while the Poros window is open. With the WinDivert driver loaded, compatibility mode allows TCP and UDP packets reinjected by the System process for zapret and GoodbyeDPI. The title bar shows when this mode is active. Press Stop or quit Poros to release the block. You can also turn off the kill switch in Settings.
+- **System without TUN.** Poros prepares the server connection before enabling the system proxy. Traffic may go directly to the network until the OS confirms the change. Only apps that honor the system proxy settings use this proxy.
+- **Restore connection on startup.** Poros reconnects to the same server if the connection was active when you quit. It stays disconnected after you press Stop or on the first launch without a saved state. Minimizing to the tray keeps Poros running.
 - **Tools:** OTP codes, QR codes, a speed test, Ctrl+K search, hotkeys, backups.
 - **System:** a tray menu with the preset choice, start with Windows, `poros://` links, updates.
+
+**WireGuard.** Poros imports each peer as a separate profile. When you select a profile as the main server, the routing preset determines which traffic it carries. Poros does not turn imported `AllowedIPs` into routes automatically. To send only selected traffic through a peer, open Routing → Endpoints, add a copy of the profile, and specify the networks or domains.
+
+**VLESS.** Xray Multiplex has its own settings, separate from sing-box multiplexing. It is off by default. Importing an Xray configuration preserves explicit settings.
+
+**OpenConnect.** For a direct connection to an F5 gateway with SAML, enable SAML in the profile. Check the gateway address and approve sign-in before TUN starts. Poros opens a private sign-in window and keeps session data out of the profile. Both the sign-in window and the core must trust the gateway certificate. On the first TUN connection, the “While connected” kill switch activates after sign-in. Traffic from other apps stays unblocked until then. Existing protection stays on and can prevent a new sign-in.
 
 <table>
   <tr>
@@ -66,7 +76,9 @@ Passwords, keys, subscription links and OTP secrets in `config` are encrypted fo
 
 Open **Settings → Help → What's new** to read the release notes for your installed version and earlier versions offline. If an update includes release notes, select **What's new** in the update banner to read them before installing.
 
-Poros checks this repository's releases at start and every four hours, downloads a new version in the background and installs it when you press **Restart and update**. Help in the settings turns the automatic check off and turns on beta versions, which are pre-releases here. To update by hand, unpack the new archive over the folder, or run the new self-extracting archive with the same folder: neither has a `config`, so your data stays.
+Poros checks for releases at startup and every four hours and downloads a new version in the background. Before installing, press **Stop**, wait for the connection to close and select **Restart and update**. The kill switch is off during installation. Poros stays disconnected after the restart. Help in the settings turns the automatic check off and turns on beta versions, which are pre-releases here. To update by hand, unpack the new archive over the folder, or run the new self-extracting archive with the same folder: neither has a `config`, so your data stays.
+
+If your old version uses the **Always** kill switch, switch to **While connected** and press **Stop** before updating. Otherwise, the old version may keep the network blocked for another minute after installation. On first launch, Poros converts any remaining **Always** setting to **While connected** and shows a one-time notice. Traffic is unblocked before connecting and after you stop.
 
 ## For providers
 
@@ -105,7 +117,7 @@ The macOS development build offers an experimental TUN Kill switch. Move Poros t
 
 PF allows local devices except direct DNS on TCP and UDP ports 53 and 853. Apps under your account can also reach the selected server's fixed IP and port over TCP or UDP and the bootstrap DNS resolvers at 1.1.1.1 and 8.8.8.8 over TCP 443. Servers that change ports or need other destinations may fail. If the helper stops, its recovery process removes the block and traffic may leave directly. Stop TUN and turn off Kill switch before revoking permission.
 
-In the Linux development build, TUN Kill switch uses a temporary nftables table. Connected holds the block across reconnects and core crashes until you disconnect. Always also blocks while Poros is open without a tunnel. Local devices remain accessible except for direct DNS on TCP and UDP ports 53 and 853. Disconnect TUN before switching modes. If the network helper stops, Linux removes the block and traffic may leave directly. Check the warning and reconnect to restore protection. These builds are still experimental.
+In the Linux development build, the TUN kill switch uses a temporary nftables table. In While connected mode, the network helper keeps the block in place across reconnects and core crashes. Local devices remain accessible except for direct DNS on TCP and UDP ports 53 and 853. Disconnect TUN before switching modes. If the network helper stops, Linux removes the block and traffic may leave directly. Check the warning and reconnect to restore protection. These builds are still experimental.
 
 The development build stores the profile key in an unlocked Secret Service collection on Linux and in Keychain on macOS. Unlock the store before starting Poros. The first open migrates the key from the beta profile. Back up test data before upgrading. Do not reopen a migrated profile with an older build or copy the database by itself to another account. Use a password-protected backup for transfers. Copies retained in older data folders may still contain the original key.
 

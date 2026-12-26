@@ -80,7 +80,6 @@ import type {
   Settings,
   SubscriptionUpdate,
   Traffic,
-  UpdateInstall,
   UpdateState,
   WARPRegister,
 } from './core-types'
@@ -101,6 +100,7 @@ import {
   EventEndpointsChanged,
   MethodAppDebugInfo,
   MethodAppInfo,
+  MethodAppAcknowledgeKillSwitch,
   MethodNetworkHelper,
   MethodBackupCreate,
   MethodBackupInspect,
@@ -183,13 +183,13 @@ import {
   MethodSubscriptionsAdd,
   MethodSubscriptionsUpdate,
   MethodUpdatesCheck,
-  MethodUpdatesInstall,
   MethodUpdatesState,
 } from './core-types'
 
 /** What each method of core/engine/api.go takes and returns. */
 export interface CoreMethods {
   [MethodAppInfo]: { params: undefined; result: AppInfo }
+  [MethodAppAcknowledgeKillSwitch]: { params: undefined; result: null }
   [MethodNetworkHelper]: { params: NetworkAction; result: AppInfo }
   [MethodAppDebugInfo]: { params: undefined; result: string }
   [MethodSettingsGet]: { params: undefined; result: Settings }
@@ -250,7 +250,6 @@ export interface CoreMethods {
   [MethodKillSwitchState]: { params: undefined; result: KillSwitchState }
   [MethodUpdatesState]: { params: undefined; result: UpdateState }
   [MethodUpdatesCheck]: { params: undefined; result: UpdateState }
-  [MethodUpdatesInstall]: { params: undefined; result: UpdateInstall }
   [MethodOTPList]: { params: undefined; result: OTPCode[] }
   [MethodOTPGet]: { params: ByID; result: OTPEntry }
   [MethodOTPParse]: { params: OTPText; result: OTPParsed }
@@ -342,6 +341,8 @@ export interface CoreClient {
   restart(): Promise<void>
   /** Puts a damaged data file aside and starts a core on clean data; the user asked for it. */
   resetData(): Promise<void>
+  /** Approves or declines a pending login. Only the native shell receives the session. */
+  browserLogin(id: string, allow: boolean): Promise<void>
 }
 
 export function isCoreError(value: unknown): value is CoreError {
@@ -374,5 +375,6 @@ export async function createTauriCore(): Promise<CoreClient> {
     elevate: () => invoke('core_elevate'),
     restart: () => invoke('core_restart'),
     resetData: () => invoke('core_reset_data'),
+    browserLogin: (id, allow) => invoke('app_browser_login', { id, allow }),
   }
 }

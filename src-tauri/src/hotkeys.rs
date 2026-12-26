@@ -7,12 +7,17 @@ use std::sync::{Arc, Mutex};
 /// The actions in the order of `Hotkeys` of the core's settings.
 pub const ACTIONS: [&str; 5] = ["show", "presets", "system", "tun", "start"];
 
+#[cfg(any(windows, test))]
 const MOD_ALT: u32 = 0x1;
+#[cfg(any(windows, test))]
 const MOD_CONTROL: u32 = 0x2;
+#[cfg(any(windows, test))]
 const MOD_SHIFT: u32 = 0x4;
+#[cfg(any(windows, test))]
 const MOD_WIN: u32 = 0x8;
 
 /// A shortcut as the settings write it, "Ctrl+Alt+P", as the modifiers and the virtual key `RegisterHotKey` takes.
+#[cfg(any(windows, test))]
 pub fn parse(text: &str) -> Option<(u32, u32)> {
     let mut parts: Vec<&str> = text.split('+').collect();
     let key = parts.pop()?;

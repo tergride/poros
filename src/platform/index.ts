@@ -74,11 +74,7 @@ export const appControls = {
   show: (): Promise<void> => (inTauri ? invoke('app_show') : Promise.resolve()),
   hide: (): Promise<void> => (inTauri ? invoke('app_hide') : Promise.resolve()),
   exit: (): Promise<void> => (inTauri ? invoke('app_exit') : Promise.resolve()),
-  /** The updater replaces the files and starts Poros again, connected when `reconnect` says so; Poros exits. */
-  update: (reconnect: boolean): Promise<void> =>
-    inTauri ? invoke('app_update', { reconnect }) : Promise.resolve(),
-  /** Whether this start follows an update of a connected Poros; true once. */
-  takeReconnect: (): Promise<boolean> => (inTauri ? invoke<boolean>('app_take_reconnect') : Promise.resolve(false)),
+  update: (): Promise<void> => (inTauri ? invoke('app_update') : Promise.resolve()),
   /** Writes a line to the log of the shell and the interface, next to the core's; nothing waits for it. */
   log: (text: string): void => {
     if (inTauri) void invoke('app_log', { text }).catch(() => undefined)

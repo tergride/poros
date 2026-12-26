@@ -8,6 +8,51 @@ import (
 	"testing"
 )
 
+func TestXrayMultiplexAndVision(t *testing.T) {
+	const base = `{"protocol":"vless","settings":{"address":"a.example","port":443,"id":"` + testUUID + `","encryption":"none","multiplex":`
+	const transport = `},"streamSettings":{"network":"xhttp","xhttpSettings":{"path":"/","extra":{"h2Params":{"MaxReadFrameSize":65536},"xmux":{"maxConcurrency":3}}}}}`
+	const mux = `{"maxInnerConns":4,"xudpMaxInnerConns":2,"maxReuseTimes":70,"xudpMaxReuseTimes":50,"xudpProxyUDP443":"skip"}`
+	d := mustParseDocument(t, base+mux+transport)
+	want := XrayMultiplex{Enabled: true, MaxInnerConns: 4, XUDPMaxInnerConns: 2, MaxReuseTimes: 70, XUDPMaxReuseTimes: 50, XUDPProxyUDP443: "skip"}
+	if len(d.Profiles) != 1 || d.Profiles[0].VLESS.XrayMultiplex != want || d.Profiles[0].VLESS.Multiplex.Mode != "" {
+		t.Fatalf("multiplex was lost or confused with sing-box: %+v", d.Skipped)
+	}
+	p := d.Profiles[0]
+	if link := ShareLink(p); !strings.HasPrefix(link, "poros://add/") || !reflect.DeepEqual(mustParseLink(t, link), p) {
+		t.Fatal("the share link lost the Xray settings")
+	}
+	d = mustParseDocument(t, base+`{"maxReuseTimes":32}}`+`,"mux":{"enabled":true}}`)
+	if len(d.Profiles) != 1 || d.Profiles[0].VLESS.XrayMultiplex != (XrayMultiplex{MaxReuseTimes: 32}) || d.Profiles[0].VLESS.NeedsXray() {
+		t.Fatal("a disabled pool must not force a core switch")
+	}
+	for _, invalid := range []string{
+		`{"maxInnerConns":32768}`, `{"xudpMaxInnerConns":-1}`, `{"maxReuseTimes":2147483648}`,
+		`{"xudpMaxReuseTimes":-1}`, `{"xudpProxyUDP443":"invalid"}`, `{"maxInnerConns":"secret"}`,
+	} {
+		bad := mustParseDocument(t, base+invalid+transport)
+		if len(bad.Profiles) != 0 || bad.SkippedCount != 1 || strings.Contains(bad.Skipped[0].Reason, "secret") {
+			t.Errorf("bad multiplex accepted or error contained its value: %s", invalid)
+		}
+	}
+	for _, extra := range []string{
+		`{"h2Params":{"MaxReadFrameSize":"bad"}}`,
+		`{"downloadSettings":{"xhttpSettings":{"extra":{"h2Params":[42]}}}}`,
+	} {
+		p.VLESS.Transport.XHTTP.Extra = json.RawMessage(extra)
+		if err := p.Validate(); err == nil || !strings.Contains(err.Error(), "h2Params") {
+			t.Errorf("bad HTTP/2 settings: %v", err)
+		}
+	}
+	p = mustParseLink(t, "vless://"+testUUID+"@a.example:443?security=tls&flow=xtls-rprx-vision-udp443")
+	if !p.VLESS.NeedsXray() || p.VLESS.Flow != vlessFlowVisionUDP443 || !strings.Contains(ShareLink(p), vlessFlowVisionUDP443) {
+		t.Fatal("the UDP/443 flow was lost")
+	}
+	p.VLESS.XrayMultiplex.Enabled = true
+	if err := p.Validate(); err == nil {
+		t.Fatal("an enabled multiplex needs a non-empty pool")
+	}
+}
+
 func TestXrayOutbound(t *testing.T) {
 	pqv := strings.Repeat("A", 2603)
 	tests := []struct {
@@ -61,7 +106,7 @@ func TestXrayOutbound(t *testing.T) {
 					"xPaddingBytes": "1-2", "extra": {"noSSEHeader": true, "xmux": {"maxConcurrency": "16-32"}}}}}`,
 			tag: "x2",
 			want: Profile{Type: TypeVLESS, Server: "x2.example.com", ServerPort: 2053, VLESS: &VLESS{
-				UUID: testUUID, Flow: "xtls-rprx-vision", Encryption: "mlkem768x25519plus.native.0rtt.abc", PacketEncoding: "xudp",
+				UUID: testUUID, Flow: "xtls-rprx-vision-udp443", Encryption: "mlkem768x25519plus.native.0rtt.abc", PacketEncoding: "xudp",
 				Transport: Transport{Type: TransportXHTTP, Path: "/", XHTTP: XHTTP{Mode: "auto",
 					Extra: json.RawMessage(`{"noSSEHeader":true,"xmux":{"maxConcurrency":"16-32"}}`)}},
 			}},
@@ -282,7 +327,7 @@ func TestXrayOutbound(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, tag, proxy, err := xrayOutbound(json.RawMessage(tt.json))
+			got, tag, proxy, err := singleOutbound(xrayOutbound(json.RawMessage(tt.json)))
 			if err != nil || !proxy {
 				t.Fatalf("xrayOutbound: proxy %v, error %v", proxy, err)
 			}
@@ -311,7 +356,7 @@ func TestXrayOutboundLeavesOutInfrastructure(t *testing.T) {
 		`{"protocol": "loopback", "tag": "Germany", "settings": {"inboundTag": "socks"}}`,
 		`{}`, `"text"`, `[1]`, `null`,
 	} {
-		p, tag, proxy, err := xrayOutbound(json.RawMessage(raw))
+		p, tag, proxy, err := singleOutbound(xrayOutbound(json.RawMessage(raw)))
 		if proxy || err != nil || !reflect.DeepEqual(p, Profile{}) {
 			t.Errorf("%s: proxy %v, error %v, profile %s", raw, proxy, err, dump(p))
 		}
@@ -388,7 +433,7 @@ func TestXrayOutboundRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, tag, proxy, err := xrayOutbound(json.RawMessage(tt.json))
+			p, tag, proxy, err := singleOutbound(xrayOutbound(json.RawMessage(tt.json)))
 			if err == nil || !proxy {
 				t.Fatalf("proxy %v, error %v, profile %s; want an error with %q", proxy, err, dump(p), tt.want)
 			}

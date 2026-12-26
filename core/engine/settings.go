@@ -102,6 +102,7 @@ func (e *Engine) setSettings(settings Settings) (Settings, error) {
 		if !windowsTun && !e.helperGuard() && settings.Tun && settings.KillSwitch != KillSwitchOff && settings.KillSwitch != previous.KillSwitch {
 			return jsonrpc.Failed(ReasonTunUnavailable, "system kill switch unavailable with TUN")
 		}
+		settings.OnboardingDone = previous.OnboardingDone || settings.OnboardingDone
 		return e.writeSettings(tx, settings)
 	}); err != nil {
 		return Settings{}, err
@@ -132,9 +133,17 @@ func (e *Engine) writeSettings(tx *bbolt.Tx, settings Settings) error {
 
 func (e *Engine) settingsChanged(previous, settings Settings) {
 	e.notify(EventSettingsChanged, settings)
+	// A browser can wait for minutes while the start owns the lifecycle. Let a
+	// new protection policy take effect without waiting for the old approval.
+	if settings.KillSwitch != previous.KillSwitch || settings.Tun != previous.Tun || settings.SystemProxy != previous.SystemProxy ||
+		settings.Server != previous.Server || settings.Preset != previous.Preset {
+		if login := e.ConnectionState().Login; login != nil {
+			_, _ = e.finishBrowserLogin(browserResult{ID: login.ID, Status: "cancelled"})
+		}
+	}
 	go e.syncSystemProxy()
 	if settings.KillSwitch != previous.KillSwitch {
-		go e.syncKillSwitch(previous.KillSwitch)
+		go e.syncKillSwitch()
 	} else if settings.Tun != previous.Tun || settings.Preset != previous.Preset || settings.AllowLAN != previous.AllowLAN || settings.IPv6 != previous.IPv6 ||
 		dnsChanged(settings, previous) || proxyChanged(settings, previous) || tunChanged(settings, previous) {
 		go e.restartRefusal()
@@ -147,10 +156,15 @@ func (e *Engine) settingsChanged(previous, settings Settings) {
 	}
 }
 
-// dropAdminAutostart takes rights at sign-in out of the stored settings: earlier versions had that setting and made a
-// task of the Task Scheduler for it. A task that may be there is marked for removal, which the core it starts at the
-// next sign-in does, or the cleanup. The other settings stay as they were stored, secrets sealed.
-func dropAdminAutostart(db *bbolt.DB, dataDir string) error {
+var (
+	keyKillSwitchNotice = []byte("killSwitchNotice")
+	keyResumeServer     = []byte("resumeServer")
+)
+
+const legacyKillSwitch = "always"
+
+// Work on the encoded fields so that secrets stay sealed and unknown settings survive.
+func migrateSettings(db *bbolt.DB, dataDir string) error {
 	return db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket(bucketSettings)
 		data := bucket.Get(keySettings)
@@ -163,8 +177,26 @@ func dropAdminAutostart(db *bbolt.DB, dataDir string) error {
 			return nil
 		}
 		on, found := fields["adminAutostart"]
-		if !found {
+		var mode string
+		migrate := json.Unmarshal(fields["killSwitch"], &mode) == nil && mode == legacyKillSwitch
+		var keys map[string]json.RawMessage
+		removeWizard := json.Unmarshal(fields["menuKeys"], &keys) == nil && keys["wizard"] != nil
+		if !found && !migrate && !removeWizard {
 			return nil
+		}
+		if removeWizard {
+			delete(keys, "wizard")
+			raw, err := json.Marshal(keys)
+			if err != nil {
+				return err
+			}
+			fields["menuKeys"] = raw
+		}
+		if migrate {
+			fields["killSwitch"], _ = json.Marshal(KillSwitchConnected)
+			if err := tx.Bucket(bucketMeta).Put(keyKillSwitchNotice, []byte{1}); err != nil {
+				return err
+			}
 		}
 		if string(on) == "true" {
 			if err := logontask.MarkRemoval(dataDir); err != nil {
@@ -199,8 +231,8 @@ func (e *Engine) validateSettingsTx(tx *bbolt.Tx, settings Settings) error {
 			return jsonrpc.Failed(ReasonNotFound, "there is no server %q", settings.Server)
 		}
 	}
-	if !slices.Contains([]string{KillSwitchOff, KillSwitchConnected, KillSwitchAlways}, settings.KillSwitch) {
-		return jsonrpc.Failed(ReasonInvalidValue, "killSwitch must be off, connected or always, not %q", settings.KillSwitch)
+	if !slices.Contains([]string{KillSwitchOff, KillSwitchConnected}, settings.KillSwitch) {
+		return jsonrpc.Failed(ReasonInvalidValue, "killSwitch must be off or connected, not %q", settings.KillSwitch)
 	}
 	if !slices.Contains([]string{"normal", "large"}, settings.TextSize) {
 		return jsonrpc.Failed(ReasonInvalidValue, "textSize must be normal or large, not %q", settings.TextSize)

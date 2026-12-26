@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createAppI18n } from '@/i18n'
 import type { Settings } from '@/platform/core-types'
-import { ConnectionIdle, ConnectionRunning, ConnectionStarting, KillSwitchAlways, KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
+import { ConnectionIdle, ConnectionRunning, ConnectionStarting, KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 import Portal from './Portal.vue'
@@ -46,17 +46,14 @@ describe('Portal and the kill switch', () => {
     expect(wrapper.find('[data-testid="kill-switch-lock"]').exists()).toBe(false)
   })
 
-  it('shows the lock on Start and on Stop while the block is on', async () => {
+  it('shows the lock on Stop only after the system proxy is confirmed', async () => {
     const core = useCoreStore()
-    core.settings = { ...settings, killSwitch: KillSwitchAlways }
-    core.connection = { ...idle }
+    core.settings = { ...settings, killSwitch: KillSwitchConnected }
+    core.connection = { ...idle, state: ConnectionRunning, since: Date.now() }
     core.killSwitch = { ...blocked }
     const wrapper = mountPortal()
-    expect(wrapper.get('[data-testid="start"]').find('[data-testid="kill-switch-lock"]').exists()).toBe(true)
-    // Without a connection VPN traffic is closed, and the window says so.
-    expect(wrapper.get('[data-testid="portal-state"]').text()).toBe('Трафик VPN закрыт до подключения')
-
-    core.connection = { ...idle, state: ConnectionRunning, since: Date.now() }
+    expect(wrapper.find('[data-testid="kill-switch-lock"]').exists()).toBe(false)
+    core.connection.systemProxy = true
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="stop"]').find('[data-testid="kill-switch-lock"]').exists()).toBe(true)
   })

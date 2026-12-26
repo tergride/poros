@@ -59,10 +59,12 @@ impl CleanupItem {
 }
 
 pub const CLEANUP_AUTOSTART: &str = "autostart";
+#[cfg(windows)]
 pub const CLEANUP_URL_SCHEME: &str = "urlScheme";
 
 /// The command line Windows runs at sign-in. One that earlier versions wrote, with --logon-core, differs from it and
 /// is written over at the first start.
+#[cfg(any(windows, test))]
 pub fn autostart_command(exe: &Path, integration: &Integration) -> String {
     let mut command = format!("\"{}\" --autostart", exe.display());
     if integration.start_minimized {
@@ -72,6 +74,7 @@ pub fn autostart_command(exe: &Path, integration: &Integration) -> String {
 }
 
 /// The command line Windows runs for a `poros://` link.
+#[cfg(any(windows, test))]
 pub fn url_command(exe: &Path) -> String {
     format!("\"{}\" \"%1\"", exe.display())
 }

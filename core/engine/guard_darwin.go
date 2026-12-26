@@ -17,7 +17,7 @@ type macGuard struct {
 
 func (macGuard) usesNetworkHelper() {}
 
-func NewGuard(window, _ int, _, dataDir string) Guard {
+func NewGuard(window int, _, dataDir string) Guard {
 	if window <= 1 || window != os.Getppid() || dataDir == "" || network.Status() == "" {
 		return nil
 	}

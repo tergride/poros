@@ -2,7 +2,10 @@ package profile
 
 import "strings"
 
-const vlessFlowVision = "xtls-rprx-vision"
+const (
+	vlessFlowVision       = "xtls-rprx-vision"
+	vlessFlowVisionUDP443 = "xtls-rprx-vision-udp443"
+)
 
 // parseVLESSLink reads vless://uuid@host:port?query#name. Xray's keys (encryption, xhttp, extra, spx) are read
 // alongside sing-box's: the profile is one type for both cores.
@@ -44,7 +47,7 @@ func parseVLESSLink(link string) (Profile, error) {
 // every connection, while no flow at worst loses Vision's speed-up. VLESS encryption carries Vision over any
 // transport.
 func fitVisionFlow(v *VLESS) {
-	if v.Flow != vlessFlowVision || v.Encryption == "" && (!v.TLS.Enabled || v.Transport.Type != TransportTCP) {
+	if v.Flow != vlessFlowVision && v.Flow != vlessFlowVisionUDP443 || v.Encryption == "" && (!v.TLS.Enabled || v.Transport.Type != TransportTCP) {
 		v.Flow = ""
 	}
 }
@@ -53,9 +56,6 @@ func vlessLinkFlow(raw string) string {
 	switch flow := strings.ToLower(strings.TrimSpace(raw)); flow {
 	case "", "none":
 		return ""
-	case "xtls-rprx-vision-udp443":
-		// Xray's client-side variant that also lets QUIC to port 443 through; the server sees plain Vision.
-		return vlessFlowVision
 	default:
 		return flow
 	}

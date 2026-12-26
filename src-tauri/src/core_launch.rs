@@ -8,15 +8,13 @@ use std::path::Path;
 use tokio::process::{Child, Command};
 
 /// The launch parameters of the core: its channel, the token the shell greets it with, the data folder, the app's version,
-/// the shell's process and account, the core it replaces, which it waits for, the window that installed the update
-/// this shell started after, and a test's release feed.
+/// the shell's process and account, the core it replaces and a test's release feed.
 pub struct Arguments<'a> {
     pub channel: &'a str,
     #[cfg(windows)]
     pub token: &'a str,
     pub data_dir: &'a Path,
     pub wait_pid: Option<u32>,
-    pub previous_window: Option<u32>,
 }
 
 impl Arguments<'_> {
@@ -45,10 +43,6 @@ impl Arguments<'_> {
             args.push(pid.to_string());
         }
         // What the kill switch of that window held goes on in this one.
-        if let Some(pid) = self.previous_window {
-            args.push("--previous-window".to_string());
-            args.push(pid.to_string());
-        }
         // A test points the update check at its own release feed.
         if let Some(feed) = std::env::var_os("POROS_UPDATE_FEED") {
             args.push("--update-feed".to_string());
@@ -81,8 +75,8 @@ impl Process {
         }
     }
 
-    /// Whether it has rights.
-    pub fn elevated(&self) -> bool {
+    /// A regular child may also inherit administrator rights from its parent.
+    pub fn via_uac(&self) -> bool {
         #[cfg(windows)]
         if let Process::Elevated(_) = self {
             return true;
@@ -152,6 +146,7 @@ pub fn spawn(
 #[derive(Debug)]
 pub enum ElevationError {
     /// The user said no in the UAC prompt, or a policy of Windows did for them.
+    #[cfg(windows)]
     Cancelled,
     Failed(String),
 }

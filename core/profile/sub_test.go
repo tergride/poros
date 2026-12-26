@@ -7,6 +7,17 @@ import (
 	"testing"
 )
 
+func singleOutbound(set serverSet, tag string) (Profile, string, bool, error) {
+	if set.count == 0 {
+		return Profile{}, tag, false, nil
+	}
+	if set.count != 1 {
+		panic("expected a single server")
+	}
+	p, err := set.read(0)
+	return p, tag, true, err
+}
+
 func names(profiles []Profile) []string {
 	var out []string
 	for _, p := range profiles {

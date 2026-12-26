@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, Gauge, Plus, Radar, RefreshCw, Route, Search, Server, Settings, Zap } from '@lucide/vue'
+import { Download, Gauge, Plus, Radar, RefreshCw, Route, Search, Server, Settings } from '@lucide/vue'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { type Component, computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -89,9 +89,10 @@ const actionItems = computed<Item[]>(() => [
   { key: 'new-profile', group: 'actions', icon: Plus, title: t('profileEditor.newProfile'), hint: keys.value?.newProfile ?? '', run: closed(app.newProfile) },
   { key: 'update-all', group: 'actions', icon: Radar, title: t('profiles.updateAll'), hint: keys.value?.updateAll ?? '', run: closed(app.updateAll) },
   { key: 'test-all', group: 'actions', icon: Gauge, title: t('adv.palette.testAll'), hint: '', run: closed(app.testAll) },
-  { key: 'wizard', group: 'actions', icon: Zap, title: t('menu.wizard'), hint: keys.value?.wizard ?? '', run: closed(app.wizard) },
   { key: 'reset', group: 'actions', icon: RefreshCw, title: t('settings.help.reset'), hint: keys.value?.reset ?? '', run: closed(app.reset) },
-  { key: 'updates', group: 'actions', icon: Download, title: t('menu.checkUpdates'), hint: '', run: closed(app.checkUpdates) },
+  ...(core.updates.available
+    ? [{ key: 'updates', group: 'actions' as const, icon: Download, title: t('menu.checkUpdates'), hint: '', run: closed(app.checkUpdates) }]
+    : []),
 ])
 
 const profileItems = computed<Item[]>(() =>

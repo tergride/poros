@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -120,6 +121,61 @@ func TestEndpointRefusals(t *testing.T) {
 
 // A file without the data for signing in names what it left out; the import asks for exactly that, and the endpoint
 // stays off until it has it. The code of OTP is this computer's and never goes into a file.
+func TestWireGuardEndpointFile(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	key := func(c string) string { return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(c, 32))) }
+	wg := &profile.WireGuard{PrivateKey: key("a"), PeerPublicKey: key("b"), PreSharedKey: key("c"), Address: []string{"10.0.0.1/32"}}
+	p := profile.Profile{Type: profile.TypeWireGuard, Name: "Peer", Server: "wg.example.org", ServerPort: 51820, WireGuard: wg}
+	saved, err := e.SaveEndpoint(EndpointEntry{Profile: p, On: true, Rules: []PresetRule{rule(CondSuffix, "lab.example", ActionEndpoint)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	safe, err := e.ExportEndpoint(EndpointExport{ID: saved.ID})
+	if err != nil || strings.Contains(safe.Text, wg.PrivateKey) || strings.Contains(safe.Text, wg.PreSharedKey) || !strings.Contains(safe.Text, wg.PeerPublicKey) {
+		t.Fatal("the public file must contain only the peer's public key and settings")
+	}
+	imported, err := e.ImportEndpoint(EndpointText{Text: safe.Text})
+	if err != nil || imported.On || imported.Rules != 1 || !slices.Equal(imported.Need, []string{SignInPrivateKey, SignInPreSharedKey}) {
+		t.Fatalf("incomplete peer imported: %v", err)
+	}
+	entry, err := e.EndpointEntry(imported.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.On = true
+	entry.Profile.WireGuard.PrivateKey = wg.PrivateKey
+	if _, err = e.SaveEndpoint(entry); err == nil {
+		t.Fatal("enabled while the pre-shared key is missing")
+	}
+	entry.Profile.WireGuard.PreSharedKey = wg.PreSharedKey
+	filled, err := e.SaveEndpoint(entry)
+	if err != nil || !filled.On || len(filled.Need) > 0 {
+		t.Fatal("the imported peer did not accept the keys")
+	}
+	full, err := e.ExportEndpoint(EndpointExport{ID: saved.ID, SignIn: true})
+	if err != nil || !strings.Contains(full.Text, wg.PrivateKey) || !strings.Contains(full.Text, wg.PreSharedKey) {
+		t.Fatal("the private export lost a key")
+	}
+}
+
+func TestF5EndpointWithoutStoredPassword(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	p := profile.Profile{Type: profile.TypeOpenConnect, Name: "Gate", Server: "vpn.example.org", ServerPort: 443,
+		OpenConnect: &profile.OpenConnect{Flavor: "f5", SAML: true, Username: "test-user", Password: "test{otp}"}}
+	saved, err := e.SaveEndpoint(EndpointEntry{Profile: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	safe, err := e.ExportEndpoint(EndpointExport{ID: saved.ID})
+	if err != nil || strings.Contains(safe.Text, "test-user") || strings.Contains(safe.Text, "test{otp}") {
+		t.Fatal("included inactive credentials")
+	}
+	entry, err := e.ImportEndpoint(EndpointText{Text: safe.Text})
+	if err != nil || len(entry.Need) != 0 {
+		t.Fatal("SAML must not ask for password or OTP fields")
+	}
+}
+
 func TestEndpointFiles(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	code, _ := e.SaveOTP(totp("Office", "JBSWY3DPEHPK3PXP"))

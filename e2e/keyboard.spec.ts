@@ -74,12 +74,14 @@ function unreached(): string[] {
  * the focus with an outline, a ring or a style of its own (a field shows its caret). Runs in the page.
  */
 function focusStep(): { id: string; where: string; inDialog: boolean | null; shown: boolean } {
-  const w = window as unknown as { porosWalk?: WeakMap<Element, number>; porosNext?: number }
+  const w = window as unknown as { porosWalk?: WeakMap<Element, number>; porosNext?: number; porosFocus: Element[] }
   w.porosWalk ??= new WeakMap()
   const focused = document.activeElement
   const dialog = document.querySelector('[role="dialog"]')
   const inDialog = dialog ? !!focused && focused !== document.body && dialog.contains(focused) : null
   if (!focused || focused === document.body) return { id: 'body', where: 'body', inDialog, shown: true }
+  // Tab in a dialog with one button keeps it focused without firing focusin.
+  w.porosFocus.push(focused)
   if (!w.porosWalk.has(focused)) w.porosWalk.set(focused, (w.porosNext = (w.porosNext ?? 0) + 1))
   const id = focused.getAttribute('data-testid')
   const label = (focused.textContent || focused.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 40)
@@ -189,38 +191,24 @@ async function throughWizardByKeyboard(page: Page, checked: boolean): Promise<vo
   await tabTo(page, next)
   await page.keyboard.press('Enter')
 
-  const link = page.getByLabel('Ссылка подписки')
-  await expect(link).toBeVisible()
-  await around('wizard-2')
-  await tabTo(page, link)
-  await page.keyboard.type('https://sub.example.com/u/8f3a2c')
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId('link-found')).toBeVisible()
-  await tabTo(page, next)
-  await page.keyboard.press('Enter')
-
   const links = page.getByTestId('wizard-links')
   await expect(links).toBeVisible()
-  await around('wizard-3')
+  await around('wizard-2')
   await tabTo(page, links)
   await page.keyboard.press('Space')
   await expect(links).not.toBeChecked()
   await page.keyboard.press('Space')
   await expect(links).toBeChecked()
-  await tabTo(page, next)
-  await page.keyboard.press('Enter')
-
-  const all = page.getByRole('radio', { name: /^Весь трафик/ })
-  await expect(all).toBeVisible()
-  await around('wizard-4')
-  await tabTo(page, all)
-  await page.keyboard.press('ArrowDown', held)
-  await expect(page.getByRole('radio', { name: /^Усиленный обход/ })).toBeChecked()
-  await page.keyboard.press('ArrowUp', held)
-  await expect(all).toBeChecked()
   await tabTo(page, page.getByRole('button', { name: 'Готово' }))
   await page.keyboard.press('Enter')
-  await expect(page.getByTestId('portal')).toBeVisible()
+
+  const link = page.getByLabel('Ссылка подписки')
+  await expect(link).toBeVisible()
+  await around('main-empty')
+  await tabTo(page, link)
+  await page.keyboard.type('https://sub.example.com/u/8f3a2c')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('portal-server')).toHaveText('Germany')
 }
 
 test('the simple mode: the wizard, Start and Stop, the dialogs and the settings', async ({ page }) => {
@@ -269,7 +257,8 @@ test('the simple mode: the wizard, Start and Stop, the dialogs and the settings'
   await page.keyboard.press('Enter')
   await tabTo(page, page.getByTestId('update-ready').getByRole('button', { name: 'Перезапустить и обновить' }))
   await page.keyboard.press('Enter')
-  await dialogByKeyboard(page, page.getByRole('dialog', { name: 'Перезапустить и обновить?' }), 'dialog-update')
+  await expect(page.getByTestId('update-dismiss')).toBeFocused()
+  await dialogByKeyboard(page, page.getByRole('dialog', { name: 'Сначала отключитесь' }), 'dialog-update')
 
   await tabTo(page, page.getByTestId('mode-chip'))
   await page.keyboard.press('Enter')

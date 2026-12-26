@@ -23,6 +23,7 @@ const type = computed(() => entry.value?.profile.type ?? '')
 const form = computed(() => (forms.value ? formOf(type.value) : undefined))
 
 function signIn(field: Field): boolean {
+  if (type.value === 'wireguard') return field.path === 'wireguard.private_key' || field.path === 'wireguard.pre_shared_key'
   const own = ['username', 'password', 'otp', 'cert', 'key', 'key_password'].map((name) => `${partOf(type.value)}.${name}`)
   if (own.includes(field.path)) return true
   return field.path === 'openvpn.control_wrap.key' && getAt(profile.value, 'openvpn.control_wrap.type') === 'tls_crypt_v2'
@@ -34,7 +35,7 @@ const shown = computed(() => {
   return form.value.fields.filter((field) => field.path !== 'name' && fieldState(field, p) !== 'hidden')
 })
 const cards = computed(() => [
-  { id: 'server', title: t('endpoints.server'), hint: t('endpoints.serverHint'), fields: shown.value.filter((f) => f.tab === TabCommon && !signIn(f)) },
+  { id: 'server', title: t('endpoints.server'), hint: t(type.value === 'wireguard' ? 'endpoints.wireGuardServerHint' : 'endpoints.serverHint'), fields: shown.value.filter((f) => f.tab === TabCommon && !signIn(f)) },
   { id: 'signIn', title: t('endpoints.signIn'), hint: t('endpoints.signInHint'), fields: shown.value.filter(signIn) },
   { id: 'protection', title: t('endpoints.protection'), hint: '', fields: shown.value.filter((f) => f.tab === TabSecurity && !signIn(f)) },
   { id: 'more', title: t('endpoints.more'), hint: '', fields: shown.value.filter((f) => f.tab === TabAdvanced && !signIn(f)) },

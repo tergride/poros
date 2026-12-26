@@ -196,14 +196,30 @@ func TestBackupOfAnEarlierVersionWithRightsAtSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw["settings"].(map[string]any)["adminAutostart"] = true
+	raw["settings"].(map[string]any)["killSwitch"] = "always"
+	delete(raw["settings"].(map[string]any), "onboardingDone")
 	earlier, _ := json.Marshal(raw)
 
 	target, _ := openTest(t, tempDir(t))
+	current := DefaultSettings()
+	current.OnboardingDone = true
+	if _, err := target.SetSettings(current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = target.RestoreBackup(BackupRestore{Text: string(earlier), Parts: []string{BackupProfiles}}); err != nil || target.Info().KillSwitchMigrated {
+		t.Fatalf("restoring just profiles must not migrate settings: %v", err)
+	}
 	if _, err = target.RestoreBackup(BackupRestore{Text: string(earlier)}); err != nil {
 		t.Fatal(err)
 	}
+	if settings, _ := target.Settings(); settings.KillSwitch != KillSwitchConnected || !target.Info().KillSwitchMigrated {
+		t.Fatal("the restored legacy setting must migrate with a notice")
+	}
 	if settings, _ := target.Settings(); settings.Server != serverID || settings.LogLines != 700 {
 		t.Errorf("settings: %s %d", settings.Server, settings.LogLines)
+	}
+	if settings, _ := target.Settings(); !settings.OnboardingDone {
+		t.Error("restoring an older backup must not repeat first run")
 	}
 }
 

@@ -1,5 +1,7 @@
 import { type Page, expect, test } from '@playwright/test'
 
+import { throughWizard } from './firstStart'
+
 // The frame of the advanced mode against the core in memory: the move between the modes, the rail, the connection
 // bar and the settings that wait for «Save».
 
@@ -11,18 +13,6 @@ const shot = (page: Page, name: string) =>
 async function clickMask(page: Page): Promise<void> {
   await page.waitForTimeout(100)
   await page.mouse.click(4, 4)
-}
-
-async function throughWizard(page: Page): Promise<void> {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByLabel('Ссылка подписки').fill('https://sub.example.com/u/8f3a2c')
-  await page.getByLabel('Ссылка подписки').press('Enter')
-  await expect(page.getByTestId('link-found')).toBeVisible()
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByRole('button', { name: 'Готово' }).click()
-  await expect(page.getByTestId('portal')).toBeVisible()
 }
 
 test('the mode chip moves to the advanced mode on the same screen and back', async ({ page }) => {
@@ -337,6 +327,18 @@ test('a new profile comes from «New profile», and the editor greys out what do
   await page.getByRole('option', { name: 'Выключен' }).click()
   await expect(editor.locator('[data-field="vless.multiplex.protocol"]')).toBeHidden()
 
+  const xrayMux = editor.locator('[data-field="vless.xray_multiplex.enabled"] button')
+  await xrayMux.click()
+  await expect(editor.getByTestId('profile-problem')).toContainText('задайте число потоков TCP или XUDP')
+  await expect(editor.locator('[data-field="vless.multiplex.mode"]')).toBeHidden()
+  await editor.getByLabel('Потоков на соединение TCP').fill('8')
+  await editor.getByLabel('Потоков на соединение XUDP').fill('4')
+  await expect(editor.getByTestId('profile-core')).toHaveText('Xray')
+  await expect(editor.getByTestId('profile-problem')).toBeHidden()
+  await shot(page, 'adv-xray-multiplex')
+  await xrayMux.click()
+  await expect(editor.locator('[data-field="vless.multiplex.mode"]')).toContainText('Выключен')
+
   // The JSON tab shows the profile and points at the line of a mistake.
   await editor.getByRole('tab', { name: 'JSON' }).click()
   await expect(editor.getByTestId('profile-json')).toHaveValue(/"uuid": "8f3a2c1e/)
@@ -362,6 +364,56 @@ test('a new profile comes from «New profile», and the editor greys out what do
   await expect(page.getByTestId('group-title')).toHaveText('Мои серверы')
   await expect(page.getByTestId('profile-row')).toHaveCount(1)
   await expect(page.getByTestId('profile-row')).toContainText('Мой VLESS')
+})
+
+test('F5 sign-in requires approval for each connection and keeps the gateway path private', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('poros.modesAsked', '1'))
+  await toAdvanced(page)
+  await page.getByTestId('new-profile').click()
+  await page.getByTestId('new-openconnect').click()
+  const editor = page.getByRole('dialog', { name: 'Новый профиль' })
+  await editor.getByLabel('Имя', { exact: true }).fill('F5 test')
+  await editor.getByLabel('Адрес', { exact: true }).fill('vpn.example.com')
+  const saml = editor.getByRole('switch', { name: 'Вход через SAML' })
+  await expect(saml).toBeHidden()
+  await editor.getByRole('combobox', { name: 'Шлюз' }).click()
+  await page.getByRole('option', { name: 'F5' }).click()
+  await editor.locator('[data-field="openconnect.path"] input').fill('/test-gateway-path')
+  await saml.click()
+  await expect(editor.locator('[data-field="openconnect.password"]')).toBeHidden()
+  await shot(page, 'adv-f5-profile')
+  await editor.getByTestId('profile-save').click()
+  await expect(editor).toBeHidden()
+  await page.getByTestId('group-item').nth(1).click()
+  const row = page.getByTestId('profile-row').filter({ hasText: 'F5 test' })
+  await row.dblclick()
+  const approval = page.getByRole('dialog', { name: 'Вход в F5 через SAML' })
+  await expect(approval).toContainText('vpn.example.com:443')
+  await expect(approval).not.toContainText('test-gateway-path')
+  await expect(approval).not.toContainText('трафик других программ')
+  await shot(page, 'adv-f5-login')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('connbar')).toHaveAttribute('data-state', 'idle')
+  await page.getByTestId('system').click()
+  await row.dblclick()
+  await expect(approval.getByTestId('system-unconfirmed')).toContainText('трафик может идти напрямую')
+  await expect(page.getByTestId('kill-switch-lock')).toHaveCount(0)
+  await shot(page, 'adv-system-before-proxy')
+  await approval.getByTestId('browser-login-allow').click()
+  await expect(page.getByTestId('connbar')).toHaveAttribute('data-state', 'running')
+  await expect(page.getByTestId('system-unconfirmed')).toHaveCount(0)
+  await expect(page.getByTestId('kill-switch-lock')).toBeVisible()
+  await page.getByTestId('stop').click()
+  await expect(page.getByTestId('connbar')).toHaveAttribute('data-state', 'idle')
+  await page.getByTestId('system').click()
+  await page.getByTestId('tun').click()
+  await row.dblclick()
+  await page.getByTestId('admin-restart').click()
+  await expect(approval).toContainText('Kill switch не блокирует трафик других программ')
+  await shot(page, 'adv-f5-before-block')
+  await approval.getByTestId('browser-login-allow').click()
+  await expect(approval).toBeHidden()
+  await expect(page.getByTestId('connbar')).toHaveAttribute('data-state', 'running')
 })
 
 test('VLESS keeps the verification key through editing and drops it when switching to TLS', async ({ page }) => {
@@ -804,6 +856,38 @@ test('a question under another reads its presets again after the answer', async 
   await expect(questions).toHaveCount(1)
   await expect(page.getByTestId('same-preset-current')).toContainText('5 правил')
   await expect(page.getByTestId('same-preset-incoming')).toContainText('2 правила')
+})
+
+test('a WireGuard peer can run alongside the server using only explicit rules', async ({ page }) => {
+  await toAdvanced(page)
+  const peer = {
+    type: 'wireguard', name: 'Lab peer', server: 'wg.example.org', server_port: 51820,
+    wireguard: {
+      private_key: Buffer.alloc(32, 1).toString('base64'),
+      peer_public_key: Buffer.alloc(32, 2).toString('base64'),
+      address: ['10.0.0.1/32'],
+    },
+  }
+  await page.getByRole('button', { name: 'Импорт' }).click()
+  await page.getByRole('menuitem', { name: 'Ввести ссылку…' }).click()
+  await page.getByTestId('import-text').fill(`poros://add/${Buffer.from(JSON.stringify(peer)).toString('base64url')}`)
+  await page.getByTestId('import-add').click()
+  await expect(page.getByTestId('notice')).toContainText('Добавлено: 1 сервер.')
+  await page.getByTestId('rail-routing').click()
+  await page.getByTestId('routing-tab-endpoints').click()
+  await page.getByTestId('endpoint-add').first().click()
+  await page.getByTestId('endpoint-add-copy').filter({ hasText: 'Lab peer' }).click()
+  await expect(page.getByTestId('endpoint-card-signIn').locator('[data-field="wireguard.private_key"]')).toBeVisible()
+  await expect(page.getByTestId('endpoint-card-signIn').locator('[data-field="wireguard.pre_shared_key"]')).toBeVisible()
+  await page.getByTestId('endpoint-tab-rules').click()
+  await expect(page.getByTestId('rule-networks')).toHaveCount(0)
+  await page.getByTestId('rule-new-value').fill('peer.example.org')
+  await page.getByTestId('rule-add').click()
+  await page.getByTestId('endpoint-on').click()
+  await page.getByTestId('endpoint-save').click()
+  await expect(page.getByTestId('routing-endpoint')).toContainText('вкл')
+  await expect(page.getByTestId('rule-row')).toHaveCount(1)
+  await shot(page, 'adv-wireguard-rules')
 })
 
 test('endpoints run beside the server with any preset, with their own rules, files and data for signing in', async ({ page }) => {
@@ -1536,41 +1620,92 @@ test('QR codes show the link of a profile and of a code, and a scan of the scree
   await shot(page, 'adv-otp-qr')
 })
 
-test('the wizard in the advanced mode adds a link to one server as a profile and ends on the profiles', async ({ page }) => {
+test('the first start remembers the advanced mode and the startup choices without a subscription', async ({ page }) => {
   await page.goto('/')
-  await page.getByTestId('wizard-mode-advanced').click()
-  await expect(page.getByTestId('wizard-mode-advanced').getByRole('radio')).toBeChecked()
+  const advanced = page.getByTestId('wizard-mode-advanced')
+  await advanced.click()
+  await expect(advanced.getByRole('radio')).toBeChecked()
   await shot(page, 'wizard-mode-advanced')
   await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByLabel('Ссылка подписки').fill('trojan://p@tr.example.com:443#Home')
-  await page.getByLabel('Ссылка подписки').press('Enter')
-  await expect(page.getByTestId('link-server')).toHaveText('Это ссылка на один сервер. Poros добавил её как профиль в «Мои серверы».')
-  await shot(page, 'wizard-server')
-  // Another link replaces the server the wizard added, rather than leaving it behind.
-  await page.getByLabel('Ссылка подписки').fill('trojan://p@nl.example.com:443#Office')
-  await page.getByLabel('Ссылка подписки').press('Enter')
-  await expect(page.getByTestId('link-server')).toBeVisible()
+  await page.getByTestId('wizard-links').click()
+  await page.getByTestId('wizard-autoConnect').click()
+  await page.getByRole('button', { name: 'Назад' }).click()
+  await expect(advanced.getByRole('radio')).toBeChecked()
   await page.getByRole('button', { name: 'Далее' }).click()
-  await page.getByRole('button', { name: 'Далее' }).click()
+  await expect(page.getByTestId('wizard-links')).not.toBeChecked()
+  await expect(page.getByTestId('wizard-autoConnect')).not.toBeChecked()
   await page.getByRole('button', { name: 'Готово' }).click()
-  await expect(page.getByTestId('profiles-table')).toBeVisible()
-  await expect(page.getByTestId('profile-row')).toHaveCount(1)
-  await expect(page.getByTestId('profile-row')).toContainText('Office')
+  await expect(page).toHaveURL(/#\/adv\/profiles$/)
+  await expect(page.getByTestId('profile-row')).toHaveCount(0)
   await expect(page.getByTestId('mode-chip')).toHaveText('Расширенный режим')
+  await page.getByTestId('rail-settings').click()
+  await page.getByRole('link', { name: 'Запуск', exact: true }).click()
+  await expect(page.getByTestId('restore-connection')).not.toBeChecked()
+  await expect(page.getByTestId('url-scheme-action')).toHaveText('Настроить')
 })
 
-test('the wizard reads the link of a subscription from a QR code on the screen', async ({ page }) => {
+test('unsupported desktop actions stay out of setup and shortcuts without losing saved keys', async ({ page }) => {
   await page.goto('/')
+  await expect(page.getByTestId('wizard-mode-simple')).toBeVisible()
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.info = { ...core.info!, screenScanSupported: false, globalHotkeysSupported: false, urlSchemeSupported: false }
+    core.updates = { ...core.updates, available: false }
+    await core.updateSettings({ menuKeys: { ...core.settings!.menuKeys, scanQr: 'F7', logs: 'F8' } })
+  })
   await page.getByRole('button', { name: 'Далее' }).click()
+  await expect(page.getByTestId('wizard-autoConnect')).toBeVisible()
+  await expect(page.getByTestId('wizard-links')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Готово' }).click()
+  await expect(page.getByLabel('Ссылка подписки')).toBeVisible()
+  await expect(page.getByTestId('link-scan')).toHaveCount(0)
+  await page.getByLabel('Ссылка подписки').fill('https://sub.example.com/u/8f3a2c')
+  await page.getByLabel('Ссылка подписки').press('Enter')
+  await expect(page.getByTestId('portal-server')).toHaveText('Germany')
+  await page.getByTestId('mode-chip').click()
+  await page.getByTestId('mode-switch').click()
+  await page.getByRole('button', { name: 'Импорт' }).click()
+  await expect(page.getByTestId('import-scan')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('rail-tools').click()
+  await expect(page.getByTestId('otp-add')).toBeVisible()
+  await expect(page.getByTestId('otp-scan')).toHaveCount(0)
+  await page.getByTestId('rail-settings').click()
+  await page.getByRole('link', { name: 'Запуск', exact: true }).click()
+  await expect(page.getByTestId('restore-connection')).toBeVisible()
+  await expect(page.getByTestId('url-scheme-action')).toHaveCount(0)
+  await page.locator('a[href="#/adv/settings/help"]').click()
+  await expect(page.getByTestId('updates')).toBeVisible()
+  await expect(page.getByTestId('update-beta')).toHaveCount(0)
+  await page.locator('a[href="#/adv/settings/hotkeys"]').click()
+  await page.getByTestId('menu-keys-open').click()
+  await expect(page.getByTestId('hotkey-system')).toHaveCount(0)
+  await expect(page.getByTestId('menu-key-scanQr')).toHaveCount(0)
+  await expect(page.getByTestId('menu-key-wizard')).toHaveCount(0)
+  await page.getByTestId('menu-keys-defaults').click()
+  await page.getByTestId('menu-keys-done').click()
+  await expect.poll(() => page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const keys = useCoreStore().settings!.menuKeys
+    return [keys.scanQr, keys.logs]
+  })).toEqual(['F7', ''])
+})
+
+test('the empty list reads a subscription from a QR code on the screen', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Пропустить' }).click()
   await page.getByTestId('link-scan').click()
   await expect(page.getByTestId('link-failure')).toContainText('QR-код на экране не найден')
-  await shot(page, 'wizard-scan-none')
+  await shot(page, 'main-scan-none')
   await page.evaluate(() => {
     ;(window as { porosScreenQr?: string[] }).porosScreenQr = ['https://sub.example.com/u/8f3a2c']
   })
   await page.getByTestId('link-scan').click()
-  await expect(page.getByLabel('Ссылка подписки')).toHaveValue('https://sub.example.com/u/8f3a2c')
-  await expect(page.getByTestId('link-found')).toBeVisible()
+  await expect(page.getByTestId('server')).toHaveCount(3)
+  await expect(page.getByTestId('portal-server')).toHaveText('Germany')
 })
 
 test('«Tools → Other» measures the speed of the chosen server', async ({ page }) => {

@@ -129,6 +129,17 @@ func TestConnectionThroughShadowTLS(t *testing.T) {
 	connectAndFetch(t, e, states, page)
 }
 
+func wireGuardTestServer(t *testing.T, private, clientPublic, inside string) uint16 {
+	t.Helper()
+	port := freePort(t)
+	runServer(t, fmt.Sprintf(`{"log":{"level":"warn"},"endpoints":[{"type":"wireguard","tag":"wg-in","inet4_bind_address":"127.0.0.1","address":["10.200.0.1/24"],`+
+		`"private_key":"%s","listen_port":%d,"peers":[{"public_key":"%s"}]}],`+
+		`"outbounds":[{"type":"direct","tag":"direct"}],`+
+		`"route":{"rules":[{"source_ip_cidr":["10.200.0.2/32"],"ip_cidr":["%s/32"],"action":"route","outbound":"direct","override_address":"127.0.0.1"},{"action":"reject"}]}}`,
+		private, port, clientPublic, inside))
+	return port
+}
+
 func TestConnectionThroughWireGuard(t *testing.T) {
 	e, states := openConnectionTest(t)
 	keys := func() (private, public string) {
@@ -138,7 +149,6 @@ func TestConnectionThroughWireGuard(t *testing.T) {
 		}
 		return base64.StdEncoding.EncodeToString(key.Bytes()), base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
 	}
-	serverPrivate, serverPublic := keys()
 	clientPrivate, clientPublic := keys()
 	page, err := url.Parse(webPage(t))
 	if err != nil {
@@ -146,16 +156,42 @@ func TestConnectionThroughWireGuard(t *testing.T) {
 	}
 	// Loopback is no address inside a tunnel: the client asks for a documentation address, which the server sends
 	// to the page.
+	peer := func(inside string) (uint16, string) {
+		private, public := keys()
+		return wireGuardTestServer(t, private, clientPublic, inside), public
+	}
 	const inside = "192.0.2.80"
-	port := freePort(t)
-	runServer(t, fmt.Sprintf(`{"log":{"level":"warn"},"endpoints":[{"type":"wireguard","tag":"wg-in","inet4_bind_address":"127.0.0.1","address":["10.200.0.1/24"],`+
-		`"private_key":"%s","listen_port":%d,"peers":[{"public_key":"%s","allowed_ips":["10.200.0.2/32"]}]}],`+
-		`"outbounds":[{"type":"direct","tag":"direct"}],`+
-		`"route":{"rules":[{"ip_cidr":["%s/32"],"action":"route","outbound":"direct","override_address":"127.0.0.1"}],"final":"direct"}}`,
-		serverPrivate, port, clientPublic, inside))
+	port, serverPublic := peer(inside)
 	useServer(t, e, fmt.Sprintf("wireguard://%s@127.0.0.1:%d?publickey=%s&address=10.200.0.2/32#local",
 		url.QueryEscape(clientPrivate), port, url.QueryEscape(serverPublic)))
 	connectAndFetch(t, e, states, "http://"+net.JoinHostPort(inside, page.Port()))
+	e.StopConnection()
+	if state := waitState(t, states); state.State != ConnectionIdle {
+		t.Fatal("first peer did not stop")
+	}
+
+	// Both peers use the same local address. Each server refuses the other one's destination.
+	const second = "192.0.2.81"
+	otherPort, otherPublic := peer(second)
+	peers := fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.200.0.2/32\n"+
+		"[Peer]\nPublicKey = %s\nEndpoint = 127.0.0.1:%d\n[Peer]\nPublicKey = %s\nEndpoint = 127.0.0.1:%d\n",
+		clientPrivate, serverPublic, port, otherPublic, otherPort)
+	added, err := e.AddServers(AddServers{NewGroup: "Peers", Text: peers})
+	if err != nil || len(added.IDs) != 2 {
+		t.Fatalf("adding both peers: %v", err)
+	}
+	p, found, err := e.serverProfile(added.IDs[1])
+	if err != nil || !found {
+		t.Fatalf("second peer: %v", err)
+	}
+	if _, err = e.SaveEndpoint(EndpointEntry{On: true, Profile: p, Rules: []PresetRule{rule(CondIP, second, ActionEndpoint)}}); err != nil {
+		t.Fatal(err)
+	}
+	setSettings(t, e, func(s *Settings) { s.Server = added.IDs[0] })
+	connectAndFetch(t, e, states, "http://"+net.JoinHostPort(inside, page.Port()))
+	if body, err := fetchThrough(e, "http://"+net.JoinHostPort(second, page.Port())); err != nil || body != "through the server" {
+		t.Fatalf("second peer through its route: %q, %v", body, err)
+	}
 }
 
 // insideRoute sends the documentation address a client asks for inside a tunnel to the page on loopback.
@@ -289,10 +325,8 @@ func TestConnectionThroughWARP(t *testing.T) {
 	}
 	serverPrivate, serverPublic := keys()
 	clientPrivate, clientPublic := keys()
-	wgPort, trojanPort := freePort(t), freePort(t)
-	runServer(t, fmt.Sprintf(`{"log":{"level":"warn"},"endpoints":[{"type":"wireguard","tag":"wg-in","inet4_bind_address":"127.0.0.1","address":["10.200.0.1/24"],`+
-		`"private_key":"%s","listen_port":%d,"peers":[{"public_key":"%s","allowed_ips":["10.200.0.2/32"]}]}],`+
-		`"outbounds":[{"type":"direct","tag":"direct"}],%s}`, serverPrivate, wgPort, clientPublic, insideRoute))
+	wgPort := wireGuardTestServer(t, serverPrivate, clientPublic, "192.0.2.80")
+	trojanPort := freePort(t)
 	runServer(t, fmt.Sprintf(`{"log":{"level":"warn"},"inbounds":[{"type":"trojan","listen":"127.0.0.1","listen_port":%d,`+
 		`"users":[{"password":"secret"}]}],"outbounds":[{"type":"direct","tag":"direct"}]}`, trojanPort))
 	useServer(t, e, fmt.Sprintf("trojan://secret@127.0.0.1:%d?security=none#local", trojanPort))

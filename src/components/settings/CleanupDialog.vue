@@ -15,6 +15,7 @@ import { useCoreStore } from '@/stores/core'
 const open = defineModel<boolean>('open', { default: false })
 
 const core = useCoreStore()
+const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const { t } = useI18n()
 const failure = useFailure()
 const cleanup = useCleanup()
@@ -48,7 +49,7 @@ async function run(): Promise<void> {
   <Dialog v-model:open="open" :title="t('cleanup.title')" class="w-[560px]">
     <template #icon><Eraser /></template>
     <div class="grid gap-3" data-testid="cleanup-dialog">
-      <p class="text-t2">{{ t('cleanup.lead') }}</p>
+      <p class="text-t2">{{ t(unixDesktop ? 'cleanup.desktopLead' : 'cleanup.lead') }}</p>
       <p v-if="!cleanup.found.value && !error" class="flex items-center gap-2 text-t3">
         <LoaderCircle class="size-4 animate-spin" />{{ t('cleanup.scanning') }}
       </p>

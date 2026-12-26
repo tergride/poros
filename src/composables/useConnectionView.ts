@@ -5,7 +5,7 @@ import { useSettingAction } from '@/composables/useSetting'
 import { useClock } from '@/composables/useClock'
 import { useConnect } from '@/composables/useConnect'
 import { formatBytes, formatDuration, serverTitle } from '@/lib/format'
-import { ConnectionRunning, ConnectionStarting, ConnectionStopping, KillSwitchConnected } from '@/platform/core-types'
+import { ConnectionRunning, ConnectionStarting, ConnectionStopping } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // A start that takes long may be cancelled; a quick one has no time to show the choice.
@@ -29,11 +29,9 @@ export function useConnectionView() {
   const empty = computed(() => core.servers.length === 0)
   // The kill switch keeps the traffic of the server from going out directly; after a lost connection it holds until
   // Stop. Full is Windows blocking everything while Poros's TUN is down.
-  const blocked = computed(() => core.killSwitch.on)
+  const blocked = computed(() => core.killSwitch.on && !core.pendingProtection)
   const full = computed(() => core.killSwitch.full)
-  const held = computed(() => blocked.value && !on.value && !busy.value && core.settings?.killSwitch === KillSwitchConnected)
-  // The kill switch in Always holds without a connection too: VPN traffic is closed, not merely disconnected.
-  const blockedIdle = computed(() => blocked.value && !on.value && !busy.value && !held.value)
+  const held = computed(() => blocked.value && !on.value && !busy.value)
 
   const startingSince = ref(0)
   watch(state, (next) => (startingSince.value = next === ConnectionStarting ? Date.now() : 0), { immediate: true })
@@ -44,7 +42,6 @@ export function useConnectionView() {
     if (held.value) return t(full.value ? 'portal.blockedFull' : 'portal.blocked')
     if (state.value === ConnectionStarting) return t('portal.starting')
     if (state.value === ConnectionStopping) return t('portal.stopping')
-    if (blockedIdle.value) return t(full.value ? 'portal.blockedAlwaysFull' : 'portal.blockedAlways')
     return t('portal.off')
   })
 
@@ -89,7 +86,6 @@ export function useConnectionView() {
     blocked,
     full,
     held,
-    blockedIdle,
     cancellable,
     stateText,
     address,

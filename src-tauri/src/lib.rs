@@ -1,4 +1,5 @@
 mod applog;
+mod browser_login;
 mod clipboard;
 mod core_launch;
 mod core_process;
@@ -43,8 +44,7 @@ struct Shell {
     links: Mutex<Vec<String>>,
     /// What was last written into the system, to write only changes.
     integration: Mutex<Option<Integration>>,
-    /// The updater started this Poros after an install, and the connection that ran before comes back.
-    reconnect: AtomicBool,
+    installing: AtomicBool,
     data_conflict: Option<data_dir::Conflict>,
     /// Poros is on its way out: nothing starts any more.
     exiting: AtomicBool,
@@ -72,27 +72,39 @@ fn app_exit(app: AppHandle) {
     app.exit(0);
 }
 
-/// Whether this start should connect as the run before the update did; true once.
-#[tauri::command]
-fn app_take_reconnect(shell: tauri::State<'_, Shell>) -> bool {
-    shell.reconnect.swap(false, Ordering::Relaxed)
-}
-
 #[tauri::command]
 fn app_data_conflict(shell: tauri::State<'_, Shell>) -> Option<data_dir::Conflict> {
     shell.data_conflict.clone()
 }
 
-/// Installs the downloaded release: the updater waits for this process to exit, swaps the files and starts Poros
-/// again, connected when `reconnect` says so. It runs as a copy, so that the release may replace updater.exe too.
-/// What the kill switch holds stays meanwhile and goes on in the Poros it starts.
+/// Reserve a disconnected session until the shell exits or the updater fails.
 #[tauri::command]
 async fn app_update(
     app: AppHandle,
     core: tauri::State<'_, Core>,
-    reconnect: bool,
+    shell: tauri::State<'_, Shell>,
 ) -> Result<(), CoreError> {
-    let install = core.call("updates.install", Value::Null).await?;
+    if shell.installing.swap(true, Ordering::AcqRel) {
+        return Err(CoreError::local(
+            CODE_UPDATE_FAILED,
+            "already installing an update",
+        ));
+    }
+    let result = core
+        .call("updates.install", Value::Null)
+        .await
+        .and_then(|install| start_updater(&app, install));
+    if let Err(err) = result {
+        // The core may have accepted the reservation even if its reply was lost.
+        let _ = core.call("updates.cancelInstall", Value::Null).await;
+        shell.installing.store(false, Ordering::Release);
+        return Err(err);
+    }
+    app.exit(0);
+    Ok(())
+}
+
+fn start_updater(app: &AppHandle, install: Value) -> Result<(), CoreError> {
     let archive = install
         .get("archive")
         .and_then(Value::as_str)
@@ -108,55 +120,19 @@ async fn app_update(
     std::fs::copy(dir.join("updater.exe"), &updater).map_err(failed)?;
     use std::io::Write;
     let mut child = std::process::Command::new(&updater)
-        .args(updater_arguments(
-            std::process::id(),
-            archive,
-            dir,
-            reconnect,
-            hidden,
-        ))
+        .args(updater_arguments(std::process::id(), archive, dir, hidden))
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(failed)?;
-    // The guard of the kill switch follows the updater, and may run under another administrator's account.
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        if let Err(error) = core_launch::open_process_to_administrators(child.as_raw_handle()) {
-            applog::write(&format!(
-                "shell: the guard of another administrator cannot follow the updater: {error}"
-            ));
-        }
-    }
-    // EOF without approval cancels installation, even if the shell crashes or the RPC times out.
+    // EOF without approval cancels installation if the shell crashes.
     let mut approval = child.stdin.take().expect("piped updater input");
-    let result = core
-        .call("updates.handOver", json!({ "updater": child.id() }))
-        .await
-        .and_then(|_| approval.write_all(b"install\n").map_err(failed));
-    drop(approval);
-    if let Err(err) = result {
-        applog::write(&format!("shell: update canceled: {}", err.message));
-        // A lost reply or broken pipe can leave the core prepared for an exit that will not happen.
-        let _ = core.call("updates.handOver", json!({ "updater": 0 })).await;
-        return Err(err);
-    }
-    app.exit(0);
-    Ok(())
+    approval.write_all(b"install\n").map_err(failed)
 }
 
-/// The updater's arguments, and after `--` those of the Poros it starts, which goes on with what the kill switch of
-/// this one held.
-fn updater_arguments(
-    pid: u32,
-    archive: &str,
-    dir: &std::path::Path,
-    reconnect: bool,
-    hidden: bool,
-) -> Vec<String> {
+fn updater_arguments(pid: u32, archive: &str, dir: &std::path::Path, hidden: bool) -> Vec<String> {
     let mut args = vec![
         "-pid".to_string(),
         pid.to_string(),
@@ -165,12 +141,7 @@ fn updater_arguments(
         "-dir".to_string(),
         dir.display().to_string(),
         "--".to_string(),
-        "--previous-window".to_string(),
-        pid.to_string(),
     ];
-    if reconnect {
-        args.push("--reconnect".to_string());
-    }
     if hidden {
         args.push("--minimized".to_string());
     }
@@ -343,10 +314,25 @@ fn take_links(shell: tauri::State<'_, Shell>) -> Vec<String> {
 
 #[tauri::command]
 async fn core_call(
+    shell: tauri::State<'_, Shell>,
     core: tauri::State<'_, Core>,
     method: String,
     params: Option<Value>,
 ) -> Result<Value, CoreError> {
+    if method == "connection.start" && shell.installing.load(Ordering::Acquire) {
+        return Err(CoreError::local(
+            CODE_UPDATE_FAILED,
+            "already installing an update",
+        ));
+    }
+    if method.starts_with("vpn.browser")
+        || matches!(
+            method.as_str(),
+            "updates.install" | "updates.cancelInstall" | "app.handOver"
+        )
+    {
+        return Err(CoreError::local(-32601, "unknown method"));
+    }
     core.call(&method, params.unwrap_or(Value::Null)).await
 }
 
@@ -452,7 +438,7 @@ fn add_links(app: &AppHandle, args: &[String]) {
     if let Some(shell) = app.try_state::<Shell>() {
         shell.links.lock().unwrap().extend(links);
     }
-    let _ = app.emit("app-links", ());
+    let _ = app.emit_to("main", "app-links", ());
 }
 
 /// The settings the shell acts on: the close button, and autostart once the first setup is done.
@@ -508,12 +494,17 @@ impl Sink for WindowSink {
     fn event(&self, method: &str, params: Value) {
         match method {
             "settings.changed" => apply_settings(&self.0, &params),
-            "connection.changed" => tray::set_look(&self.0, tray::Look::of(&params)),
+            "connection.changed" => {
+                browser_login::sync(&self.0, &params);
+                tray::set_look(&self.0, tray::Look::of(&params));
+            }
             _ => {}
         }
-        let _ = self
-            .0
-            .emit("core-event", json!({ "method": method, "params": params }));
+        let _ = self.0.emit_to(
+            "main",
+            "core-event",
+            json!({ "method": method, "params": params }),
+        );
     }
 
     fn status(&self, status: &CoreStatus) {
@@ -529,12 +520,13 @@ impl Sink for WindowSink {
                 }
             });
         } else {
+            browser_login::sync(&self.0, &Value::Null);
             tray::set_look(&self.0, tray::Look::Off);
             if status.reason == Some(core_process::REASON_KEY_UNAVAILABLE) {
                 show_window(&self.0);
             }
         }
-        let _ = self.0.emit("core-status", status);
+        let _ = self.0.emit_to("main", "core-status", status);
     }
 }
 
@@ -550,14 +542,6 @@ fn window_size(work_area: Option<(f64, f64)>) -> (f64, f64) {
 
 const MIN_WIDTH: f64 = 900.0;
 const MIN_HEIGHT: f64 = 600.0;
-
-/// The Poros window that installed the update this one started after, from `--previous-window <PID>`.
-fn previous_window(args: &[String]) -> Option<u32> {
-    args.iter()
-        .position(|arg| arg == "--previous-window")
-        .and_then(|at| args.get(at + 1))
-        .and_then(|pid| pid.parse().ok())
-}
 
 /// The core sits next to the program; POROS_CORE_PATH points elsewhere, for `tauri dev`.
 fn core_program() -> PathBuf {
@@ -586,7 +570,7 @@ pub fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A second start for the same data hands its links to the running Poros, which shows its window; one from
     // another folder of the user, or in a folder another user runs, says so and ends.
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
     let incoming = match data_dir::portable() {
         Some(dir) => match tauri::async_runtime::block_on(async { instance::claim(&dir, &args) }) {
             Ok(Claim::Primary(incoming)) => Some(incoming),
@@ -607,37 +591,49 @@ pub fn run() {
         None => None,
     };
     let minimized = args.iter().any(|arg| arg == "--minimized");
-    let reconnect = args.iter().any(|arg| arg == "--reconnect");
-    let previous_window = previous_window(&args);
 
+    let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        browser_login::app_browser_login,
+        app_show,
+        app_hide,
+        app_exit,
+        app_data_conflict,
+        app_update,
+        app_log,
+        app_open_logs,
+        app_open_data,
+        app_open_url,
+        app_copy,
+        app_capture_exclude,
+        hotkeys_failed,
+        app_save_file,
+        take_links,
+        url_scheme_get,
+        url_scheme_set,
+        cleanup_scan,
+        cleanup_run,
+        core_call,
+        core_status,
+        core_elevate,
+        core_restart,
+        core_reset_data
+    ];
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            app_show,
-            app_hide,
-            app_exit,
-            app_take_reconnect,
-            app_data_conflict,
-            app_update,
-            app_log,
-            app_open_logs,
-            app_open_data,
-            app_open_url,
-            app_copy,
-            app_capture_exclude,
-            hotkeys_failed,
-            app_save_file,
-            take_links,
-            url_scheme_get,
-            url_scheme_set,
-            cleanup_scan,
-            cleanup_run,
-            core_call,
-            core_status,
-            core_elevate,
-            core_restart,
-            core_reset_data
-        ])
+        .invoke_handler(move |invoke| {
+            // External login pages have no access to the shell or the core.
+            if invoke.message.webview_ref().label() != "main" {
+                invoke.resolver.reject("unavailable");
+                return true;
+            }
+            commands(invoke)
+        })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::Destroyed = event {
+                browser_login::sync(window.app_handle(), &Value::Null);
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let to_tray = window
                     .app_handle()
@@ -654,14 +650,13 @@ pub fn run() {
                 Ok(dir) => dir,
                 Err(dir) => fatal::data_dir_unwritable(&dir),
             };
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(not(windows))]
             let incoming = match instance::claim(&data_dir, &args)? {
                 Claim::Primary(incoming) => Some(incoming),
                 Claim::Handed => {
                     app.handle().exit(0);
                     return Ok(());
                 }
-                _ => return Err(std::io::Error::other("unexpected instance owner").into()),
             };
             applog::init(&data_dir);
             applog::write(&format!(
@@ -688,18 +683,19 @@ pub fn run() {
                         let app = on_action.clone();
                         let _ = on_action.run_on_main_thread(move || show_window(&app));
                     } else {
-                        let _ = on_action.emit("hotkey", action);
+                        let _ = on_action.emit_to("main", "hotkey", action);
                     }
                 },
                 move |failed| {
-                    let _ = on_failed.emit("hotkeys-failed", failed);
+                    let _ = on_failed.emit_to("main", "hotkeys-failed", failed);
                 },
             );
+            app.manage(browser_login::Logins::new(&data_dir));
             app.manage(Shell {
                 close_to_tray: AtomicBool::new(false),
                 links: Mutex::new(Vec::new()),
                 integration: Mutex::new(None),
-                reconnect: AtomicBool::new(reconnect),
+                installing: AtomicBool::new(false),
                 data_conflict,
                 exiting: AtomicBool::new(false),
                 instance: Mutex::new(None),
@@ -711,7 +707,6 @@ pub fn run() {
                 CoreConfig {
                     program: core_program(),
                     data_dir: data_dir.clone(),
-                    previous_window,
                 },
                 WindowSink(app.handle().clone()),
             );
@@ -769,6 +764,7 @@ pub fn run() {
             show_window(handle);
         }
         if let RunEvent::Exit = event {
+            browser_login::sync(handle, &Value::Null);
             // Poros is gone for the user at once: the core may take a while to close its connection.
             if let Some(shell) = handle.try_state::<Shell>() {
                 shell.exiting.store(true, Ordering::Relaxed);
@@ -801,23 +797,18 @@ mod tests {
     }
 
     #[test]
-    fn the_poros_after_an_update_knows_the_window_before() {
-        let args = updater_arguments(
-            42,
-            "update.zip",
-            std::path::Path::new("C:\\Poros"),
-            true,
-            false,
-        );
-        let poros: Vec<String> = args
-            .iter()
-            .skip_while(|arg| *arg != "--")
-            .skip(1)
-            .cloned()
-            .collect();
-        assert_eq!(previous_window(&poros), Some(42));
-        assert!(poros.iter().any(|arg| arg == "--reconnect"));
-        assert_eq!(previous_window(&["--previous-window".to_string()]), None);
-        assert_eq!(previous_window(&["--minimized".to_string()]), None);
+    fn an_update_only_restores_window_visibility() {
+        for hidden in [false, true] {
+            let args = updater_arguments(42, "update.zip", std::path::Path::new("Poros"), hidden);
+            let poros = args
+                .iter()
+                .skip_while(|arg| *arg != "--")
+                .skip(1)
+                .collect::<Vec<_>>();
+            assert_eq!(poros.len(), usize::from(hidden));
+            if hidden {
+                assert_eq!(poros[0], "--minimized");
+            }
+        }
     }
 }

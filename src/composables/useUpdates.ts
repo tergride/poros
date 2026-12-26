@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { appControls } from '@/platform'
-import { MethodUpdatesCheck, UpdateReady } from '@/platform/core-types'
+import { ConnectionIdle, MethodUpdatesCheck, ReasonKillSwitchReleaseFailed, UpdateReady } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 /**
@@ -16,9 +16,14 @@ export const useUpdates = defineStore('updates', () => {
   // A check the user asked for, so that the help page can say the latest version is installed.
   const checkedByHand = ref(false)
   const notesOpen = ref(false)
-  // The restart drops a running connection, so the user says yes to it in a dialog first.
-  const confirming = ref(false)
-  let answer: ((yes: boolean) => void) | null = null
+  const disconnectOpen = ref(false)
+  const mustDisconnect = computed(
+    () =>
+      core.connection.state !== ConnectionIdle ||
+      core.killSwitch.on ||
+      !!core.killSwitch.activating ||
+      core.killSwitch.error === ReasonKillSwitchReleaseFailed,
+  )
 
   const offer = computed(() => core.updates.state === UpdateReady && later.value !== core.updates.version)
   const failure = computed(() => !!core.updates.installError && !failureClosed.value)
@@ -28,33 +33,17 @@ export const useUpdates = defineStore('updates', () => {
     await core.core().call(MethodUpdatesCheck)
   }
 
-  /**
-   * The updater takes over and Poros exits; a running connection comes back after the restart. While one runs, the
-   * user is asked first and nothing happens on a no; without one the update installs at once.
-   */
   async function install(): Promise<void> {
-    if (core.running) {
-      answer?.(false)
-      confirming.value = true
-      const yes = await new Promise<boolean>((resolve) => {
-        answer = resolve
-      })
-      if (!yes) return
+    if (mustDisconnect.value) {
+      disconnectOpen.value = true
+      return
     }
-    await appControls.update(core.running)
-  }
-
-  /** The user's answer in the dialog of a running connection. */
-  function confirm(yes: boolean): void {
-    confirming.value = false
-    const pending = answer
-    answer = null
-    pending?.(yes)
+    await appControls.update()
   }
 
   function putOff(): void {
     later.value = core.updates.version
   }
 
-  return { later, failureClosed, checkedByHand, notesOpen, confirming, offer, failure, check, install, confirm, putOff }
+  return { later, failureClosed, checkedByHand, notesOpen, mustDisconnect, disconnectOpen, offer, failure, check, install, putOff }
 })

@@ -145,13 +145,41 @@ func openKey(p profile.Profile) (string, error) {
 	return string(data), err
 }
 
+// F5Gateway describes a direct OpenConnect login. A browser cannot reproduce a proxy chain.
+type F5Gateway struct {
+	Tag, URL string
+	SAML     bool
+}
+
+func F5Gateways(server profile.Profile, links, endpoints []profile.Profile) []F5Gateway {
+	var gateways []F5Gateway
+	add := func(p profile.Profile, tag string) {
+		if o := p.OpenConnect; o != nil && o.Flavor == "f5" && !o.Insecure {
+			gateways = append(gateways, F5Gateway{Tag: tag, URL: openConnectURL(p), SAML: o.SAML})
+		}
+	}
+	add(Entry(server, links), entryTag(server, TagProxy))
+	for i, p := range endpoints {
+		add(p, EndpointTag(i))
+	}
+	return gateways
+}
+
+func openConnectURL(p profile.Profile) string {
+	return "https://" + net.JoinHostPort(ace(p.Server), strconv.Itoa(p.ServerPort)) + p.OpenConnect.Path
+}
+
 func openConnectEndpoint(p profile.Profile, tag string) option.Endpoint {
 	o := p.OpenConnect
+	username, password := o.Username, o.Password
+	if o.SAML {
+		username, password = "", ""
+	}
 	return option.Endpoint{Type: C.TypeOpenConnect, Tag: tag, Options: &option.OpenConnectEndpointOptions{
-		Server:    "https://" + net.JoinHostPort(ace(p.Server), strconv.Itoa(p.ServerPort)) + o.Path,
+		Server:    openConnectURL(p),
 		Flavor:    o.Flavor,
-		Username:  o.Username,
-		Password:  o.Password,
+		Username:  username,
+		Password:  password,
 		AuthGroup: o.AuthGroup,
 		NoUDP:     o.NoUDP,
 		MTU:       uint32(o.MTU),
@@ -173,10 +201,11 @@ func masqueEndpoint(p profile.Profile, tag string, tune Tuning) (option.Endpoint
 		return option.Endpoint{}, err
 	}
 	return option.Endpoint{Type: C.TypeMASQUEClient, Tag: tag, Options: &option.MASQUEClientEndpointOptions{
-		HTTP2Options:          tune.QUIC.HTTP2Options,
-		HTTP3Options:          tune.QUIC,
-		ServerOptions:         option.ServerOptions{Server: ace(p.Server), ServerPort: uint16(p.ServerPort)},
-		MASQUEEndpointOptions: option.MASQUEEndpointOptions{MTU: uint32(m.MTU)},
+		HTTP2Options:            tune.QUIC.HTTP2Options,
+		HTTP3Options:            tune.QUIC,
+		ServerOptions:           option.ServerOptions{Server: ace(p.Server), ServerPort: uint16(p.ServerPort)},
+		MASQUEEndpointOptions:   option.MASQUEEndpointOptions{MTU: uint32(m.MTU)},
+		DisableCapsuleContextID: m.DisableCapsuleContextID,
 		// MASQUE refuses dials until its tunnel is up and tells no one when; on demand they wait for it instead.
 		OnDemand:                    true,
 		Username:                    m.Username,

@@ -123,7 +123,9 @@ async function remove(): Promise<void> {
     <div class="flex flex-none items-center gap-2 border-b border-line px-3.5 py-2.5">
       <Button variant="primary" size="sm" data-testid="otp-add" @click="add()"><Plus />{{ t('common.add') }}</Button>
       <Button size="sm" data-testid="otp-import-open" @click="importing = true"><Download />{{ t('adv.tools.import') }}</Button>
-      <Button size="sm" :disabled="scanning || !core.ready" data-testid="otp-scan" @click="scan()"><ScanLine />{{ t('qr.scan') }}</Button>
+      <Button v-if="core.info?.screenScanSupported" size="sm" :disabled="scanning || !core.ready" data-testid="otp-scan" @click="scan()">
+        <ScanLine />{{ t('qr.scan') }}
+      </Button>
     </div>
     <div class="min-h-0 flex-1 overflow-auto px-3.5 py-3.5">
       <section class="rounded-xl border border-line bg-s2 px-4" data-testid="otp-list">

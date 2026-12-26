@@ -10,6 +10,9 @@ type AppInfo struct {
 	SingBox string `json:"singBox"`
 	Xray    string `json:"xray"`
 	DataDir string `json:"dataDir"`
+	// ResumeServer is available only on launch, before the first connection request.
+	ResumeServer       string `json:"resumeServer,omitempty"`
+	KillSwitchMigrated bool   `json:"killSwitchMigrated,omitempty"`
 	// Capabilities belong to this session, independently of saved settings.
 	Elevated     bool `json:"elevated"`
 	CanElevate   bool `json:"canElevate"`
@@ -19,8 +22,11 @@ type AppInfo struct {
 	// PFReset is required or allowed on Mac, absent on other platforms.
 	PFReset string `json:"pfReset,omitempty"`
 	// Empty on platforms without an optional helper, otherwise missing, outdated or ready.
-	NetworkHelper        string `json:"networkHelper"`
-	SystemProxySupported bool   `json:"systemProxySupported"`
+	NetworkHelper          string `json:"networkHelper"`
+	SystemProxySupported   bool   `json:"systemProxySupported"`
+	ScreenScanSupported    bool   `json:"screenScanSupported"`
+	GlobalHotkeysSupported bool   `json:"globalHotkeysSupported"`
+	URLSchemeSupported     bool   `json:"urlSchemeSupported"`
 }
 
 type NetworkAction struct {
@@ -32,8 +38,9 @@ type Settings struct {
 	// UIMode is "simple" or "advanced".
 	UIMode string `json:"uiMode"`
 	// Language is "" to follow the system, or "en" or "ru".
-	Language       string `json:"language"`
-	OnboardingDone bool   `json:"onboardingDone"`
+	Language string `json:"language"`
+	// OnboardingDone stays true in this data folder after the first setup, including after a restore.
+	OnboardingDone bool `json:"onboardingDone"`
 	// Tun and SystemProxy are independent: both, either or neither can be on.
 	Tun         bool `json:"tun"`
 	SystemProxy bool `json:"systemProxy"`
@@ -174,7 +181,7 @@ type Settings struct {
 	DeviceData string `json:"deviceData"`
 	// ShowChanges shows what a subscription update by hand added and removed.
 	ShowChanges bool `json:"showChanges"`
-	// AutoConnect connects to the chosen server when Poros starts.
+	// AutoConnect restores a connection that was active when Poros last exited.
 	AutoConnect bool `json:"autoConnect"`
 	// Autostart, StartMinimized and CloseToTray are for the shell: start with Windows, start in the tray, hide to
 	// the tray on close. poros:// links have no setting: the shell reads and changes what Windows holds.
@@ -184,10 +191,8 @@ type Settings struct {
 	// RunAsAdmin asks for rights through UAC as Poros starts, so TUN and the kill switch ask nothing later. Only the
 	// core gets them, as always.
 	RunAsAdmin bool `json:"runAsAdmin"`
-	// KillSwitch is off, connected or always. It keeps the traffic of the server from going out directly: after a
-	// lost connection the TUN, the system proxy and the local proxy stay up with the preset and a refusal instead
-	// of the server. Connected holds it from a lost connection until the Stop, always while Poros runs. With the
-	// TUN a block of Windows covers the moments without Poros's TUN, which needs administrator rights.
+	// KillSwitch is off or connected. Connected holds the traffic of a lost
+	// connection until Stop, including while reconnecting.
 	KillSwitch string `json:"killSwitch"`
 	// TextSize is "normal" or "large".
 	TextSize string `json:"textSize"`
@@ -235,7 +240,6 @@ type MenuKeys struct {
 	Reset      string `json:"reset"`
 	Settings   string `json:"settings"`
 	Logs       string `json:"logs"`
-	Wizard     string `json:"wizard"`
 }
 
 // Kinds of groups.
@@ -522,12 +526,22 @@ type ConnectionState struct {
 	// Preset is the ID of the preset the connection is built of, told as a start reads it; the settings may choose
 	// another by now. What is saved of it from then on waits for a restart.
 	Preset string `json:"preset,omitempty"`
+	// Login requests approval in the main window. The URL and the reply stay on the native channel.
+	Login *BrowserLogin `json:"login,omitempty"`
 	// Since is when the connection came up, Unix milliseconds.
 	Since int64 `json:"since"`
 	// Error is the reason the last start failed or a running connection lost a part, such as system_proxy_failed;
 	// ErrorText tells more, in English.
 	Error     string `json:"error"`
 	ErrorText string `json:"errorText"`
+}
+
+type BrowserLogin struct {
+	ID      string `json:"id"`
+	Gateway string `json:"gateway"`
+	Opened  bool   `json:"opened"`
+	// BeforeBlock means the connected-mode kill switch is waiting for sign-in.
+	BeforeBlock bool `json:"beforeBlock,omitempty"`
 }
 
 // Modes of a speed test.
@@ -543,7 +557,6 @@ const (
 const (
 	KillSwitchOff       = "off"
 	KillSwitchConnected = "connected"
-	KillSwitchAlways    = "always"
 )
 
 // KillSwitchState is what the kill switch holds.
@@ -558,8 +571,7 @@ type KillSwitchState struct {
 	// Compatible is the block of Windows next to WinDivert, the driver of zapret and GoodbyeDPI: it lets out the
 	// packets the driver sends on, which Windows takes for raw ones of its System process.
 	Compatible bool `json:"compatible"`
-	// Error is why the kill switch does not hold what the setting asks for: kill_switch_needs_elevation for the
-	// TUN, or kill_switch_failed with ErrorText in English.
+	// Error is why the requested protection or its removal could not be confirmed.
 	Error     string `json:"error"`
 	ErrorText string `json:"errorText"`
 }
@@ -611,11 +623,6 @@ type UpdateState struct {
 // UpdateInstall is the downloaded release, checked once more, for the updater.
 type UpdateInstall struct {
 	Archive string `json:"archive"`
-}
-
-// UpdateHandOver names the updater the shell started. Zero cancels a pending handover.
-type UpdateHandOver struct {
-	Updater int `json:"updater"`
 }
 
 // IPInfo is what outside services know about the addresses of a way out: IP is the IPv4 address, IPv6 the IPv6 one,
@@ -1210,13 +1217,12 @@ type OTPLink struct {
 	Link string `json:"link"`
 }
 
-// Endpoint is an OpenVPN, OpenVPN|BY or OpenConnect connection of its own that runs alongside the server with any
-// preset while it is on: the networks its server announces go through it, and so does the traffic of its rules, before
-// the rules of any preset. This is it as the list shows it.
+// Endpoint runs alongside the server with any preset. Its rules and any networks its server announces
+// take precedence over the preset's rules. WireGuard peers have only explicit rules.
 type Endpoint struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Type is openvpn, openvpn-by or openconnect.
+	// Type is openvpn, openvpn-by, openconnect or wireguard.
 	Type  string `json:"type"`
 	On    bool   `json:"on"`
 	Rules int    `json:"rules"`
@@ -1239,14 +1245,16 @@ type EndpointEntry struct {
 // endpoint, or read by an .ovpn from files of their own. SignInWrapKey is the key of the control channel's
 // protection; SignInOTP is a code of «Tools → OTP» to choose for {otp}.
 const (
-	SignInUsername    = "username"
-	SignInPassword    = "password"
-	SignInCA          = "ca"
-	SignInCert        = "cert"
-	SignInKey         = "key"
-	SignInKeyPassword = "keyPassword"
-	SignInWrapKey     = "wrapKey"
-	SignInOTP         = "otp"
+	SignInUsername     = "username"
+	SignInPassword     = "password"
+	SignInCA           = "ca"
+	SignInCert         = "cert"
+	SignInKey          = "key"
+	SignInKeyPassword  = "keyPassword"
+	SignInWrapKey      = "wrapKey"
+	SignInOTP          = "otp"
+	SignInPrivateKey   = "privateKey"
+	SignInPreSharedKey = "preSharedKey"
 )
 
 // EndpointMove moves an endpoint up (-1) or down (1) the list.
@@ -1384,8 +1392,9 @@ const (
 
 // Methods the core answers.
 const (
-	MethodAppInfo       = "app.info"
-	MethodNetworkHelper = "network.helper"
+	MethodAppInfo                  = "app.info"
+	MethodAppAcknowledgeKillSwitch = "app.acknowledgeKillSwitch"
+	MethodNetworkHelper            = "network.helper"
 	// MethodAppDebugInfo gives the versions, the system and the settings as text for a report, without links,
 	// keys and the user's addresses.
 	MethodAppDebugInfo = "app.debugInfo"
@@ -1431,6 +1440,9 @@ const (
 	// starting state, and connection.changed tells how it went.
 	MethodConnectionStart = "connection.start"
 	MethodConnectionStop  = "connection.stop"
+	// Native shell only. The interface approves the ID, never the URL or session values.
+	MethodBrowserLogin  = "vpn.browserLogin"
+	MethodBrowserResult = "vpn.browserResult"
 	// MethodConnectionsList lists the open connections; MethodConnectionsClose closes one by its ID, or all of them
 	// without one.
 	MethodConnectionsList  = "connections.list"
@@ -1498,11 +1510,10 @@ const (
 	// updates.changed tells how it went.
 	MethodUpdatesCheck = "updates.check"
 	MethodUpdatesState = "updates.state"
-	// MethodUpdatesInstall gives the shell the downloaded release for the updater, after checking it again.
-	MethodUpdatesInstall = "updates.install"
-	// MethodUpdatesHandOver tells the core that Poros exits for the updater: what the kill switch holds goes on
-	// until the Poros the updater starts takes it.
-	MethodUpdatesHandOver = "updates.handOver"
+	// The shell reserves installation only while disconnected. If the
+	// updater cannot start, it releases the reservation.
+	MethodUpdatesInstall       = "updates.install"
+	MethodUpdatesCancelInstall = "updates.cancelInstall"
 	// MethodOTPList gives the codes of «Tools → OTP» in their order; MethodOTPGet one entry with its secret.
 	MethodOTPList = "otp.list"
 	MethodOTPGet  = "otp.get"
@@ -1605,6 +1616,8 @@ const (
 	ReasonKillSwitchNeedsElevation = "kill_switch_needs_elevation"
 	// ReasonKillSwitchFailed is a block of the kill switch that did not turn on or went away.
 	ReasonKillSwitchFailed = "kill_switch_failed"
+	// ReasonKillSwitchReleaseFailed means a Stop did not confirm removal of this window's system block.
+	ReasonKillSwitchReleaseFailed = "kill_switch_release_failed"
 	// ReasonPortBusy is the port of the mixed inbound held by another program.
 	ReasonPortBusy = "port_busy"
 	// ReasonPortPoros is the port of the mixed inbound held by another Poros on this computer, as of another Windows
@@ -1618,7 +1631,12 @@ const (
 	// ReasonKillSwitchTaken is a block of the kill switch asked for while another Poros on this computer holds one.
 	ReasonKillSwitchTaken = "kill_switch_taken"
 	// ReasonStartFailed is a core that refused to start; ErrorText has its words.
-	ReasonStartFailed = "start_failed"
+	ReasonStartFailed    = "start_failed"
+	ReasonLoginCancelled = "login_cancelled"
+	ReasonLoginFailed    = "login_failed"
+	ReasonLoginBlocked   = "login_blocked"
+	ReasonLoginTimeout   = "login_timeout"
+	ReasonLoginBeforeTun = "login_before_tun"
 	// ReasonEndpointFailed is an endpoint that is on and did not connect; ErrorText names it.
 	ReasonEndpointFailed = "endpoint_failed"
 	// ReasonEndpointNameTaken is an endpoint saved under the name of another one.
@@ -1658,8 +1676,8 @@ const (
 	ReasonUpdateFailed = "update_failed"
 	// ReasonUpdateUnavailable is a build that does not update itself: it has no version or no updater.exe.
 	ReasonUpdateUnavailable = "update_unavailable"
-	// ReasonUpdateProtection is an update that cannot keep the kill switch on.
-	ReasonUpdateProtection = "update_protection"
+	ReasonUpdateDisconnect  = "update_disconnect"
+	ReasonUpdateInstalling  = "update_installing"
 	// ReasonUpdateNotReady is an install asked for before a release was downloaded, or after its archive changed.
 	ReasonUpdateNotReady = "update_not_ready"
 	// ReasonPresetNameTaken is a preset saved under the name of another one: the tray and the lists would not tell

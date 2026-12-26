@@ -60,7 +60,7 @@ pub fn create<R: Runtime>(
                     MouseButton::Right => {
                         // The attached Windows tray menu routes commands through the low 16 bits
                         // of WM_COMMAND. A popup returns the full item ID even after many menus.
-                        let _ = tray.app_handle().emit("tray-menu", ());
+                        let _ = tray.app_handle().emit_to("main", "tray-menu", ());
                     }
                     _ => {}
                 }

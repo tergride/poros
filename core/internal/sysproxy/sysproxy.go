@@ -162,6 +162,8 @@ func (p *Proxy) Apply(host string, port uint16) error {
 	for _, name := range names {
 		if err := p.backend.set(name, flagDirect|flagProxy, server); err != nil {
 			errs = append(errs, err)
+		} else if p.backend.flags(name)&flagProxy == 0 || p.backend.server(name) != server {
+			errs = append(errs, errors.New("system proxy change was not confirmed"))
 		}
 	}
 	p.backend.announce()

@@ -1,5 +1,6 @@
 import { type Locator, type Page, expect, test } from '@playwright/test'
 
+import { setupSimple } from './firstStart'
 import { restoreFromAnotherComputer } from './lost'
 
 // Reference screenshots of the key screens and dialogs of both modes, in Russian at 1180×760, against the core in
@@ -49,31 +50,13 @@ async function visit(page: Page, path: string): Promise<void> {
 }
 
 async function throughWizard(page: Page, shots = false): Promise<void> {
-  const step = async (name: string) => (shots ? snap(page, name) : undefined)
-  const next = page.getByRole('button', { name: 'Далее' })
   await page.goto('/')
   // The speeds of a running connection tick every second: their numbers are hidden, at a width that keeps what is
   // beside them in place.
   await page.addStyleTag({
     content: '[data-testid="speed"] { visibility: hidden } [data-testid="connbar"] [data-testid="speed"] { width: 150px }',
   })
-  await expect(page.getByRole('heading', { name: 'Выберите режим интерфейса' })).toBeVisible()
-  await step('wizard-1-mode')
-  await next.click()
-  await expect(page.getByRole('heading', { name: 'Добавьте подписку' })).toBeVisible()
-  await step('wizard-2-subscription')
-  await page.getByLabel('Ссылка подписки').fill('https://sub.example.com/u/8f3a2c')
-  await page.getByLabel('Ссылка подписки').press('Enter')
-  await expect(page.getByTestId('link-found')).toBeVisible()
-  await step('wizard-2-found')
-  await next.click()
-  await expect(page.getByRole('heading', { name: 'Как запускать Poros' })).toBeVisible()
-  await step('wizard-3-start')
-  await next.click()
-  await expect(page.getByRole('heading', { name: 'Какой трафик пускать через сервер' })).toBeVisible()
-  await step('wizard-4-routing')
-  await page.getByRole('button', { name: 'Готово' }).click()
-  await expect(page.getByTestId('portal')).toBeVisible()
+  await setupSimple(page, shots ? (name) => snap(page, name) : undefined)
 }
 
 /** The first Start asks for the modes; System alone connects without rights. */
@@ -102,15 +85,15 @@ test('the wizard, the main screen and its dialogs', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toBeHidden()
 
-  // An update downloaded while connected asks before the restart drops the connection.
+  // Installation requires the user to disconnect first.
   await page.getByRole('button', { name: 'Меню' }).click()
   await page.getByRole('menuitem', { name: 'Проверить обновления' }).click()
   await expect(page.getByTestId('updates')).toContainText('Версия 0.1.1 загружена и готова к установке.')
   await page.getByRole('link', { name: 'К серверам' }).click()
   await page.getByTestId('update-ready').getByRole('button', { name: 'Перезапустить и обновить' }).click()
-  await expect(page.getByRole('dialog', { name: 'Перезапустить и обновить?' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Сначала отключитесь' })).toBeVisible()
   await snap(page, 'dialog-update')
-  await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click()
+  await page.getByTestId('update-dismiss').click()
   await expect(page.getByRole('dialog')).toBeHidden()
 
   // A setting changed under a running connection waits for its restart.

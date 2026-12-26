@@ -312,7 +312,7 @@ func (c *otpCodes) fill(p profile.Profile) (profile.Profile, error) {
 	case (p.Type == profile.TypeOpenVPN || p.Type == profile.TypeOpenVPNBY) && p.OpenVPN != nil:
 		o := *p.OpenVPN
 		p.OpenVPN, user, password, id = &o, &o.Username, &o.Password, o.OTP
-	case p.Type == profile.TypeOpenConnect && p.OpenConnect != nil:
+	case p.Type == profile.TypeOpenConnect && p.OpenConnect != nil && !p.OpenConnect.SAML:
 		o := *p.OpenConnect
 		p.OpenConnect, user, password, id = &o, &o.Username, &o.Password, o.OTP
 	default:

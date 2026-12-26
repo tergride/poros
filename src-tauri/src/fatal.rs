@@ -88,10 +88,6 @@ mod native {
     pub fn error(text: &str) {
         eprintln!("{text}");
     }
-
-    pub fn info(text: &str) {
-        eprintln!("{text}");
-    }
 }
 
 #[cfg(windows)]
@@ -123,6 +119,7 @@ pub fn data_dir_unwritable(dir: &Path) -> ! {
 
 /// This user runs Poros from another folder: one Poros per user, or the two would fight over the port, the TUN and
 /// the proxy of Windows.
+#[cfg(windows)]
 pub fn other_copy(path: &str) {
     let text = if native::russian() {
         format!(
@@ -143,6 +140,7 @@ To start this copy, quit that one first: Exit in the menu of its tray icon."
 }
 
 /// Another Windows user runs Poros from this folder: its data is theirs while it runs.
+#[cfg(windows)]
 pub fn folder_of_other_user() {
     let text = if native::russian() {
         "Эту копию Poros уже запустил другой пользователь Windows.

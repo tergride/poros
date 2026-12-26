@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ var xrayInfraProtocols = []string{"freedom", "direct", "blackhole", "block", "dn
 
 // xrayOutbound reads one Xray outbound. What the model has no field for is dropped, unless the server needs it to
 // accept the connection.
-func xrayOutbound(raw json.RawMessage) (p Profile, tag string, proxy bool, err error) {
+func xrayOutbound(raw json.RawMessage) (servers serverSet, tag string) {
 	return xrayConfigOutbound(raw, nil)
 }
 
@@ -47,10 +48,10 @@ func xrayDirectTags(outbounds []json.RawMessage) []string {
 }
 
 // xrayConfigOutbound reads an outbound of a whole config, whose freedom outbounds direct lists.
-func xrayConfigOutbound(raw json.RawMessage, direct []string) (p Profile, tag string, proxy bool, err error) {
+func xrayConfigOutbound(raw json.RawMessage, direct []string) (servers serverSet, tag string) {
 	// What is not an object is skipped, and an empty one, as direct and block are.
 	if len(jsonFields(raw)) == 0 {
-		return Profile{}, "", false, nil
+		return serverSet{}, ""
 	}
 	var head struct {
 		Protocol any `json:"protocol"`
@@ -63,10 +64,9 @@ func xrayConfigOutbound(raw json.RawMessage, direct []string) (p Profile, tag st
 	// Xray lower-cases the protocol.
 	protocol = strings.ToLower(strings.TrimSpace(protocol))
 	if slices.Contains(xrayInfraProtocols, protocol) {
-		return Profile{}, tag, false, nil
+		return serverSet{}, tag
 	}
-	p, err = xrayServer(protocol, raw, direct)
-	return p, tag, true, err
+	return xrayServers(protocol, raw, direct), tag
 }
 
 type xrayOutboundJSON struct {
@@ -83,10 +83,30 @@ type xraySettingsJSON struct {
 	Address *string  `json:"address"`
 	Port    xrayPort `json:"port"`
 	xrayAccountJSON
-	Vnext   []xrayServerJSON  `json:"vnext"`
-	Servers []xrayServerJSON  `json:"servers"`
-	Version xrayInt           `json:"version"`
-	Headers map[string]string `json:"headers"`
+	Vnext     []xrayServerJSON  `json:"vnext"`
+	Servers   []xrayServerJSON  `json:"servers"`
+	Version   xrayInt           `json:"version"`
+	Headers   map[string]string `json:"headers"`
+	Multiplex json.RawMessage   `json:"multiplex"`
+}
+
+func xrayMultiplex(raw json.RawMessage) (XrayMultiplex, error) {
+	var m struct {
+		MaxInnerConns     int    `json:"maxInnerConns"`
+		XUDPMaxInnerConns int    `json:"xudpMaxInnerConns"`
+		MaxReuseTimes     int    `json:"maxReuseTimes"`
+		XUDPMaxReuseTimes int    `json:"xudpMaxReuseTimes"`
+		XUDPProxyUDP443   string `json:"xudpProxyUDP443"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return XrayMultiplex{}, xrayReadError("settings.multiplex", err)
+	}
+	return XrayMultiplex{
+		Enabled:       m.MaxInnerConns > 0 || m.XUDPMaxInnerConns > 0,
+		MaxInnerConns: m.MaxInnerConns, XUDPMaxInnerConns: m.XUDPMaxInnerConns,
+		MaxReuseTimes: m.MaxReuseTimes, XUDPMaxReuseTimes: m.XUDPMaxReuseTimes,
+		XUDPProxyUDP443: m.XUDPProxyUDP443,
+	}, nil
 }
 
 type xrayServerJSON struct {
@@ -211,28 +231,28 @@ type xraySockoptJSON struct {
 	DialerProxy string `json:"dialerProxy"`
 }
 
-func xrayServer(protocol string, raw json.RawMessage, direct []string) (Profile, error) {
+func xrayServers(protocol string, raw json.RawMessage, direct []string) serverSet {
 	switch protocol {
 	case "":
-		return Profile{}, errors.New("the Xray outbound names no protocol")
+		return oneServer(Profile{}, errors.New("the Xray outbound names no protocol"))
 	case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria", "wireguard":
 	default:
-		return Profile{}, unsupported("Xray's %s protocol is not supported", protocol)
+		return oneServer(Profile{}, unsupported("Xray's %s protocol is not supported", protocol))
 	}
 	var out xrayOutboundJSON
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return Profile{}, xrayReadError("", err)
+		return oneServer(Profile{}, xrayReadError("", err))
 	}
 	stream := out.StreamSettings
 	if stream == nil {
 		stream = &xrayStreamJSON{}
 	}
 	if out.ProxySettings != nil && strings.TrimSpace(out.ProxySettings.Tag) != "" {
-		return Profile{}, xrayChainError(out.ProxySettings.Tag)
+		return oneServer(Profile{}, xrayChainError(out.ProxySettings.Tag))
 	}
 	if stream.Sockopt != nil {
 		if through := strings.TrimSpace(stream.Sockopt.DialerProxy); through != "" && !slices.Contains(direct, through) {
-			return Profile{}, xrayChainError(through)
+			return oneServer(Profile{}, xrayChainError(through))
 		}
 	}
 
@@ -240,9 +260,13 @@ func xrayServer(protocol string, raw json.RawMessage, direct []string) (Profile,
 		return xrayWireGuard(out.Settings)
 	}
 
+	return oneServer(xrayServer(protocol, out.Settings, stream))
+}
+
+func xrayServer(protocol string, settings json.RawMessage, stream *xrayStreamJSON) (Profile, error) {
 	var s xraySettingsJSON
-	if xrayPresent(out.Settings) {
-		if err := json.Unmarshal(out.Settings, &s); err != nil {
+	if xrayPresent(settings) {
+		if err := json.Unmarshal(settings, &s); err != nil {
 			return Profile{}, xrayReadError("settings", err)
 		}
 	}
@@ -299,6 +323,11 @@ func xrayServer(protocol string, raw json.RawMessage, direct []string) (Profile,
 		// Xray demands "none"; a missing one reads as none too.
 		if strings.EqualFold(v.Encryption, "none") {
 			v.Encryption = ""
+		}
+		if xrayPresent(s.Multiplex) {
+			if v.XrayMultiplex, err = xrayMultiplex(s.Multiplex); err != nil {
+				return Profile{}, err
+			}
 		}
 		fitVisionFlow(v)
 		p.Type, p.VLESS = TypeVLESS, v
@@ -582,28 +611,61 @@ func xrayMembers(raw json.RawMessage) []xrayMember {
 	return members
 }
 
-// The download leg is stored as raw JSON, including security settings independent of the upload.
-func validateDownloadVerification(x XHTTP) error {
-	if len(x.Extra) == 0 || x.Mode == "stream-one" {
+// Xray decodes h2Params into HTTP2Config only at dial time.
+func validateH2Params(raw json.RawMessage) error {
+	if xrayPresent(raw) && json.Unmarshal(raw, new(http.HTTP2Config)) != nil {
+		return NewProblem(ProblemXHTTPH2Params, "invalid XHTTP h2Params").In("transport.xhttpExtra")
+	}
+	return nil
+}
+
+func validateXHTTP(x XHTTP) error {
+	if len(x.Extra) == 0 {
 		return nil
 	}
 	var extra struct {
-		Download *struct {
-			Security string `json:"security"`
-			TLS      struct {
-				Names string `json:"verifyPeerCertByName"`
-			} `json:"tlsSettings"`
-			Reality struct {
-				Key string `json:"mldsa65Verify"`
-			} `json:"realitySettings"`
-		} `json:"downloadSettings"`
+		H2Params json.RawMessage `json:"h2Params"`
+		Download json.RawMessage `json:"downloadSettings"`
 	}
 	if err := json.Unmarshal(x.Extra, &extra); err != nil {
+		return NewProblem(ProblemNotJSONObject, "invalid XHTTP extra settings").In("transport.xhttpExtra")
+	}
+	if err := validateH2Params(extra.H2Params); err != nil || x.Mode == "stream-one" || !xrayPresent(extra.Download) {
+		return err
+	}
+	// The download leg carries its own transport and security settings.
+	type httpSettings struct {
+		H2Params json.RawMessage `json:"h2Params"`
+		Extra    *struct {
+			H2Params json.RawMessage `json:"h2Params"`
+		} `json:"extra"`
+	}
+	var leg struct {
+		Security string `json:"security"`
+		TLS      struct {
+			Names string `json:"verifyPeerCertByName"`
+		} `json:"tlsSettings"`
+		Reality struct {
+			Key string `json:"mldsa65Verify"`
+		} `json:"realitySettings"`
+		XHTTP     *httpSettings `json:"xhttpSettings"`
+		SplitHTTP *httpSettings `json:"splithttpSettings"`
+	}
+	if err := json.Unmarshal(extra.Download, &leg); err != nil {
 		return NewProblem(ProblemNotJSONObject, "invalid XHTTP download settings").In("transport.xhttpExtra")
 	}
-	leg := extra.Download
-	if leg == nil {
-		return nil
+	settings := leg.XHTTP
+	if settings == nil {
+		settings = leg.SplitHTTP
+	}
+	if settings != nil {
+		params := settings.H2Params
+		if settings.Extra != nil {
+			params = settings.Extra.H2Params
+		}
+		if err := validateH2Params(params); err != nil {
+			return err
+		}
 	}
 	names, err := peerNames(leg.TLS.Names)
 	if err != nil {

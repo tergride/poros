@@ -12,6 +12,25 @@ import (
 // The same SHA-256 as testSS2022Key, in hex with a separator, as Xray and Hysteria2 write pins.
 const testPinHex = "000102030405060708090A0B0C0D0E0F:101112131415161718191a1b1c1d1e1f"
 
+func TestSingBoxReferenceDetours(t *testing.T) {
+	body := `{"outbounds":[
+		{"type":"shadowtls","tag":"st","server":"outer.example","server_port":443,"version":3,"password":"test","tls":{"enabled":true,"server_name":"site.example"}},
+		{"type":"shadowsocks","tag":"ok","method":"aes-128-gcm","password":"test","detour":{"tag":"st"}},
+		{"type":"shadowsocks","tag":"params","method":"aes-128-gcm","password":"test","detour":{"tag":"st","peer":"x"}},
+		{"type":"http","server":"a.example","server_port":80,"detour":{"tag":"vpn","peer":"secret"}},
+		{"type":"http","server":"b.example","server_port":80,"detour":{"peer":"secret"}}
+	]}`
+	d := mustParseDocument(t, body)
+	if len(d.Profiles) != 1 || d.Profiles[0].Server != "outer.example" || d.Profiles[0].Shadowsocks.ShadowTLS.Version != 3 || d.SkippedCount != 3 {
+		t.Fatalf("profiles %q, skipped %+v", names(d.Profiles), d.Skipped)
+	}
+	for _, skipped := range d.Skipped {
+		if strings.Contains(skipped.Reason, "secret") {
+			t.Fatal("the error disclosed detour parameters")
+		}
+	}
+}
+
 func TestSingBoxOutbound(t *testing.T) {
 	tests := []struct {
 		name string
@@ -269,7 +288,7 @@ func TestSingBoxOutbound(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, tag, proxy, err := singBoxOutbound(json.RawMessage(tt.json))
+			got, tag, proxy, err := singleOutbound(singBoxOutbound(json.RawMessage(tt.json)))
 			if err != nil || !proxy {
 				t.Fatalf("singBoxOutbound: proxy %v, error %v", proxy, err)
 			}
@@ -299,7 +318,7 @@ func TestSingBoxOutboundLeavesOutInfra(t *testing.T) {
 		// What is not an object is left out.
 		`"direct"`, `5`, `null`, `[]`,
 	} {
-		if _, _, proxy, err := singBoxOutbound(json.RawMessage(raw)); proxy || err != nil {
+		if _, _, proxy, err := singleOutbound(singBoxOutbound(json.RawMessage(raw))); proxy || err != nil {
 			t.Errorf("singBoxOutbound(%s): proxy %v, error %v; want it left out", raw, proxy, err)
 		}
 	}
@@ -369,7 +388,7 @@ func TestSingBoxOutboundRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, tag, proxy, err := singBoxOutbound(json.RawMessage(tt.json))
+			p, tag, proxy, err := singleOutbound(singBoxOutbound(json.RawMessage(tt.json)))
 			// Some refusals are Validate's, which the document runs on every profile.
 			if err == nil {
 				err = p.Validate()

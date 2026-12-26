@@ -75,7 +75,7 @@ func checkKeys(global Hotkeys, menu MenuKeys) error {
 		{"menuKeys.search", menu.Search, true}, {"menuKeys.paste", menu.Paste, true}, {"menuKeys.newProfile", menu.NewProfile, true},
 		{"menuKeys.scanQr", menu.ScanQR, true}, {"menuKeys.updateAll", menu.UpdateAll, true}, {"menuKeys.testGroup", menu.TestGroup, true},
 		{"menuKeys.startStop", menu.StartStop, true}, {"menuKeys.reset", menu.Reset, true}, {"menuKeys.settings", menu.Settings, true},
-		{"menuKeys.logs", menu.Logs, true}, {"menuKeys.wizard", menu.Wizard, true},
+		{"menuKeys.logs", menu.Logs, true},
 	} {
 		if err := check(k.name, k.text, k.window); err != nil {
 			return err

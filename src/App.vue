@@ -24,7 +24,7 @@ import { useUiMode } from '@/composables/useUiMode'
 import { useUpdates } from '@/composables/useUpdates'
 import { resolveLocale } from '@/i18n/locale'
 import { appControls } from '@/platform'
-import { ConnectionIdle, KillSwitchConnected } from '@/platform/core-types'
+import { ConnectionIdle, MethodAppAcknowledgeKillSwitch } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -32,16 +32,38 @@ const ReleaseNotesDialog = defineAsyncComponent(() => import('@/components/shell
 const core = useCoreStore()
 const ui = useUiStore()
 const restart = useRestartNeeded()
-// The kill switch blocks while there is no connection: held after a lost one, or always without one.
-const killSwitchBlocking = computed(() => {
-  if (!core.killSwitch.on || core.connection.state !== ConnectionIdle) return ''
-  return core.settings?.killSwitch === KillSwitchConnected ? 'held' : 'always'
-})
+const killSwitchBlocking = computed(() => core.killSwitch.on && core.connection.state === ConnectionIdle)
 const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
 const { locale, t } = useI18n()
 const conflict = ref<Awaited<ReturnType<typeof appControls.dataConflict>>>(null)
+const answering = ref(false)
+const acknowledging = ref(false)
+
+async function acknowledgeKillSwitch() {
+  if (acknowledging.value || !core.info?.killSwitchMigrated) return
+  acknowledging.value = true
+  try {
+    await attempt(async () => {
+      await core.core().call(MethodAppAcknowledgeKillSwitch)
+      if (core.info) core.info.killSwitchMigrated = false
+    })
+  } finally {
+    acknowledging.value = false
+  }
+}
+
+async function browserLogin(allow: boolean) {
+  const login = core.connection.login
+  if (!login || login.opened || answering.value) return
+  answering.value = true
+  try {
+    await attempt(() => core.core().browserLogin(login.id, allow))
+  } finally {
+    answering.value = false
+  }
+}
 
 onMounted(() => {
   refuseStrayDrops()
@@ -113,8 +135,9 @@ async function addSubscription(): Promise<void> {
   <div class="flex h-full flex-col">
     <TitleBar
       :menu="withMenu"
+      :can-update="core.updates.available"
       :elevated="core.status.elevated"
-      :kill-switch="core.info?.canElevate || core.helperBlocking ? core.settings?.killSwitch : undefined"
+      :kill-switch="(withMenu && core.info?.canElevate && !core.pendingProtection) || core.helperBlocking || killSwitchBlocking ? core.settings?.killSwitch : undefined"
       :kill-switch-helper="core.helperBlocking"
       :kill-switch-blocking="killSwitchBlocking"
       :kill-switch-full="core.killSwitch.full"
@@ -130,8 +153,15 @@ async function addSubscription(): Promise<void> {
       @proxy="ui.proxy = true"
       @check-updates="checkUpdates"
     />
-    <div v-if="core.killSwitch.activating" role="status" class="bg-s2 px-4 py-2 text-center text-sm text-warn" data-testid="pf-activating">
-      {{ t('helper.pfActivating') }}
+    <div
+      v-if="core.pendingProtection && (!core.connection.login || core.connection.login.opened)"
+      role="status"
+      class="bg-s2 px-4 py-2 text-center text-sm text-warn"
+      :data-testid="core.pendingProtection === 'system' ? 'system-unconfirmed' : 'guard-activating'"
+    >
+      <template v-if="core.pendingProtection === 'system'">{{ t('modes.systemUnconfirmed') }}</template>
+      <template v-else-if="core.connection.login?.beforeBlock">{{ t('browserLogin.beforeBlock') }}</template>
+      <template v-else>{{ t('helper.pfActivating') }}</template>
     </div>
     <div class="flex min-h-0 flex-1">
       <RouterView />
@@ -145,6 +175,40 @@ async function addSubscription(): Promise<void> {
     <RestartDialog />
     <ModeDialog />
     <UpdateDialog />
+    <Dialog
+      v-if="core.loaded && core.info?.killSwitchMigrated"
+      :open="true"
+      :title="t('killSwitch.migratedTitle')"
+      @update:open="acknowledgeKillSwitch"
+    >
+      <p class="text-t2" data-testid="kill-switch-migration">{{ t('killSwitch.migratedText') }}</p>
+      <template #footer>
+        <Button variant="primary" data-testid="kill-switch-ack" :disabled="acknowledging" @click="acknowledgeKillSwitch">
+          {{ t('killSwitch.acknowledge') }}
+        </Button>
+      </template>
+    </Dialog>
+    <Dialog
+      v-if="core.connection.login && !core.connection.login.opened"
+      :key="core.connection.login.id"
+      :open="true"
+      :title="t('browserLogin.title')"
+      @update:open="browserLogin(false)"
+    >
+      <div class="grid gap-2 text-t2">
+        <p>{{ t('browserLogin.gateway') }}</p>
+        <code dir="ltr" class="select-text break-all text-t1">{{ core.connection.login.gateway }}</code>
+        <p>{{ t('browserLogin.hint') }}</p>
+        <p v-if="core.connection.login.beforeBlock" class="text-warn" data-testid="browser-login-warning">{{ t('browserLogin.beforeBlock') }}</p>
+        <p v-else-if="core.pendingProtection === 'system'" class="text-warn" data-testid="system-unconfirmed">{{ t('modes.systemUnconfirmed') }}</p>
+      </div>
+      <template #footer>
+        <Button variant="ghost" class="sp" :disabled="answering" @click="browserLogin(false)">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" data-testid="browser-login-allow" :disabled="answering" @click="browserLogin(true)">
+          {{ t('browserLogin.allow') }}
+        </Button>
+      </template>
+    </Dialog>
     <Dialog v-if="connect.pendingTun" :open="true" :title="t('helper.title')" @update:open="connect.pendingTun = null">
       <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(core.info?.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint') }}</p>
       <p class="text-warn">{{ t(core.info?.pfReset === 'required' ? 'helper.pfPending' : core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>

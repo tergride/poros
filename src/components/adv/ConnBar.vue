@@ -21,7 +21,7 @@ const connect = useConnect()
 const attempt = useAttempt()
 const router = useRouter()
 const { t, te } = useI18n()
-const { state, on, busy, server, group, blocked, full, held, blockedIdle, cancellable, stateText, address, shownIp, ipText, latencyText, speed, tun, system, serverName } =
+const { state, on, busy, server, group, blocked, full, held, cancellable, stateText, address, shownIp, ipText, latencyText, speed, tun, system, serverName } =
   useConnectionView()
 // Start, Cancel and Stop take each other's place: Enter on the keyboard goes on from the one that comes.
 const actions = ref<HTMLElement | null>(null)
@@ -77,7 +77,7 @@ const lockTitle = computed(() =>
     <div class="grid min-w-0 flex-1 gap-0.5">
       <strong class="flex min-w-0 items-center gap-2 text-[13.5px] font-medium">
         <span
-          :class="['size-2 flex-none rounded-full', on ? 'bg-ok' : held || blockedIdle ? 'bg-warn' : busy ? 'bg-blue' : 'bg-t3']"
+          :class="['size-2 flex-none rounded-full', on ? 'bg-ok' : held ? 'bg-warn' : busy ? 'bg-blue' : 'bg-t3']"
         />
         <span class="truncate" v-tooltip.cut="on ? serverName : stateText" data-testid="connbar-state">{{ on ? serverName : stateText }}</span>
       </strong>

@@ -211,7 +211,7 @@ func TestRobustConcurrency(t *testing.T) {
 			case 2:
 				s.Preset = pick(r, presetIDs(false))
 			case 3:
-				s.KillSwitch = []string{KillSwitchOff, KillSwitchConnected, KillSwitchAlways}[r.IntN(3)]
+				s.KillSwitch = []string{KillSwitchOff, KillSwitchConnected}[r.IntN(2)]
 			case 4:
 				s.LogLines = 100 + r.IntN(1000)
 			case 5:

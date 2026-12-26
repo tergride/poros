@@ -157,6 +157,13 @@ func xrayVLESS(p profile.Profile, tag, iface string, resolved map[string]netip.A
 	if v.Flow != "" {
 		settings["flow"] = v.Flow
 	}
+	if m := v.XrayMultiplex; m.Enabled {
+		settings["multiplex"] = map[string]any{
+			"maxInnerConns": m.MaxInnerConns, "xudpMaxInnerConns": m.XUDPMaxInnerConns,
+			"maxReuseTimes": m.MaxReuseTimes, "xudpMaxReuseTimes": m.XUDPMaxReuseTimes,
+			"xudpProxyUDP443": m.XUDPProxyUDP443,
+		}
+	}
 	stream, err := xrayStream(v.TLS, v.Transport, host, address != host, iface, resolved)
 	if err != nil {
 		return nil, err

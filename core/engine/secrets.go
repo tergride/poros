@@ -139,6 +139,9 @@ func stillLost(p profile.Profile, lost []string) []string {
 	values[customSecret] = customText(p)
 	var kept []string
 	for _, name := range lost {
+		if name == "openconnect.password" && p.OpenConnect != nil && p.OpenConnect.SAML {
+			continue
+		}
 		if values[name] == "" && !slices.Contains(kept, name) {
 			kept = append(kept, name)
 		}
@@ -237,6 +240,9 @@ func openValue(box *secrets.Box, v any) {
 					rec.Need = append(rec.Need, need)
 				}
 			}
+			if rec.Profile.OpenConnect != nil && rec.Profile.OpenConnect.SAML {
+				rec.Need = slices.DeleteFunc(rec.Need, passwordSignIn)
+			}
 			slices.SortStableFunc(rec.Need, func(a, b string) int { return slices.Index(signInOrder, a) - slices.Index(signInOrder, b) })
 		}
 	case *[]OTPEntry:
@@ -283,7 +289,7 @@ func (e *Engine) checkSecrets(s Settings) error {
 	return nil
 }
 
-// signInOf names a lost secret of an endpoint as the data it needs: password, cert, key, keyPassword, wrapKey.
+// signInOf maps a lost endpoint secret to the corresponding field in the editor.
 func signInOf(secret string) string {
 	_, field, _ := strings.Cut(secret, ".")
 	switch field {
@@ -297,6 +303,10 @@ func signInOf(secret string) string {
 		return SignInKeyPassword
 	case "control_wrap.key":
 		return SignInWrapKey
+	case "private_key":
+		return SignInPrivateKey
+	case "pre_shared_key":
+		return SignInPreSharedKey
 	}
 	return ""
 }

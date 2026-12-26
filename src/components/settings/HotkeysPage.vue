@@ -28,6 +28,7 @@ const actions: (keyof Hotkeys)[] = ['show', 'presets', 'system', 'tun', 'start']
 const failed = ref<string[]>([])
 let stop: (() => void) | undefined
 onMounted(async () => {
+  if (!core.info?.globalHotkeysSupported) return
   failed.value = await shell.failed()
   stop = await shell.onFailed((next) => (failed.value = next))
 })
@@ -54,7 +55,7 @@ const hints = computed(() => Object.fromEntries(actions.map((a) => [a, problem(a
 
 <template>
   <h2 class="mb-4 font-disp text-[19px] font-normal">{{ t('settings.nav.hotkeys') }}</h2>
-  <SettingsCard :title="t('settings.hotkeys.global')" :block="shortcuts">
+  <SettingsCard v-if="core.info?.globalHotkeysSupported" :title="t('settings.hotkeys.global')" :block="shortcuts">
     <p class="pt-2 pb-1 text-xs text-t3">{{ t('settings.hotkeys.globalHint') }}</p>
     <div v-for="action in actions" :key="action" class="flex items-center gap-3.5 border-t border-line py-2.5 first-of-type:border-t-0" :data-testid="`hotkey-${action}`">
       <div class="min-w-0 flex-1">

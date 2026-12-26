@@ -1,3 +1,5 @@
+import { endpointTypes } from '@/lib/profileForm'
+
 import type { CoreError } from './core'
 import type { Endpoint, EndpointEntry, EndpointExport, EndpointFile, EndpointMove, EndpointText } from './core-types'
 import {
@@ -12,6 +14,8 @@ import {
   SignInKeyPassword,
   SignInOTP,
   SignInPassword,
+  SignInPreSharedKey,
+  SignInPrivateKey,
   SignInUsername,
   SignInWrapKey,
 } from './core-types'
@@ -21,8 +25,7 @@ import { checkRules } from './stubPresets'
 // The endpoints of the stub core as core/engine/endpoints.go keeps them: the list in the user's order, the data for
 // signing in a file leaves out, and the files themselves.
 
-const signInOrder = [SignInUsername, SignInPassword, SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInWrapKey, SignInOTP]
-const endpointTypes = ['openvpn', 'openvpn-by', 'openconnect']
+const signInOrder = [SignInUsername, SignInPassword, SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInWrapKey, SignInOTP, SignInPrivateKey, SignInPreSharedKey]
 const btlsSuites = ['DHE-BIGN-WITH-BELT-DWP-HBELT', 'DHT-BIGN-WITH-BELT-DWP-HBELT', 'DHE-BIGN-WITH-BELT-CTR-MAC-HBELT', 'DHT-BIGN-WITH-BELT-CTR-MAC-HBELT']
 
 function failed(reason: string, message: string): CoreError {
@@ -41,6 +44,11 @@ function signInFields(profile: Profile): Map<string, { get: () => string; set: (
   if (!part || !endpointTypes.includes(profile.type)) return fields
   const field = (name: string, key: string) =>
     fields.set(name, { get: () => String(part[key] ?? ''), set: (value) => (value ? (part[key] = value) : delete part[key]) })
+  if (profile.type === 'wireguard') {
+    field(SignInPrivateKey, 'private_key')
+    field(SignInPreSharedKey, 'pre_shared_key')
+    return fields
+  }
   field(SignInUsername, 'username')
   field(SignInPassword, 'password')
   field(SignInCert, 'cert')
@@ -63,7 +71,10 @@ function stillNeeded(need: string[], profile: Profile): string[] {
   const otp = [SignInUsername, SignInPassword].some((name) => missing(name) || fields.get(name)?.get().includes('{otp}'))
   const key = fields.get(SignInKey)?.get() ?? ''
   const locked = key === '' || key.includes('ENCRYPTED')
-  return signInOrder.filter((name) => missing(name) && (name !== SignInOTP || otp) && (name !== SignInKeyPassword || locked))
+  return signInOrder.filter((name) => {
+    if (profile.openconnect?.saml && [SignInUsername, SignInPassword, SignInOTP].includes(name)) return false
+    return missing(name) && (name !== SignInOTP || otp) && (name !== SignInKeyPassword || locked)
+  })
 }
 
 // The user's own data for signing in, which a file without it leaves out: not the CA and the keys of tls-auth and
@@ -117,7 +128,7 @@ export function createStubEndpoints(changed: (list: Endpoint[]) => void, nextId:
   function check(entry: EndpointEntry): EndpointEntry {
     const profile = structuredClone(entry.profile)
     profile.name = (profile.name ?? '').trim()
-    if (!endpointTypes.includes(profile.type)) throw failed(ReasonInvalidValue, 'an endpoint is an OpenVPN, OpenVPN|BY or OpenConnect connection')
+    if (!endpointTypes.includes(profile.type)) throw failed(ReasonInvalidValue, 'unsupported endpoint type')
     if (!profile.name) throw failed(ReasonInvalidValue, 'the endpoint needs a name')
     if (!profile.server?.trim() || !(profile.server_port >= 1 && profile.server_port <= 65535)) throw failed(ReasonInvalidValue, `${profile.name}: the server is missing`)
     const rules = checkRules({ advanced: true, endpoint: true, rules: entry.rules })

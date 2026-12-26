@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Gauge, LoaderCircle, Plus, Search, Zap } from '@lucide/vue'
+import { Gauge, LoaderCircle, Plus, Search } from '@lucide/vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -100,10 +100,7 @@ watch(
       <img :src="mark" alt="" class="h-16 w-auto opacity-90" />
       <h2 class="font-disp text-xl font-normal">{{ t('list.emptyTitle') }}</h2>
       <p class="max-w-[400px] text-t2">{{ t('list.emptyText') }}</p>
-      <div class="w-full max-w-[520px] text-left"><SubscriptionLink large /></div>
-      <RouterLink to="/wizard/1" class="inline-flex items-center gap-2 text-t2 hover:text-t1">
-        <Zap class="size-4" />{{ t('list.runWizard') }}
-      </RouterLink>
+      <div class="w-full max-w-[520px] text-left"><SubscriptionLink large scan /></div>
     </div>
 
     <template v-else>

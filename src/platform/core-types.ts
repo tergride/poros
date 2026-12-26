@@ -13,6 +13,11 @@ export interface AppInfo {
   xray: string;
   dataDir: string;
   /**
+   * ResumeServer is available only on launch, before the first connection request.
+   */
+  resumeServer?: string;
+  killSwitchMigrated?: boolean;
+  /**
    * Capabilities belong to this session, independently of saved settings.
    */
   elevated: boolean;
@@ -31,6 +36,9 @@ export interface AppInfo {
    */
   networkHelper: string;
   systemProxySupported: boolean;
+  screenScanSupported: boolean;
+  globalHotkeysSupported: boolean;
+  urlSchemeSupported: boolean;
 }
 export interface NetworkAction {
   action: string;
@@ -47,6 +55,9 @@ export interface Settings {
    * Language is "" to follow the system, or "en" or "ru".
    */
   language: string;
+  /**
+   * OnboardingDone stays true in this data folder after the first setup, including after a restore.
+   */
   onboardingDone: boolean;
   /**
    * Tun and SystemProxy are independent: both, either or neither can be on.
@@ -261,7 +272,7 @@ export interface Settings {
    */
   showChanges: boolean;
   /**
-   * AutoConnect connects to the chosen server when Poros starts.
+   * AutoConnect restores a connection that was active when Poros last exited.
    */
   autoConnect: boolean;
   /**
@@ -277,10 +288,8 @@ export interface Settings {
    */
   runAsAdmin: boolean;
   /**
-   * KillSwitch is off, connected or always. It keeps the traffic of the server from going out directly: after a
-   * lost connection the TUN, the system proxy and the local proxy stay up with the preset and a refusal instead
-   * of the server. Connected holds it from a lost connection until the Stop, always while Poros runs. With the
-   * TUN a block of Windows covers the moments without Poros's TUN, which needs administrator rights.
+   * KillSwitch is off or connected. Connected holds the traffic of a lost
+   * connection until Stop, including while reconnecting.
    */
   killSwitch: string;
   /**
@@ -347,7 +356,6 @@ export interface MenuKeys {
   reset: string;
   settings: string;
   logs: string;
-  wizard: string;
 }
 /**
  * Kinds of groups.
@@ -756,6 +764,10 @@ export interface ConnectionState {
    */
   preset?: string;
   /**
+   * Login requests approval in the main window. The URL and the reply stay on the native channel.
+   */
+  login?: BrowserLogin;
+  /**
    * Since is when the connection came up, Unix milliseconds.
    */
   since: number /* int64 */;
@@ -765,6 +777,15 @@ export interface ConnectionState {
    */
   error: string;
   errorText: string;
+}
+export interface BrowserLogin {
+  id: string;
+  gateway: string;
+  opened: boolean;
+  /**
+   * BeforeBlock means the connected-mode kill switch is waiting for sign-in.
+   */
+  beforeBlock?: boolean;
 }
 /**
  * Modes of a speed test.
@@ -795,10 +816,6 @@ export const KillSwitchOff = "off";
  */
 export const KillSwitchConnected = "connected";
 /**
- * Kill switch modes.
- */
-export const KillSwitchAlways = "always";
-/**
  * KillSwitchState is what the kill switch holds.
  */
 export interface KillSwitchState {
@@ -821,8 +838,7 @@ export interface KillSwitchState {
    */
   compatible: boolean;
   /**
-   * Error is why the kill switch does not hold what the setting asks for: kill_switch_needs_elevation for the
-   * TUN, or kill_switch_failed with ErrorText in English.
+   * Error is why the requested protection or its removal could not be confirmed.
    */
   error: string;
   errorText: string;
@@ -901,12 +917,6 @@ export interface UpdateState {
  */
 export interface UpdateInstall {
   archive: string;
-}
-/**
- * UpdateHandOver names the updater the shell started. Zero cancels a pending handover.
- */
-export interface UpdateHandOver {
-  updater: number /* int */;
 }
 /**
  * IPInfo is what outside services know about the addresses of a way out: IP is the IPv4 address, IPv6 the IPv6 one,
@@ -1750,15 +1760,14 @@ export interface OTPLink {
   link: string;
 }
 /**
- * Endpoint is an OpenVPN, OpenVPN|BY or OpenConnect connection of its own that runs alongside the server with any
- * preset while it is on: the networks its server announces go through it, and so does the traffic of its rules, before
- * the rules of any preset. This is it as the list shows it.
+ * Endpoint runs alongside the server with any preset. Its rules and any networks its server announces
+ * take precedence over the preset's rules. WireGuard peers have only explicit rules.
  */
 export interface Endpoint {
   id: string;
   name: string;
   /**
-   * Type is openvpn, openvpn-by or openconnect.
+   * Type is openvpn, openvpn-by, openconnect or wireguard.
    */
   type: string;
   on: boolean;
@@ -1830,6 +1839,18 @@ export const SignInWrapKey = "wrapKey";
  * protection; SignInOTP is a code of «Tools → OTP» to choose for {otp}.
  */
 export const SignInOTP = "otp";
+/**
+ * Data for signing in that an endpoint can come without, as Endpoint.Need names them: left out of the file of an
+ * endpoint, or read by an .ovpn from files of their own. SignInWrapKey is the key of the control channel's
+ * protection; SignInOTP is a code of «Tools → OTP» to choose for {otp}.
+ */
+export const SignInPrivateKey = "privateKey";
+/**
+ * Data for signing in that an endpoint can come without, as Endpoint.Need names them: left out of the file of an
+ * endpoint, or read by an .ovpn from files of their own. SignInWrapKey is the key of the control channel's
+ * protection; SignInOTP is a code of «Tools → OTP» to choose for {otp}.
+ */
+export const SignInPreSharedKey = "preSharedKey";
 /**
  * EndpointMove moves an endpoint up (-1) or down (1) the list.
  */
@@ -2020,6 +2041,10 @@ export const MethodAppInfo = "app.info";
 /**
  * Methods the core answers.
  */
+export const MethodAppAcknowledgeKillSwitch = "app.acknowledgeKillSwitch";
+/**
+ * Methods the core answers.
+ */
 export const MethodNetworkHelper = "network.helper";
 /**
  * MethodAppDebugInfo gives the versions, the system and the settings as text for a report, without links,
@@ -2130,6 +2155,14 @@ export const MethodConnectionStart = "connection.start";
  * Methods the core answers.
  */
 export const MethodConnectionStop = "connection.stop";
+/**
+ * Native shell only. The interface approves the ID, never the URL or session values.
+ */
+export const MethodBrowserLogin = "vpn.browserLogin";
+/**
+ * Methods the core answers.
+ */
+export const MethodBrowserResult = "vpn.browserResult";
 /**
  * MethodConnectionsList lists the open connections; MethodConnectionsClose closes one by its ID, or all of them
  * without one.
@@ -2278,14 +2311,14 @@ export const MethodUpdatesCheck = "updates.check";
  */
 export const MethodUpdatesState = "updates.state";
 /**
- * MethodUpdatesInstall gives the shell the downloaded release for the updater, after checking it again.
+ * The shell reserves installation only while disconnected. If the
+ * updater cannot start, it releases the reservation.
  */
 export const MethodUpdatesInstall = "updates.install";
 /**
- * MethodUpdatesHandOver tells the core that Poros exits for the updater: what the kill switch holds goes on
- * until the Poros the updater starts takes it.
+ * Methods the core answers.
  */
-export const MethodUpdatesHandOver = "updates.handOver";
+export const MethodUpdatesCancelInstall = "updates.cancelInstall";
 /**
  * MethodOTPList gives the codes of «Tools → OTP» in their order; MethodOTPGet one entry with its secret.
  */
@@ -2542,6 +2575,10 @@ export const ReasonKillSwitchNeedsElevation = "kill_switch_needs_elevation";
  */
 export const ReasonKillSwitchFailed = "kill_switch_failed";
 /**
+ * ReasonKillSwitchReleaseFailed means a Stop did not confirm removal of this window's system block.
+ */
+export const ReasonKillSwitchReleaseFailed = "kill_switch_release_failed";
+/**
  * ReasonPortBusy is the port of the mixed inbound held by another program.
  */
 export const ReasonPortBusy = "port_busy";
@@ -2571,6 +2608,26 @@ export const ReasonKillSwitchTaken = "kill_switch_taken";
  * ReasonStartFailed is a core that refused to start; ErrorText has its words.
  */
 export const ReasonStartFailed = "start_failed";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonLoginCancelled = "login_cancelled";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonLoginFailed = "login_failed";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonLoginBlocked = "login_blocked";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonLoginTimeout = "login_timeout";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonLoginBeforeTun = "login_before_tun";
 /**
  * ReasonEndpointFailed is an endpoint that is on and did not connect; ErrorText names it.
  */
@@ -2648,9 +2705,13 @@ export const ReasonUpdateFailed = "update_failed";
  */
 export const ReasonUpdateUnavailable = "update_unavailable";
 /**
- * ReasonUpdateProtection is an update that cannot keep the kill switch on.
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
  */
-export const ReasonUpdateProtection = "update_protection";
+export const ReasonUpdateDisconnect = "update_disconnect";
+/**
+ * Reasons in the data of a failed request, and in Group.Error, for the interface to translate.
+ */
+export const ReasonUpdateInstalling = "update_installing";
 /**
  * ReasonUpdateNotReady is an install asked for before a release was downloaded, or after its archive changed.
  */

@@ -17,7 +17,7 @@ type linuxGuard struct{ window int }
 
 func (linuxGuard) usesNetworkHelper() {}
 
-func NewGuard(window, _ int, _, _ string) Guard {
+func NewGuard(window int, _, _ string) Guard {
 	if window <= 1 || window != os.Getppid() || network.Status() == "" {
 		return nil
 	}

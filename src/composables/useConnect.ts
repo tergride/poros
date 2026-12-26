@@ -1,11 +1,10 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
-import { CodeElevationCancelled, appControls, isCoreError } from '@/platform'
+import { CodeElevationCancelled, isCoreError } from '@/platform'
 import {
   ConnectionIdle,
   ConnectionRunning,
-  KillSwitchAlways,
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
@@ -41,7 +40,7 @@ export type RightsFor = 'tun' | 'killSwitch' | 'spoof'
 
 /**
  * Start, stop and the two switches, with what goes around them: the question on the first Start, the
- * UAC request for TUN and the kill switch, and the banners when they stay without rights. The window keeps no
+ * UAC request for TUN, and the banners when rights are missing. The window keeps no
  * rights of its own: only the core is restarted with them.
  */
 export const useConnect = defineStore('connect', () => {
@@ -89,9 +88,6 @@ export const useConnect = defineStore('connect', () => {
     if (request.start) await connect()
   }
   const adminOpen = ref(false)
-  const adminFor = ref<RightsFor>('tun')
-  // The connection starts once the rights come, or without them on "Try without rights".
-  const adminThenConnect = ref(true)
   const tunFailed = ref(false)
   const killSwitchFailed = ref(false)
   // A forged TLS handshake needs rights only for some servers, which the core alone knows: the start tells.
@@ -99,8 +95,6 @@ export const useConnect = defineStore('connect', () => {
   // The modes were chosen in this run; they count for the next launches once a connection came of them, so that a
   // start that failed does not make the next launch connect on its own.
   const modesChosen = ref(false)
-  // The kill switch mode before a change that waits for rights: Cancel in the dialog puts it back.
-  const killSwitchBefore = ref<string | null>(null)
 
   watch(
     () => core.connection,
@@ -135,23 +129,12 @@ export const useConnect = defineStore('connect', () => {
     return settings.tun ? 'tun' : null
   }
 
-  /** The kill switch needs rights of its own only in Always with TUN: it keeps the TUN up without a connection. */
-  function killSwitchNeedsRights(mode: string): boolean {
-    return !!core.info?.canElevate && mode === KillSwitchAlways && !!core.settings?.tun && !core.status.elevated
-  }
-
-  function askRights(reason: RightsFor, thenConnect: boolean): void {
-    adminFor.value = reason
-    adminThenConnect.value = thenConnect
-    adminOpen.value = true
-  }
-
   async function connect(): Promise<void> {
     if (core.settings?.tun && needsConsent(true)) return
     await core.core().call(MethodConnectionStart)
   }
 
-  /** The Start button: asks what to turn on the first time, then for rights when TUN or the kill switch needs them. */
+  /** The Start button: asks what to turn on the first time, then for rights when TUN needs them. */
   async function start(): Promise<void> {
     const settings = core.settings
     if (!settings) return
@@ -161,35 +144,27 @@ export const useConnect = defineStore('connect', () => {
     }
     const reason = rightsNeeded()
     if (reason) {
-      askRights(reason, true)
+      adminOpen.value = true
       return
     }
     await connect()
   }
 
-  /**
-   * At launch: connects when the settings ask for it or the run before an update was connected, and asks for
-   * rights right away when the connection needs them, the kill switch keeps the TUN from the launch or Poros runs
-   * with rights. Those were the user's choices, so the UAC prompt comes instead of the question; a refusal leaves the
-   * banner, and a connection that needs no rights starts anyway.
-   */
+  /** Only a clean exit with this server running can request a connection. */
   async function autoStart(): Promise<void> {
-    const reconnect = await appControls.takeReconnect()
     const settings = core.settings
     if (!settings?.onboardingDone) return
-    const wantsConnection =
-      (settings.autoConnect || reconnect) &&
+    const restore =
+      settings.autoConnect &&
       !!settings.server &&
-      core.connection.state === ConnectionIdle &&
-      (settings.tun || settings.systemProxy || modesAsked())
-    const reason = wantsConnection ? rightsNeeded() : null
-    const blockFromLaunch = killSwitchNeedsRights(settings.killSwitch)
-    const withRights = core.info?.canElevate && settings.runAsAdmin && !core.status.elevated
-    if (reason || blockFromLaunch || withRights) {
-      await elevate(wantsConnection, reason ?? (blockFromLaunch ? 'killSwitch' : null))
-      return
+      core.info?.resumeServer === settings.server &&
+      core.connection.state === ConnectionIdle
+    const reason = restore ? rightsNeeded() : null
+    if (reason || (core.info?.canElevate && settings.runAsAdmin && !core.status.elevated)) {
+      await elevate(restore, reason)
+    } else if (restore) {
+      await connect()
     }
-    if (wantsConnection) await connect()
   }
 
   async function stop(): Promise<void> {
@@ -232,7 +207,6 @@ export const useConnect = defineStore('connect', () => {
    * what needed them; rights that were only wanted, `reason` null, leave a connection that runs without them.
    */
   async function elevate(thenConnect: boolean, reason: RightsFor | null): Promise<void> {
-    killSwitchBefore.value = null
     adminOpen.value = false
     let gained: boolean
     try {
@@ -250,7 +224,7 @@ export const useConnect = defineStore('connect', () => {
 
   /** The admin dialog's restart: the rights it was opened for, then the connection it was waiting for. */
   async function elevateFromDialog(): Promise<void> {
-    await elevate(adminThenConnect.value, adminFor.value)
+    await elevate(true, 'tun')
   }
 
   /** The TUN banner's restart: rights, then the connection. */
@@ -269,14 +243,12 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function tryWithoutRights(): Promise<void> {
-    killSwitchBefore.value = null
     adminOpen.value = false
-    if (adminThenConnect.value) await connect()
+    await connect()
   }
 
   /** System works without rights: TUN goes off and the connection starts again with System. */
   async function useSystemInstead(): Promise<void> {
-    killSwitchBefore.value = null
     adminOpen.value = false
     tunFailed.value = false
     await core.updateSettings({ tun: false, systemProxy: true })
@@ -291,36 +263,11 @@ export const useConnect = defineStore('connect', () => {
     await core.updateSettings({ tun: on })
     if (core.connection.state !== ConnectionRunning) return
     if (on && core.info?.canElevate && !core.status.elevated) {
-      askRights('tun', true)
+      adminOpen.value = true
       return
     }
     await connect()
   }
-
-  /**
-   * The kill switch mode: the core applies it at once. When it needs rights, the dialog asks for them; the new core
-   * comes up without the connection, so a running one starts again.
-   */
-  async function setKillSwitch(mode: string): Promise<void> {
-    const before = core.settings?.killSwitch ?? KillSwitchOff
-    await core.updateSettings({ killSwitch: mode })
-    if (killSwitchNeedsRights(mode)) {
-      killSwitchBefore.value = before
-      askRights('killSwitch', core.running)
-    }
-  }
-
-  /**
-   * The rights dialog closed without an answer, by Cancel, Esc or a click beside it: a kill switch mode chosen just
-   * before goes back, since without rights it would only stay as a banner. TUN keeps its switch, as its banner
-   * offers System instead.
-   */
-  watch(adminOpen, (open) => {
-    const before = killSwitchBefore.value
-    if (open || before === null) return
-    killSwitchBefore.value = null
-    void core.updateSettings({ killSwitch: before }).catch(() => undefined)
-  })
 
   /** The System switch: the core applies it to a running connection by itself. */
   async function setSystemProxy(on: boolean): Promise<void> {
@@ -357,7 +304,6 @@ export const useConnect = defineStore('connect', () => {
     confirmTun,
     manageHelper,
     adminOpen,
-    adminFor,
     tunFailed,
     killSwitchFailed,
     spoofFailed,
@@ -372,7 +318,6 @@ export const useConnect = defineStore('connect', () => {
     tryWithoutRights,
     useSystemInstead,
     setTun,
-    setKillSwitch,
     setSystemProxy,
     gainRights,
     picking,
