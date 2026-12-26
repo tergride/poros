@@ -40,10 +40,16 @@ func createDevice(ctx context.Context) error {
 	if err != nil || !strings.HasPrefix(name, "utun") {
 		return fmt.Errorf("invalid utun interface: %v", err)
 	}
-	config := exec.CommandContext(ctx, "/sbin/ifconfig", name, "inet", "192.0.2.1", "192.0.2.5", "netmask", "255.255.255.255", "mtu", "1500", "up")
-	config.Stderr = os.Stderr
-	if err := config.Run(); err != nil {
-		return fmt.Errorf("configure test peer: %w", err)
+	for _, args := range [][]string{
+		{"/sbin/ifconfig", name, "inet", "192.0.2.1", "192.0.2.5", "netmask", "255.255.255.255", "mtu", "1500", "up"},
+		{"/sbin/ifconfig", name, "inet6", "2001:db8:1::1", "prefixlen", "128", "alias"},
+		{"/sbin/route", "-n", "add", "-inet6", "-net", "2001:db8:1::/64", "-interface", name},
+	} {
+		config := exec.CommandContext(ctx, args[0], args[1:]...)
+		config.Stderr = os.Stderr
+		if err := config.Run(); err != nil {
+			return fmt.Errorf("configure test peer: %w", err)
+		}
 	}
 	if err := unix.Sendmsg(0, []byte{1}, unix.UnixRights(fd), nil, 0); err != nil {
 		return fmt.Errorf("send utun: %w", err)
@@ -51,7 +57,7 @@ func createDevice(ctx context.Context) error {
 	fmt.Println(name)
 	// The creator owns the interface until the unprivileged session ends.
 	// Never read commands, paths or configuration from the client.
-	if err := unix.SetsockoptTimeval(0, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 32}); err != nil {
+	if err := unix.SetsockoptTimeval(0, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 50}); err != nil {
 		return err
 	}
 	var b [1]byte
@@ -102,11 +108,13 @@ func check(ctx context.Context, testBinary string) error {
 		return fmt.Errorf("wait for utun: %w", err)
 	}
 	name := strings.TrimSpace(out)
-	route, err := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "192.0.2.5").Output()
-	if err != nil || !strings.Contains(string(route), "interface: "+name+"\n") || !strings.HasPrefix(name, "utun") {
-		return errors.New("the test peer is not on the new utun")
+	for _, peer := range []struct{ family, ip string }{{"-inet", "192.0.2.5"}, {"-inet6", "2001:db8:1::5"}} {
+		route, err := exec.CommandContext(ctx, "/sbin/route", "-n", "get", peer.family, peer.ip).Output()
+		if err != nil || !strings.Contains(string(route), "interface: "+name+"\n") || !strings.HasPrefix(name, "utun") {
+			return fmt.Errorf("test peer %s is not on the new utun", peer.ip)
+		}
 	}
-	test := exec.CommandContext(ctx, testBinary, "-test.v", "-test.run", "^TestExternalTunHandoff$", "-test.timeout=22s")
+	test := exec.CommandContext(ctx, testBinary, "-test.v", "-test.run", "^TestExternalTunHandoff$", "-test.timeout=38s")
 	test.Env = append(os.Environ(), "POROS_TEST_TUN_HANDOFF=1")
 	test.Stdin, test.Stdout, test.Stderr = client, os.Stdout, os.Stderr
 	err = test.Run()
@@ -140,7 +148,7 @@ func check(ctx context.Context, testBinary string) error {
 }
 
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 38*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()
 	var err error
 	if len(os.Args) != 2 {

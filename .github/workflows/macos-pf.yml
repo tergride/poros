@@ -1,12 +1,14 @@
 name: macOS PF lab
 
 on:
+  workflow_dispatch:
   push:
     branches: [dev]
     paths:
       - '.github/workflows/macos-pf.yml'
-      - 'core/internal/network/*_darwin.go'
-      - 'core/internal/network/*_darwin_test.go'
+      - 'core/internal/network/*.go'
+      - 'core/engine/*killswitch*.go'
+      - 'core/go.mod'
 
 permissions:
   contents: read

@@ -6,7 +6,7 @@ on:
     branches: [dev]
     paths-ignore:
       - 'README*.md'
-      - 'e2e/**'
+      - 'e2e/visual.spec.ts-snapshots/**'
       - '.github/workflows/macos-pf.yml'
       - 'core/internal/network/pf_darwin_test.go'
 
@@ -41,7 +41,7 @@ jobs:
             package: darwin-arm64
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ startsWith(matrix.package, 'darwin-') && 70 || 45 }}
     env:
       GOTOOLCHAIN: local
       RUSTUP_TOOLCHAIN: 1.99.1-${{ matrix.target }}
@@ -91,10 +91,56 @@ jobs:
           ./script/test_windows_package.ps1
 
       - name: Build and verify the Unix package
+        id: unix
         if: runner.os != 'Windows'
         env:
           POROS_CHECK_TUN: ${{ runner.environment == 'github-hosted' && '1' || '0' }}
         run: bash script/build_unix.sh ${{ matrix.package }}
+
+      - name: Check proxy changes in an uncommitted SystemConfiguration session
+        if: runner.os == 'macOS' && runner.environment == 'github-hosted'
+        timeout-minutes: 2
+        run: |
+          xcrun clang -Wall script/check_macos_proxy.m -framework Foundation -framework SystemConfiguration -framework Security -o "$RUNNER_TEMP/check-proxy"
+          "$RUNNER_TEMP/check-proxy"
+
+      - name: Open the DMG application and exercise its native WebView
+        if: "!cancelled() && runner.os == 'macOS' && runner.environment == 'github-hosted' && steps.unix.outcome == 'success'"
+        timeout-minutes: 15
+        env:
+          HOST_TYPE: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          packages=(deployment/release/Poros-*-${{ matrix.package }}.dmg)
+          test "${#packages[@]}" -eq 1
+          test -f "${packages[0]}"
+          bash script/check_macos_ui.sh "${packages[0]}" "$RUNNER_TEMP/poros-ui"
+
+      - name: Exercise the interface in headless WebKit with the test core
+        if: "!cancelled() && runner.os == 'macOS' && steps.unix.outcome == 'success'"
+        timeout-minutes: 10
+        env:
+          POROS_TEST_WEBKIT: '1'
+        run: |
+          set -euo pipefail
+          npm test
+          npx --no-install playwright install webkit
+          cases='macOS requires explicit PF consent|unsupported desktop actions|System warns before OS confirmation|the kill switch guards System'
+          cases+='|a first start goes through|the first start remembers|a completed setup|a legacy backup replaces|starting minimized|the shell renders'
+          cases+='|the first Start|the local proxy opens|the DNS page saves|F5 sign-in|VLESS keeps|a WireGuard peer|«TUN» sets|«Connections» lists'
+          npm run e2e -- --project webkit --grep "$cases" --workers 2
+
+      - name: Save macOS test screenshots
+        if: "!cancelled() && runner.os == 'macOS' && runner.environment == 'github-hosted' && steps.unix.outcome == 'success'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checks-${{ matrix.package }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/poros-ui/*.png
+            ${{ runner.temp }}/poros-ui/summary.txt
+            test-results/shots/*.png
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Check for changes to tracked files
         run: git diff --exit-code HEAD --

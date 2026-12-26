@@ -63,7 +63,8 @@ export VITE_POROS_UNIX_VERSION="$version"
             go build -mod=readonly -o "$out/check-utun" ../script/check_tun_darwin.go
             "$out/check-utun" "$out/handoff.test" | tee "$out/handoff.log"
             go test -mod=readonly -c -o "$out/network.test" ./internal/network
-            sudo -n /usr/bin/env POROS_TEST_SCOPED_UTUN=1 "$out/network.test" -test.v -test.run '^TestScopedUtun$' -test.timeout=35s
+            sudo -n /usr/bin/env POROS_TEST_SCOPED_UTUN=1 "$out/network.test" -test.v -test.run '^TestScopedUtun$' -test.timeout=90s | tee "$out/network.log"
+            grep -q '^--- PASS: TestScopedUtun ' "$out/network.log"
         fi
         grep -q '^--- PASS: TestExternalTunHandoff ' "$out/handoff.log"
     fi

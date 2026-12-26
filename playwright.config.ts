@@ -13,7 +13,9 @@ export default defineConfig({
     viewport: { width: 1180, height: 760 },
     locale: 'ru-RU',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1180, height: 760 } } }],
+  projects: process.env.POROS_TEST_WEBKIT === '1'
+    ? [{ name: 'webkit', use: { browserName: 'webkit' } }]
+    : [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1180, height: 760 } } }],
   webServer: {
     command: 'npx vite --port 1421 --strictPort',
     url: 'http://127.0.0.1:1421',
