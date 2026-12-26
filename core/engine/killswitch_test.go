@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"PorosCore/config"
+	"PorosCore/internal/marker"
 )
 
 // fakeGuard keeps a block that is only a flag, the way the guard process keeps it for a window: a new engine on the
@@ -382,7 +383,21 @@ func TestKillSwitchStandbyOnlyBetweenTunConnections(t *testing.T) {
 	waitIdle(true)
 	setMode(t, k.Engine, KillSwitchOff)
 	waitIdle(false)
-	setMode(t, k.Engine, KillSwitchConnected)
+	if !windowsTun {
+		// The independent guard is not a network helper. An explicit request
+		// for system protection with TUN selected must not be accepted.
+		s, _ := k.Settings()
+		s.KillSwitch = KillSwitchConnected
+		if _, err := k.SetSettings(s); reason(err) != ReasonTunUnavailable {
+			t.Fatalf("TUN protection without a helper: %v", err)
+		}
+		setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
+		setMode(t, k.Engine, KillSwitchConnected)
+		waitIdle(false)
+		setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
+	} else {
+		setMode(t, k.Engine, KillSwitchConnected)
+	}
 	waitIdle(true)
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
 	waitIdle(false)
@@ -439,21 +454,52 @@ func TestKillSwitchModeWhileConnected(t *testing.T) {
 	}
 }
 
-// Tests run without administrator rights, so the TUN never comes up: they see what a core that came back without
-// rights sees.
-func TestKillSwitchWithTunWithoutItsTun(t *testing.T) {
-	g := &fakeGuard{rights: true}
+func openTunGuardTest(t *testing.T, g *fakeGuard) ksTest {
+	t.Helper()
+	// Keep even an elevated Windows test from opening a real adapter.
+	if windowsTun && elevated() && !marker.Taken(marker.Tun) {
+		held, err := marker.Hold(marker.Tun)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(held.Release)
+	}
 	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
+	return k
+}
+
+func restoreHeldTun(t *testing.T, k ksTest) {
+	t.Helper()
+	restoreHeldConnection(t, k.Engine)
+	if !windowsTun {
+		// Only Windows automatically arms an independent guard on refusal.
+		// Model that guard explicitly: real helper guards must not retry a prompt.
+		k.conn.lifecycle.Lock()
+		_ = k.armBlock()
+		k.conn.lifecycle.Unlock()
+	}
+}
+
+func TestKillSwitchWithTunWithoutItsTun(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	k := openTunGuardTest(t, g)
+	want := ReasonTunUnavailable
+	if windowsTun {
+		want = ReasonNeedsElevation
+		if elevated() {
+			want = ReasonTunTaken
+		}
+	}
 	k.StartConnection()
-	if state := waitState(t, k.states); state.Error != ReasonNeedsElevation {
-		t.Fatalf("TUN without rights: %+v", state)
+	if state := waitState(t, k.states); state.State != ConnectionIdle || state.Error != want {
+		t.Fatalf("TUN without rights: want %s, got %+v", want, state)
 	}
 	if g.on() || k.KillSwitchState().On {
 		t.Fatal("a start that never ran left a block")
 	}
 
-	restoreHeldConnection(t, k.Engine)
+	restoreHeldTun(t, k)
 	state := waitBlock(t, k.Engine, true)
 	if !g.on() || !state.Full || !refusing(k.Engine) {
 		t.Fatalf("held without TUN privileges: %+v, block %v", state, g.on())
@@ -471,9 +517,8 @@ func TestKillSwitchWithTunWithoutItsTun(t *testing.T) {
 
 func TestKillSwitchHeldTunAsksForRights(t *testing.T) {
 	g := &fakeGuard{}
-	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchOff)
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	restoreHeldConnection(t, k.Engine)
+	k := openTunGuardTest(t, g)
+	restoreHeldTun(t, k)
 	deadline := time.Now().Add(5 * time.Second)
 	for !refusing(k.Engine) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -483,9 +528,8 @@ func TestKillSwitchHeldTunAsksForRights(t *testing.T) {
 		t.Fatalf("the refusal runs without its TUN and asks for rights: %+v", state)
 	}
 
-	unsupported := openKillSwitchTest(t, nil, tempDir(t), KillSwitchOff)
-	setSettings(t, unsupported.Engine, func(s *Settings) { s.Tun = true })
-	restoreHeldConnection(t, unsupported.Engine)
+	unsupported := openTunGuardTest(t, nil)
+	restoreHeldTun(t, unsupported)
 	deadline = time.Now().Add(5 * time.Second)
 	for unsupported.KillSwitchState().Error == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -495,9 +539,8 @@ func TestKillSwitchHeldTunAsksForRights(t *testing.T) {
 	}
 
 	// The block of another Poros on the computer: rights would not help, and the reason says whose it is.
-	taken := openKillSwitchTest(t, &fakeGuard{taken: true, rights: true}, tempDir(t), KillSwitchOff)
-	setSettings(t, taken.Engine, func(s *Settings) { s.Tun = true })
-	restoreHeldConnection(t, taken.Engine)
+	taken := openTunGuardTest(t, &fakeGuard{taken: true, rights: true})
+	restoreHeldTun(t, taken)
 	deadline = time.Now().Add(5 * time.Second)
 	for taken.KillSwitchState().Error == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -677,15 +720,17 @@ func TestKillSwitchLocalBlockOutlivesTheGuard(t *testing.T) {
 
 func TestKillSwitchRestoresTheLocalBlock(t *testing.T) {
 	g := &fakeGuard{rights: true}
-	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchOff)
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	restoreHeldConnection(t, k.Engine)
+	k := openTunGuardTest(t, g)
+	restoreHeldTun(t, k)
 	waitBlock(t, k.Engine, true)
 	if !refusing(k.Engine) {
 		t.Fatal("the refusal did not start")
 	}
 	primary := g.current()
 	local := g.local
+	if primary == nil || local == nil {
+		t.Fatalf("missing guard or local block: %+v", k.KillSwitchState())
+	}
 	local.Disarm()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		k.ks.mu.Lock()
@@ -711,15 +756,14 @@ func TestKillSwitchRestoresTheLocalBlock(t *testing.T) {
 
 func TestKillSwitchBlockComesBackAfterAFailure(t *testing.T) {
 	g := &fakeGuard{rights: true}
-	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchOff)
+	k := openTunGuardTest(t, g)
 	k.ks.mu.Lock()
 	k.ks.rearmEvery = time.Second
 	k.ks.mu.Unlock()
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	restoreHeldConnection(t, k.Engine)
+	restoreHeldTun(t, k)
 	waitBlock(t, k.Engine, true)
-	for !g.on() {
-		time.Sleep(10 * time.Millisecond)
+	if !g.on() {
+		t.Fatalf("missing guard: %+v", k.KillSwitchState())
 	}
 
 	g.current().fail("the rules were removed")
@@ -754,15 +798,14 @@ func TestKillSwitchBlockComesBackAfterAFailure(t *testing.T) {
 // A try to bring the block back that fails is repeated while the connection still wants the block.
 func TestKillSwitchBlockTriesAgainWhileItFails(t *testing.T) {
 	g := &fakeGuard{rights: true}
-	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchOff)
+	k := openTunGuardTest(t, g)
 	k.ks.mu.Lock()
 	k.ks.rearmEvery = 200 * time.Millisecond
 	k.ks.mu.Unlock()
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	restoreHeldConnection(t, k.Engine)
+	restoreHeldTun(t, k)
 	waitBlock(t, k.Engine, true)
-	for !g.on() {
-		time.Sleep(10 * time.Millisecond)
+	if !g.on() {
+		t.Fatalf("missing guard: %+v", k.KillSwitchState())
 	}
 
 	// Another Poros takes the block for a while, as a guard that cannot start would.

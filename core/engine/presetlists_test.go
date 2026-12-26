@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -21,11 +22,15 @@ func TestReadPresetLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"suffix:video.example.com", "suffix:mail.example.org", "suffix:media.example.net",
-		"ip:192.168.50.0/24", "ip:203.0.113.7", "processName:steam.exe", `processPath:C:\Games\game.exe`, "suffix:ads.example"}
-	if got := values(read.Rules); !slices.Equal(got, want) {
-		t.Errorf("rules:\n%q\nwant\n%q", got, want)
+		"ip:192.168.50.0/24", "ip:203.0.113.7", "processName:steam.exe", `processPath:C:\Games\game.exe`}
+	if runtime.GOOS != "windows" {
+		want = append(want, "processName:steam", "processName:STEAM.EXE")
 	}
-	if read.Rules[3].Action != ActionDirect || read.Rules[7].Action != ActionBlock {
+	want = append(want, "suffix:ads.example")
+	if got := values(read.Rules); !slices.Equal(got, want) {
+		t.Fatalf("rules:\n%q\nwant\n%q", got, want)
+	}
+	if read.Rules[3].Action != ActionDirect || read.Rules[len(read.Rules)-1].Action != ActionBlock {
 		t.Errorf("the tab is the action: %+v", read.Rules)
 	}
 	// The same rule in another spelling on another tab is a problem; on its own tab it counts once.

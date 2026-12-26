@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -385,7 +386,7 @@ func TestPresetRules(t *testing.T) {
 		}
 		data = bytes.ReplaceAll(data, []byte(`"process_path_regex":`+string(written)), []byte(`"process_name":"steam.exe"`))
 	}
-	golden(t, "singbox-preset-tun-lan.json", data)
+	singBoxGolden(t, "singbox-preset-tun-lan.json", data)
 
 	// The refusal of the TUN before the sniffing, the one after it, then the resolving.
 	if rule := configs.SingBox.Route.Rules[3]; rule.DefaultOptions.Action != C.RuleActionTypeResolve ||
@@ -413,7 +414,7 @@ func TestSingBoxConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden(t, "singbox-vless-ws.json", data)
+	singBoxGolden(t, "singbox-vless-ws.json", data)
 }
 
 func TestParsePreset(t *testing.T) {
@@ -440,16 +441,27 @@ func TestParsePreset(t *testing.T) {
 	}
 }
 
-func golden(t *testing.T, name string, data []byte) {
+func singBoxGolden(t *testing.T, name string, data []byte) {
 	t.Helper()
-	// The installed roots differ by machine.
-	if text := dnsRoots(); text != "" {
-		roots, err := json.Marshal(text)
+	// Windows supplies explicit trust roots for public DNS. Verify the whole
+	// override before comparing the common config, which uses system trust.
+	if runtime.GOOS == "windows" {
+		const server = `"server":"8.8.8.8"`
+		roots, err := json.Marshal(dnsRoots())
 		if err != nil {
 			t.Fatal(err)
 		}
-		data = bytes.ReplaceAll(data, roots, []byte(`"the roots of public DNS"`))
+		override := []byte(server + `,"tls":{"enabled":true,"certificate":` + string(roots) + `}`)
+		if bytes.Count(data, override) != 1 {
+			t.Fatal("expected the public DNS server with explicit Windows trust roots")
+		}
+		data = bytes.Replace(data, override, []byte(server), 1)
 	}
+	golden(t, name, data)
+}
+
+func golden(t *testing.T, name string, data []byte) {
+	t.Helper()
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, data, "", "  "); err != nil {
 		t.Fatal(err)

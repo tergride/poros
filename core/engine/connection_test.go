@@ -334,19 +334,24 @@ func TestConnectionRefusals(t *testing.T) {
 	if state := waitState(t, states); state.Error != ReasonPortBusy {
 		t.Errorf("a start on a taken port: %+v", state)
 	}
-	// Another Poros on the computer, as of another Windows user, holds the port with its marker.
+	// Only Windows has system-wide Poros markers. Other platforms see the busy socket.
 	other, err := marker.Hold(marker.Port(e.mixedPort))
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantPort := ReasonPortBusy
+	if windowsTun {
+		wantPort = ReasonPortPoros
+	}
 	e.StartConnection()
-	if state := waitState(t, states); state.Error != ReasonPortPoros {
-		t.Errorf("a start on the port of another Poros: %+v", state)
+	if state := waitState(t, states); state.State != ConnectionIdle || state.Error != wantPort {
+		t.Errorf("a start on the port of another Poros: want %s, got %+v", wantPort, state)
 	}
 	other.Release()
 	busy.Close()
 
-	// The TUN of another Poros is told before the rights: they would not help.
+	// Windows reports the marker before rights. A core without a compatible
+	// network helper must refuse TUN before trying to open an interface.
 	otherTun, err := marker.Hold(marker.Tun)
 	if err != nil {
 		t.Fatal(err)
@@ -356,9 +361,13 @@ func TestConnectionRefusals(t *testing.T) {
 	if _, err = e.SetSettings(withTun); err != nil {
 		t.Fatal(err)
 	}
+	wantTaken := ReasonTunUnavailable
+	if windowsTun {
+		wantTaken = ReasonTunTaken
+	}
 	e.StartConnection()
-	if state := waitState(t, states); state.Error != ReasonTunTaken {
-		t.Errorf("a start with the TUN of another Poros on: %+v", state)
+	if state := waitState(t, states); state.State != ConnectionIdle || state.Error != wantTaken {
+		t.Errorf("a start with the TUN of another Poros on: want %s, got %+v", wantTaken, state)
 	}
 	otherTun.Release()
 	withTun.Tun = false
@@ -375,9 +384,13 @@ func TestConnectionRefusals(t *testing.T) {
 	if _, err = e.SetSettings(settings); err != nil {
 		t.Fatal(err)
 	}
+	wantRights := ReasonTunUnavailable
+	if windowsTun {
+		wantRights = ReasonNeedsElevation
+	}
 	e.StartConnection()
-	if state := waitState(t, states); state.Error != ReasonNeedsElevation {
-		t.Errorf("TUN without rights: %+v", state)
+	if state := waitState(t, states); state.State != ConnectionIdle || state.Error != wantRights {
+		t.Errorf("TUN without rights: want %s, got %+v", wantRights, state)
 	}
 
 	// A forged handshake takes the rights of its driver, and only for a server it can forge for.

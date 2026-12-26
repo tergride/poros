@@ -226,9 +226,9 @@ func readPorts(text string) (first, last uint16, ok bool) {
 	return uint16(from), uint16(to), true
 }
 
-// valueKey is what a value matches: programs are named whatever their case, as Windows does.
+// Only Windows builds case-insensitive patterns for process names and paths.
 func valueKey(kind, value string) string {
-	if kind == CondProcessName || kind == CondProcessPath {
+	if runtime.GOOS == "windows" && (kind == CondProcessName || kind == CondProcessPath) {
 		return kind + " " + strings.ToLower(value)
 	}
 	return kind + " " + value
@@ -267,7 +267,11 @@ func narrower(a, b PresetRule) bool {
 		fb, lb, okB := readPorts(vb)
 		return okA && okB && fb <= fa && la <= lb && la-fa < lb-fb
 	case ka == CondProcessPath && kb == CondProcessName:
-		return strings.EqualFold(va[strings.LastIndexAny(va, `\/`)+1:], vb)
+		name := va[strings.LastIndexAny(va, `\/`)+1:]
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(name, vb)
+		}
+		return name == vb
 	}
 	return false
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"PorosCore/internal/secrets"
 )
 
 // A child process of the durability test writes to poros.db until it is killed; dbWriterEnv names its data folder.
@@ -64,6 +67,37 @@ func writerGroupOf(e *Engine) (Group, bool) {
 	return Group{}, false
 }
 
+// The desktop test keyring lives in one process. Initialize the disposable
+// profile once and pass its key to each writer on stdin, never on disk or in argv.
+type writerRing struct {
+	secrets.Keyring
+	key []byte
+}
+
+func (r *writerRing) Put(id string, key []byte) error {
+	r.key = bytes.Clone(key)
+	return r.Keyring.Put(id, key)
+}
+
+func writerKey(t *testing.T, dir string) []byte {
+	t.Helper()
+	if !secrets.Desktop {
+		return nil
+	}
+	ring := &writerRing{Keyring: profileKeys}
+	profileKeys = ring
+	defer func() { profileKeys = ring.Keyring }()
+	e, err := Open(Config{DataDir: dir, ForeignUser: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeWithin(t, e, 30*time.Second)
+	if len(ring.key) != secrets.KeySize {
+		t.Fatal("missing test profile key")
+	}
+	return ring.key
+}
+
 // The child process of TestRobustDBSurvivesKills.
 func TestRobustDBWriter(t *testing.T) {
 	dir := os.Getenv(dbWriterEnv)
@@ -73,6 +107,17 @@ func TestRobustDBWriter(t *testing.T) {
 	fail := func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, format+"\n", args...)
 		os.Exit(3)
+	}
+	if secrets.Desktop {
+		key := make([]byte, secrets.KeySize)
+		if _, err := io.ReadFull(os.Stdin, key); err != nil {
+			fail("read test key: %v", err)
+		}
+		_, err := secrets.StoreKey(profileKeys, key)
+		clear(key)
+		if err != nil {
+			fail("prepare test keyring: %v", err)
+		}
 	}
 	e, err := Open(Config{DataDir: dir, ForeignUser: true})
 	if err != nil {
@@ -181,12 +226,17 @@ func TestRobustDBSurvivesKills(t *testing.T) {
 	skipIfElevated(t)
 	r := rand.New(rand.NewPCG(robustSeed(t), 4))
 	dir := tempDir(t)
+	key := writerKey(t, dir)
+	defer clear(key)
 	var waits []time.Duration
 	for round := range kills {
 		before := len(committedWrites(dir))
 		var output bytes.Buffer
 		cmd := exec.Command(os.Args[0], "-test.run=^TestRobustDBWriter$")
 		cmd.Env = append(os.Environ(), dbWriterEnv+"="+dir)
+		if key != nil {
+			cmd.Stdin = bytes.NewReader(key)
+		}
 		cmd.Stdout, cmd.Stderr = &output, &output
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)

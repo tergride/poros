@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -77,6 +78,10 @@ func TestPresetsKeepTheirOrderWithinAMillisecond(t *testing.T) {
 
 func TestPresetCopies(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
+	steam, game := "steam", "/opt/Games/game"
+	if runtime.GOOS == "windows" {
+		steam, game = "steam.exe", `C:\Games\game.exe`
+	}
 	saved, err := e.SavePreset(PresetCopy{
 		BasedOn: "all", Name: "Home", DNS: "https://1.1.1.1/dns-query",
 		Rules: []PresetRule{
@@ -85,7 +90,7 @@ func TestPresetCopies(t *testing.T) {
 			rule(CondIP, "192.168.50.0/24", ActionDirect),
 			rule(CondIP, "203.0.113.7/32", ActionDirect),
 			rule(CondProcessName, "steam", ActionDirect),
-			rule(CondProcessPath, `C:\Games\game.exe`, ActionProxy),
+			rule(CondProcessPath, game, ActionProxy),
 		},
 	})
 	if err != nil || saved.ID == "" || saved.Rules != 6 || saved.BasedOn != "all" || saved.Advanced {
@@ -93,7 +98,7 @@ func TestPresetCopies(t *testing.T) {
 	}
 	// The core keeps what a value matches: a link is its site, an address its own subnet, a program its file.
 	stored, err := e.PresetCopy(saved.ID)
-	want := []string{"suffix:video.example.com", "suffix:ads.example", "ip:192.168.50.0/24", "ip:203.0.113.7", "processName:steam.exe", `processPath:C:\Games\game.exe`}
+	want := []string{"suffix:video.example.com", "suffix:ads.example", "ip:192.168.50.0/24", "ip:203.0.113.7", "processName:" + steam, "processPath:" + game}
 	if err != nil || !slices.Equal(values(stored.Rules), want) || len(stored.Inherited) != 2 || !stored.Inherited[0].First || stored.Inherited[1].First {
 		t.Fatalf("stored: %q, %+v, %v", values(stored.Rules), stored.Inherited, err)
 	}
@@ -107,7 +112,7 @@ func TestPresetCopies(t *testing.T) {
 	if first.Action != config.ActionHijackDNS || local.Name != "Local networks" ||
 		!slices.Equal(video.DomainSuffix, []string{"video.example.com"}) || video.Outbound != config.OutboundProxy ||
 		!slices.Equal(ads.DomainSuffix, []string{"ads.example"}) || ads.Action != config.ActionReject ||
-		!slices.Equal(preset.Rules[5].ProcessName, []string{"steam.exe"}) || !slices.Equal(preset.Rules[6].ProcessPath, []string{`C:\Games\game.exe`}) {
+		!slices.Equal(preset.Rules[5].ProcessName, []string{steam}) || !slices.Equal(preset.Rules[6].ProcessPath, []string{game}) {
 		t.Errorf("rules: %+v", preset.Rules)
 	}
 
@@ -226,6 +231,32 @@ func TestNarrowerRulesRise(t *testing.T) {
 	want = []string{"suffix:ads.example.com", "domain:example.com", "suffix:example.com", "port:8080", "port:8000-9000", "sourceIP:192.168.1.7", "sourceIP:192.168.0.0/16"}
 	if got := values(checked.Rules); err != nil || !slices.Equal(got, want) {
 		t.Errorf("advanced order: %q, %v\nwant %q", got, err, want)
+	}
+}
+
+func TestPresetProcessPathCase(t *testing.T) {
+	path := "/opt/Games/Game.exe"
+	if runtime.GOOS == "windows" {
+		path = `C:\Games\Game.exe`
+	}
+	nameRule := rule(CondProcessName, "game.exe", ActionProxy)
+	pathRule := rule(CondProcessPath, path, ActionDirect)
+	want := []PresetRule{nameRule, pathRule}
+	if runtime.GOOS == "windows" {
+		want = []PresetRule{pathRule, nameRule}
+	}
+	checked, err := CheckPresetRules(PresetRules{Rules: []PresetRule{nameRule, pathRule}})
+	if err != nil || !reflect.DeepEqual(checked.Rules, want) {
+		t.Errorf("path priority: %q, %v, want %q", values(checked.Rules), err, values(want))
+	}
+	lower := rule(CondProcessPath, strings.ToLower(path), ActionBlock)
+	checked, err = CheckPresetRules(PresetRules{Rules: []PresetRule{pathRule, lower}})
+	if runtime.GOOS == "windows" {
+		if err == nil || problemOf(t, err).Reason != ReasonDuplicate {
+			t.Errorf("expected a duplicate path, got %v", err)
+		}
+	} else if err != nil || !reflect.DeepEqual(checked.Rules, []PresetRule{pathRule, lower}) {
+		t.Errorf("distinct paths: %q, %v", values(checked.Rules), err)
 	}
 }
 
@@ -481,7 +512,7 @@ func TestPresetFile(t *testing.T) {
 func TestAdvancedPreset(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	games := PresetRule{Name: " Games over UDP ", Action: ActionDirect, Conditions: []RuleCondition{
-		{Kind: CondProcessName, Values: []string{"game.exe", "launcher", "", "GAME.EXE"}},
+		{Kind: CondProcessName, Values: []string{"game.exe", "launcher", "", "GAME.EXE", "game.exe"}},
 		{Kind: CondNetwork, Values: []string{"UDP"}},
 	}}
 	off := rule(CondPort, "22", ActionDirect)
@@ -503,7 +534,11 @@ func TestAdvancedPreset(t *testing.T) {
 		t.Fatalf("SavePreset: %+v, %v", saved, err)
 	}
 	stored, _ := e.PresetCopy(saved.ID)
-	if got := stored.Rules[0]; got.Name != "Games over UDP" || !slices.Equal(got.Conditions[0].Values, []string{"game.exe", "launcher.exe"}) ||
+	programs := []string{"game.exe", "launcher", "GAME.EXE"}
+	if runtime.GOOS == "windows" {
+		programs = []string{"game.exe", "launcher.exe"}
+	}
+	if got := stored.Rules[0]; got.Name != "Games over UDP" || !slices.Equal(got.Conditions[0].Values, programs) ||
 		got.Conditions[1].Values[0] != "udp" || len(stored.Rules[3].Conditions[0].Values) != 0 || stored.Rules[4].Conditions[0].Values[0] != "tracker" {
 		t.Errorf("stored: %+v", stored.Rules)
 	}
@@ -515,7 +550,7 @@ func TestAdvancedPreset(t *testing.T) {
 	if len(preset.Rules) != 11 || preset.DirectDNS != "tls://dns.example" {
 		t.Fatalf("composed: %+v", preset)
 	}
-	if r := preset.Rules[1]; r.Name != "Games over UDP" || !slices.Equal(r.ProcessName, []string{"game.exe", "launcher.exe"}) || !slices.Equal(r.Network, []string{"udp"}) {
+	if r := preset.Rules[1]; r.Name != "Games over UDP" || !slices.Equal(r.ProcessName, programs) || !slices.Equal(r.Network, []string{"udp"}) {
 		t.Errorf("rule of two conditions: %+v", r)
 	}
 	if r := preset.Rules[2]; !r.Invert || r.DomainSuffix[0] != "example.com" {

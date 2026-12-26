@@ -38,6 +38,9 @@ export VITE_POROS_UNIX_VERSION="$version"
     else
         export CGO_ENABLED=1
     fi
+    if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+        printf 'tags=%s\ncgo=%s\n' "$tags" "$CGO_ENABLED" >> "$GITHUB_OUTPUT"
+    fi
     singbox=$(go list -m -f '{{.Version}}' github.com/sagernet/sing-box)
     flags="-w -s -X github.com/sagernet/sing-box/constant.Version=$singbox -X internal/godebug.defaultGODEBUG=multipathtcp=0 -checklinkname=0"
     go test -mod=readonly -tags "$tags" -timeout 90s ./internal/sysproxy ./internal/network

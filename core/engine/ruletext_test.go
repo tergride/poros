@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -16,7 +17,10 @@ import (
 
 // A service has two paths, of its DLL and of the program that hosts it: a pattern shows the one it found.
 func TestRuleTextShowsTheMatchedPath(t *testing.T) {
-	paths := []string{`C:\Windows\System32\dnsrslvr.dll`, `C:\Windows\System32\svchost.exe`}
+	paths := []string{"/opt/services/dnsrslvr.dll", "/opt/services/svchost.exe"}
+	if runtime.GOOS == "windows" {
+		paths = []string{`C:\Windows\System32\dnsrslvr.dll`, `C:\Windows\System32\svchost.exe`}
+	}
 	pattern := func(values ...string) option.Rule {
 		return option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
 			RawDefaultRule: option.RawDefaultRule{ProcessPathRegex: values},
@@ -61,8 +65,8 @@ func TestRuleTextShowsTheMatchedPath(t *testing.T) {
 			Rule:   rule,
 			Upload: new(atomic.Int64), Download: new(atomic.Int64),
 		})
-		if shown.Rule != c.want || shown.ProcessPath != paths[0] {
-			t.Errorf("%s: %q of %q, want %q", c.what, shown.Rule, shown.ProcessPath, c.want)
+		if shown.Rule != c.want || shown.ProcessPath != paths[0] || shown.Process != "dnsrslvr.dll" {
+			t.Errorf("%s: %q of %q (%q), want %q", c.what, shown.Rule, shown.ProcessPath, shown.Process, c.want)
 		}
 	}
 }
