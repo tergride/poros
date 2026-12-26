@@ -3,7 +3,8 @@
 ## 0.13.0
 
 <!-- ru -->
-- **Linux и macOS остаются экспериментальными.** Используйте только тестовые данные. Сетевые функции и защита ключей ещё проходят проверку. Автообновления недоступны. На Mac нужна macOS 13 Ventura или новее. Приложение подписано ad hoc без нотаризации Apple, поэтому macOS может заблокировать запуск.
+- **Linux — бета для Ubuntu 24.04 x64 с GNOME.** Обновления устанавливаются вручную.
+- **Сборки для macOS остаются экспериментальными.** Используйте только тестовые данные. Сетевые функции и защита ключей ещё проходят проверку. Автообновления недоступны. Нужна macOS 13 Ventura или новее. Приложение подписано ad hoc без нотаризации Apple, поэтому macOS может заблокировать запуск.
 - **Перед обновлением** отключитесь вручную. На Linux и macOS сделайте резервную копию с паролем. При первом запуске Poros перенесёт ключ профиля в Secret Service или Связку ключей. Разблокируйте хранилище и не открывайте перенесённый профиль старой версией.
 - **Kill switch** теперь работает в режимах «Выключен» и «При подключении». Вместо «Всегда» Poros выберет «При подключении» и один раз предупредит об этом. До подтверждения защиты и после ручной остановки трафик может идти напрямую.
 - **На Linux и macOS** появились системный прокси, TUN с сетевым помощником, автозапуск и экспорт файлов. В Linux системный прокси рассчитан на GNOME. При остановке помощника блокировка TUN снимается.
@@ -12,7 +13,8 @@
 - **Подключения.** Обновлены sing-box до 1.15.0-beta.6 и Xray-core до 26.12.22. Каждый пир WireGuard импортируется отдельным профилем. Для VLESS появились отдельные настройки Multiplex Xray. В OpenConnect появился вход в F5 через SAML. При первом подключении к F5 с TUN блокировка включается после входа.
 
 <!-- en -->
-- **Linux and macOS builds remain experimental.** Use test data only. Networking and key storage are still being tested. Automatic updates are unavailable. Macs require macOS 13 Ventura or later. The app is ad hoc signed without Apple notarization, so macOS may block it.
+- **Linux beta for Ubuntu 24.04 x64 with GNOME.** Install updates manually.
+- **macOS builds remain experimental.** Use test data only. Networking and key storage are still being tested. Automatic updates are unavailable. Macs require macOS 13 Ventura or later. The app is ad hoc signed without Apple notarization, so macOS may block it.
 - **Disconnect manually before updating.** On Linux and macOS, make a password-protected backup. On first launch, Poros moves the profile key to Secret Service or Keychain. Unlock the key store and avoid opening the migrated profile in older versions.
 - **Kill switch** now offers Off and While connected. Poros switches Always to While connected and shows a one-time notice. Traffic may go directly to the internet before protection is confirmed and after you stop the connection manually.
 - **Linux and macOS** now support the system proxy, TUN with a network helper, launch at login, and file exports. On Linux, system proxy support targets GNOME. If the helper stops, the TUN block is lifted.

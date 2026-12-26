@@ -604,7 +604,8 @@
         "changelog": "Changelog",
         "releases": "Releases"
       },
-      "experimental": "Experimental build {version}. Use test data only. System proxy is experimental on GNOME and macOS. Unlock the system key store before use. TUN, system-wide traffic blocking and updates are not ready for use.",
+      "ubuntuBeta": "Beta {version} for Ubuntu 24.04 x64 with GNOME. Install updates manually.",
+      "macExperimental": "Experimental build {version} for macOS. Use test data only. Unlock Keychain before starting Poros. Networking is still being tested. Install updates manually.",
       "cleanupTitle": "Removal",
       "cleanup": "Remove Poros traces",
       "cleanupHint": "Removes from Windows what Poros left outside its folder: the start with Windows, poros:// links, shortcuts, firewall rules, the TUN network. Then Poros exits, and the folder can be deleted.",

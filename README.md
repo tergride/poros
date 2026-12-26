@@ -24,7 +24,9 @@ on [sing-box](https://github.com/SagerNet/sing-box) and [Xray-core](https://gith
 
 ## Download
 
-Take one of two files from the [latest release](https://github.com/tergride/poros/releases/latest):
+**Linux.** Download the [beta for Ubuntu 24.04 x64 with GNOME](https://github.com/tergride/poros/releases) as a DEB package. Install updates manually.
+
+**Windows.** Choose one of two files from the [latest release](https://github.com/tergride/poros/releases/latest):
 
 - `Poros-<version>-windows-amd64.exe` is a self-extracting archive. It unpacks Poros into the folder you choose, `%LOCALAPPDATA%\Programs\Poros` by default, and, if their boxes are ticked, adds shortcuts on the desktop and in the Start menu and starts Poros. It writes nothing to the registry.
 - `Poros-<version>-windows-amd64.zip` holds the same files: unpack it into any folder you can write to and run `Poros.exe`.
@@ -103,11 +105,11 @@ The [Desktop build](.github/workflows/desktop.yml) workflow runs on pushes to `d
 | Platform | Package |
 |---|---|
 | `windows-amd64` | Portable ZIP, self-extracting EXE and `latest.json` |
-| `linux-amd64` | DEB built on Ubuntu 24.04 for Intel and AMD x64 |
+| `linux-amd64` | Beta DEB for Ubuntu 24.04 x64 with GNOME |
 | `darwin-amd64` | DMG for Intel Macs running macOS 13 Ventura or later |
 | `darwin-arm64` | DMG for Apple Silicon Macs running macOS 13 Ventura or later |
 
-Linux and macOS builds are experimental. Use test data only. Automatic updates are unavailable on these platforms. System proxy support in the development branch targets GNOME with GSettings and dconf, and Wi-Fi and Ethernet services on macOS. macOS may ask for permission to change network settings. These settings affect applications that honor the system proxy. Restart Poros after a crash to restore the previous settings. The Mac app has an ad hoc signature and is not notarized. macOS may block it. Run `bash script/build_unix.sh` on a matching system with the tools and system libraries listed in the workflow to build the package and test communication with the bundled core.
+macOS builds are experimental. On a Mac, use test data only. Automatic updates are unavailable on Linux and macOS. System proxy support targets GNOME with GSettings and dconf, and Wi-Fi and Ethernet services on macOS. macOS may ask for permission to change network settings. These settings affect applications that honor the system proxy. Restart Poros after a crash to restore the previous settings. The Mac app has an ad hoc signature and is not notarized. macOS may block it. Run `bash script/build_unix.sh` on a matching system with the tools and system libraries listed in the workflow to build the package and test communication with the bundled core.
 
 The development build includes an optional network helper for TUN. Install the DEB on Linux or move Poros.app to `/Applications` on macOS. Enable TUN to review the prompt or manage the helper under Settings → Connection. Approve installation and network changes separately. The helper manages the interface, IPv4 and IPv6 routes and temporary DNS settings while the core runs as your account. Disconnect before updating or removing the helper. Remove it before uninstalling Poros.
 
@@ -117,9 +119,9 @@ The macOS development build offers an experimental TUN Kill switch. Move Poros t
 
 PF allows local devices except direct DNS on TCP and UDP ports 53 and 853. Apps under your account can also reach the selected server's fixed IP and port over TCP or UDP and the bootstrap DNS resolvers at 1.1.1.1 and 8.8.8.8 over TCP 443. Servers that change ports or need other destinations may fail. If the helper stops, its recovery process removes the block and traffic may leave directly. Stop TUN and turn off Kill switch before revoking permission.
 
-In the Linux development build, the TUN kill switch uses a temporary nftables table. In While connected mode, the network helper keeps the block in place across reconnects and core crashes. Local devices remain accessible except for direct DNS on TCP and UDP ports 53 and 853. Disconnect TUN before switching modes. If the network helper stops, Linux removes the block and traffic may leave directly. Check the warning and reconnect to restore protection. These builds are still experimental.
+On Linux, the TUN kill switch uses a temporary nftables table. In While connected mode, the network helper keeps the block in place across reconnects and core crashes. Local devices remain accessible except for direct DNS on TCP and UDP ports 53 and 853. Disconnect TUN before switching modes. If the network helper stops, Linux removes the block and traffic may leave directly. Check the warning and reconnect to restore protection.
 
-The development build stores the profile key in an unlocked Secret Service collection on Linux and in Keychain on macOS. Unlock the store before starting Poros. The first open migrates the key from the beta profile. Back up test data before upgrading. Do not reopen a migrated profile with an older build or copy the database by itself to another account. Use a password-protected backup for transfers. Copies retained in older data folders may still contain the original key.
+The development build stores the profile key in an unlocked Secret Service collection on Linux and in Keychain on macOS. Unlock the store before starting Poros. The first open migrates the key from the beta profile. Make a password-protected backup before upgrading. Do not reopen a migrated profile with an older build or copy the database by itself to another account. Use a password-protected backup for transfers. Copies retained in older data folders may still contain the original key.
 
 Local Windows builds need the VS 2022 Build Tools C++ workload and the WebView2 Runtime, plus Go, Rust with the MSVC target and Node.js. The script uses the current environment by default. To use a single tools folder, put the tools under `go\go`, `gopath`, `rust` (with `rustup` and `cargo` inside) and `node`.
 

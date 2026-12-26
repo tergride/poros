@@ -24,6 +24,7 @@ target=$(rustc --print host-tuple)
 version=$(cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --no-deps --locked | node -p "JSON.parse(require('node:fs').readFileSync(0)).packages[0].version")
 package="$out/release/Poros-$version-$platform"
 export VITE_POROS_UNIX_VERSION="$version"
+export VITE_POROS_UNIX_PLATFORM="$platform"
 (
     cd core
     go tool tygo generate
@@ -125,10 +126,10 @@ Description: Open-source VPN and proxy client
  Poros is an open-source VPN and proxy client. It supports profiles and
  subscriptions, server testing, and custom traffic routing.
  .
- Experimental build for testing only. System proxy requires GNOME with
- GSettings and dconf. Profiles require an unlocked Secret Service collection.
- Experimental TUN requires the optional network helper, iproute2,
- nftables and systemd-resolved. The TUN kill switch uses nftables.
+ Beta for Ubuntu 24.04 x64 with GNOME. The system proxy requires GSettings
+ and dconf. Profiles require an unlocked Secret Service collection.
+ TUN requires the optional network helper, iproute2, nftables and
+ systemd-resolved. The TUN kill switch uses nftables.
  Automatic updates are unavailable.
 EOF
     umask "$build_umask"

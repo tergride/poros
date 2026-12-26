@@ -40,8 +40,11 @@ const updateHint = computed(() => {
   const state = core.updates
   if (installFailure.value) return installFailure.value
   const current = state.current
-  if (!current && import.meta.env.VITE_POROS_UNIX_VERSION) {
-    return t('settings.help.experimental', { version: import.meta.env.VITE_POROS_UNIX_VERSION })
+  const version: unknown = import.meta.env.VITE_POROS_UNIX_VERSION
+  if (!state.available && typeof version === 'string' && version) {
+    const platform: unknown = import.meta.env.VITE_POROS_UNIX_PLATFORM
+    if (platform === 'linux-amd64') return t('settings.help.ubuntuBeta', { version })
+    if (platform === 'darwin-amd64' || platform === 'darwin-arm64') return t('settings.help.macExperimental', { version })
   }
   if (!current) return t('settings.help.local')
   if (!state.available) return t('settings.help.noUpdater', { version: current })
