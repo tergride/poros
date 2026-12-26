@@ -36,7 +36,7 @@ jobs:
             target: x86_64-apple-darwin
             package: darwin-amd64
           - name: macOS Apple Silicon
-            runner: macos-15
+            runner: macos-26
             target: aarch64-apple-darwin
             package: darwin-arm64
     name: ${{ matrix.name }}

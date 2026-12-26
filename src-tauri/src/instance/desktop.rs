@@ -103,7 +103,14 @@ async fn forward(dir: &Path, path: &Path, uid: u32, args: &[String]) -> io::Resu
                     return Err(io::Error::other("unexpected instance owner"));
                 }
                 stream.write_all(&data).await?;
-                return stream.shutdown().await;
+                stream.shutdown().await?;
+                // Darwin's LOCAL_PEEREPID fails once the peer disconnects. Signal EOF
+                // but keep the socket alive until the primary closes its end.
+                #[cfg(target_os = "macos")]
+                if stream.read(&mut [0]).await? != 0 {
+                    return Err(io::Error::other("unexpected instance reply"));
+                }
+                return Ok(());
             }
             Err(err)
                 if matches!(
@@ -159,6 +166,22 @@ mod tests {
             panic!()
         };
         let path = first.path.clone();
+        #[cfg(target_os = "macos")]
+        tauri::async_runtime::block_on(async {
+            // Delay the credential check until after the sender has finished writing.
+            let receive = async {
+                let (mut stream, _) = first.listener.accept().await.unwrap();
+                let mut data = Vec::new();
+                stream.read_to_end(&mut data).await.unwrap();
+                assert_eq!(data, b"[]");
+                assert_eq!(stream.peer_cred().unwrap().uid(), first.uid);
+            };
+            let send = forward(path.parent().unwrap(), &path, first.uid, &[]);
+            let (sent, ()) = timeout(TIMEOUT, async { tokio::join!(send, receive) })
+                .await
+                .unwrap();
+            sent.unwrap();
+        });
         let (tx, rx) = std::sync::mpsc::channel();
         let task = first
             .serve(move |args| {
