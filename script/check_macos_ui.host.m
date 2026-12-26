@@ -121,6 +121,11 @@ static int run(NSArray<NSString *> *args) {
         }
         printf("Last checkpoint=%s code=%d forced=%d shutdown=%d\n", step.UTF8String,
                task.running ? -1 : task.terminationStatus, forced, shutdown);
+        printf("Launch: starting=%d key_unavailable=%d handshake_timeout=%d stopped=%d quit=%d\n",
+               [recent containsString:@"shell: the core is starting"],
+               [recent containsString:@"(key_unavailable)"],
+               [recent containsString:@"the core did not answer the handshake"],
+               stopped.location != NSNotFound, quit);
     }
     return passed ? 0 : 1;
 }

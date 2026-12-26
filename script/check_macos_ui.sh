@@ -54,15 +54,31 @@ config=src-tauri/tauri.unix.conf.json
 MACOSX_DEPLOYMENT_TARGET=$(node -p "require('./$config').bundle.macOS.minimumSystemVersion")
 export MACOSX_DEPLOYMENT_TARGET
 xcrun clang -Wall -fobjc-arc -fblocks script/check_macos_ui.host.m -framework AppKit -framework CoreGraphics -o "$work/host"
+# Use the runner's login session for Keychain just as the IPC tests do. Only ever
+# create profiles under a new application directory on this disposable machine.
+support="$HOME/Library/Application Support"
+profile="$support/dev.tergride.poros"
+previous="$support/dev.tergride.project-poros"
+if [[ -e "$previous" || -L "$previous" || -e "$profile" || -L "$profile" ]]; then
+    echo "The GUI test requires an unused application directory." >&2
+    exit 1
+fi
+mkdir -p "$support"
 run_ui() {
-    local phase=$1 home="$work/$2" bundle=$3
-    mkdir -p "$home"
-    env -i HOME="$home" CFFIXED_USER_HOME="$home" USER="$(id -un)" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 \
+    local phase=$1 bundle=$2 result=0
+    if [[ "$phase" != restored ]]; then
+        mkdir -m 700 "$profile" || return 1
+    fi
+    env -i HOME="$HOME" TMPDIR="$TMPDIR" USER="$(id -un)" LOGNAME="$(id -un)" PATH=/usr/bin:/bin:/usr/sbin:/sbin LANG=en_US.UTF-8 \
         "$work/host" "$phase" "$bundle" "$app/Contents/MacOS/PorosCore" "$PWD/script/check_macos_ui.js" "$output" \
-        | tee -a "$output/summary.txt"
+        | tee -a "$output/summary.txt" || result=1
+    if [[ "$phase" != advanced || "$result" != 0 ]]; then
+        mv "$profile" "$work/profile-$phase" || return 1
+    fi
+    return "$result"
 }
 failed=0
-run_ui release clean "$app" || failed=1
+run_ui release "$app" || failed=1
 
 # Link the driver into a separate test executable using the same shell and frontend build.
 TAURI_CONFIG=$(cat "$config")
@@ -77,12 +93,12 @@ cp "$app/Contents/Info.plist" "$probe/Contents/"
 ditto "$app/Contents/Resources" "$probe/Contents/Resources"
 install -m 755 src-tauri/target/release/examples/check_macos_ui "$probe/Contents/MacOS/Poros"
 codesign --force --sign - "$probe"
-if run_ui advanced first "$probe"; then
-    run_ui restored first "$probe" || failed=1
+if run_ui advanced "$probe"; then
+    run_ui restored "$probe" || failed=1
 else
     failed=1
 fi
-run_ui simple second "$probe" || failed=1
+run_ui simple "$probe" || failed=1
 for image in advanced-{mode,launch,profiles,settings} restored-{profiles,settings} simple-{mode,launch,portal}; do
     test -s "$output/$image.png" || failed=1
 done

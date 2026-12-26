@@ -952,16 +952,18 @@ test('the kill switch guards System without rights and releases on Stop', async 
 
   // With System alone the kill switch needs no rights; how it works shows while the pointer rests on the setting.
   await expect(page.getByTestId('kill-switch')).not.toContainText('Если связь с сервером пропадёт')
-  await page.getByTestId('kill-switch').getByTestId('option-text').hover()
+  const note = page.getByTestId('kill-switch').getByTestId('option-text')
+  await note.hover()
   await expect(page.getByTestId('tooltip')).toContainText('Если связь с сервером пропадёт')
   await shot(page, 'settings-conn-note')
   await page.mouse.move(0, 0)
   await expect(page.getByTestId('tooltip')).toBeHidden()
-  // The keyboard shows it too, and it goes with the focus.
-  await page.keyboard.press('Shift')
-  await page.getByTestId('kill-switch').getByTestId('option-text').focus()
+  // Navigate from the adjacent radio so the browser applies :focus-visible.
+  await page.getByTestId('segment-connected').press('Shift+Tab')
+  await expect(note).toBeFocused()
   await expect(page.getByTestId('tooltip')).toContainText('Если связь с сервером пропадёт')
   await page.keyboard.press('Tab')
+  await expect(note).not.toBeFocused()
   await expect(page.getByTestId('tooltip')).toBeHidden()
   await expect(page.getByTestId('kill-switch')).toContainText('Poros блокирует прямой выход трафика VPN')
 

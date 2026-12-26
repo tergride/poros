@@ -55,12 +55,21 @@ static BOOL saveSnapshot(NSImage *image, NSString *path) {
     NSString *script = [NSString stringWithContentsOfFile:env[@"POROS_UI_SCRIPT"]
                                                encoding:NSUTF8StringEncoding error:nil];
     if (!script) exit(10);
-    [view callAsyncJavaScript:[NSString stringWithFormat:@"return await (%@)(phase, step)", script]
+    NSString *body = [NSString stringWithFormat:
+        @"try { return await (%@)(phase, step) } catch {"
+         " return !window.__TAURI_INTERNALS__ ? 'bridge' : "
+         " document.querySelector('[data-testid=wizard-mode-simple]') ? 'wizard' : "
+         " document.querySelector('[data-testid=start]') ? 'main' : 'other' }", script];
+    [view callAsyncJavaScript:body
                    arguments:@{@"phase": phase, @"step": step}
                      inFrame:nil
               inContentWorld:WKContentWorld.pageWorld
            completionHandler:^(id next, NSError *error) {
         if (error || ![next isKindOfClass:NSString.class]) exit(11);
+        if ([next isEqual:@"bridge"]) exit(14);
+        if ([next isEqual:@"wizard"]) exit(15);
+        if ([next isEqual:@"main"]) exit(16);
+        if ([next isEqual:@"other"]) exit(17);
         if ([next isEqual:@"done"]) {
             [view evaluateJavaScript:@"void window.__TAURI_INTERNALS__.invoke('app_exit')" completionHandler:nil];
             return;
