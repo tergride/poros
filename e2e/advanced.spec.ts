@@ -303,6 +303,15 @@ test('the group editor keeps the address and the updates of a subscription', asy
   await toAdvanced(page)
   await page.getByTestId('edit-group').click()
   const editor = page.getByRole('dialog', { name: 'Группа' })
+  const address = editor.getByTestId('group-url')
+  await expect(address).toHaveValue('')
+  await expect(address).toHaveAttribute('placeholder', 'sub.example.com')
+  await shot(page, 'adv-group-link-hidden')
+  await editor.getByTestId('group-url-show').click()
+  await expect(address).toHaveValue('https://sub.example.com/u/8f3a2c')
+  await editor.getByTestId('group-url-show').click()
+  await expect(address).toHaveValue('')
+
   await editor.getByRole('tab', { name: 'Запрос' }).click()
   await editor.getByTestId('group-address').fill('104.16.1.1')
   await editor.getByRole('tab', { name: 'Обновление' }).click()
@@ -312,6 +321,7 @@ test('the group editor keeps the address and the updates of a subscription', asy
   await expect(editor).toBeHidden()
 
   await page.getByTestId('edit-group').click()
+  await expect(address).toHaveValue('')
   await editor.getByRole('tab', { name: 'Запрос' }).click()
   await expect(editor.getByTestId('group-address')).toHaveValue('104.16.1.1')
 })

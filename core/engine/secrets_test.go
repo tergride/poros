@@ -168,9 +168,10 @@ func TestSecretsAreSealedInTheDataFile(t *testing.T) {
 		t.Errorf("a custom outbound: %+v, %v", server, err)
 	}
 	groups, err := e.Groups()
-	if err != nil || groups[0].ID != f.sub || groups[0].URL != f.provider.url || len(groups[0].Need) != 0 {
+	if err != nil || len(groups) == 0 || groups[0].ID != f.sub || groups[0].Host == "" || len(groups[0].Need) != 0 {
 		t.Errorf("a subscription: %+v, %v", groups, err)
 	}
+	checkSubscriptionReveal(t, e, f.sub, f.provider.url, "")
 	if entry, err := e.EndpointEntry(f.endpoint); err != nil || entry.Profile.OpenVPN.Password != endpointSecret || entry.Profile.OpenVPN.Key != f.key {
 		t.Errorf("an endpoint: %+v, %v", entry, err)
 	}
@@ -301,9 +302,10 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 		t.Errorf("a lost secret is empty, the rest stays: %+v, %v", server, err)
 	}
 	groups, err := e.Groups()
-	if err != nil || groups[0].URL != "" || !slices.Equal(groups[0].Need, []string{"url"}) {
+	if err != nil || len(groups) == 0 || groups[0].Host != "" || !slices.Equal(groups[0].Need, []string{"url"}) {
 		t.Fatalf("the subscription waits for its link: %+v, %v", groups, err)
 	}
+	checkSubscriptionReveal(t, e, f.sub, "", ReasonSecretsLost)
 	if _, err := e.UpdateSubscription(t.Context(), f.sub); reason(err) != ReasonSecretsLost || f.provider.requests() != requests {
 		t.Errorf("an update without the link: %v", err)
 	}
@@ -415,9 +417,10 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 	if server, err := e.Server(ByID{ID: f.server}); err != nil || server.Profile.Trojan.Password != mineSecret || len(server.Server.Need) != 0 {
 		t.Errorf("a secret typed in again, after a restart: %+v, %v", server, err)
 	}
-	if groups, err := e.Groups(); err != nil || groups[0].URL != f.provider.url || len(groups[0].Need) != 0 {
+	if groups, err := e.Groups(); err != nil || len(groups) == 0 || groups[0].Host == "" || len(groups[0].Need) != 0 {
 		t.Errorf("a link typed in again, after a restart: %+v, %v", groups, err)
 	}
+	checkSubscriptionReveal(t, e, f.sub, f.provider.url, "")
 }
 
 // A backup made where secrets were lost restores with their records still waiting for them.
@@ -446,9 +449,10 @@ func TestBackupKeepsLostSecrets(t *testing.T) {
 		!slices.Equal(servers[0].Need, []string{"trojan.password"}) || !slices.Equal(servers[1].Need, []string{customSecret}) {
 		t.Errorf("servers: %+v, %v", servers, err)
 	}
-	if groups, err := target.Groups(); err != nil || groups[0].URL != "" || !slices.Equal(groups[0].Need, []string{"url"}) {
+	if groups, err := target.Groups(); err != nil || len(groups) == 0 || groups[0].Host != "" || !slices.Equal(groups[0].Need, []string{"url"}) {
 		t.Errorf("the subscription: %+v, %v", groups, err)
 	}
+	checkSubscriptionReveal(t, target, f.sub, "", ReasonSecretsLost)
 	if endpoints, err := target.Endpoints(); err != nil || !slices.Equal(endpoints[0].Need, []string{SignInPassword, SignInCert, SignInKey}) {
 		t.Errorf("the endpoint: %+v, %v", endpoints, err)
 	}

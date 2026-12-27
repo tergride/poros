@@ -11,7 +11,7 @@ const group: Group = {
   id: 'g1',
   kind: GroupSubscription,
   name: 'Main',
-  url: 'https://sub.example.com/u/1',
+  host: 'sub.example.com',
   addedAt: 1,
   updatedAt: 0,
   servers: 2,
@@ -83,7 +83,7 @@ describe('a group of servers', () => {
   })
 
   it('tells a group of the user apart and leaves out what only a subscription has', () => {
-    const wrapper = mountGroup({ group: { ...group, kind: GroupManual, name: 'Mine', url: '', upload: 0, download: 0, total: 0 } })
+    const wrapper = mountGroup({ group: { ...group, kind: GroupManual, name: 'Mine', host: '', upload: 0, download: 0, total: 0 } })
     expect(wrapper.text()).toContain('2 сервера · своя группа')
     expect(wrapper.find('[data-testid="quota"]').exists()).toBe(false)
     expect(wrapper.find('button[aria-label="Обновить подписку"]').exists()).toBe(false)
@@ -93,7 +93,7 @@ describe('a group of servers', () => {
 
   it('takes the link of a subscription saved on another computer instead of an update, and marks its servers', async () => {
     const wrapper = mountGroup({
-      group: { ...group, url: '', need: ['url'] },
+      group: { ...group, host: '', need: ['url'] },
       servers: servers.map((s) => ({ ...s, need: [`${s.protocol}.uuid`] })),
     })
     expect(wrapper.text()).toContain('2 сервера · ждёт ссылку')

@@ -47,6 +47,23 @@ func (e *Engine) ParseLink(p OutsideLink) (LinkInfo, error) {
 	return LinkInfo{}, jsonrpc.Failed(ReasonInvalidLink, "unknown poros:// link")
 }
 
+// The desktop can open an existing group by ID. The mobile preview still
+// needs the decoded link to prepare its own confirmation.
+func (e *Engine) linkView(p OutsideLink) (LinkInfo, error) {
+	info, err := e.ParseLink(p)
+	if err != nil || info.Kind != LinkSubscription {
+		return info, err
+	}
+	id, err := e.subscriptionID(info.URL)
+	if err != nil {
+		return LinkInfo{}, err
+	}
+	if id != "" {
+		info.GroupID, info.URL = id, ""
+	}
+	return info, nil
+}
+
 func parseSubscriptionLink(data string) (LinkInfo, error) {
 	link, err := subscriptionOfLink(strings.TrimSpace(data))
 	if err != nil {

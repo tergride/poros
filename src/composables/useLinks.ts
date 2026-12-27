@@ -42,9 +42,9 @@ export function useLinks(): void {
         ui.addSubscription = true
         return
       }
-      const known = core.groups.find((g) => g.url === info.url)
-      if (known) {
-        ui.knownSubscription = known.id
+      if (info.groupId) {
+        if (core.groups.some((g) => g.id === info.groupId)) ui.knownSubscription = info.groupId
+        else ui.notice = { tone: 'warn', text: t('links.removed') }
         return
       }
       ui.addPrefill = { url: info.url, name: info.name, check: false }
@@ -53,7 +53,7 @@ export function useLinks(): void {
       // A poros:// link Poros cannot read is no subscription to try; any other link the add dialog tries and says
       // what is wrong with it, a link to one server included.
       if (/^(poros|throne):/i.test(link) && reasonOf(error) === ReasonInvalidLink) {
-        ui.notice = { tone: 'warn', text: t('links.unknown', { link: link.length > 80 ? `${link.slice(0, 80)}…` : link }) }
+        ui.notice = { tone: 'warn', text: t('links.unknown') }
         return
       }
       ui.addPrefill = { url: link, name: '', check: true }

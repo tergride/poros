@@ -46,5 +46,14 @@ describe('poros://addsub/ links', () => {
     await settle()
     expect(ui.addSubscription).toBe(true)
     expect(ui.addPrefill).toEqual({ url: 'https://sub.example.com/u/2?token=a%2Fb&flag=1', name: 'My VPN', check: false })
+
+    ui.addSubscription = false
+    core.groups = []
+    send('poros://addsub/https://sub.example.com/u/1')
+    send('poros://invalid/should-not-be-shown')
+    await settle()
+    expect(ui.knownSubscription).toBe('')
+    expect(ui.addSubscription).toBe(false)
+    expect(ui.notice?.text).toBe('Не удалось распознать ссылку Poros.')
   })
 })

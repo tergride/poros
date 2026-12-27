@@ -1,3 +1,4 @@
+import { onScopeDispose, type Ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useAttempt } from '@/composables/useAttempt'
@@ -7,6 +8,7 @@ import { appControls } from '@/platform'
 import type { Group, Server, ServersAdded } from '@/platform/core-types'
 import {
   GroupManual,
+  GroupSubscription,
   MethodGroupsAdd,
   MethodServersAdd,
   MethodServersClearResults,
@@ -18,9 +20,41 @@ import {
   MethodServersRemove,
   MethodServersResetTraffic,
   MethodServersResolve,
+  MethodSubscriptionsReveal,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { type ProfileTarget, useUiStore } from '@/stores/ui'
+
+export function hasSubscriptionLink(group: Group | null | undefined): boolean {
+  return group?.kind === GroupSubscription && !!group.host && !group.need?.includes('url')
+}
+
+export function useCopySubscription(selected?: Readonly<Ref<Group | null>>) {
+  const core = useCoreStore()
+  const ui = useUiStore()
+  const attempt = useAttempt()
+  const { t } = useI18n()
+  let request = 0
+  const cancel = () => { request++ }
+  if (selected) watch(selected, cancel, { flush: 'sync' })
+  onScopeDispose(cancel)
+
+  return (group: Group) => attempt(async () => {
+    const before = ++request
+    const generation = core.generation
+    const current = () => before === request && core.ready && core.generation === generation &&
+      (!selected || selected.value === group) && core.groups.includes(group) && hasSubscriptionLink(group)
+    if (!current()) return
+    try {
+      const { url } = await core.core().call(MethodSubscriptionsReveal, { id: group.id })
+      if (!current() || !url) return
+      await appControls.copy(url)
+      if (current()) ui.notice = { tone: 'info', text: t('list.copied') }
+    } catch (error) {
+      if (current()) throw error
+    }
+  })
+}
 
 /** What the profiles of the advanced mode do with the selected rows: links, copies, moves, tests and their results. */
 export function useProfileActions() {

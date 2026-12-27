@@ -11,6 +11,7 @@ import SubscriptionLink from '@/components/main/SubscriptionLink.vue'
 import { Button, Dialog, Input, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
+import { useCopySubscription } from '@/composables/useProfileActions'
 import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
 import { appControls } from '@/platform'
 import type { Group } from '@/platform/core-types'
@@ -25,6 +26,7 @@ const core = useCoreStore()
 const ui = useUiStore()
 const connect = useConnect()
 const { updateGroup } = useSubscriptionUpdates()
+const copyLink = useCopySubscription()
 const attempt = useAttempt()
 const { t } = useI18n()
 
@@ -42,13 +44,6 @@ const groups = computed(() => {
 
 // The site or the support of a provider, in the browser.
 const openUrl = (url: string) => attempt(() => appControls.openUrl(url))
-
-function copyLink(subscription: Group): Promise<void> {
-  return attempt(async () => {
-    await appControls.copy(subscription.url)
-    ui.notice = { tone: 'info', text: t('list.copied') }
-  })
-}
 
 const renaming = ref<Group | null>(null)
 const newName = ref('')

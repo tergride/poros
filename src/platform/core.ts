@@ -83,6 +83,7 @@ import type {
   SettingsReveal,
   SettingsView,
   WARPDevice,
+  SubscriptionLink,
   SubscriptionUpdate,
   Traffic,
   UpdateState,
@@ -188,6 +189,7 @@ import {
   MethodSettingsReveal,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
+  MethodSubscriptionsReveal,
   MethodSubscriptionsUpdate,
   MethodUpdatesCheck,
   MethodUpdatesState,
@@ -214,6 +216,7 @@ export interface CoreMethods {
   [MethodGroupsRename]: { params: RenameGroup; result: Group }
   [MethodGroupsRemove]: { params: ByID; result: null }
   [MethodSubscriptionsAdd]: { params: AddSubscription; result: SubscriptionUpdate }
+  [MethodSubscriptionsReveal]: { params: ByID; result: SubscriptionLink }
   [MethodSubscriptionsUpdate]: { params: ByID; result: SubscriptionUpdate }
   [MethodServersList]: { params: ServersQuery; result: Server[] }
   [MethodServersAdd]: { params: AddServers; result: ServersAdded }

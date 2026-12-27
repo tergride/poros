@@ -37,20 +37,18 @@ type groupRecord struct {
 func (r groupRecord) manual() bool { return r.Kind == GroupManual }
 
 func (r groupRecord) view() Group {
-	name := r.Name
-	if name == "" {
-		name = r.Info.Title
-	}
-	if name == "" {
+	var host string
+	if r.URL != "" {
 		if parsed, err := url.Parse(r.URL); err == nil {
-			name = parsed.Hostname()
+			host = parsed.Hostname()
 		}
 	}
+	name := cmp.Or(r.Name, r.Info.Title, host)
 	return Group{
 		ID:         r.ID,
 		Kind:       r.Kind,
 		Name:       name,
-		URL:        r.URL,
+		Host:       host,
 		AddedAt:    r.AddedAt,
 		UpdatedAt:  r.UpdatedAt,
 		Servers:    r.Servers,

@@ -287,6 +287,7 @@ func contractMethods() map[string]contractMethod {
 			return AddSubscription{URL: f.provider + "?n=" + strconv.Itoa(f.r.IntN(1000))}
 		}},
 		MethodSubscriptionsUpdate: {params: ByID{}, onNet: true, base: func(f *contractFuzz) any { return ByID{ID: f.pickID(f.pool.subs)} }},
+		MethodSubscriptionsReveal: {params: ByID{}, base: byID(storeGroups)},
 		MethodServersList: {params: ServersQuery{}, base: func(f *contractFuzz) any {
 			return ServersQuery{GroupID: f.pickID(f.pool.storeGroups)}
 		}},

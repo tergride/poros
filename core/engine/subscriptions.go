@@ -90,9 +90,22 @@ func checkSubscriptionURL(link string) error {
 	return jsonrpc.Failed(ReasonInvalidURL, "a subscription link starts with http:// or https://")
 }
 
-func (e *Engine) hasURL(link string) bool {
+func (e *Engine) subscriptionID(link string) (string, error) {
 	list, err := e.groups()
-	return err == nil && slices.ContainsFunc(list, func(r groupRecord) bool { return r.URL == link })
+	if err != nil {
+		return "", err
+	}
+	for _, r := range list {
+		if r.Kind == GroupSubscription && r.URL == link {
+			return r.ID, nil
+		}
+	}
+	return "", nil
+}
+
+func (e *Engine) hasURL(link string) bool {
+	id, _ := e.subscriptionID(link)
+	return id != ""
 }
 
 // download fetches and reads a subscription as its group asks. Its errors leave out the URL, which carries the
@@ -169,6 +182,17 @@ func (e *Engine) subscription(id string) (groupRecord, error) {
 		return rec, jsonrpc.Failed(ReasonInvalidValue, "the group %q is no subscription", id)
 	}
 	return rec, nil
+}
+
+func (e *Engine) revealSubscription(p ByID) (SubscriptionLink, error) {
+	rec, err := e.subscription(p.ID)
+	if err != nil {
+		return SubscriptionLink{}, err
+	}
+	if len(rec.Lost) != 0 || rec.URL == "" {
+		return SubscriptionLink{}, jsonrpc.Failed(ReasonSecretsLost, "the subscription link is unavailable")
+	}
+	return SubscriptionLink{URL: rec.URL}, nil
 }
 
 // subscriptionLock serializes the updates of one subscription.

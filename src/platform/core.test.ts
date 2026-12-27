@@ -70,6 +70,7 @@ import {
   MethodSettingsReveal,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
+  MethodSubscriptionsReveal,
   MethodUpdatesCheck,
   MethodUpdatesState,
   MethodWARPRegister,
@@ -128,6 +129,10 @@ describe('the stub core', () => {
     expect(await reasonOf(core.call(MethodSubscriptionsAdd, { url: 'vless://id@example.com:443', name: '' }))).toBe(ReasonSingleServer)
     const { group: sub, added } = await core.call(MethodSubscriptionsAdd, { url: ' https://sub.example.com/u/1 ', name: '' })
     expect(sub.name).toBe('sub.example.com')
+    expect(sub.host).toBe('sub.example.com')
+    expect(sub).not.toHaveProperty('url')
+    expect(JSON.stringify(changes.mock.calls)).not.toContain('/u/1')
+    expect(await core.call(MethodSubscriptionsReveal, { id: sub.id })).toEqual({ url: 'https://sub.example.com/u/1' })
     expect(await reasonOf(core.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' }))).toBe(ReasonDuplicate)
     expect(await core.call(MethodGroupsList)).toEqual([sub])
     const servers = await core.call(MethodServersList, { groupId: sub.id })
@@ -207,7 +212,9 @@ ${vless('se.example.com', 'Sweden')}` })
     const settings = { ...group.settings, serverAddress: '104.16.1.1', test: true, sortByLatency: true }
     const configured = await core.call(MethodGroupsConfigure, { id: group.id, url: '', settings })
     expect(configured.settings).toEqual(settings)
-    expect(configured.url).toBe(group.url)
+    expect(configured.host).toBe(group.host)
+    expect(configured).not.toHaveProperty('url')
+    expect(await core.call(MethodSubscriptionsReveal, { id: group.id })).toEqual({ url: 'https://sub.example.com/u/1' })
     const unsorted = { ...settings, test: false }
     expect(await reasonOf(core.call(MethodGroupsConfigure, { id: group.id, url: '', settings: unsorted }))).toBe(ReasonInvalidValue)
   })

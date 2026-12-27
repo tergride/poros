@@ -180,6 +180,7 @@ func (e *Engine) catalogHandlers() map[string]jsonrpc.Handler {
 		MethodGroupsConfigure:     withParams(e.ConfigureGroup),
 		MethodSubscriptionsAdd:    withContext(e.AddSubscription),
 		MethodSubscriptionsUpdate: withContext(func(ctx context.Context, p ByID) (SubscriptionUpdate, error) { return e.UpdateSubscription(ctx, p.ID) }),
+		MethodSubscriptionsReveal: withParams(e.revealSubscription),
 		MethodServersList:         withParams(e.Servers),
 		MethodServersAdd:          withParams(e.AddServers),
 		MethodServersGet:          withParams(e.Server),
@@ -194,7 +195,7 @@ func (e *Engine) catalogHandlers() map[string]jsonrpc.Handler {
 			return ServerForms{Forms: profile.Forms(), New: profile.NewProfiles()}, nil
 		}),
 		MethodServersCheck: withParams(e.CheckServer),
-		MethodLinksParse:   withParams(e.ParseLink),
+		MethodLinksParse:   withParams(e.linkView),
 		MethodServersClean: withParams(e.CleanServers),
 	}
 }

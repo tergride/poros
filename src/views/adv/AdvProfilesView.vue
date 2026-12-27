@@ -45,7 +45,7 @@ import { Button, ContextMenu, ContextMenuItem, ContextMenuSeparator, Dialog, Fla
 import { useAttempt } from '@/composables/useAttempt'
 import { useClock } from '@/composables/useClock'
 import { useConnect } from '@/composables/useConnect'
-import { useProfileActions } from '@/composables/useProfileActions'
+import { useCopySubscription, useProfileActions } from '@/composables/useProfileActions'
 import { useScanScreen } from '@/composables/useScanScreen'
 import { useSelection } from '@/composables/useSelection'
 import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
@@ -73,6 +73,7 @@ const now = useClock(60_000)
 
 const groupId = ref('')
 const group = computed<Group | null>(() => core.groups.find((g) => g.id === groupId.value) ?? core.groups[0] ?? null)
+const copyLink = useCopySubscription(group)
 watch(
   () => core.groups.map((g) => g.id),
   (ids) => {
@@ -147,14 +148,7 @@ const updatedText = computed(() => {
   const g = group.value
   if (!g || g.kind === GroupManual) return t('profiles.manualText')
   if (needsLink(g)) return t('profiles.needsLink')
-  const host = (() => {
-    try {
-      return new URL(g.url).hostname
-    } catch {
-      return g.url
-    }
-  })()
-  return g.updatedAt ? `${host} · ${t('profiles.updated', { when: formatAgo(g.updatedAt, now.value, locale.value) })}` : host
+  return g.updatedAt ? `${g.host} · ${t('profiles.updated', { when: formatAgo(g.updatedAt, now.value, locale.value) })}` : g.host
 })
 
 const updating = computed(() => ui.updatingGroups.has(group.value?.id ?? ''))
@@ -374,7 +368,7 @@ async function importEntered(): Promise<void> {
                 <MenuItem v-if="lost" @select="ui.linkAgain = group!.id"><KeyRound />{{ t('list.linkAgain') }}</MenuItem>
                 <MenuItem v-else-if="!manual" :disabled="updating" @select="updateGroup(group)"><RefreshCw />{{ t('profiles.update') }}</MenuItem>
                 <MenuItem @select="attempt(() => core.testServers(group!.id))"><Gauge />{{ t('list.test') }}</MenuItem>
-                <MenuItem v-if="!manual && !lost" @select="actions.copyText(group!.url)"><Copy />{{ t('list.copyLink') }}</MenuItem>
+                <MenuItem v-if="!manual && !lost" @select="copyLink(group!)"><Copy />{{ t('list.copyLink') }}</MenuItem>
                 <MenuItem @select="editing = group"><SquarePen />{{ t('profiles.editGroupMenu') }}</MenuItem>
                 <template v-if="webPage || support">
                   <MenuSeparator />

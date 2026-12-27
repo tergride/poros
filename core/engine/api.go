@@ -302,8 +302,8 @@ type Group struct {
 	Kind string `json:"kind"`
 	// Name is the user's name for it; a subscription without one has the provider's title, else the host of the URL.
 	Name string `json:"name"`
-	// URL is a subscription's link, "" for a group of the user's.
-	URL string `json:"url"`
+	// Host identifies a subscription's provider without its credentials, path or query.
+	Host string `json:"host"`
 	// AddedAt, UpdatedAt and Expire are Unix milliseconds. UpdatedAt is the last update of a subscription that
 	// worked, Expire 0 is no end date.
 	AddedAt   int64 `json:"addedAt"`
@@ -1008,9 +1008,11 @@ type OutsideLink struct {
 type LinkInfo struct {
 	// Kind is subscription, preset or server.
 	Kind string `json:"kind"`
-	// URL and Name are the subscription a subscription link adds; Name may be empty.
-	URL  string `json:"url"`
-	Name string `json:"name"`
+	// A known subscription is identified by GroupID instead of repeating its URL.
+	// A new link supplies its URL and optional name to prefill the add dialog.
+	GroupID string `json:"groupId,omitempty"`
+	URL     string `json:"url"`
+	Name    string `json:"name"`
 	// Preset is the copy a preset link adds.
 	Preset *PresetCopy `json:"preset,omitempty"`
 	// Server is the server a server link adds, without an ID or a group yet; servers.add takes the link itself.
@@ -1119,6 +1121,11 @@ const (
 type MoveServers struct {
 	IDs     []string `json:"ids"`
 	GroupID string   `json:"groupId"`
+}
+
+// SubscriptionLink is returned only for an explicit copy or reveal.
+type SubscriptionLink struct {
+	URL string `json:"url"`
 }
 
 // AddSubscription asks to add a subscription. An empty name takes the provider's title or the host of the URL.
@@ -1480,6 +1487,8 @@ const (
 	MethodGroupsConfigure     = "groups.configure"
 	MethodSubscriptionsAdd    = "subscriptions.add"
 	MethodSubscriptionsUpdate = "subscriptions.update"
+	// MethodSubscriptionsReveal reads the saved link of one subscription.
+	MethodSubscriptionsReveal = "subscriptions.reveal"
 	MethodServersList         = "servers.list"
 	// MethodServersAdd adds the servers of a text to a group of the user's.
 	MethodServersAdd = "servers.add"

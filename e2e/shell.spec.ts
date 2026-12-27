@@ -179,6 +179,24 @@ test('a legacy backup replaces Always with While connected and explains the chan
   await expect(page.getByTestId('wizard-mode-simple')).toHaveCount(0)
 })
 
+test('copying a subscription on either screen leaves its address hidden', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await throughWizard(page)
+  const subscription = 'https://sub.example.com/u/8f3a2c'
+  for (const actions of ['Действия с подпиской', 'Действия с группой']) {
+    await page.evaluate(() => navigator.clipboard.writeText(''))
+    await page.getByRole('button', { name: actions }).click()
+    await page.getByRole('menuitem', { name: 'Скопировать ссылку', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(subscription)
+    await expect(page.locator('body')).not.toContainText('/u/8f3a2c')
+    if (actions === 'Действия с подпиской') {
+      await page.getByRole('button', { name: 'Меню' }).click()
+      await page.getByTestId('segment-advanced').click()
+      await expect(page.getByTestId('profiles-table')).toBeVisible()
+    }
+  }
+})
+
 test('the message, the site and the support of a provider show with its subscription in both modes', async ({ page }) => {
   await throughWizard(page)
   // A backup of this Poros with what a provider sends: a message, its site, and a support address that is no web page.

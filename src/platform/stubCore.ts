@@ -146,6 +146,7 @@ import {
   SecretWireGuard,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
+  MethodSubscriptionsReveal,
   MethodSubscriptionsUpdate,
   MethodUpdatesCheck,
   MethodUpdatesState,
@@ -307,6 +308,8 @@ const presetLinkPrefix = 'poros://route/'
 
 const backupParts = ['profiles', 'routing', 'settings', 'otp']
 
+type StoredGroup = Omit<Group, 'host'> & { url: string }
+
 /** A backup as the stub writes it: as the core's, but servers with their profiles side by side. */
 interface StubBackup {
   kind: string
@@ -314,7 +317,7 @@ interface StubBackup {
   version: string
   created: number
   parts: string[]
-  groups?: Group[]
+  groups?: StoredGroup[]
   servers?: { server: Server; profile: Profile }[]
   presets?: PresetCopy[]
   endpoints?: EndpointEntry[]
@@ -634,7 +637,7 @@ function parseOutsideLink(link: string): LinkInfo {
  */
 export function createStubCore(): CoreClient {
   let settings = { ...defaultSettings }
-  let groups: Group[] = []
+  let groups: StoredGroup[] = []
   let servers: Server[] = []
   // The whole profile of each server, for servers.get; subscriptions bring theirs from stubServers.
   const profiles = new Map<string, Profile>()
@@ -679,10 +682,15 @@ export function createStubCore(): CoreClient {
     return parts
   }
   // As core/engine/groups.go: subscriptions first, each kind in the order it was added; each counts its servers.
+  const groupView = ({ url, ...group }: StoredGroup): Group => ({
+    ...group,
+    host: url ? subscriptionHost(url) : '',
+    servers: servers.filter((s) => s.groupId === group.id).length,
+  })
   const groupList = (): Group[] =>
     [...groups]
       .sort((a, b) => Number(a.kind === GroupManual) - Number(b.kind === GroupManual) || a.addedAt - b.addedAt)
-      .map((g) => ({ ...g, servers: servers.filter((s) => s.groupId === g.id).length }))
+      .map(groupView)
   const changed = (...ids: string[]) => {
     emit(EventGroupsChanged, groupList())
     for (const groupId of ids) emit(EventServersChanged, { groupId })
@@ -697,7 +705,7 @@ export function createStubCore(): CoreClient {
     if (group.kind !== GroupManual) throw failed(ReasonNotManual, `servers go only to a group of the user's, and "${id}" is a subscription`)
     return group
   }
-  const newGroup = (name: string): Group => ({
+  const newGroup = (name: string): StoredGroup => ({
     id: String(nextId++),
     kind: GroupManual,
     name,
@@ -891,8 +899,8 @@ export function createStubCore(): CoreClient {
     }, 0)
     return { ...connection }
   }
-  const noChanges = (group: Group): SubscriptionUpdate => ({
-    group: groupList().find((g) => g.id === group.id) ?? { ...group },
+  const noChanges = (group: StoredGroup): SubscriptionUpdate => ({
+    group: groupView(group),
     added: 0,
     removed: 0,
     changed: 0,
@@ -977,13 +985,20 @@ export function createStubCore(): CoreClient {
     try {
       const parsed = new URL(link)
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error()
-      return parsed.hostname
+      return parsed.hostname.replace(/^\[|\]$/g, '')
     } catch {
       if (/^[a-z][a-z0-9+.-]*:\/\/\S/i.test(link)) {
         throw failed(ReasonSingleServer, 'this is a link to one server, not a subscription')
       }
       throw failed(ReasonInvalidURL, 'a subscription link starts with http:// or https://')
     }
+  }
+
+  function subscription(id: string): StoredGroup {
+    const group = find(id)
+    if (group.kind === GroupManual) throw failed(ReasonInvalidValue, 'the group is not a subscription')
+    if (group.need?.length || !group.url) throw failed(ReasonSecretsLost, 'the subscription link is unavailable')
+    return group
   }
 
   const methods: { [M in CoreMethod]: (params: CoreMethods[M]['params']) => CoreMethods[M]['result'] } = {
@@ -1082,7 +1097,7 @@ export function createStubCore(): CoreClient {
       const host = subscriptionHost(link)
       if (groups.some((g) => g.url === link)) throw failed(ReasonDuplicate, 'this subscription is already added')
       const now = Date.now()
-      const sub: Group = {
+      const sub: StoredGroup = {
         ...newGroup(name.trim() || host),
         kind: GroupSubscription,
         url: link,
@@ -1100,10 +1115,9 @@ export function createStubCore(): CoreClient {
       changed(sub.id)
       return { ...noChanges(sub), added: added.length, addedNames: added.map((s) => s.name) }
     },
+    [MethodSubscriptionsReveal]: ({ id }) => ({ url: subscription(id).url }),
     [MethodSubscriptionsUpdate]: ({ id }) => {
-      const group = find(id)
-      if (group.kind === GroupManual) throw failed(ReasonInvalidValue, `the group "${id}" is no subscription`)
-      if (group.need?.length) throw failed(ReasonSecretsLost, 'the link of the subscription was saved on another computer, and it cannot be read here')
+      const group = subscription(id)
       const sub = { ...group, updatedAt: Date.now() }
       groups = groups.map((g) => (g.id === id ? sub : g))
       // The provider brings its servers whole, their secrets with them.
@@ -1128,7 +1142,7 @@ export function createStubCore(): CoreClient {
       const found = read.filter((p): p is Profile => p !== null)
       if (found.length === 0) throw failed(ReasonNoServers, 'the text holds no servers')
       if (!groupId && !newName.trim()) throw failed(ReasonInvalidValue, 'a group needs a name')
-      let group: Group
+      let group: StoredGroup
       if (groupId) group = manual(groupId)
       else {
         group = newGroup(newName.trim())
@@ -1330,7 +1344,12 @@ export function createStubCore(): CoreClient {
     [MethodPresetsWriteLists]: (rules) => writeLists(rules),
     [MethodPresetsReadLists]: (input) => readLists(input),
     [MethodProgramsRunning]: () => stubRunningPrograms(),
-    [MethodLinksParse]: ({ link }) => parseOutsideLink(link),
+    [MethodLinksParse]: ({ link }) => {
+      const info = parseOutsideLink(link)
+      if (info.kind !== LinkSubscription) return info
+      const known = groups.find((group) => group.kind === GroupSubscription && group.url === info.url)
+      return known ? { ...info, url: '', groupId: known.id } : info
+    },
     [MethodOTPList]: () => otp.list(),
     [MethodOTPGet]: ({ id }) => otp.get(id),
     [MethodOTPParse]: ({ text }) => otp.parse(text),

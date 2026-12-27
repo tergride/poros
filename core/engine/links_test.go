@@ -3,8 +3,41 @@ package engine
 import (
 	"encoding/base64"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestLinksParseMatchesExactSubscription(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	e.client.Transport = feedTransport{"/sub": []byte(vless("edge.example", "Edge"))}
+	const base = "https://provider.invalid/sub?token="
+	ids := map[string]string{}
+	for _, token := range []string{"first-secret", "second-secret"} {
+		added, err := e.AddSubscription(t.Context(), AddSubscription{URL: base + token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[token] = added.Group.ID
+	}
+	parse := e.Handlers()[MethodLinksParse]
+	for token, id := range ids {
+		link := base + token
+		input := OutsideLink{Link: "poros://addsub/" + base64.RawURLEncoding.EncodeToString([]byte(link))}
+		got, err := parse(t.Context(), []byte(jsonText(t, input)))
+		if err != nil || got != (LinkInfo{Kind: LinkSubscription, GroupID: id}) || strings.Contains(jsonText(t, got), token) {
+			t.Fatal("a known link must identify only its exact subscription")
+		}
+		if original, err := e.ParseLink(input); err != nil || original.URL != link {
+			t.Fatal("the internal parser must keep the original link for mobile imports")
+		}
+		checkSubscriptionReveal(t, e, id, link, "")
+	}
+	input := OutsideLink{Link: "poros://addsub/" + base + "new-secret#Work"}
+	got, err := parse(t.Context(), []byte(jsonText(t, input)))
+	if err != nil || got != (LinkInfo{Kind: LinkSubscription, URL: base + "new-secret", Name: "Work"}) {
+		t.Fatal("a new link on the same host must remain available for import")
+	}
+}
 
 func TestOutsideLinks(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))

@@ -426,9 +426,9 @@ export interface Group {
    */
   name: string;
   /**
-   * URL is a subscription's link, "" for a group of the user's.
+   * Host identifies a subscription's provider without its credentials, path or query.
    */
-  url: string;
+  host: string;
   /**
    * AddedAt, UpdatedAt and Expire are Unix milliseconds. UpdatedAt is the last update of a subscription that
    * worked, Expire 0 is no end date.
@@ -1465,8 +1465,10 @@ export interface LinkInfo {
    */
   kind: string;
   /**
-   * URL and Name are the subscription a subscription link adds; Name may be empty.
+   * A known subscription is identified by GroupID instead of repeating its URL.
+   * A new link supplies its URL and optional name to prefill the add dialog.
    */
+  groupId?: string;
   url: string;
   name: string;
   /**
@@ -1618,6 +1620,12 @@ export const CoreXray = "xray";
 export interface MoveServers {
   ids: string[];
   groupId: string;
+}
+/**
+ * SubscriptionLink is returned only for an explicit copy or reveal.
+ */
+export interface SubscriptionLink {
+  url: string;
 }
 /**
  * AddSubscription asks to add a subscription. An empty name takes the provider's title or the host of the URL.
@@ -2170,6 +2178,10 @@ export const MethodSubscriptionsAdd = "subscriptions.add";
  * Methods the core answers.
  */
 export const MethodSubscriptionsUpdate = "subscriptions.update";
+/**
+ * MethodSubscriptionsReveal reads the saved link of one subscription.
+ */
+export const MethodSubscriptionsReveal = "subscriptions.reveal";
 /**
  * Methods the core answers.
  */

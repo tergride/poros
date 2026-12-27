@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { Pencil } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { Eye, EyeOff, Pencil } from '@lucide/vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import NoteText from '@/components/settings/NoteText.vue'
 import { Banner, Button, Checkbox, Dialog, Input, Select, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui'
-import { useProfileActions } from '@/composables/useProfileActions'
+import { hasSubscriptionLink, useProfileActions } from '@/composables/useProfileActions'
 import { useReason } from '@/composables/useReason'
 import type { Group, GroupSettings } from '@/platform/core-types'
-import { GroupManual, MethodGroupsConfigure } from '@/platform/core-types'
+import { GroupManual, MethodGroupsConfigure, MethodSubscriptionsReveal } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // A group as a whole: its name and link, the proxies around its servers, how a subscription asks and updates.
@@ -25,17 +25,68 @@ const frequency = ref('')
 const customHours = ref('12')
 const tab = ref('base')
 const name = ref('')
-const url = ref('')
 const settings = ref<GroupSettings | null>(null)
 const failure = ref('')
 const saving = ref(false)
+
+// Viewing the saved link must not turn it into a replacement on Save.
+const subscription = computed(() => core.groups.find((group) => group.id === props.group?.id))
+const canReveal = computed(() => core.ready && hasSubscriptionLink(props.group) && hasSubscriptionLink(subscription.value))
+const draft = ref('')
+const revealed = ref('')
+const shown = ref(false)
+const loading = ref(false)
+const replacement = computed(() => draft.value.trim() === revealed.value ? '' : draft.value.trim())
+let request = 0
+
+function hideUrl(): void {
+  request++
+  shown.value = loading.value = false
+  if (!replacement.value) draft.value = ''
+  revealed.value = ''
+}
+watch([subscription, canReveal, () => core.generation], hideUrl, { flush: 'sync' })
+onBeforeUnmount(hideUrl)
+
+function editUrl(value: string): void {
+  if (loading.value || !value) hideUrl()
+  draft.value = value
+}
+
+async function toggleUrl(): Promise<void> {
+  if (shown.value) return hideUrl()
+  if (!canReveal.value || !props.group || loading.value) return
+  if (draft.value) {
+    shown.value = true
+    return
+  }
+  const before = ++request
+  loading.value = true
+  failure.value = ''
+  try {
+    const { url } = await core.core().call(MethodSubscriptionsReveal, { id: props.group.id })
+    if (before !== request) return
+    revealed.value = url
+    shown.value = true
+  } catch (error) {
+    if (before === request) failure.value = reason(error)
+  } finally {
+    if (before === request) loading.value = false
+  }
+}
+
 watch(
   () => props.group,
   (group) => {
-    if (!group) return
+    hideUrl()
+    draft.value = ''
+    saving.value = false
+    if (!group) {
+      settings.value = null
+      return
+    }
     tab.value = 'base'
     name.value = group.name
-    url.value = group.url
     settings.value = { ...group.settings }
     const { update, updateHours } = group.settings
     frequency.value = update !== 'hours' ? update : fixedHours.includes(updateHours) ? String(updateHours) : 'custom'
@@ -98,6 +149,9 @@ async function save(): Promise<void> {
   const group = props.group
   const next = settings.value
   if (!group || !next || !canSave.value) return
+  const generation = core.generation
+  const url = manual.value ? '' : replacement.value
+  const current = () => settings.value === next && generation === core.generation && url === replacement.value
   saving.value = true
   failure.value = ''
   try {
@@ -108,14 +162,14 @@ async function save(): Promise<void> {
     await core.core().call(MethodGroupsConfigure, {
       id: group.id,
       ...(name.value.trim() !== group.name && { name: name.value.trim() }),
-      url: manual.value ? '' : url.value.trim(),
+      url,
       settings: sent,
     })
-    emit('close')
+    if (current()) emit('close')
   } catch (error) {
-    failure.value = reason(error)
+    if (current()) failure.value = reason(error)
   } finally {
-    saving.value = false
+    if (settings.value === next) saving.value = false
   }
 }
 
@@ -128,7 +182,7 @@ const canSave = computed(() => {
 const changed = () => {
   const group = props.group
   if (!group || !settings.value) return false
-  return name.value.trim() !== group.name || (!manual.value && url.value.trim() !== group.url) || JSON.stringify(settings.value) !== JSON.stringify(group.settings)
+  return name.value.trim() !== group.name || !!replacement.value || JSON.stringify(settings.value) !== JSON.stringify(group.settings)
 }
 </script>
 
@@ -157,10 +211,35 @@ const changed = () => {
             <span class="text-xs text-t3">{{ t('groupEditor.name') }}</span>
             <Input v-model="name" data-testid="group-name" />
           </label>
-          <label v-if="!manual" class="col-span-2 grid gap-1.5">
-            <span class="text-xs text-t3">{{ t('groupEditor.url') }}</span>
-            <Input v-model="url" class="font-mono" data-testid="group-url" />
-          </label>
+          <div v-if="!manual" class="col-span-2 grid gap-1.5">
+            <label for="group-url" class="text-xs text-t3">{{ t('groupEditor.url') }}</label>
+            <div class="relative">
+              <Input
+                id="group-url"
+                :model-value="draft || revealed"
+                :type="shown || !hasSubscriptionLink(group) ? 'text' : 'password'"
+                :placeholder="group?.host"
+                :class="['font-mono', canReveal && 'pr-9']"
+                autocomplete="new-password"
+                spellcheck="false"
+                data-testid="group-url"
+                @update:model-value="editUrl"
+              />
+              <Button
+                v-if="canReveal"
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                class="absolute inset-y-0 right-[3px] my-auto"
+                :disabled="loading"
+                :aria-label="t(shown ? 'profileEditor.hide' : 'profileEditor.show')"
+                data-testid="group-url-show"
+                @click="toggleUrl"
+              >
+                <EyeOff v-if="shown" /><Eye v-else />
+              </Button>
+            </div>
+          </div>
           <label class="grid gap-1.5">
             <span class="text-xs text-t3">{{ t('groupEditor.front') }}</span>
             <Select v-model="settings.frontProxy" :options="proxies" :aria-label="t('groupEditor.front')" />

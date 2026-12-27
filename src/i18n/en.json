@@ -1481,7 +1481,8 @@
     "perSecond": "{value}/s"
   },
   "links": {
-    "unknown": "Poros does not know this link: {link}"
+    "unknown": "Poros could not recognize this link.",
+    "removed": "This subscription is no longer available. Open the link again."
   },
   "mode": {
     "simple": "Simple mode",

@@ -67,6 +67,20 @@ func vlessPath(host, name, path string) string {
 	return "vless://" + testUUID + "@" + host + ":443?security=tls&type=ws&path=" + url.QueryEscape(path) + "#" + url.PathEscape(name)
 }
 
+func checkSubscriptionReveal(t *testing.T, e *Engine, id, want, wantReason string) {
+	t.Helper()
+	got, err := e.Handlers()[MethodSubscriptionsReveal](t.Context(), []byte(jsonText(t, ByID{ID: id})))
+	if wantReason != "" {
+		if reason(err) != wantReason {
+			t.Fatalf("expected subscription reveal to fail with %s, got %v", wantReason, err)
+		}
+		return
+	}
+	if err != nil || jsonText(t, got) != jsonText(t, map[string]string{"url": want}) {
+		t.Fatalf("subscription reveal did not return the original link: %v", err)
+	}
+}
+
 func TestAddSubscriptionRejectsLinks(t *testing.T) {
 	e, events := openTest(t, tempDir(t))
 	for link, want := range map[string]string{
@@ -109,10 +123,12 @@ func TestAddSubscription(t *testing.T) {
 		t.Fatalf("AddSubscription: %v", err)
 	}
 	sub := update.Group
-	if sub.Name != "Основная подписка" || sub.URL != p.url || sub.Servers != 2 || sub.Skipped != 3 || sub.UpdatedAt == 0 ||
+	parsed, _ := url.Parse(p.url)
+	if sub.Name != "Основная подписка" || sub.Host != parsed.Hostname() || sub.Servers != 2 || sub.Skipped != 3 || sub.UpdatedAt == 0 ||
 		sub.Upload != 100 || sub.Download != 200 || sub.Total != 1000 || sub.Expire != 1765497600000 || sub.Error != "" {
 		t.Fatalf("subscription %+v", sub)
 	}
+	checkSubscriptionReveal(t, e, sub.ID, p.url, "")
 	if update.Added != 2 || update.Removed != 0 || update.Changed != 0 ||
 		!reflect.DeepEqual(update.AddedNames, []string{"🇩🇪 Germany", "🇳🇱 Netherlands"}) {
 		t.Fatalf("changes %+v", update)
@@ -161,6 +177,64 @@ func TestAddSubscription(t *testing.T) {
 	list, _ := e.Groups()
 	if len(list) != 2 || list[0].ID != sub.ID || list[1].ID != named.Group.ID {
 		t.Fatalf("subscriptions keep the order they were added in: %+v", list)
+	}
+}
+
+func TestSubscriptionViewAndReveal(t *testing.T) {
+	e, events := openTest(t, tempDir(t))
+	const link = "https://demo:test-pass@provider.invalid:8443/path-secret?token=query-secret"
+	feed := feedTransport{"/path-secret": []byte(vless("one.example", "One"))}
+	e.client.Transport = auditTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != link {
+			t.Error("the provider request lost part of the subscription link")
+		}
+		return feed.RoundTrip(r)
+	})
+	check := func(method string, value any) {
+		t.Helper()
+		text := jsonText(t, value)
+		for _, private := range []string{`"url":`, "test-pass", "path-secret", "query-secret"} {
+			if strings.Contains(text, private) {
+				t.Fatalf("%s exposed a subscription link", method)
+			}
+		}
+	}
+	h := e.Handlers()
+	call := func(method string, params any) any {
+		t.Helper()
+		got, err := h[method](t.Context(), []byte(jsonText(t, params)))
+		if err != nil {
+			t.Fatalf("%s failed: %v", method, err)
+		}
+		check(method, got)
+		return got
+	}
+	manual := call(MethodGroupsAdd, AddGroup{Name: "Local"}).(Group)
+	added := call(MethodSubscriptionsAdd, AddSubscription{URL: link}).(SubscriptionUpdate)
+	if manual.Host != "" || added.Group.Host != "provider.invalid" {
+		t.Fatal("expected only the subscription hostname")
+	}
+	name := "Renamed"
+	call(MethodGroupsConfigure, ConfigureGroup{ID: added.Group.ID, Name: &name})
+	feed["/path-secret"] = []byte(vless("two.example", "Two"))
+	updated := call(MethodSubscriptionsUpdate, ByID{ID: added.Group.ID}).(SubscriptionUpdate)
+	if updated.Group.Host != added.Group.Host || updated.Group.Name != name || updated.Added != 1 || updated.Removed != 1 {
+		t.Fatal("the subscription did not refresh using its saved link")
+	}
+	list := call(MethodGroupsList, nil).([]Group)
+	if len(list) != 2 || list[0].Host != added.Group.Host || list[1].Host != "" {
+		t.Fatal("incorrect hostnames in the group list")
+	}
+	checkSubscriptionReveal(t, e, added.Group.ID, link, "")
+	checkSubscriptionReveal(t, e, "missing", "", ReasonNotFound)
+	checkSubscriptionReveal(t, e, manual.ID, "", ReasonInvalidValue)
+	lost := groupRecord{ID: newID(), Kind: GroupSubscription, Lost: []string{"url"}}
+	if err := e.storeGroup(lost, []serverRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	checkSubscriptionReveal(t, e, lost.ID, "", ReasonSecretsLost)
+	for _, ev := range *events {
+		check(ev.method, ev.params)
 	}
 }
 
