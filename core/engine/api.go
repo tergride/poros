@@ -14,9 +14,16 @@ type AppInfo struct {
 	ResumeServer       string `json:"resumeServer,omitempty"`
 	KillSwitchMigrated bool   `json:"killSwitchMigrated,omitempty"`
 	// Capabilities belong to this session, independently of saved settings.
-	Elevated     bool `json:"elevated"`
-	CanElevate   bool `json:"canElevate"`
-	TunSupported bool `json:"tunSupported"`
+	Elevated bool `json:"elevated"`
+	// CanElevate describes the shell action, independently of what TUN needs.
+	CanElevate              bool `json:"canElevate"`
+	TunSupported            bool `json:"tunSupported"`
+	TunRequiresElevation    bool `json:"tunRequiresElevation"`
+	TunStrictRouteSupported bool `json:"tunStrictRouteSupported"`
+	WindowsFirewallPrompt   bool `json:"windowsFirewallPrompt"`
+	SystemProxyWinInet      bool `json:"systemProxyWinInet"`
+	// NativeGuard means the core can manage the system block without a network helper.
+	NativeGuard bool `json:"nativeGuard"`
 	// HelperGuard means the optional TUN helper can provide the system block.
 	HelperGuard bool `json:"helperGuard"`
 	// PFReset is required or allowed on Mac, absent on other platforms.

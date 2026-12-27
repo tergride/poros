@@ -21,8 +21,19 @@ export interface AppInfo {
    * Capabilities belong to this session, independently of saved settings.
    */
   elevated: boolean;
+  /**
+   * CanElevate describes the shell action, independently of what TUN needs.
+   */
   canElevate: boolean;
   tunSupported: boolean;
+  tunRequiresElevation: boolean;
+  tunStrictRouteSupported: boolean;
+  windowsFirewallPrompt: boolean;
+  systemProxyWinInet: boolean;
+  /**
+   * NativeGuard means the core can manage the system block without a network helper.
+   */
+  nativeGuard: boolean;
   /**
    * HelperGuard means the optional TUN helper can provide the system block.
    */

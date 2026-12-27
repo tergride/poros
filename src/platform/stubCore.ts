@@ -1071,7 +1071,9 @@ export function createStubCore(): CoreClient {
     [MethodAppInfo]: () => ({
       killSwitchMigrated,
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated,
-      canElevate: true, tunSupported: true, helperGuard: false, networkHelper: '', systemProxySupported: true,
+      canElevate: true, tunSupported: true, tunRequiresElevation: true, tunStrictRouteSupported: true,
+      nativeGuard: true, helperGuard: false, networkHelper: '', systemProxySupported: true,
+      systemProxyWinInet: true, windowsFirewallPrompt: true,
       screenScanSupported: true, globalHotkeysSupported: true, urlSchemeSupported: true,
     }),
     [MethodAppAcknowledgeKillSwitch]: () => {

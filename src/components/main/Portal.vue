@@ -63,7 +63,7 @@ const hint = computed(() => {
 })
 const proxyAddress = computed(() => `${localProxyHost}:${core.proxyPort}`)
 // The WireGuard endpoint of sing-box makes Windows Firewall ask about PorosCore once; the VPN works whatever the answer.
-const wireGuard = computed(() => core.info?.canElevate && server.value?.protocol === TypeWireGuard)
+const wireGuard = computed(() => core.info?.windowsFirewallPrompt && server.value?.protocol === TypeWireGuard)
 </script>
 
 <template>
@@ -197,7 +197,7 @@ const wireGuard = computed(() => core.info?.canElevate && server.value?.protocol
       >
         <Switch v-model="tun" :disabled="!core.ready || (!tun && !core.info?.tunSupported)" data-testid="tun" />
         <b class="flex items-center gap-1.5 text-[13px] font-semibold">
-          TUN<ShieldAlert v-if="core.info?.canElevate && !core.status.elevated" class="size-3.5 text-warn" />
+          TUN<ShieldAlert v-if="core.info?.tunRequiresElevation && !core.status.elevated" class="size-3.5 text-warn" />
         </b>
       </label>
       <label

@@ -67,6 +67,17 @@ async function declining(core: ReturnType<typeof useCoreStore>, run: () => Promi
 describe('desktop capabilities', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
+  it('starts TUN without elevation when only other actions need administrator rights', async () => {
+    const core = await prepare({ tun: true })
+    core.info = { ...core.info!, canElevate: true, tunRequiresElevation: false, helperGuard: true, networkHelper: 'ready' }
+    const connect = useConnect()
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce(core.connection)
+    await connect.start()
+    expect(connect.adminOpen).toBe(false)
+    expect(call).toHaveBeenCalledWith(MethodConnectionStart)
+    call.mockRestore()
+  })
+
   it('keeps PF consent separate from TUN installation and connection settings', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     const connect = useConnect()

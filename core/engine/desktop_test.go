@@ -74,7 +74,8 @@ func TestUnavailableDesktopModes(t *testing.T) {
 	e, states := openConnectionTest(t)
 	// No desktop session. A stored request must not silently become a local-only connection.
 	e.sysProxy = &sysproxy.Proxy{}
-	if info := e.Info(); info.CanElevate || info.TunSupported || info.SystemProxySupported {
+	if info := e.Info(); info.CanElevate || info.TunSupported || info.SystemProxySupported ||
+		info.TunRequiresElevation || info.TunStrictRouteSupported || info.NativeGuard || info.WindowsFirewallPrompt || info.SystemProxyWinInet {
 		t.Fatal("unexpected capabilities without a network helper or proxy backend")
 	}
 	settings, err := e.Settings()

@@ -34,7 +34,7 @@ watch(
         <Checkbox v-model="tun" :disabled="!core.info?.tunSupported" />
         <span>
           <strong class="mb-0.5 flex items-center gap-1.5 font-medium">
-            TUN<ShieldAlert v-if="core.info?.canElevate && !core.status.elevated" class="size-3.5 text-warn" />
+            TUN<ShieldAlert v-if="core.info?.tunRequiresElevation && !core.status.elevated" class="size-3.5 text-warn" />
           </strong>
           <span class="text-xs text-t3">{{ t(core.info?.networkHelper ? 'helper.mode' : core.info?.tunSupported ? 'modes.tun' : 'modes.tunUnavailable') }}</span>
         </span>
@@ -43,7 +43,7 @@ watch(
         <Checkbox v-model="system" :disabled="!core.info?.systemProxySupported" />
         <span>
           <strong class="mb-0.5 block font-medium">System</strong>
-          <span class="text-xs text-t3">{{ t(!core.info?.systemProxySupported ? 'modes.systemUnavailable' : core.info.canElevate ? 'modes.system' : 'modes.desktopSystem') }}</span>
+          <span class="text-xs text-t3">{{ t(!core.info?.systemProxySupported ? 'modes.systemUnavailable' : core.info.systemProxyWinInet ? 'modes.system' : 'modes.desktopSystem') }}</span>
         </span>
       </label>
       <p class="text-xs text-t3">{{ t(core.info?.tunSupported ? 'modes.note' : 'modes.localNote') }}</p>

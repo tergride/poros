@@ -116,7 +116,7 @@ export const useConnect = defineStore('connect', () => {
   watch(
     () => core.connection,
     (state) => {
-      tunFailed.value = state.error === ReasonNeedsElevation && !!core.info?.canElevate
+      tunFailed.value = state.error === ReasonNeedsElevation && !!core.info?.tunRequiresElevation && core.info.canElevate
       spoofFailed.value = state.error === ReasonSpoofNeedsElevation && !!core.info?.canElevate
       if (state.state === ConnectionRunning && modesChosen.value) rememberModesAsked()
     },
@@ -138,7 +138,7 @@ export const useConnect = defineStore('connect', () => {
   /** What a start lacks rights for: only TUN, which the kill switch needs them for too. */
   function rightsNeeded(): RightsFor | null {
     const settings = core.settings
-    if (!settings || !core.info?.canElevate || core.status.elevated) return null
+    if (!settings || !core.info?.tunRequiresElevation || !core.info.canElevate || core.status.elevated) return null
     return settings.tun ? 'tun' : null
   }
 

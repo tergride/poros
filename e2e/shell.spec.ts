@@ -15,7 +15,11 @@ test('macOS requires explicit PF consent and marks the pending block', async ({ 
     const path = '/src/stores/core.ts'
     const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
     const core = useCoreStore()
-    core.info = { ...core.info!, canElevate: false, networkHelper: 'ready', pfReset: 'required' }
+    core.info = {
+      ...core.info!, canElevate: false, networkHelper: 'ready', pfReset: 'required',
+      tunRequiresElevation: false, tunStrictRouteSupported: false, nativeGuard: false,
+      windowsFirewallPrompt: false, systemProxyWinInet: false,
+    }
   })
   const toggle = page.getByTestId('pf-reset')
   await expect(toggle).not.toBeChecked()

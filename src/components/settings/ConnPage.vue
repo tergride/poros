@@ -43,7 +43,7 @@ const modes = computed(() => [
 const killSwitch = useSetting('killSwitch')
 const protectionHint = computed(() => {
   if (core.killSwitch.activating) return t('helper.pfActivating')
-  if (core.info?.canElevate) return t(`settings.conn.killSwitchHint.${killSwitch.value}`)
+  if (core.info?.nativeGuard) return t(`settings.conn.killSwitchHint.${killSwitch.value}`)
   if (!core.info?.networkHelper || !core.settings?.tun) return t('modes.proxyOnly')
   if (core.info.pfReset === 'required') return t('helper.pfRequired')
   if (!core.info.helperGuard) return t('helper.noGuard')
@@ -74,7 +74,7 @@ const protectionHint = computed(() => {
     <OptionRow
       :title="t('settings.conn.killSwitch')"
       :hint="protectionHint"
-      :note="core.info?.canElevate ? t('settings.conn.killSwitchNote') : core.info?.helperGuard && core.settings?.tun ? t('helper.guardNote') : undefined"
+      :note="core.info?.nativeGuard ? t('settings.conn.killSwitchNote') : core.info?.helperGuard && core.settings?.tun ? t('helper.guardNote') : undefined"
       data-testid="kill-switch"
     >
       <Segmented v-if="!core.info?.networkHelper || !core.settings?.tun || core.info.helperGuard" v-model="killSwitch" :disabled="core.killSwitch.activating || (core.info?.helperGuard && core.connection.tun)" :options="modes" :aria-label="t('settings.conn.killSwitch')" />
@@ -82,7 +82,7 @@ const protectionHint = computed(() => {
     <OptionRow :title="t('settings.conn.proxy')" :hint="t('settings.conn.proxyHint', { address: `${localProxyHost}:${core.proxyPort}` })">
       <Button size="sm" data-testid="conn-proxy" @click="ui.proxy = true">{{ t('settings.conn.proxyShow') }}</Button>
     </OptionRow>
-    <OptionRow :title="t('settings.conn.allowLan')" :hint="t(core.info?.canElevate ? 'settings.conn.allowLanHint' : 'settings.conn.desktopAllowLanHint')"><Switch v-model="allowLan" data-testid="allow-lan" /></OptionRow>
+    <OptionRow :title="t('settings.conn.allowLan')" :hint="t(core.info?.windowsFirewallPrompt ? 'settings.conn.allowLanHint' : 'settings.conn.desktopAllowLanHint')"><Switch v-model="allowLan" data-testid="allow-lan" /></OptionRow>
     <OptionRow :title="t('settings.conn.checkIp')" :hint="t('settings.conn.checkIpHint')"><Switch v-model="checkIp" /></OptionRow>
     <OptionRow :title="t('settings.conn.ipv6')" :hint="t('settings.conn.ipv6Hint')"><Switch v-model="ipv6" /></OptionRow>
     <OptionRow :title="t('settings.conn.reality')" :hint="t('settings.conn.realityHint')"><Switch v-model="reality" /></OptionRow>

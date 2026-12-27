@@ -976,6 +976,11 @@ mod tests {
         assert!(info["singBox"].as_str().is_some_and(|v| !v.is_empty()));
         assert!(info["xray"].as_str().is_some_and(|v| !v.is_empty()));
         assert!(info["tunSupported"].is_boolean());
+        assert!(info["tunRequiresElevation"].is_boolean());
+        assert!(info["tunStrictRouteSupported"].is_boolean());
+        assert!(info["nativeGuard"].is_boolean());
+        assert!(info["windowsFirewallPrompt"].is_boolean());
+        assert!(info["systemProxyWinInet"].is_boolean());
         assert!(info["systemProxySupported"].is_boolean());
         assert!(info["networkHelper"].is_string());
 

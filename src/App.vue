@@ -139,7 +139,7 @@ async function addSubscription(): Promise<void> {
       :menu="withMenu"
       :can-update="core.updates.available"
       :elevated="core.status.elevated"
-      :kill-switch="(withMenu && core.info?.canElevate && !core.pendingProtection) || core.helperBlocking || killSwitchBlocking ? core.settings?.killSwitch : undefined"
+      :kill-switch="(withMenu && core.info?.nativeGuard && !core.pendingProtection) || core.helperBlocking || killSwitchBlocking ? core.settings?.killSwitch : undefined"
       :kill-switch-helper="core.helperBlocking"
       :kill-switch-blocking="killSwitchBlocking"
       :kill-switch-full="core.killSwitch.full"

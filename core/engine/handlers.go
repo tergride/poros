@@ -34,12 +34,20 @@ func (e *Engine) pfReset() string {
 }
 
 func (e *Engine) helperGuard() bool {
-	_, ok := e.guard.(interface{ usesNetworkHelper() })
-	return ok && e.pfReset() != "required"
+	_, helper, _ := e.guardCapabilities()
+	return helper
+}
+
+func (e *Engine) guardCapabilities() (native, helper bool, pfReset string) {
+	_, usesHelper := e.guard.(interface{ usesNetworkHelper() })
+	pfReset = e.pfReset()
+	return windowsTun && e.guard != nil && !usesHelper, usesHelper && pfReset != "required", pfReset
 }
 
 func (e *Engine) Info() AppInfo {
 	helper := network.Status()
+	nativeGuard, helperGuard, pfReset := e.guardCapabilities()
+	systemProxy := e.sysProxy.Supported()
 	e.conn.mu.Lock()
 	resume := e.conn.resumeServer
 	e.conn.mu.Unlock()
@@ -53,7 +61,11 @@ func (e *Engine) Info() AppInfo {
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
 		TunSupported: windowsTun || helper != "", NetworkHelper: helper,
-		HelperGuard: e.helperGuard(), PFReset: e.pfReset(), SystemProxySupported: e.sysProxy.Supported(),
+		TunRequiresElevation: windowsTun, TunStrictRouteSupported: windowsTun,
+		WindowsFirewallPrompt: runtime.GOOS == "windows",
+		SystemProxyWinInet:    runtime.GOOS == "windows" && systemProxy,
+		SystemProxySupported:  systemProxy,
+		NativeGuard:           nativeGuard, HelperGuard: helperGuard, PFReset: pfReset,
 		ScreenScanSupported:    qr.ScreenSupported,
 		GlobalHotkeysSupported: runtime.GOOS == "windows",
 		URLSchemeSupported:     runtime.GOOS == "windows",

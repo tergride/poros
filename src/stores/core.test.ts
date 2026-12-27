@@ -33,7 +33,8 @@ describe('the core store over a new core', () => {
   it('distinguishes confirmed helper protection from proxy mode and helper loss', () => {
     const core = useCoreStore()
     core.info = { singBox: '', xray: '', dataDir: '', elevated: false, canElevate: false, tunSupported: true,
-      helperGuard: true, networkHelper: 'ready', systemProxySupported: true,
+      tunRequiresElevation: false, tunStrictRouteSupported: false, windowsFirewallPrompt: false,
+      nativeGuard: false, helperGuard: true, networkHelper: 'ready', systemProxySupported: true, systemProxyWinInet: false,
       screenScanSupported: false, globalHotkeysSupported: false, urlSchemeSupported: false }
     core.killSwitch.on = true
     expect(core.helperBlocking).toBe(false)

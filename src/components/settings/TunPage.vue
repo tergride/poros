@@ -42,7 +42,7 @@ function defaultAddresses(): void {
         <span class="text-[12.5px] text-t2">MTU</span>
         <Select v-model="mtuText" :options="mtus" class="w-full" aria-label="MTU" data-testid="tun-mtu" />
       </div>
-      <label v-if="core.info?.canElevate" class="flex h-9 items-center gap-3">
+      <label v-if="core.info?.tunStrictRouteSupported" class="flex h-9 items-center gap-3">
         <Switch v-model="strictRoute" aria-label="Strict Route" data-testid="tun-strict" />Strict Route
       </label>
       <p v-else class="text-xs text-t3">{{ t(core.info?.helperGuard && core.settings?.killSwitch !== 'off' ? 'helper.guardDns' : 'helper.dns') }}</p>
