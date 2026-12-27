@@ -7,6 +7,7 @@ import { Button, Input, LoadingState, Select, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { usePolling } from '@/composables/usePolling'
 import { filterLog, logLevel } from '@/lib/logs'
+import { appControls } from '@/platform'
 import { MethodLogsGet } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
@@ -46,7 +47,7 @@ async function read(): Promise<void> {
 }
 
 async function copy(): Promise<void> {
-  await navigator.clipboard.writeText(filtered.value.lines.join('\n'))
+  await appControls.copy(filtered.value.lines.join('\n'))
   copied.value = true
   setTimeout(() => (copied.value = false), 2000)
 }

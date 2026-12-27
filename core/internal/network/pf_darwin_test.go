@@ -691,17 +691,17 @@ func testPFPolicy(t *testing.T) {
 	}
 	original := pfEnabled()
 	root := pfCommand(t, "", "-sr")
-	for _, endpoint := range []netip.AddrPort{{}, netip.MustParseAddrPort("192.0.2.2:42041"), netip.MustParseAddrPort("[2001:db8:1::2]:42041")} {
-		rules, err := macRules(uint32(uid), l.name, endpoint)
+	for _, endpoints := range []PFEndpoints{nil, testPFEndpoints()} {
+		rules, err := macRules(uint32(uid), l.name, endpoints)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pfCommand(t, rules, "-a", guardAnchor, "-n", "-f", "-")
 	}
-	if _, err := macRules(uint32(uid), "utun1\npass all", netip.AddrPort{}); err == nil {
+	if _, err := macRules(uint32(uid), "utun1\npass all", nil); err == nil {
 		t.Fatal("unsafe interface")
 	}
-	if _, err := macRules(uint32(uid), l.name, netip.MustParseAddrPort("[fe80::1%en0]:443")); err == nil {
+	if _, err := macRules(uint32(uid), l.name, PFEndpoints{{netip.MustParseAddrPort("[fe80::1%en0]:443"), "udp"}}); err == nil {
 		t.Fatal("unsafe endpoint")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
@@ -752,8 +752,9 @@ func testPFPolicy(t *testing.T) {
 	}
 	_ = client.Wait()
 	time.Sleep(80 * time.Millisecond)
-	if l.count(p) <= before || l.count(pfProbe{0, "udp", 42042}) != 0 {
-		t.Error("wrong UID or destination exception")
+	if l.count(p) <= before || l.count(pfProbe{0, "udp", 42042}) != 0 ||
+		l.count(pfProbe{1, "udp", 42046}) == 0 || l.count(pfProbe{1, "udp", 42041}) != 0 {
+		t.Error("wrong UID, protocol or destination exception")
 	}
 	l.probe(t, p, false, guardAnchor)
 	t.Log("block survived core termination")
@@ -882,7 +883,7 @@ func TestPFProbeProcess(t *testing.T) {
 		if err = f.supervise(watcher); err != nil {
 			t.Fatal(err)
 		}
-		rules, err := macRules(uint32(uid), "", netip.MustParseAddrPort("192.0.2.2:42041"))
+		rules, err := macRules(uint32(uid), "", testPFEndpoints())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -906,8 +907,8 @@ func TestPFProbeProcess(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Fatal("expected an unprivileged user")
 		}
-		for _, port := range []string{"42041", "42042"} {
-			c, err := net.DialTimeout("udp4", "192.0.2.2:"+port, time.Second)
+		for _, target := range []string{"192.0.2.2:42041", "192.0.2.2:42042", "[2001:db8:1::2]:42046", "[2001:db8:1::2]:42041"} {
+			c, err := net.DialTimeout("udp", target, time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}

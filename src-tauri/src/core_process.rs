@@ -79,9 +79,9 @@ pub struct CoreError {
     pub data: Option<Value>,
 }
 
-/// Codes below the JSON-RPC range: the request never reached the core.
+/// Local errors below the JSON-RPC range. A timeout does not imply the request was never sent.
 const CODE_NOT_RUNNING: i64 = -33000;
-const CODE_TIMEOUT: i64 = -33001;
+pub(crate) const CODE_TIMEOUT: i64 = -33001;
 /// The user declined the UAC prompt; the running core stays.
 #[cfg(windows)]
 pub const CODE_ELEVATION_CANCELLED: i64 = -33002;
@@ -112,9 +112,35 @@ pub struct CoreConfig {
 }
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, CoreError>>>>>;
+type Outgoing = mpsc::UnboundedSender<(u64, String)>;
+
+struct PendingCall {
+    pending: Pending,
+    id: u64,
+    reply: oneshot::Receiver<Result<Value, CoreError>>,
+}
+
+impl PendingCall {
+    fn new(pending: &Pending, id: u64) -> Self {
+        let (sender, reply) = oneshot::channel();
+        pending.lock().unwrap().insert(id, sender);
+        Self {
+            pending: pending.clone(),
+            id,
+            reply,
+        }
+    }
+}
+
+// Dropping the calling future can cancel it before either a reply or the timeout.
+impl Drop for PendingCall {
+    fn drop(&mut self) {
+        self.pending.lock().unwrap().remove(&self.id);
+    }
+}
 
 struct Link {
-    tx: mpsc::UnboundedSender<String>,
+    tx: Outgoing,
     pending: Pending,
 }
 
@@ -249,7 +275,7 @@ impl Core {
             .map(|since| since.as_secs())
             .unwrap_or_default();
         let aside = self.data_dir.join(format!("{DATA_FILE}.damaged-{stamp}"));
-        std::fs::rename(&file, &aside).map_err(|err| {
+        move_damaged_data(&file, &aside).map_err(|err| {
             CoreError::local(
                 CODE_START_FAILED,
                 format!("cannot move {}: {err}", file.display()),
@@ -261,7 +287,7 @@ impl Core {
     async fn replace(&self, elevated: bool) -> Result<(), CoreError> {
         let (reply, answer) = oneshot::channel();
         let request = Request { elevated, reply };
-        if self.shared.requests.send(request).is_err() {
+        if *self.shared.stop.borrow() || self.shared.requests.send(request).is_err() {
             return Err(CoreError::local(CODE_NOT_RUNNING, "the core is stopped"));
         }
         answer
@@ -270,40 +296,45 @@ impl Core {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CoreError> {
-        let (tx, pending) = {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, mut call) = {
             let link = self.shared.link.lock().unwrap();
             let link = link
                 .as_ref()
                 .ok_or_else(|| CoreError::local(CODE_NOT_RUNNING, "the core is not running"))?;
-            (link.tx.clone(), link.pending.clone())
+            // Register before shutdown can detach the link and drain its waiters.
+            (link.tx.clone(), PendingCall::new(&link.pending, id))
         };
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let (reply_tx, reply_rx) = oneshot::channel();
-        pending.lock().unwrap().insert(id, reply_tx);
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        if tx.send(message.to_string()).is_err() {
-            pending.lock().unwrap().remove(&id);
+        if tx.send((id, message.to_string())).is_err() {
             return Err(CoreError::local(
                 CODE_NOT_RUNNING,
                 "the core is not running",
             ));
         }
         let timeout = call_timeout(method);
-        match tokio::time::timeout(timeout, reply_rx).await {
+        match tokio::time::timeout(timeout, &mut call.reply).await {
             Ok(Ok(reply)) => reply,
             Ok(Err(_)) => Err(CoreError::local(
                 CODE_NOT_RUNNING,
                 "the core stopped before answering",
             )),
-            Err(_) => {
-                pending.lock().unwrap().remove(&id);
-                Err(CoreError::local(
-                    CODE_TIMEOUT,
-                    format!("{method}: no answer in {timeout:?}"),
-                ))
-            }
+            Err(_) => Err(CoreError::local(
+                CODE_TIMEOUT,
+                format!("{method}: no answer in {timeout:?}"),
+            )),
         }
     }
+}
+
+fn move_damaged_data(file: &Path, aside: &Path) -> std::io::Result<()> {
+    // Two resets can share a timestamp. Reserve the name before rename can overwrite an older copy.
+    std::fs::File::create_new(aside)?;
+    if let Err(err) = std::fs::rename(file, aside) {
+        let _ = std::fs::remove_file(aside);
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn call_timeout(method: &str) -> Duration {
@@ -387,8 +418,8 @@ async fn supervise(
         };
         let via_uac = prepared.process.via_uac();
         shared.set_status(CoreState::Starting, via_uac, None);
-        let started = Instant::now();
-        let outcome = run_once(&config, &shared, &mut stop, &mut requests, prepared).await;
+        let (outcome, ready_for) =
+            run_once(&config, &shared, &mut stop, &mut requests, prepared).await;
         if *stop.borrow() {
             shared.set_status(CoreState::Down, false, None);
             return;
@@ -418,10 +449,6 @@ async fn supervise(
             }
             continue;
         }
-        if started.elapsed() >= STABLE_RUN {
-            restarts = 0;
-        }
-        restarts += 1;
         // An elevated core comes back without rights: asking for them again after every failure would put a UAC
         // prompt in front of the user each time. The interface offers to turn TUN back on.
         let reason = if via_uac {
@@ -438,7 +465,7 @@ async fn supervise(
             error: Some(reason),
             reason: outcome.kind,
         });
-        if restarts > MAX_RESTARTS {
+        let Some(delay) = restart_delay(&mut restarts, ready_for) else {
             match wait_for_request(&config, &shared, &mut stop, &mut requests).await {
                 Some(prepared) => {
                     restarts = 0;
@@ -447,15 +474,24 @@ async fn supervise(
                 None => return,
             }
             continue;
-        }
+        };
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(1 << restarts.min(4))) => {}
+            _ = tokio::time::sleep(delay) => {}
             _ = stopped(&mut stop) => return,
             Some(request) = requests.recv() => {
                 next = answer(&config, request).await;
             }
         }
     }
+}
+
+fn restart_delay(restarts: &mut u32, ready_for: Duration) -> Option<Duration> {
+    // The handshake timeout alone can be as long as STABLE_RUN.
+    if ready_for >= STABLE_RUN {
+        *restarts = 0;
+    }
+    *restarts += 1;
+    (*restarts <= MAX_RESTARTS).then(|| Duration::from_secs(1 << (*restarts).min(4)))
 }
 
 /// Waits, with no core running, for a request to start one, or for the shutdown.
@@ -483,6 +519,9 @@ async fn wait_for_request(
 
 /// Starts the core a request asks for, with none running, and replies how it went.
 async fn answer(config: &CoreConfig, request: Request) -> Option<Prepared> {
+    if request.reply.is_closed() {
+        return None;
+    }
     match prepare(config, request.elevated, None).await {
         Ok(prepared) => {
             let _ = request.reply.send(Ok(()));
@@ -572,14 +611,14 @@ async fn prepare(
     })
 }
 
-/// Runs one core until it stops, `stop` comes, or another core is asked for, and says why it ended.
+/// Returns why the core ended and how long it was ready, excluding startup and shutdown.
 async fn run_once(
     config: &CoreConfig,
     shared: &Arc<Shared>,
     stop: &mut watch::Receiver<bool>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
     prepared: Prepared,
-) -> Outcome {
+) -> (Outcome, Duration) {
     let Prepared {
         listener,
         token,
@@ -610,20 +649,23 @@ async fn run_once(
     };
     let stream = match accepted {
         Ok(stream) => stream,
-        Err(outcome) => return outcome,
+        Err(outcome) => return (outcome, Duration::ZERO),
     };
     #[cfg(windows)]
     if core_launch::client_pid(&stream) != process.pid() {
         process.kill().await;
-        return "an unexpected process connected to the core channel"
-            .to_string()
-            .into();
+        return (
+            "an unexpected process connected to the core channel"
+                .to_string()
+                .into(),
+            Duration::ZERO,
+        );
     }
 
     let pending: Pending = Arc::default();
     let (tx, rx) = mpsc::unbounded_channel();
     let (reader, writer) = tokio::io::split(stream);
-    let writer_task = tauri::async_runtime::spawn(write_lines(writer, rx));
+    let mut writer_task = tauri::async_runtime::spawn(write_lines(writer, rx, pending.clone()));
     let mut reader_task =
         tauri::async_runtime::spawn(read_lines(reader, pending.clone(), shared.clone()));
 
@@ -631,42 +673,51 @@ async fn run_once(
     let (hello_tx, hello_rx) = oneshot::channel();
     pending.lock().unwrap().insert(hello_id, hello_tx);
     let hello = json!({ "jsonrpc": "2.0", "id": hello_id, "method": "hello", "params": { "token": token } });
-    let _ = tx.send(hello.to_string());
+    let _ = tx.send((hello_id, hello.to_string()));
 
     // A core that cannot read its data exits before it answers the handshake.
-    let handshake: Result<(), Outcome> = tokio::select! {
-        reply = tokio::time::timeout(CALL_TIMEOUT, hello_rx) => match reply {
-            Ok(Ok(Ok(_))) => Ok(()),
-            Ok(Ok(Err(err))) => Err(format!("the core refused the handshake: {}", err.message).into()),
+    let handshake = async {
+        match tokio::time::timeout(CALL_TIMEOUT, hello_rx).await {
+            // The core knows its actual token, including rights inherited from an elevated shell.
+            Ok(Ok(Ok(_))) => Ok(ask(&tx, &pending, shared, "app.info")
+                .await
+                .and_then(|info| info["elevated"].as_bool())),
+            Ok(Ok(Err(err))) => {
+                Err(format!("the core refused the handshake: {}", err.message).into())
+            }
             _ => Err("the core did not answer the handshake".to_string().into()),
-        },
+        }
+    };
+    let handshake: Result<Option<bool>, Outcome> = tokio::select! {
+        reply = handshake => reply,
         exit = process.wait() => Err(exited(exit, &stderr, &config.data_dir)),
         _ = stopped(stop) => Err("stopped".to_string().into()),
     };
     // Unanswered checks in a row; the core is killed at once on the way out when it does not answer.
     let mut misses = 0;
     let outcome = match handshake {
-        Err(outcome) => outcome,
-        Ok(()) => {
-            // The core knows its actual token, including rights inherited from an elevated shell.
-            let elevated = ask(&tx, &pending, shared, "app.info")
-                .await
-                .and_then(|info| info["elevated"].as_bool())
-                .unwrap_or_else(|| process.via_uac());
+        Err(outcome) => (outcome, Duration::ZERO),
+        Ok(elevated) => {
+            let elevated = elevated.unwrap_or_else(|| process.via_uac());
             *shared.link.lock().unwrap() = Some(Link {
                 tx: tx.clone(),
                 pending: pending.clone(),
             });
             shared.set_status(CoreState::Ready, elevated, None);
+            let ready = Instant::now();
             let mut heartbeat = tokio::time::interval(HEARTBEAT_EVERY);
             heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             heartbeat.reset();
-            loop {
+            let outcome = loop {
                 tokio::select! {
                     exit = process.wait() => break exited(exit, &stderr, &config.data_dir),
                     _ = &mut reader_task => break "the core closed its channel".to_string().into(),
+                    _ = &mut writer_task => break "cannot write to the core channel".to_string().into(),
                     _ = stopped(stop) => break "stopped".to_string().into(),
                     Some(request) = requests.recv() => {
+                        if request.reply.is_closed() {
+                            continue;
+                        }
                         match prepare(config, request.elevated, process.pid()).await {
                             Ok(next) => {
                                 // The old core leaves the system proxy and what the kill switch holds to the new
@@ -713,7 +764,8 @@ async fn run_once(
                         }
                     }
                 }
-            }
+            };
+            (outcome, ready.elapsed())
         }
     };
 
@@ -725,8 +777,8 @@ async fn run_once(
     // and exits. Killing it with a TUN up would leave the adapter and its routes behind for a while.
     writer_task.abort();
     reader_task.abort();
-    // A core that does not answer would not close anything either: it goes at once.
-    if misses > 0
+    // One slow heartbeat must not cut short a normal shutdown or handover.
+    if misses >= HEARTBEAT_MISSES
         || tokio::time::timeout(EXIT_GRACE, process.wait())
             .await
             .is_err()
@@ -737,26 +789,14 @@ async fn run_once(
 }
 
 /// A bounded request from the supervisor, including before the link is published.
-async fn ask(
-    tx: &mpsc::UnboundedSender<String>,
-    pending: &Pending,
-    shared: &Shared,
-    method: &str,
-) -> Option<Value> {
+async fn ask(tx: &Outgoing, pending: &Pending, shared: &Shared, method: &str) -> Option<Value> {
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
-    let (reply_tx, reply_rx) = oneshot::channel();
-    pending.lock().unwrap().insert(id, reply_tx);
+    let mut call = PendingCall::new(pending, id);
     let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": null });
-    if tx.send(message.to_string()).is_err() {
-        pending.lock().unwrap().remove(&id);
-        return None;
-    }
-    match tokio::time::timeout(HEARTBEAT_TIMEOUT, reply_rx).await {
+    tx.send((id, message.to_string())).ok()?;
+    match tokio::time::timeout(HEARTBEAT_TIMEOUT, &mut call.reply).await {
         Ok(Ok(Ok(value))) => Some(value),
-        _ => {
-            pending.lock().unwrap().remove(&id);
-            None
-        }
+        _ => None,
     }
 }
 
@@ -818,8 +858,16 @@ fn log_tail(data_dir: &Path) -> Vec<String> {
     lines
 }
 
-async fn write_lines(mut writer: impl AsyncWrite + Unpin, mut rx: mpsc::UnboundedReceiver<String>) {
-    while let Some(mut line) = rx.recv().await {
+async fn write_lines(
+    mut writer: impl AsyncWrite + Unpin,
+    mut rx: mpsc::UnboundedReceiver<(u64, String)>,
+    pending: Pending,
+) {
+    while let Some((id, mut line)) = rx.recv().await {
+        // A stalled pipe can outlive a queued request. Never interrupt a line already in progress.
+        if !pending.lock().unwrap().contains_key(&id) {
+            continue;
+        }
         line.push('\n');
         if writer.write_all(line.as_bytes()).await.is_err() {
             return;
@@ -938,6 +986,22 @@ mod tests {
     struct Channel(mpsc::UnboundedSender<(String, Value)>);
 
     #[test]
+    fn failed_handshakes_exhaust_the_restart_limit_until_a_stable_run() {
+        let mut restarts = 0;
+        for seconds in [2, 4, 8, 16, 16] {
+            assert_eq!(
+                restart_delay(&mut restarts, Duration::ZERO),
+                Some(Duration::from_secs(seconds))
+            );
+        }
+        assert_eq!(restart_delay(&mut restarts, Duration::ZERO), None);
+        assert_eq!(
+            restart_delay(&mut restarts, STABLE_RUN),
+            Some(Duration::from_secs(2))
+        );
+    }
+
+    #[test]
     fn slow_mutations_have_time_to_report_their_result() {
         assert!(call_timeout("network.helper") > Duration::from_secs(120));
         assert!(call_timeout("servers.resolve") > Duration::from_secs(180));
@@ -959,11 +1023,10 @@ mod tests {
         assert!(tail.iter().map(String::len).sum::<usize>() <= TAIL_BYTES as usize);
     }
 
-    #[tokio::test]
-    async fn shutdown_persists_before_the_supervisor_subscribes() {
+    fn idle_core() -> Core {
         let (events, _) = mpsc::unbounded_channel();
         let (requests, _) = mpsc::unbounded_channel();
-        let core = Core {
+        Core {
             shared: Arc::new(Shared {
                 link: Mutex::new(None),
                 status: Mutex::new(CoreStatus {
@@ -979,9 +1042,57 @@ mod tests {
                 supervisor: Mutex::new(None),
             }),
             data_dir: PathBuf::new(),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_persists_before_the_supervisor_subscribes() {
+        let core = idle_core();
         core.shutdown().await;
         assert!(*core.shared.stop.subscribe().borrow());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_call_leaves_no_waiter_or_queued_write() {
+        let core = idle_core();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let pending = Pending::default();
+        *core.shared.link.lock().unwrap() = Some(Link {
+            tx: tx.clone(),
+            pending: pending.clone(),
+        });
+        tokio::select! {
+            biased;
+            _ = core.call("settings.set", Value::Null) => panic!("unexpected reply"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(pending.lock().unwrap().is_empty());
+        let mut next = PendingCall::new(&pending, 2);
+        tx.send((2, "next".into())).unwrap();
+        drop(tx);
+        core.shared.link.lock().unwrap().take();
+        let mut sent = Vec::new();
+        write_lines(&mut sent, rx, pending.clone()).await;
+        assert_eq!(sent, b"next\n");
+
+        let replies = b"{\"id\":1,\"result\":false}\n{\"id\":2,\"result\":true}\n";
+        read_lines(replies.as_slice(), pending, core.shared).await;
+        assert_eq!(next.reply.try_recv().unwrap().unwrap(), Value::Bool(true));
+    }
+
+    #[test]
+    fn resetting_damaged_data_never_overwrites_a_previous_copy() {
+        let dir = std::env::temp_dir().join(format!("poros-reset-{}", random_hex(4).unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(DATA_FILE);
+        let aside = dir.join("poros.db.damaged-1");
+        std::fs::write(&file, b"first").unwrap();
+        move_damaged_data(&file, &aside).unwrap();
+        std::fs::write(&file, b"second").unwrap();
+        assert!(move_damaged_data(&file, &aside).is_err());
+        assert_eq!(std::fs::read(&aside).unwrap(), b"first");
+        assert_eq!(std::fs::read(&file).unwrap(), b"second");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     impl Sink for Channel {

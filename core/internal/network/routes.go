@@ -5,7 +5,16 @@ package network
 import (
 	"errors"
 	"net/netip"
+	"slices"
 )
+
+// XNU looks up 0.0.0.0 to find the default route for sockets bound to the
+// physical interface. Even a more specific utun route starting at zero
+// shadows that lookup. Match the native Darwin TUN's IPv4 partition.
+func darwinRoutes(r Request) ([]netip.Prefix, error) {
+	r.Bypass = append(slices.Clip(r.Bypass), netip.MustParsePrefix("0.0.0.0/8"))
+	return routes(r)
+}
 
 // Split defaults leave the original default gateway visible to interface
 // monitors. Never overwrite another client's routes to implement an exclusion.

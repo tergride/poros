@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 
-import AdminDialog from '@/components/main/AdminDialog.vue'
 import IpDialog from '@/components/main/IpDialog.vue'
-import ModesDialog from '@/components/main/ModesDialog.vue'
 import Portal from '@/components/main/Portal.vue'
 import ServerList from '@/components/main/ServerList.vue'
 import { MethodNetworkCheck } from '@/platform/core-types'
@@ -28,8 +26,6 @@ watch(() => core.loaded, (loaded) => {
   <div class="flex min-h-0 min-w-0 flex-1">
     <Portal @ip="ipOpen = true" @proxy="ui.proxy = true" />
     <ServerList />
-    <ModesDialog />
-    <AdminDialog />
     <IpDialog v-model:open="ipOpen" />
   </div>
 </template>

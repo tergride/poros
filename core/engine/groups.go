@@ -200,12 +200,16 @@ func (e *Engine) RemoveGroup(id string) error {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	found := false
+	var old []serverRecord
 	if err := e.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket(bucketGroups)
 		if bucket.Get([]byte(id)) == nil {
 			return nil
 		}
 		found = true
+		if _, err := getJSON(tx, bucketServers, []byte(id), &old); err != nil {
+			return err
+		}
 		if err := tx.Bucket(bucketServers).Delete([]byte(id)); err != nil {
 			return err
 		}
@@ -216,7 +220,7 @@ func (e *Engine) RemoveGroup(id string) error {
 	if !found {
 		return groupNotFound(id)
 	}
-	e.announce(id)
+	e.announceServerEdits(nil, []string{id}, changedServerIDs(old, nil))
 	e.keepServerChosen("")
 	return nil
 }

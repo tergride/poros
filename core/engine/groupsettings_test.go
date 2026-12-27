@@ -190,6 +190,12 @@ func TestUpdateActions(t *testing.T) {
 	stale := append([]serverRecord(nil), tested...)
 	stale[1].Profile.Server = "other.example.org"
 	e.afterTest(t.Context(), sub.Group.ID, stale, results)
+	pending, done := e.tests.start(testLatency, time.Minute)
+	defer done()
+	if err := e.ClearResults(ServersQuery{IDs: []string{after[1].ID}}); err != nil {
+		t.Fatal(err)
+	}
+	e.afterTest(pending, sub.Group.ID, tested, results)
 	unchanged, _ := e.Servers(ServersQuery{GroupID: sub.Group.ID})
 	if !reflect.DeepEqual(names(unchanged), names(after)) {
 		t.Fatalf("stale test changed group: %v", names(unchanged))

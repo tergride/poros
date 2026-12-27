@@ -57,15 +57,19 @@ func BatchURLTestTo(ctx context.Context, i Box, outboundTags []string, url strin
 func urlTest(ctx context.Context, client *http.Client, url string, timeout time.Duration) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	begin := time.Now()
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return 0, err
 	}
-	resp, err := client.Do(req)
+	// A redirect already answers the probe. Following it would time another site as well.
+	probe := *client
+	probe.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	begin := time.Now()
+	resp, err := probe.Do(req)
 	if err != nil {
 		return 0, err
 	}
+	elapsed := time.Since(begin)
 	_ = resp.Body.Close()
-	return time.Since(begin), nil
+	return elapsed, nil
 }

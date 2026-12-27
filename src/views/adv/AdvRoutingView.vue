@@ -41,8 +41,11 @@ const tab = computed({
   get: () => String(route.params.tab ?? 'rules'),
   set: (next: string) => void router.push(`/adv/routing/${next}`),
 })
-// The preset to edit: the one in the address of the presets, else the one in use.
-const selected = computed(() => String((tab.value === 'rules' && route.params.id) || core.settings?.preset || 'all'))
+// On the route without an id, changing the active preset must not replace an unfinished edit.
+const selected = computed(() => {
+  const editing = dirty.value || editor.listsOpen.value || editor.ruleOpen.value !== null || toAdvancedOpen.value
+  return String((tab.value === 'rules' && (route.params.id || (editing && draft.value?.id))) || core.settings?.preset || 'all')
+})
 watch(selected, (id) => void editor.load(id), { immediate: true })
 
 const builtins = computed(() => core.presets.filter((p) => p.builtin))
@@ -65,12 +68,13 @@ async function copy(id: string): Promise<void> {
 
 const saving = ref(false)
 async function save(): Promise<boolean> {
+  if (saving.value) return false
   saving.value = true
   try {
     const saved = await editor.save()
     // A saved preset of the running connection waits for a restart by the chip.
     if (saved) restart.presetSaved(saved.id)
-    return saved !== null
+    return saved !== null && !dirty.value
   } finally {
     saving.value = false
   }
@@ -89,7 +93,8 @@ async function remove(): Promise<void> {
   if (!preset) return
   await attempt(async () => {
     await core.core().call(MethodPresetsRemove, { id: preset.id })
-    // Nothing is left to save of a removed preset.
+    // Removing the active preset can already have opened its replacement via settings.changed.
+    if (draft.value?.id !== preset.id) return
     editor.discard()
     draft.value = null
     await router.push('/adv/routing/rules')
@@ -99,6 +104,9 @@ async function remove(): Promise<void> {
 // The question before leaving with changes: the answer resolves the navigation it holds.
 const asking = ref<((go: boolean) => void) | null>(null)
 function ask(): Promise<boolean> | boolean {
+  asking.value?.(false)
+  asking.value = null
+  if (saving.value) return false
   if (!dirty.value) return true
   return new Promise((resolve) => (asking.value = resolve))
 }

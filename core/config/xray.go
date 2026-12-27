@@ -49,10 +49,8 @@ func XrayHosts(p profile.Profile, realityOnXray bool) []string {
 	if host := ace(p.Server); !isIP(host) {
 		hosts = append(hosts, host)
 	}
-	if leg := downloadLeg(p.VLESS.Transport.XHTTP.Extra); leg != nil {
-		if address, _ := leg[findKey(leg, "address")].(string); address != "" && !isIP(ace(address)) {
-			hosts = append(hosts, ace(address))
-		}
+	if address, _, _ := XHTTPDownload(p.VLESS.Transport); address != "" && !isIP(address) && !slices.Contains(hosts, address) {
+		hosts = append(hosts, address)
 	}
 	return hosts
 }
@@ -80,16 +78,27 @@ func ServerHosts(entry profile.Profile, endpoints []profile.Profile, realityOnXr
 	return hosts
 }
 
-func downloadLeg(extra json.RawMessage) map[string]any {
-	if len(extra) == 0 {
-		return nil
+// XHTTPDownload returns the independent download destination, if used. Xray
+// chooses QUIC only for TLS with h3 as its sole ALPN.
+func XHTTPDownload(tr profile.Transport) (host string, port int, quic bool) {
+	if tr.Type != profile.TransportXHTTP || tr.XHTTP.Mode == "stream-one" || len(tr.XHTTP.Extra) == 0 {
+		return "", 0, false
 	}
 	var object map[string]any
-	if json.Unmarshal(extra, &object) != nil {
-		return nil
+	if json.Unmarshal(tr.XHTTP.Extra, &object) != nil {
+		return "", 0, false
 	}
-	leg, _ := object[findKey(object, "downloadSettings")].(map[string]any)
-	return leg
+	key := findKey(object, "downloadSettings")
+	if key == "" {
+		return "", 0, false
+	}
+	leg, _ := object[key].(map[string]any)
+	address, _ := leg[findKey(leg, "address")].(string)
+	port, _ = jsonInt(leg[findKey(leg, "port")])
+	security, _ := leg[findKey(leg, "security")].(string)
+	tls, _ := leg[findKey(leg, "tlsSettings")].(map[string]any)
+	alpn, _ := tls[findKey(tls, "alpn")].([]any)
+	return ace(strings.TrimSpace(address)), port, strings.EqualFold(security, "tls") && len(alpn) == 1 && alpn[0] == "h3"
 }
 
 // buildXray writes the Xray config of a VLESS server behind the bridge, under tag.

@@ -28,6 +28,8 @@ const picked = computed({
   get: () => choice.value,
   set: (value: string) => {
     choice.value = value
+    // Opening an empty address field must not reset an immediately saved server.
+    if (props.lazy && value === custom && !own.value) return
     model.value = value === custom ? own.value : value
   },
 })
@@ -39,7 +41,7 @@ const address = computed({
   },
 })
 function typed(): void {
-  if (props.lazy && choice.value === custom) model.value = own.value.trim()
+  if (props.lazy && choice.value === custom && own.value.trim() !== model.value) model.value = own.value.trim()
 }
 </script>
 

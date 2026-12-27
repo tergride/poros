@@ -241,6 +241,27 @@ test('the profiles select as a list of Windows and act on the selection', async 
   await expect(rows).toHaveCount(3)
 })
 
+test('moving to a new group uses its ID even if the source has the same name', async ({ page }) => {
+  await toAdvanced(page)
+  await page.getByRole('button', { name: 'Импорт' }).click()
+  await page.getByRole('menuitem', { name: 'Ввести ссылку…' }).click()
+  await page.getByTestId('import-text').fill('trojan://p@one.example.com:443#First')
+  await page.getByTestId('import-add').click()
+  const groups = page.getByTestId('group-item')
+  const rows = page.getByTestId('profile-row')
+  await groups.nth(1).click()
+  await expect(page.getByTestId('group-title')).toHaveText('Мои серверы')
+  await rows.first().click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Переместить в группу…' }).click()
+  await page.getByPlaceholder('Название группы').fill('Мои серверы')
+  await page.getByTestId('move-apply').click()
+  await expect(groups).toHaveCount(3)
+  await expect(rows).toHaveCount(0)
+  await groups.nth(2).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('First')
+})
+
 test('profiles come from a pasted text and a link, into a group of the user', async ({ page }) => {
   await toAdvanced(page)
   await page.getByRole('button', { name: 'Импорт' }).click()
@@ -342,6 +363,10 @@ test('a new profile comes from «New profile», and the editor greys out what do
   // The JSON tab shows the profile and points at the line of a mistake.
   await editor.getByRole('tab', { name: 'JSON' }).click()
   await expect(editor.getByTestId('profile-json')).toHaveValue(/"uuid": "8f3a2c1e/)
+  await editor.getByTestId('profile-json').fill('{"type":"unknown"}')
+  await expect(editor.getByTestId('profile-json-error')).toContainText('Неизвестный тип профиля')
+  await expect(editor.getByTestId('profile-save')).toBeDisabled()
+  await expect(editor.getByTestId('profile-copy-link')).toBeDisabled()
   await editor.getByTestId('profile-json').fill('{\n  "type": "vless",\n  oops\n}')
   await expect(editor.getByTestId('profile-json-error')).toHaveText('Ошибка JSON в строке 3')
   await expect(editor.getByTestId('profile-save')).toBeDisabled()

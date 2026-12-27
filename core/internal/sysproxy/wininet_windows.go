@@ -117,39 +117,45 @@ func optionList(connection string, options []perConnOption) (perConnOptionList, 
 	return list, nil
 }
 
-func query(connection string, option *perConnOption) bool {
+func query(connection string, option *perConnOption) error {
 	options := []perConnOption{*option}
 	list, err := optionList(connection, options)
 	if err != nil {
-		return false
+		return err
 	}
 	size := list.size
-	ret, _, _ := internetQueryOption.Call(0, optionPerConnectionOption, uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&size)))
+	ret, _, callErr := internetQueryOption.Call(0, optionPerConnectionOption, uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&size)))
 	runtime.KeepAlive(list.connection)
+	if ret == 0 {
+		if connection == "" {
+			connection = "LAN"
+		}
+		return fmt.Errorf("%s: InternetQueryOption failed: %w", connection, callErr)
+	}
 	*option = options[0]
-	return ret != 0
+	return nil
 }
 
-// flags reads FLAGS_UI and falls back to FLAGS, as Microsoft advises; only FLAGS is ever written.
-func (winINet) flags(connection string) uint32 {
-	for _, which := range []uint32{perConnFlagsUI, perConnFlags} {
-		option := perConnOption{option: which}
-		if query(connection, &option) {
-			return option.dword()
+// Read FLAGS_UI and fall back to FLAGS, as Microsoft advises. Only FLAGS is ever written.
+func (winINet) read(connection string) (uint32, string, error) {
+	flags := perConnOption{option: perConnFlagsUI}
+	if query(connection, &flags) != nil {
+		flags = perConnOption{option: perConnFlags}
+		if err := query(connection, &flags); err != nil {
+			return 0, "", err
 		}
 	}
-	return flagDirect
-}
-
-func (winINet) server(connection string) string {
 	option := perConnOption{option: perConnProxyServer}
-	if !query(connection, &option) || option.string() == nil {
-		return ""
+	if err := query(connection, &option); err != nil {
+		return 0, "", err
+	}
+	if option.string() == nil {
+		return flags.dword(), "", nil
 	}
 	value := option.string()
 	server := windows.UTF16PtrToString(value)
 	globalFree.Call(uintptr(unsafe.Pointer(value)))
-	return server
+	return flags.dword(), server, nil
 }
 
 func (winINet) set(connection string, flags uint32, server string) error {

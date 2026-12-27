@@ -19,10 +19,11 @@ import (
 // shareLink is a share link split leniently. net/url is not used: it refuses a Hysteria2 port range and a stray % in
 // a name, and its query parser turns '+' into a space, which a share link never means.
 type shareLink struct {
-	scheme   string
-	user     string
-	password string
-	host     string
+	scheme      string
+	user        string
+	password    string
+	hasPassword bool
+	host        string
 	// port is the text after the host as written; Hysteria2 puts port ranges there.
 	port  string
 	query linkQuery
@@ -50,7 +51,8 @@ func parseShareLink(link string) (shareLink, error) {
 
 	hostPort := authority
 	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-		user, password, _ := strings.Cut(authority[:at], ":")
+		user, password, hasPassword := strings.Cut(authority[:at], ":")
+		l.hasPassword = hasPassword
 		l.user, l.password = unescapeLinkText(user), unescapeLinkText(password)
 		hostPort = authority[at+1:]
 	}
@@ -61,7 +63,7 @@ func parseShareLink(link string) (shareLink, error) {
 
 // userinfo is the whole decoded userinfo, for passwords that may contain a ':'.
 func (l shareLink) userinfo() string {
-	if l.password == "" {
+	if !l.hasPassword {
 		return l.user
 	}
 	return l.user + ":" + l.password

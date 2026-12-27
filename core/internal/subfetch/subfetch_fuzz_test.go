@@ -45,13 +45,13 @@ func FuzzProviderInfo(f *testing.F) {
 				h[name] = []string{value}
 			}
 		}
-		info := infoFromHeaders(h)
+		info := providerInfo(h, nil)
 		for name, value := range map[string]string{"web page": info.WebPageURL, "support": info.SupportURL} {
 			if len(value) >= maxHeaderValue || strings.ContainsAny(value, "\r\n") {
 				t.Fatalf("the %s address %q of the headers was kept", name, value)
 			}
 		}
-		fillFromBody(&info, body)
+		info = providerInfo(h, body)
 		if d := info.UpdateInterval; d != 0 && (d < time.Hour || d > maxUpdateInterval || d%time.Hour != 0) {
 			t.Fatalf("the update interval %v", d)
 		}

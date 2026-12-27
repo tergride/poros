@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"PorosCore/config"
 	"PorosCore/internal/network"
 )
 
@@ -16,6 +17,22 @@ type macGuard struct {
 }
 
 func (macGuard) usesNetworkHelper() {}
+
+func (macGuard) permitServers(link GuardLink, in config.Input) (func(), error) {
+	filter, ok := link.(*network.GuardLink)
+	if !ok {
+		return nil, failure(ReasonKillSwitchFailed, "PF guard unavailable")
+	}
+	endpoints, err := pfEndpoints(in)
+	if err != nil {
+		return nil, failure(ReasonStartFailed, "%v", err)
+	}
+	clearPending, err := filter.PermitServers(endpoints)
+	if err != nil {
+		return nil, failure(ReasonKillSwitchFailed, "could not bind VPN endpoints to PF")
+	}
+	return clearPending, nil
+}
 
 func NewGuard(window int, _, dataDir string) Guard {
 	if window <= 1 || window != os.Getppid() || dataDir == "" || network.Status() == "" {

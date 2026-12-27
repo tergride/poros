@@ -3,15 +3,18 @@ import { Check, Copy, Globe, Info, LoaderCircle, RefreshCw, TriangleAlert, X } f
 import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { useClock } from '@/composables/useClock'
 import { Button, Dialog, Flag, vTooltip } from '@/components/ui'
+import { useAttempt } from '@/composables/useAttempt'
+import { useClock } from '@/composables/useClock'
 import { countryName, formatAgo } from '@/lib/format'
+import { appControls } from '@/platform'
 import type { IPInfo } from '@/platform/core-types'
 import { LeakFound, LeakNone, MethodNetworkCheck } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 const open = defineModel<boolean>('open', { default: false })
 const core = useCoreStore()
+const attempt = useAttempt()
 const { t, locale } = useI18n()
 const now = useClock(30_000)
 
@@ -42,10 +45,11 @@ const sides = computed(() => [
 async function copy(): Promise<void> {
   const n = core.network
   const line = (side: string, info: IPInfo) => `${side}: ${addresses(info).join(' ')} ${place(info)} ${info.isp}`
-  const lines = [line(t('ip.without'), n.direct)]
+  const lines: string[] = []
+  if (addresses(n.direct).length) lines.push(line(t('ip.without'), n.direct))
   if (addresses(n.proxy).length) lines.push(line(t('ip.through'), n.proxy))
   for (const server of n.dns) lines.push(`DNS: ${server.ip} ${server.countryCode} ${server.isp}`)
-  await navigator.clipboard.writeText(lines.join('\n'))
+  await appControls.copy(lines.join('\n'))
 }
 </script>
 
@@ -123,7 +127,7 @@ async function copy(): Promise<void> {
       </p>
     </div>
     <template #footer>
-      <Button class="sp" :disabled="!addresses(core.network.direct).length" @click="copy">
+      <Button class="sp" :disabled="!sides.some((side) => addresses(side.info).length) && !core.network.dns.length" @click="attempt(copy)">
         <Copy />{{ t('common.copy') }}
       </Button>
       <Button :disabled="!checkOn || core.network.checking" @click="check"><RefreshCw />{{ t('ip.recheck') }}</Button>

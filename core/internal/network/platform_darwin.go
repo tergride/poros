@@ -115,7 +115,7 @@ func device(r Request) (int, string, error) {
 }
 
 func activate(name string, r Request, u *rollback) error {
-	paths, err := routes(r)
+	paths, err := darwinRoutes(r)
 	if err != nil {
 		return err
 	}

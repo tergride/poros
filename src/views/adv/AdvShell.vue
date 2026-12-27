@@ -12,9 +12,7 @@ import { inField, isShortcut } from '@/lib/shortcuts'
 import LinkServerDialog from '@/components/adv/LinkServerDialog.vue'
 import ProfileEditor from '@/components/adv/ProfileEditor.vue'
 import ProfilePicker from '@/components/adv/ProfilePicker.vue'
-import AdminDialog from '@/components/main/AdminDialog.vue'
 import IpDialog from '@/components/main/IpDialog.vue'
-import ModesDialog from '@/components/main/ModesDialog.vue'
 import StatusBanners from '@/components/main/StatusBanners.vue'
 import { MethodNetworkCheck } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -105,8 +103,6 @@ watch(() => core.loaded, (loaded) => {
       <div class="flex flex-col gap-2.5 px-3.5 pt-2.5 empty:hidden"><StatusBanners /></div>
       <div class="flex min-h-0 min-w-0 flex-1"><RouterView /></div>
     </div>
-    <ModesDialog />
-    <AdminDialog />
     <IpDialog v-model:open="ipOpen" />
     <LinkServerDialog />
     <ProfilePicker />

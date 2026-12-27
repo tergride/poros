@@ -418,6 +418,9 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 	if err != nil {
 		return BackupInfo{}, err
 	}
+	if has(BackupProfiles) {
+		e.forgetResults(nil, true)
+	}
 	e.settingsChanged(previous, settings)
 	if groups, err := e.Groups(); err == nil {
 		e.notify(EventGroupsChanged, groups)

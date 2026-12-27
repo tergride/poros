@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Download, KeyRound, RefreshCw, ScrollText, SquarePen, X } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -13,6 +13,7 @@ import { sentence, useFailure, useReason } from '@/composables/useReason'
 import { useUpdates } from '@/composables/useUpdates'
 import {
   ConnectionIdle,
+  ConnectionStarting,
   GroupManual,
   ReasonKillSwitchFailed,
   ReasonKillSwitchNeedsElevation,
@@ -38,6 +39,13 @@ const { t } = useI18n()
 
 // The connection's failure stays until the next start, or until the user closes it.
 const errorClosed = ref('')
+watch(
+  () => core.connection.state,
+  (state) => {
+    if (state === ConnectionStarting) errorClosed.value = ''
+  },
+  { flush: 'sync' },
+)
 
 const updateText = computed(() => {
   const ready = t('updates.ready', { version: core.updates.version })

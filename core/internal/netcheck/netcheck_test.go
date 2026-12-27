@@ -68,12 +68,42 @@ func TestLookupFallsBackToTheNextService(t *testing.T) {
 		{URL: server.URL + "/a", Parse: parseIPLeak},
 		{URL: server.URL + "/b", Parse: parseIPInfo},
 	}
-	info, err := Lookup(context.Background(), server.Client(), services)
+	info, err := Lookup(context.Background(), server.Client(), services, 4)
 	if err != nil || info.IP != "203.0.113.11" {
 		t.Fatalf("Lookup: %+v, %v", info, err)
 	}
-	if _, err = Lookup(context.Background(), server.Client(), services[:1]); err == nil {
+	if _, err = Lookup(context.Background(), server.Client(), services[:1], 4); err == nil {
 		t.Fatal("with every service down Lookup must fail")
+	}
+}
+
+func TestLookupRequiresACompleteAnswerOfTheRequestedFamily(t *testing.T) {
+	server := serve(t, map[string]string{
+		"/large": ipInfoAnswer + strings.Repeat(" ", maxBody),
+		"/bad":   `{"ip":"not an address"}`,
+		"/v6":    `{"ip":"2001:db8::4"}`,
+		"/v4":    `{"ip":" ::ffff:203.0.113.42 "}`,
+	})
+	var services []Service
+	for _, path := range []string{"/large", "/bad", "/v6", "/v4"} {
+		services = append(services, Service{URL: server.URL + path, Parse: parseIPInfo})
+	}
+	for family, want := range map[int]string{4: "203.0.113.42", 6: "2001:db8::4"} {
+		got, err := Lookup(t.Context(), server.Client(), services, family)
+		if err != nil || got.IP != want {
+			t.Errorf("IPv%d: got %+v, %v", family, got, err)
+		}
+	}
+	if _, err := Lookup(t.Context(), server.Client(), services[:3], 4); err == nil {
+		t.Fatal("accepted an unusable IPv4 answer")
+	}
+}
+
+func TestLeakNeedsEvidenceOfResolvers(t *testing.T) {
+	for _, raw := range []string{`null`, `[]`, `[{"type":"conclusion"}]`, `[{"type":"dns","ip":"bad"}]`} {
+		if _, err := parseLeak([]byte(raw)); err == nil {
+			t.Errorf("accepted %s as a DNS measurement", raw)
+		}
 	}
 }
 
@@ -91,7 +121,7 @@ func TestLeakProbesUnderTheTestID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != probes || !strings.Contains(asked[0], ".00d1e2f3a4b5c6d7.127.0.0.1:") {
+	if len(asked) != probes || !strings.HasSuffix(asked[0], ".00d1e2f3a4b5c6d7.127.0.0.1") {
 		t.Errorf("probes: %v", asked)
 	}
 	if len(servers) != 2 || servers[0] != (Info{"192.0.2.53", "US", "", "Example DNS", 64510}) {

@@ -97,14 +97,22 @@ func validHostName(host string) bool {
 	return true
 }
 
+func sameGroupRoute(a, b GroupSettings) bool {
+	return a.ServerAddress == b.ServerAddress && a.FrontProxy == b.FrontProxy && a.LandingProxy == b.LandingProxy
+}
+
 // ConfigureGroup applies the editor's changes in one transaction.
 func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 	req.Settings.ServerAddress = strings.TrimSpace(req.Settings.ServerAddress)
 	url := strings.TrimSpace(req.URL)
 	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	var rec groupRecord
+	var previous GroupSettings
+	var store *serverStore
 	err := e.db.Update(func(tx *bbolt.Tx) error {
-		store, err := loadServers(tx)
+		var err error
+		store, err = loadServers(tx)
 		if err != nil {
 			return err
 		}
@@ -113,6 +121,7 @@ func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 			return groupNotFound(req.ID)
 		}
 		rec = store.groups[g]
+		previous = rec.Settings
 		if req.Name != nil {
 			if err = rec.rename(*req.Name); err != nil {
 				return err
@@ -136,9 +145,20 @@ func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 		rec.Settings = req.Settings
 		return putJSON(tx, bucketGroups, []byte(rec.ID), rec)
 	})
-	e.writeMu.Unlock()
 	if err != nil {
 		return Group{}, err
+	}
+	if !sameGroupRoute(previous, rec.Settings) {
+		ids := make(map[string]bool, len(store.servers[rec.ID]))
+		for _, r := range store.servers[rec.ID] {
+			ids[r.ID] = true
+		}
+		// A referenced hop uses its group's address, but not that group's own proxies.
+		if previous.ServerAddress != rec.Settings.ServerAddress {
+			e.announceServerEdits(store, []string{rec.ID}, ids)
+			return rec.view(), nil
+		}
+		e.forgetResults(ids, true)
 	}
 	e.announce(rec.ID)
 	return rec.view(), nil
@@ -338,6 +358,15 @@ func (e *Engine) afterTest(ctx context.Context, groupID string, tested []serverR
 			return nil
 		}
 		servers := s.servers[groupID]
+		e.tests.mu.Lock()
+		ignored := e.tests.ignored[testLatency]
+		stale := e.tests.current[testLatency] == ctx && slices.ContainsFunc(servers, func(r serverRecord) bool {
+			return ignored == nil || ignored[r.ID]
+		})
+		e.tests.mu.Unlock()
+		if stale {
+			return nil
+		}
 		// A subscription update can reuse the same IDs for different profiles.
 		if !slices.EqualFunc(servers, tested, func(a, b serverRecord) bool { return a.ID == b.ID && contentKey(a.Profile) == contentKey(b.Profile) }) {
 			return nil
@@ -347,6 +376,8 @@ func (e *Engine) afterTest(ctx context.Context, groupID string, tested []serverR
 			for _, r := range servers {
 				if results[r.ID] >= 0 {
 					kept = append(kept, r)
+				} else {
+					s.edited[r.ID] = true
 				}
 			}
 			servers = kept

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -48,6 +49,7 @@ type serverStore struct {
 	groups  []groupRecord
 	servers map[string][]serverRecord
 	changed map[string]bool
+	edited  map[string]bool
 }
 
 func loadServers(tx *bbolt.Tx) (*serverStore, error) {
@@ -55,7 +57,7 @@ func loadServers(tx *bbolt.Tx) (*serverStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &serverStore{groups: list, servers: map[string][]serverRecord{}, changed: map[string]bool{}}
+	store := &serverStore{groups: list, servers: map[string][]serverRecord{}, changed: map[string]bool{}, edited: map[string]bool{}}
 	for _, group := range list {
 		var servers []serverRecord
 		if _, err := getJSON(tx, bucketServers, []byte(group.ID), &servers); err != nil {
@@ -119,10 +121,10 @@ func (e *Engine) changeServers(change func(s *serverStore) error) error {
 	if err != nil {
 		return err
 	}
-	var changed []string
+	var store *serverStore
 	var chosenGroup string
 	err = e.db.Update(func(tx *bbolt.Tx) error {
-		store, err := loadServers(tx)
+		store, err = loadServers(tx)
 		if err != nil {
 			return err
 		}
@@ -132,17 +134,48 @@ func (e *Engine) changeServers(change func(s *serverStore) error) error {
 		if err = change(store); err != nil {
 			return err
 		}
-		changed = store.changedIDs()
 		return store.save(tx)
 	})
 	if err != nil {
 		return err
 	}
-	if len(changed) > 0 {
-		e.announce(changed...)
+	if changed := store.changedIDs(); len(changed) > 0 {
+		e.announceServerEdits(store, changed, store.edited)
 		e.keepServerChosen(chosenGroup)
 	}
 	return nil
+}
+
+// A chain and a group using an edited server as a proxy were measured through the old hop too.
+// Invalidate only after the transaction commits, before the interface asks for the new server views.
+func (e *Engine) announceServerEdits(store *serverStore, groups []string, edited map[string]bool) {
+	if len(edited) != 0 {
+		if store == nil {
+			_ = e.db.View(func(tx *bbolt.Tx) error {
+				var err error
+				store, err = loadServers(tx)
+				return err
+			})
+		}
+		affected := maps.Clone(edited)
+		if store != nil {
+			for _, group := range store.groups {
+				through := edited[group.Settings.FrontProxy] || edited[group.Settings.LandingProxy]
+				changed := false
+				for _, r := range store.servers[group.ID] {
+					if through || r.Profile.Chain != nil && slices.ContainsFunc(r.Profile.Chain.Servers, func(id string) bool { return edited[id] }) {
+						affected[r.ID] = true
+						changed = true
+					}
+				}
+				if changed && !slices.Contains(groups, group.ID) {
+					groups = append(groups, group.ID)
+				}
+			}
+		}
+		e.forgetResults(affected, true)
+	}
+	e.announce(groups...)
 }
 
 // Server gives a server with its whole profile.
@@ -242,13 +275,13 @@ func (e *Engine) SaveServer(req SaveServer) (Server, error) {
 	if err := checkCustom(req.Profile); err != nil {
 		return Server{}, err
 	}
-	var saved Server
+	var saved serverRecord
+	var groupID string
 	err := e.changeServers(func(s *serverStore) error {
 		if err := checkChain(s, req.ID, req.Profile); err != nil {
 			return err
 		}
 		r := serverRecord{ID: req.ID, Profile: req.Profile}
-		var groupID string
 		if req.ID != "" {
 			g, i := s.locate(req.ID)
 			if g < 0 {
@@ -256,7 +289,11 @@ func (e *Engine) SaveServer(req SaveServer) (Server, error) {
 			}
 			groupID = s.groups[g].ID
 			// A secret lost on another computer stays lost until the user types it in.
-			r.Lost = stillLost(r.Profile, s.servers[groupID][i].Lost)
+			old := s.servers[groupID][i]
+			r.Lost = stillLost(r.Profile, old.Lost)
+			if !old.sameConnection(r) {
+				s.edited[r.ID] = true
+			}
 			s.servers[groupID][i] = r
 		} else {
 			g, err := s.manualGroup(req.GroupID)
@@ -267,13 +304,13 @@ func (e *Engine) SaveServer(req SaveServer) (Server, error) {
 			s.servers[groupID] = append(s.servers[groupID], r)
 		}
 		s.changed[groupID] = true
-		saved = e.serverView(r, groupID)
+		saved = r
 		return nil
 	})
 	if err != nil {
 		return Server{}, err
 	}
-	return saved, nil
+	return e.serverView(saved, groupID), nil
 }
 
 // RemoveServers removes servers from any group; a subscription brings its own back with its next update.
@@ -286,6 +323,7 @@ func (e *Engine) RemoveServers(req ServerIDs) error {
 			}
 			groupID := s.groups[g].ID
 			s.servers[groupID] = slices.Delete(s.servers[groupID], i, i+1)
+			s.edited[id] = true
 			s.changed[groupID] = true
 		}
 		return nil
@@ -332,6 +370,13 @@ func (e *Engine) MoveServers(req MoveServers) (ServerIDs, error) {
 			switch {
 			case sourceID == targetID:
 			case s.groups[g].manual():
+				gs := s.groups[target].Settings
+				if gs.FrontProxy == id || gs.LandingProxy == id {
+					return jsonrpc.Failed(ReasonInvalidValue, "a front or landing proxy is a server of another group")
+				}
+				if !sameGroupRoute(s.groups[g].Settings, gs) {
+					s.edited[id] = true
+				}
 				s.servers[sourceID] = slices.Delete(s.servers[sourceID], i, i+1)
 				s.servers[targetID] = append(s.servers[targetID], r)
 				s.changed[sourceID], s.changed[targetID] = true, true

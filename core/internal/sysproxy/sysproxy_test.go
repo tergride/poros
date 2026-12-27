@@ -16,19 +16,25 @@ type fakeSetting struct {
 type fakeBackend struct {
 	settings  map[string]fakeSetting
 	order     []string
+	failRead  map[string]bool
 	failSet   map[string]bool
 	ignoreSet bool
 	announced int
 }
 
 func newFake(settings map[string]fakeSetting, order ...string) *fakeBackend {
-	return &fakeBackend{settings: settings, order: order, failSet: map[string]bool{}}
+	return &fakeBackend{settings: settings, order: order, failRead: map[string]bool{}, failSet: map[string]bool{}}
 }
 
 func (f *fakeBackend) connections() ([]string, error) { return f.order, nil }
-func (f *fakeBackend) flags(name string) uint32       { return f.settings[name].flags }
-func (f *fakeBackend) server(name string) string      { return f.settings[name].server }
 func (f *fakeBackend) announce()                      { f.announced++ }
+
+func (f *fakeBackend) read(name string) (uint32, string, error) {
+	if f.failRead[name] {
+		return 0, "", errors.New("unavailable")
+	}
+	return f.settings[name].flags, f.settings[name].server, nil
+}
 
 func (f *fakeBackend) set(name string, flags uint32, server string) error {
 	if f.failSet[name] {
@@ -80,7 +86,12 @@ func TestApplyAndClearGiveTheSettingsBack(t *testing.T) {
 }
 
 func TestApplyRequiresAnEnabledProxyAtTheRequestedAddress(t *testing.T) {
-	for _, before := range []fakeSetting{{flagDirect, "127.0.0.1:2090"}, {flagProxy, "other.example:3128"}} {
+	const flagAutoProxyURL = 4
+	for _, before := range []fakeSetting{
+		{flagDirect, "127.0.0.1:2090"},
+		{flagDirect | flagProxy, "other.example:3128"},
+		{flagDirect | flagProxy | flagAutoProxyURL, "127.0.0.1:2090"},
+	} {
 		b := newFake(map[string]fakeSetting{"": before}, "")
 		b.ignoreSet = true
 		p, _ := testProxy(t, b)
@@ -106,6 +117,61 @@ func TestClearLeavesSomeoneElsesProxy(t *testing.T) {
 	}
 	if got := b.settings[""]; got.server != "127.0.0.1:2080" {
 		t.Errorf("another client's proxy must stay, got %+v", got)
+	}
+}
+
+func TestClearKeepsUnconfirmedRestoresForRecovery(t *testing.T) {
+	for _, before := range []fakeSetting{{flagDirect, "127.0.0.1:2090"}, {flagDirect | flagProxy, "corp.example:3128"}} {
+		b := newFake(map[string]fakeSetting{"": before}, "")
+		p, path := testProxy(t, b)
+		if err := p.Apply("127.0.0.1", 2090); err != nil {
+			t.Fatal(err)
+		}
+		b.ignoreSet = true
+		if err := p.Clear(); err == nil || !p.Active() {
+			t.Fatal("an ignored restore lost the recovery state")
+		}
+		b.ignoreSet = false
+		if err := newProxy(path, b).Recover(); err != nil || b.settings[""] != before {
+			t.Fatalf("retry left %+v instead of %+v: %v", b.settings[""], before, err)
+		}
+	}
+}
+
+func TestReadFailureIsolatedToOneConnection(t *testing.T) {
+	before := fakeSetting{flagDirect, "corp.example:3128"}
+	b := newFake(map[string]fakeSetting{"": before, "VPN": before}, "", "VPN")
+	p, path := testProxy(t, b)
+	b.failRead["VPN"] = true
+	if err := p.Apply("127.0.0.1", 2090); err == nil || b.settings["VPN"] != before || b.settings[""].server != "127.0.0.1:2090" {
+		t.Fatalf("apply with one unreadable connection: %+v, %v", b.settings, err)
+	}
+	delete(b.failRead, "VPN")
+	if err := p.Apply("127.0.0.1", 2090); err != nil {
+		t.Fatal(err)
+	}
+	b.failRead["VPN"] = true
+	if err := p.Clear(); err == nil || !p.Active() || b.settings[""] != before {
+		t.Fatalf("clear with one unreadable connection: %+v, %v", b.settings, err)
+	}
+	delete(b.failRead, "VPN")
+	if err := newProxy(path, b).Recover(); err != nil || b.settings["VPN"] != before {
+		t.Fatalf("retry left %+v: %v", b.settings["VPN"], err)
+	}
+}
+
+func TestRecoverLeavesAReusedPortAlone(t *testing.T) {
+	b := newFake(map[string]fakeSetting{"": {flagDirect, ""}}, "")
+	p, path := testProxy(t, b)
+	for _, port := range []uint16{2090, 2091} {
+		if err := p.Apply("127.0.0.1", port); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := fakeSetting{flagDirect | flagProxy, "127.0.0.1:2090"}
+	b.settings[""] = other
+	if err := newProxy(path, b).Recover(); err != nil || b.settings[""] != other {
+		t.Fatalf("recovery changed another client's proxy: %+v, %v", b.settings[""], err)
 	}
 }
 

@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
+import { appControls } from '@/platform'
 import { localProxyHost } from '@/platform/core'
 import { useCoreStore } from '@/stores/core'
 
@@ -31,7 +32,7 @@ const copied = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
 function copy(link: string): Promise<void> {
   return attempt(async () => {
-    await navigator.clipboard.writeText(link)
+    await appControls.copy(link)
     copied.value = link
     clearTimeout(timer)
     timer = setTimeout(() => (copied.value = ''), 2000)

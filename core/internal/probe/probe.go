@@ -122,59 +122,47 @@ func normalizeConcurrency(maxConcurrency int) int {
 // One result per tag, in the order given. Cancelling ctx aborts tags not yet started.
 func runBatch[T any](ctx context.Context, i Box, outboundTags []string, maxConcurrency int, probe batchProbe[T]) []*T {
 	outbounds := service.FromContext[adapter.OutboundManager](i.Context())
-	resMap := make(map[string]*T, len(outboundTags))
-	var resAccess sync.Mutex
+	results := make([]*T, len(outboundTags))
 	limiter := make(chan struct{}, normalizeConcurrency(maxConcurrency))
 
-	store := func(tag string, res *T) {
-		resAccess.Lock()
-		resMap[tag] = res
-		resAccess.Unlock()
-	}
-
 	wg := &sync.WaitGroup{}
-	wg.Add(len(outboundTags))
-	for _, tag := range outboundTags {
+	for index, tag := range outboundTags {
+		if ctx.Err() != nil {
+			break
+		}
+		time.Sleep(2 * time.Millisecond) // don't spawn goroutines too quickly
 		select {
 		case <-ctx.Done():
-			// Not published: an aborted tag is not a measurement.
-			store(tag, probe.fail(tag, ErrTestAborted))
-			wg.Done()
 			continue
-		default:
+		case limiter <- struct{}{}:
 		}
-
-		time.Sleep(2 * time.Millisecond) // don't spawn goroutines too quickly
-		limiter <- struct{}{}
-		go func(t string) {
+		wg.Add(1)
+		go func() {
 			defer wg.Done()
 			defer func() { <-limiter }()
-
-			outbound, found := outbounds.Outbound(t)
-			if !found {
-				// A tag can vanish between building the box and probing it; a panic here is out of reach of the dispatcher's recover.
-				res := probe.fail(t, fmt.Errorf("no outbound with tag %s found", t))
-				store(t, res)
-				probe.publish(res)
+			if ctx.Err() != nil {
 				return
 			}
-			res := probe.run(ctx, t, outbound)
-			store(t, res)
-			probe.publish(res)
-		}(tag)
+			outbound, found := outbounds.Outbound(tag)
+			if !found {
+				// A tag can vanish between building the box and probing it; a panic here is out of reach of the dispatcher's recover.
+				results[index] = probe.fail(tag, fmt.Errorf("no outbound with tag %s found", tag))
+			} else {
+				results[index] = probe.run(ctx, tag, outbound)
+			}
+			if ctx.Err() == nil {
+				probe.publish(results[index])
+			}
+		}()
 	}
 
 	wg.Wait()
-
-	res := make([]*T, 0, len(outboundTags))
-	for _, tag := range outboundTags {
-		r, ok := resMap[tag]
-		if !ok || r == nil {
-			r = probe.fail(tag, errors.New("no result"))
+	for index, tag := range outboundTags {
+		if results[index] == nil {
+			results[index] = probe.fail(tag, ErrTestAborted)
 		}
-		res = append(res, r)
 	}
-	return res
+	return results
 }
 
 // Remembers every conn a probe dials, so the closer can tear them down rather than leave them to a

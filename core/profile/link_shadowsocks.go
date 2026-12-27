@@ -27,7 +27,14 @@ func parseShadowsocksLink(link string) (Profile, error) {
 		if !ok {
 			return Profile{}, errors.New("the link is neither ss://method:password@host:port nor valid base64")
 		}
-		link = scheme + "://" + string(decoded)
+		// In the legacy encoding the password is literal, including URL delimiters and percent escapes.
+		body = string(decoded)
+		if at := strings.LastIndexByte(body, '@'); at >= 0 {
+			if method, password, ok := strings.Cut(body[:at], ":"); ok {
+				body = method + ":" + escapeLinkText(password, "") + body[at:]
+			}
+		}
+		link = scheme + "://" + body
 		if hasFragment {
 			link += "#" + fragment
 		}

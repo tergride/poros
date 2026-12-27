@@ -45,7 +45,7 @@ const openUrl = (url: string) => attempt(() => appControls.openUrl(url))
 
 function copyLink(subscription: Group): Promise<void> {
   return attempt(async () => {
-    await navigator.clipboard.writeText(subscription.url)
+    await appControls.copy(subscription.url)
     ui.notice = { tone: 'info', text: t('list.copied') }
   })
 }

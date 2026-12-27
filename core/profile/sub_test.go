@@ -95,6 +95,48 @@ func TestParseDocumentNestedLineTakesItsIndex(t *testing.T) {
 	}
 }
 
+func TestParseDocumentBase64LinksWithoutPadding(t *testing.T) {
+	encode := func(link string) string { return base64.RawStdEncoding.EncodeToString([]byte(link)) }
+	first := encode("trojan://pw@a.example.com#A")
+	for _, last := range []string{"trojan://pw@b.example.com#B", "socks://b.example#B"} {
+		d := mustParseDocument(t, first+"\r\n"+encode(last))
+		if !reflect.DeepEqual(names(d.Profiles), []string{"A", "B"}) || d.SkippedCount != 0 {
+			t.Fatalf("profiles %q, skipped %+v", names(d.Profiles), d.Skipped)
+		}
+	}
+}
+
+func TestParseDocumentClashKeyInLinks(t *testing.T) {
+	for _, body := range []string{
+		"# proxies: [A]\nsocks://a.example#A",
+		"socks://a.example#proxies: A",
+		"socks://a.example?note=proxies:",
+	} {
+		d := mustParseDocument(t, body)
+		if d.Format != FormatLinks || len(d.Profiles) != 1 || d.Profiles[0].Server != "a.example" {
+			t.Fatalf("format %q, profiles %q, skipped %+v", d.Format, names(d.Profiles), d.Skipped)
+		}
+	}
+}
+
+func TestParseDocumentJSONListWithBrokenHead(t *testing.T) {
+	const box = `{"type":"socks","tag":"A","server":"a.example","server_port":1080}`
+	const xray = `{"Protocol":"socks","tag":"A","settings":{"address":"a.example","port":1080}}`
+	for _, tt := range []struct{ name, format, body string }{
+		{"sing-box", FormatSingBox, `[null,{"protocol":null,"tag":"broken"},` + box + `]`},
+		{"Xray outbounds", FormatXray, `[{},{"type":false,"tag":"broken"},` + xray + `]`},
+		{"Xray configs", FormatXray, `[null,{"outbounds":false},{"Outbounds":[` + xray + `]}]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := mustParseDocument(t, tt.body)
+			if d.Format != tt.format || !reflect.DeepEqual(names(d.Profiles), []string{"A"}) ||
+				d.SkippedCount != 1 || d.Skipped[0].Index != 2 {
+				t.Fatalf("format %q, profiles %q, skipped %+v", d.Format, names(d.Profiles), d.Skipped)
+			}
+		})
+	}
+}
+
 func TestParseDocumentSIP008(t *testing.T) {
 	body := `{"version": 1, "servers": [
 		{"remarks": "S1", "server": "[2001:db8::1]", "server_port": 8388, "password": "pw", "method": "AES-256-GCM",

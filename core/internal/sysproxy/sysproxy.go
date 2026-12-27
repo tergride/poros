@@ -29,8 +29,7 @@ var ErrUnsupported = errors.New("the system proxy is not supported here")
 type backend interface {
 	// connections lists the connections, the default one first. An error still comes with the default one.
 	connections() ([]string, error)
-	flags(connection string) uint32
-	server(connection string) string
+	read(connection string) (flags uint32, server string, err error)
 	set(connection string, flags uint32, server string) error
 	// announce tells running programs the settings changed.
 	announce()
@@ -102,8 +101,8 @@ func (p *Proxy) Served() bool {
 		return p.serves(state.Applied)
 	}
 	for _, connection := range state.Connections {
-		current := p.backend.server(connection.Name)
-		if owns(connection, state.Applied, current) && p.backend.flags(connection.Name)&flagProxy != 0 && p.serves(current) {
+		flags, current, err := p.backend.read(connection.Name)
+		if err == nil && owns(connection, state.Applied, current) && flags&flagProxy != 0 && p.serves(current) {
 			return true
 		}
 	}
@@ -141,8 +140,14 @@ func (p *Proxy) Apply(host string, port uint16) error {
 		}
 		next[name] = connection
 	}
+	var writable []string
 	for _, name := range names {
-		flags, current := p.backend.flags(name), p.backend.server(name)
+		flags, current, err := p.backend.read(name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		writable = append(writable, name)
 		connection, known := next[name]
 		if !known || flags&flagProxy == 0 || !owns(connection, previousTarget, current) {
 			connection = saved{Name: name, Flags: flags, Server: current, Targets: []string{server}}
@@ -153,21 +158,52 @@ func (p *Proxy) Apply(host string, port uint16) error {
 		}
 		next[name] = connection
 	}
+	if len(writable) == 0 {
+		return errors.Join(errs...)
+	}
 	// Either the previous or intended address can be live if the process stops partway through.
 	p.saved, p.applied = next, server
 	if err := p.save(); err != nil {
 		p.saved, p.applied = previous, previousTarget
 		return errors.Join(append(errs, err)...)
 	}
-	for _, name := range names {
-		if err := p.backend.set(name, flagDirect|flagProxy, server); err != nil {
+	var switched []string
+	for _, name := range writable {
+		if err := p.setAndConfirm(name, flagDirect|flagProxy, server); err != nil {
 			errs = append(errs, err)
-		} else if p.backend.flags(name)&flagProxy == 0 || p.backend.server(name) != server {
-			errs = append(errs, errors.New("system proxy change was not confirmed"))
+		} else if len(p.saved[name].Targets) > 1 {
+			switched = append(switched, name)
 		}
 	}
 	p.backend.announce()
-	return errors.Join(errs...)
+	return errors.Join(append(errs, p.confirmTargets(switched))...)
+}
+
+func (p *Proxy) setAndConfirm(name string, flags uint32, server string) error {
+	if err := p.backend.set(name, flags, server); err != nil {
+		return err
+	}
+	actualFlags, actual, err := p.backend.read(name)
+	if err != nil {
+		return err
+	}
+	if actualFlags != flags || actual != server {
+		return errors.New("system proxy change was not confirmed")
+	}
+	return nil
+}
+
+// Once a switch is confirmed, another client may take over the old address.
+func (p *Proxy) confirmTargets(switched []string) error {
+	if len(switched) == 0 {
+		return nil
+	}
+	for _, name := range switched {
+		item := p.saved[name]
+		item.Targets = []string{p.applied}
+		p.saved[name] = item
+	}
+	return p.save()
 }
 
 // Clear gives every connection Poros changed its settings back, unless someone changed it since.
@@ -247,8 +283,13 @@ func (p *Proxy) clear() error {
 	}
 	var errs []error
 	for name, connection := range p.saved {
+		currentFlags, current, err := p.backend.read(name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		// Another client or the user changed it since Apply: what is there now is theirs.
-		if current := p.backend.server(name); !owns(connection, p.applied, current) || p.backend.flags(name)&flagProxy == 0 {
+		if !owns(connection, p.applied, current) || currentFlags&flagProxy == 0 {
 			delete(p.saved, name)
 			continue
 		}
@@ -257,7 +298,7 @@ func (p *Proxy) clear() error {
 		if flags&flagProxy != 0 && !p.serves(connection.Server) {
 			flags &^= flagProxy
 		}
-		if err := p.backend.set(name, flags, connection.Server); err != nil {
+		if err := p.setAndConfirm(name, flags, connection.Server); err != nil {
 			errs = append(errs, err)
 			continue
 		}

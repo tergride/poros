@@ -12,7 +12,78 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"PorosCore/config"
 )
+
+func TestEditedRouteRejectsLateLatency(t *testing.T) {
+	var report ServersTested
+	e := &Engine{latency: latencyTest{results: map[string]int{"a": -1}}, notify: func(_ string, value any) {
+		report = value.(ServersTested)
+	}}
+	e.conn.serial = 1
+	e.conn.state = ConnectionState{State: ConnectionRunning, ServerID: "a"}
+	live := &liveServer{id: "a"}
+	ctx, done := e.tests.start(testLatency, time.Minute)
+	defer done()
+	e.forgetResults(map[string]bool{"a": true}, true)
+	if e.stillLive(live) || e.latencyOf("a") != 0 {
+		t.Fatal("the active tunnel still uses the old profile")
+	}
+	e.conn.serial++
+	if !e.stillLive(live) {
+		t.Fatal("the next connection must be measurable")
+	}
+	e.latency.results["a"] = 42
+	settings := DefaultSettings()
+	settings.LatencyURL = "http://"
+	confirmed := e.runLatencyTest(ctx, []config.TestServer{{Tag: "a"}}, settings, nil)
+	if confirmed != nil || !report.Done || len(report.Results) != 0 || e.latencyOf("a") != 42 {
+		t.Fatalf("the old batch overwrote a newer result: %+v", report)
+	}
+}
+
+func TestServerEditsDiscardOnlyObsoleteResults(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	added, err := e.AddServers(AddServers{NewGroup: "Mine", Text: trojanLink("a.example", "A") + "\n" + trojanLink("b.example", "B")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, other := added.IDs[0], added.IDs[1]
+	s, err := e.Server(ByID{ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.latency.results[id], e.latency.results[other] = -1, 42
+	e.results.ip[id] = ServerIP{ServerID: id, IP: "192.0.2.1"}
+	e.results.speed[id] = ServerSpeed{ServerID: id, Download: "10 Mbps"}
+	e.addTraffic(id, 10, 20)
+	s.Profile.Name = "Renamed"
+	if got, err := e.SaveServer(SaveServer{ID: id, Profile: s.Profile}); err != nil || got.Latency != -1 || got.SpeedDown == "" || got.ExitIP == "" {
+		t.Fatalf("a rename lost measurements: %v", err)
+	}
+	ctx, done := e.tests.start(testIP, time.Minute)
+	defer done()
+	s.Profile.Server = "new.example"
+	got, err := e.SaveServer(SaveServer{ID: id, Profile: s.Profile})
+	if err != nil || got.Latency != 0 || got.SpeedDown != "" || got.ExitIP != "" || got.Upload != 10 || got.Download != 20 {
+		t.Fatalf("edited server: %+v, %v", got, err)
+	}
+	e.finishIPTest(ctx, []ServerIP{{ServerID: id, IP: "192.0.2.1"}, {ServerID: other, IP: "192.0.2.2"}})
+	if e.results.ipOf(id).IP != "" || e.results.ipOf(other).IP != "192.0.2.2" || e.latencyOf(other) != 42 {
+		t.Fatal("a late report should only apply to unedited servers")
+	}
+	if removed, err := e.CleanServers(CleanServers{Unavailable: true}); err != nil || len(removed.IDs) != 0 {
+		t.Fatalf("the old failure removed an edited server: %v", err)
+	}
+	if err := e.ClearResults(ServersQuery{IDs: []string{other}}); err != nil {
+		t.Fatal(err)
+	}
+	e.finishIPTest(ctx, []ServerIP{{ServerID: other, IP: "192.0.2.2"}})
+	if e.results.ipOf(other).IP != "" {
+		t.Fatal("a late report undid a manual reset")
+	}
+}
 
 func TestServerTestsAndCleanup(t *testing.T) {
 	var mu sync.Mutex
@@ -216,7 +287,7 @@ func TestOpenVPNServerTests(t *testing.T) {
 
 	connectAndFetch(t, e, states, page)
 	connected := clients.Load()
-	if _, err := e.TestServers(ServersQuery{IDs: []string{settings.Server}}); err != nil {
+	if _, err := e.TestServers(ServersQuery{IDs: []string{settings.Server, settings.Server}}); err != nil {
 		t.Fatal(err)
 	}
 	wait(latencyDone, "delay test")

@@ -53,7 +53,9 @@ export function formatAgo(when: number, now: number, locale: string): string {
 
 /** A date without the time: 12 декабря, with the year when it is not this one (12 декабря 2027 г.). */
 export function formatDate(when: number, locale: string, now = Date.now()): string {
-  const year = new Date(when).getFullYear() !== new Date(now).getFullYear() ? 'numeric' : undefined
+  const date = new Date(when)
+  if (Number.isNaN(date.getTime())) return '—'
+  const year = date.getFullYear() !== new Date(now).getFullYear() ? 'numeric' : undefined
   return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year }).format(when)
 }
 

@@ -4,9 +4,11 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
 import AddSubscriptionDialog from '@/components/main/AddSubscriptionDialog.vue'
+import AdminDialog from '@/components/main/AdminDialog.vue'
 import KnownSubscriptionDialog from '@/components/main/KnownSubscriptionDialog.vue'
 import LinkAgainDialog from '@/components/main/LinkAgainDialog.vue'
 import LinkPresetDialog from '@/components/main/LinkPresetDialog.vue'
+import ModesDialog from '@/components/main/ModesDialog.vue'
 import ProxyDialog from '@/components/main/ProxyDialog.vue'
 import LogsDialog from '@/components/shell/LogsDialog.vue'
 import ModeDialog from '@/components/shell/ModeDialog.vue'
@@ -166,6 +168,8 @@ async function addSubscription(): Promise<void> {
     <div class="flex min-h-0 flex-1">
       <RouterView />
     </div>
+    <ModesDialog />
+    <AdminDialog />
     <LogsDialog v-model:open="ui.logs" />
     <ProxyDialog v-model:open="ui.proxy" />
     <AddSubscriptionDialog v-model:open="ui.addSubscription" />

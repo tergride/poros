@@ -38,6 +38,11 @@ test('the simple mode marks what lost its secrets and takes the link of a subscr
   await expect(banner.getByTestId('lost-backup')).toBeVisible()
   await shot(page, 'simple-secrets-lost')
 
+  await banner.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(banner).toBeHidden()
+  await page.getByTestId('start').click()
+  await expect(banner).toContainText('Пароли и ключи сохранены на другом компьютере и здесь не читаются')
+
   await banner.getByTestId('lost-link-again').click()
   const dialog = page.getByRole('dialog', { name: 'Ссылка подписки' })
   await expect(dialog).toContainText('Ссылка «sub.example.com» сохранена на другом компьютере')

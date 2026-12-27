@@ -96,6 +96,15 @@ func TestBuildPinsServers(t *testing.T) {
 	if configs, data = build(); resolverOf(configs.SingBox.Endpoints[1].Options) != dnsServerHosts || !has(data, "o2.example.com", "192.0.2.4") {
 		t.Errorf("OpenVPN with all its servers resolved:\n%s", data)
 	}
+	in.Endpoints[0] = profile.Profile{Type: profile.TypeOpenConnect, Server: "gateway.example.com", ServerPort: 8443,
+		OpenConnect: &profile.OpenConnect{Path: "/employees", Username: "example", Password: "password"}}
+	in.Resolved["gateway.example.com"] = netip.MustParseAddr("192.0.2.5")
+	configs, data = build()
+	gateway := configs.SingBox.Endpoints[1].Options.(*option.OpenConnectEndpointOptions)
+	if resolverOf(gateway) != dnsServerHosts || !has(data, "gateway.example.com", "192.0.2.5") ||
+		gateway.Server != "https://gateway.example.com:8443/employees" {
+		t.Error("OpenConnect should use the pinned address and keep the original gateway URL")
+	}
 	in.Resolved = nil
 	if configs, data = build(); resolverOf(configs.SingBox.Endpoints[0].Options) != "" || strings.Contains(data, dnsServerHosts) {
 		t.Errorf("without Resolved the system's DNS resolves every server:\n%s", data)

@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useReason } from '@/composables/useReason'
+import { appControls } from '@/platform'
 import type { Group, Server, ServersAdded } from '@/platform/core-types'
 import {
   GroupManual,
@@ -19,7 +20,7 @@ import {
   MethodServersResolve,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
-import { useUiStore } from '@/stores/ui'
+import { type ProfileTarget, useUiStore } from '@/stores/ui'
 
 /** What the profiles of the advanced mode do with the selected rows: links, copies, moves, tests and their results. */
 export function useProfileActions() {
@@ -34,12 +35,12 @@ export function useProfileActions() {
   const tell = (text: string) => (ui.notice = { tone: 'info', text })
 
   async function copy(text: string, what: string): Promise<void> {
-    await navigator.clipboard.writeText(text)
+    await appControls.copy(text)
     tell(what)
   }
 
   return {
-    copyText: (text: string) => copy(text, t('list.copied')),
+    copyText: (text: string) => attempt(() => copy(text, t('list.copied'))),
     copyLinks: (ids: string[]) =>
       attempt(async () => {
         const { links } = await call().call(MethodServersLinks, { ids })
@@ -69,7 +70,11 @@ export function useProfileActions() {
         await copy(parts.join(' · '), t('profiles.copiedResult'))
       }),
     clone: (ids: string[]) => attempt(() => call().call(MethodServersClone, { ids })),
-    moveTo: (ids: string[], groupId: string) => attempt(() => call().call(MethodServersMove, { ids, groupId })),
+    moveTo: (ids: string[], target: ProfileTarget) =>
+      attempt(async () => {
+        const groupId = target.newGroup ? (await call().call(MethodGroupsAdd, { name: target.newGroup })).id : target.groupId
+        await call().call(MethodServersMove, { ids, groupId })
+      }),
     remove: (ids: string[]) => attempt(() => call().call(MethodServersRemove, { ids })),
     resolve: (ids: string[]) =>
       attempt(async () => {

@@ -66,6 +66,27 @@ func TestOpenVPNConfigFile(t *testing.T) {
 	}
 }
 
+func TestOpenVPNConnectionPorts(t *testing.T) {
+	config := "client\nport 1195\n" +
+		"<connection>\nrport 443\nremote a.example\n</connection>\n" +
+		"<connection>\nremote b.example 8443\nport 443\n</connection>\n" +
+		"<connection>\nremote c.example\n</connection>\n<ca>\n" + testCA + "\n</ca>\n"
+	d := mustParseDocument(t, config)
+	want := []OpenVPNRemote{{Server: "b.example", Port: 8443}, {Server: "c.example", Port: 1195}}
+	if len(d.Profiles) != 1 || d.Profiles[0].ServerPort != 443 || !reflect.DeepEqual(d.Profiles[0].OpenVPN.Remotes, want) {
+		t.Fatal("a remote must use its own port, then the connection's, then the global default")
+	}
+}
+
+func TestOpenVPNInlineCredentialsKeepSpaces(t *testing.T) {
+	config := "client\r\nremote a.example\r\n<auth-user-pass>\r\nuser\r\n pass word \r\n</auth-user-pass>\r\n" +
+		"<ca>\r\n" + testCA + "\r\n</ca>\r\n"
+	d := mustParseDocument(t, config)
+	if len(d.Profiles) != 1 || d.Profiles[0].OpenVPN.Username != "user" || d.Profiles[0].OpenVPN.Password != " pass word " {
+		t.Fatal("the inline credentials were changed")
+	}
+}
+
 // A config of OpenVPN|BY as its client writes one: the BTLS suites, belt and bash make the type, and the keys in files
 // of their own are left for the user to choose, which a document cannot do.
 func TestOpenVPNBYConfigFile(t *testing.T) {

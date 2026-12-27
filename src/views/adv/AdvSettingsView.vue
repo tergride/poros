@@ -112,6 +112,8 @@ watch(
 // keeps the page, with the reason in the card.
 const asking = ref<((go: boolean) => void) | null>(null)
 function ask(): Promise<boolean> | boolean {
+  asking.value?.(false)
+  asking.value = null
   if (!settingsPage.dirty) return true
   return new Promise((resolve) => (asking.value = resolve))
 }

@@ -38,6 +38,7 @@ describe('the formats of the screens', () => {
     expect(formatDate(new Date(2026, 11, 7).getTime(), 'ru', now)).toBe('7 декабря')
     expect(formatDate(new Date(2027, 11, 7).getTime(), 'ru', now)).toBe('7 декабря 2027 г.')
     expect(formatDate(new Date(2025, 10, 2).getTime(), 'en', now)).toBe('November 2, 2025')
+    expect(formatDate(9e18, 'en', now)).toBe('—')
   })
 
   it('shows a country as its flag and names it in the hint', () => {

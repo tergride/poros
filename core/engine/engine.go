@@ -227,6 +227,12 @@ func Open(cfg Config) (*Engine, error) {
 // Close stops the schedule and the connection, gives the system proxy back, waits for an update in flight and
 // closes the data.
 func (e *Engine) Close() error {
+	// A browser login holds the connection lifecycle until the start is canceled.
+	// Network checks waiting on that lifecycle must be able to finish before shutdown.
+	e.conn.mu.Lock()
+	e.conn.closing = true
+	e.nextRequest()
+	e.conn.mu.Unlock()
 	if e.netCallback != nil {
 		netmon.Monitor().UnregisterCallback(e.netCallback)
 	}

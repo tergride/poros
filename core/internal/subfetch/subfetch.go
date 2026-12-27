@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -65,11 +66,32 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 		return Result{}, err
 	}
 	for name, values := range extra {
-		req.Header[name] = values
+		req.Header[http.CanonicalHeaderKey(name)] = values
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
-	resp, err := client.Do(req)
+	// Each redirect starts with the original headers. A subscription URL can
+	// contain credentials, and device details belong only to its origin.
+	download := *client
+	leftOrigin := false
+	download.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if client.CheckRedirect != nil {
+			if err := client.CheckRedirect(next, via); err != nil {
+				return err
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		next.Header.Del("Referer")
+		if leftOrigin || !sameOrigin(req.URL, next.URL) {
+			leftOrigin = true
+			for name := range extra {
+				next.Header.Del(name)
+			}
+		}
+		return nil
+	}
+	resp, err := download.Do(req)
 	if err != nil {
 		return Result{}, err
 	}
@@ -92,7 +114,7 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 		return Result{}, ErrDeviceRequired
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return Result{}, fmt.Errorf("the server answered %s", resp.Status)
+		return Result{}, fmt.Errorf("the server answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	if err != nil {
@@ -104,13 +126,25 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 	if len(bytes.TrimSpace(body)) == 0 {
 		return Result{}, ErrEmpty
 	}
-	info := infoFromHeaders(resp.Header)
-	fillFromBody(&info, body)
-	return Result{Body: body, Info: info}, nil
+	return Result{Body: body, Info: providerInfo(resp.Header, body)}, nil
 }
 
-func infoFromHeaders(h http.Header) Info {
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return a.Scheme == b.Scheme && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
+}
+
+func providerInfo(h http.Header, body []byte) Info {
 	var info Info
+	seen := make(map[string]bool)
 	get := func(name string) string {
 		value := strings.TrimSpace(h.Get(name))
 		if len(value) >= maxHeaderValue || strings.ContainsAny(value, "\r\n") {
@@ -119,7 +153,7 @@ func infoFromHeaders(h http.Header) Info {
 		return value
 	}
 	if value := get("Subscription-Userinfo"); value != "" {
-		applyUserInfo(&info, value)
+		applyUserInfo(&info, value, seen)
 	}
 	interval := get("Profile-Update-Interval")
 	if interval == "" {
@@ -130,20 +164,25 @@ func infoFromHeaders(h http.Header) Info {
 	info.WebPageURL = get("Profile-Web-Page-Url")
 	info.SupportURL = get("Support-Url")
 	info.Announce = decodeValue(get("Announce"))
+	fillFromBody(&info, body, seen)
 	return info
 }
 
 var userInfoField = regexp.MustCompile(`(?i)\b(upload|download|total|expire)\s*=\s*(\d+)`)
 
 // applyUserInfo reads "upload=1; download=2; total=3; expire=1700000000". Some providers give expire in milliseconds.
-func applyUserInfo(info *Info, value string) bool {
+func applyUserInfo(info *Info, value string, seen map[string]bool) {
 	matches := userInfoField.FindAllStringSubmatch(value, -1)
 	for _, m := range matches {
+		field := strings.ToLower(m[1])
+		if seen[field] {
+			continue
+		}
 		n, err := strconv.ParseInt(m[2], 10, 64)
 		if err != nil {
 			continue
 		}
-		switch strings.ToLower(m[1]) {
+		switch field {
 		case "upload":
 			info.Upload = n
 		case "download":
@@ -151,13 +190,16 @@ func applyUserInfo(info *Info, value string) bool {
 		case "total":
 			info.Total, info.HasQuota = n, true
 		case "expire":
-			if n > 1_000_000_000_000 {
+			if n >= 1_000_000_000_000 {
 				n /= 1000
+			}
+			if n > 8_640_000_000_000 { // Maximum Unix seconds representable by a JavaScript Date.
+				continue
 			}
 			info.Expire = n
 		}
+		seen[field] = true
 	}
-	return len(matches) > 0
 }
 
 // parseUpdateInterval reads hours, tolerating h, d and s suffixes and quotes, between an hour and a year.
@@ -196,18 +238,21 @@ func decodeValue(raw string) string {
 }
 
 // fillFromBody reads leading `#key: value` or `//key: value` lines, decoding the head first when the body is one base64 blob.
-func fillFromBody(info *Info, body []byte) {
-	head := bytes.TrimSpace(body)
-	if len(head) > metadataHead {
+func fillFromBody(info *Info, body []byte, seen map[string]bool) {
+	head := bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(body), []byte("\uFEFF")))
+	cut := len(head) > metadataHead
+	if cut {
 		head = head[:metadataHead]
 	}
 	if compact := withoutSpace(head); looksLikeBase64(compact) {
 		// A head cut in the middle of a quantum still decodes up to the cut.
-		if decoded, ok := decodeBase64(string(compact[:len(compact)&^3])); ok {
-			head = decoded
+		if cut {
+			compact = compact[:len(compact)&^3]
+		}
+		if decoded, ok := decodeBase64(string(compact)); ok {
+			head = bytes.TrimPrefix(bytes.TrimSpace(decoded), []byte("\uFEFF"))
 		}
 	}
-	userInfoSeen := info.HasQuota || info.Upload != 0 || info.Download != 0 || info.Expire != 0
 	for line := range strings.Lines(string(head)) {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -228,8 +273,8 @@ func fillFromBody(info *Info, body []byte) {
 		}
 		key, value = strings.ToLower(strings.TrimSpace(key)), strings.TrimSpace(value)
 		switch {
-		case strings.HasPrefix(key, "subscription-userinfo") && !userInfoSeen:
-			userInfoSeen = applyUserInfo(info, value)
+		case strings.HasPrefix(key, "subscription-userinfo"):
+			applyUserInfo(info, value, seen)
 		case strings.HasPrefix(key, "profile-update-interval") && info.UpdateInterval == 0:
 			info.UpdateInterval = parseUpdateInterval(value)
 		case strings.HasPrefix(key, "profile-title") && info.Title == "":

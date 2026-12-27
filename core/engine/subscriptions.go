@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -41,6 +42,9 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return SubscriptionUpdate{}, err
+	}
 	// The same link may have been added while this one downloaded.
 	if e.hasURL(link) {
 		return SubscriptionUpdate{}, jsonrpc.Failed(ReasonDuplicate, "this subscription is already added")
@@ -55,17 +59,28 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 	return update, nil
 }
 
+func validHTTPURL(link string) bool {
+	u, err := url.Parse(link)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		return err == nil && n > 0
+	}
+	return true
+}
+
 // checkSubscriptionURL takes an http or https link; a link to one server is told apart, as the simple mode adds
 // none by hand.
 func checkSubscriptionURL(link string) error {
-	parsed, err := url.Parse(link)
-	if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
-		if parsed.Host == "" {
-			return jsonrpc.Failed(ReasonInvalidURL, "the subscription link has no host")
-		}
+	lower := strings.ToLower(link)
+	if validHTTPURL(link) {
 		return nil
 	}
-	lower := strings.ToLower(link)
+	if strings.HasPrefix(lower, "http:") || strings.HasPrefix(lower, "https:") {
+		return jsonrpc.Failed(ReasonInvalidURL, "the subscription needs a valid HTTP or HTTPS address")
+	}
 	if strings.HasPrefix(lower, "poros://add/") || strings.HasPrefix(lower, "throne://add/") {
 		return jsonrpc.Failed(ReasonSingleServer, "this is a link to one server, not a subscription")
 	}
@@ -91,9 +106,13 @@ func (e *Engine) download(ctx context.Context, rec groupRecord) (profile.Documen
 		return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonFetchFailed, err.Error()}
 	}
 	request := e.requestOf(rec, settings)
-	client, done := e.fetchClient()
+	base, done := e.fetchClient()
 	defer done()
-	result, err := subfetch.Fetch(ctx, request.client(client), rec.URL, request.userAgent, request.device)
+	client := request.client(base)
+	if client != base {
+		defer client.CloseIdleConnections()
+	}
+	result, err := subfetch.Fetch(ctx, client, rec.URL, request.userAgent, request.device)
 	if err != nil {
 		switch {
 		case errors.Is(err, subfetch.ErrDeviceRequired):
@@ -166,6 +185,10 @@ func (e *Engine) subscriptionLock(id string) *sync.Mutex {
 
 // UpdateSubscription downloads the subscription again. A failed update keeps the servers and records why.
 func (e *Engine) UpdateSubscription(ctx context.Context, id string) (SubscriptionUpdate, error) {
+	return e.updateSubscription(ctx, id, false)
+}
+
+func (e *Engine) updateSubscription(ctx context.Context, id string, scheduled bool) (SubscriptionUpdate, error) {
 	// A lock only for a subscription that exists: the locks are never let go.
 	if _, err := e.subscription(id); err != nil {
 		return SubscriptionUpdate{}, err
@@ -173,9 +196,22 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 	lock := e.subscriptionLock(id)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return SubscriptionUpdate{}, err
+	}
 	rec, err := e.subscription(id)
 	if err != nil {
 		return SubscriptionUpdate{}, err
+	}
+	if scheduled {
+		// A manual update or a change to the schedule may have won the lock.
+		settings, err := e.Settings()
+		if err != nil {
+			return SubscriptionUpdate{}, err
+		}
+		if !updateIsDue(rec, settings, e.now()) {
+			return SubscriptionUpdate{}, nil
+		}
 	}
 	doc, info, failure := e.download(ctx, rec)
 	// Poros is closing: that is no failure of the provider's.
@@ -185,6 +221,9 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return SubscriptionUpdate{}, err
+	}
 	// The subscription may have been removed or renamed while it downloaded.
 	requested := rec
 	if rec, err = e.subscription(id); err != nil {
@@ -211,7 +250,7 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 	if err = e.storeGroup(rec, servers); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	e.announce(id)
+	e.announceServerEdits(nil, []string{id}, changedServerIDs(old, servers))
 	e.keepServerChosen(id)
 	if rec.Settings.Test {
 		// The test runs on its own: it reports through servers.tested, and what it decides lands when it ends.

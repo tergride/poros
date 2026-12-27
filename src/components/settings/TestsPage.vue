@@ -37,7 +37,7 @@ const modes = computed(() =>
 
 <template>
   <h2 class="mb-4 font-disp text-[19px] font-normal">{{ t('settings.nav.tests') }}</h2>
-  <SettingsCard :title="t('settings.tests.latency')" :block="latency">
+  <SettingsCard :title="t('settings.tests.latency')" :note="t('ping.hint')" :block="latency">
     <div class="grid grid-cols-2 gap-x-4 gap-y-3 pt-2.5 pb-1">
       <label class="col-span-2 grid gap-[5px]">
         <span class="text-[12.5px] text-t2">{{ t('settings.tests.url') }}</span>

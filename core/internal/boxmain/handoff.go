@@ -91,7 +91,7 @@ func CreateNetwork(parent context.Context, content []byte, guarded bool, created
 		RuleAction:     option.RuleAction{Action: C.RuleActionTypeHijackDNS},
 	}}
 	opts.Route.Rules = append([]option.Rule{dns}, opts.Route.Rules...)
-	// PF authorizes a pinned endpoint in the root helper instead of per-socket marks.
+	// The macOS helper authorizes pinned transport destinations through PF.
 	if guarded && runtime.GOOS != "darwin" {
 		path := network.ProtectPath()
 		if path == "" {

@@ -48,7 +48,7 @@ function openProjectLink(key: keyof typeof links): void {
 }
 
 async function copyDebugInfo(): Promise<void> {
-  await navigator.clipboard.writeText(await core.core().call(MethodAppDebugInfo))
+  await appControls.copy(await core.core().call(MethodAppDebugInfo))
   copied.value = true
   setTimeout(() => (copied.value = false), 2000)
 }

@@ -5,6 +5,7 @@ import { CodeElevationCancelled, isCoreError } from '@/platform'
 import {
   ConnectionIdle,
   ConnectionRunning,
+  ConnectionStarting,
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
@@ -48,6 +49,10 @@ export const useConnect = defineStore('connect', () => {
   const modesOpen = ref(false)
   const pendingTun = ref<{ start: boolean; systemProxy?: boolean } | null>(null)
   const helperBusy = ref(false)
+  // The home screen can take commands before the remaining startup reads and automatic restore finish.
+  let started = false
+  let stops = 0
+  const active = () => core.running || core.connection.state === ConnectionStarting
 
   async function manageHelper(action: 'install' | 'remove' | 'check' | 'allowPFReset' | 'denyPFReset'): Promise<boolean> {
     if (helperBusy.value) return false
@@ -78,14 +83,16 @@ export const useConnect = defineStore('connect', () => {
     const request = pendingTun.value
     if (!request || helperBusy.value) return
     pendingTun.value = null
+    const before = stops
     if (!(await manageHelper(core.info?.networkHelper === 'ready' ? 'check' : 'install'))) return
+    if (before !== stops) return
     await core.updateSettings({
       tun: true,
       ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
       ...(request.systemProxy === undefined ? {} : { systemProxy: request.systemProxy }),
     })
     if (request.systemProxy !== undefined) modesChosen.value = true
-    if (request.start) await connect()
+    if (request.start && before === stops) await connect()
   }
   const adminOpen = ref(false)
   const tunFailed = ref(false)
@@ -99,13 +106,9 @@ export const useConnect = defineStore('connect', () => {
   watch(
     () => core.connection,
     (state) => {
-      if (state.error === ReasonNeedsElevation && core.info?.canElevate) tunFailed.value = true
-      if (state.error === ReasonSpoofNeedsElevation && core.info?.canElevate) spoofFailed.value = true
-      if (state.state === ConnectionRunning) {
-        tunFailed.value = false
-        spoofFailed.value = false
-        if (modesChosen.value) rememberModesAsked()
-      }
+      tunFailed.value = state.error === ReasonNeedsElevation && !!core.info?.canElevate
+      spoofFailed.value = state.error === ReasonSpoofNeedsElevation && !!core.info?.canElevate
+      if (state.state === ConnectionRunning && modesChosen.value) rememberModesAsked()
     },
   )
   watch(
@@ -130,6 +133,7 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function connect(): Promise<void> {
+    started = true
     if (core.settings?.tun && needsConsent(true)) return
     await core.core().call(MethodConnectionStart)
   }
@@ -138,6 +142,7 @@ export const useConnect = defineStore('connect', () => {
   async function start(): Promise<void> {
     const settings = core.settings
     if (!settings) return
+    started = true
     if (!settings.tun && !settings.systemProxy && !modesChosen.value && !modesAsked()) {
       modesOpen.value = true
       return
@@ -153,12 +158,8 @@ export const useConnect = defineStore('connect', () => {
   /** Only a clean exit with this server running can request a connection. */
   async function autoStart(): Promise<void> {
     const settings = core.settings
-    if (!settings?.onboardingDone) return
-    const restore =
-      settings.autoConnect &&
-      !!settings.server &&
-      core.info?.resumeServer === settings.server &&
-      core.connection.state === ConnectionIdle
+    if (!settings?.onboardingDone || started || stops || core.connection.state !== ConnectionIdle) return
+    const restore = settings.autoConnect && !!settings.server && core.info?.resumeServer === settings.server
     const reason = restore ? rightsNeeded() : null
     if (reason || (core.info?.canElevate && settings.runAsAdmin && !core.status.elevated)) {
       await elevate(restore, reason)
@@ -168,6 +169,9 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function stop(): Promise<void> {
+    stops++
+    pendingTun.value = null
+    adminOpen.value = modesOpen.value = false
     await core.core().call(MethodConnectionStop)
   }
 
@@ -175,10 +179,12 @@ export const useConnect = defineStore('connect', () => {
     if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
     modesOpen.value = false
     if (tun && needsConsent(true, systemProxy)) return
+    const before = stops
     if (tun && core.info?.networkHelper && !(await manageHelper('check'))) return
-    modesChosen.value = true
+    if (before !== stops) return
     await core.updateSettings({ tun, systemProxy })
-    await start()
+    modesChosen.value = true
+    if (before === stops) await start()
   }
 
   /** Restarts the core with rights after the UAC prompt; false when the user declined, and the old core runs on. */
@@ -208,6 +214,7 @@ export const useConnect = defineStore('connect', () => {
    */
   async function elevate(thenConnect: boolean, reason: RightsFor | null): Promise<void> {
     adminOpen.value = false
+    const before = stops
     let gained: boolean
     try {
       gained = await gainRights()
@@ -219,7 +226,7 @@ export const useConnect = defineStore('connect', () => {
       failedWithout(reason)
       if (reason) return
     }
-    if (thenConnect) await connect()
+    if (thenConnect && before === stops) await connect()
   }
 
   /** The admin dialog's restart: the rights it was opened for, then the connection it was waiting for. */
@@ -251,17 +258,21 @@ export const useConnect = defineStore('connect', () => {
   async function useSystemInstead(): Promise<void> {
     adminOpen.value = false
     tunFailed.value = false
+    const before = stops
     await core.updateSettings({ tun: false, systemProxy: true })
-    await connect()
+    if (before === stops) await connect()
   }
 
   /** The TUN switch: a running connection restarts with it, asking for rights first when they are missing. */
   async function setTun(on: boolean): Promise<void> {
     if (on && !core.info?.tunSupported) return
-    if (on && needsConsent(core.connection.state === ConnectionRunning)) return
+    if (on && needsConsent(active())) return
+    const before = stops
     if (on && core.info?.networkHelper && !(await manageHelper('check'))) return
+    if (before !== stops) return
     await core.updateSettings({ tun: on })
-    if (core.connection.state !== ConnectionRunning) return
+    if (!on) tunFailed.value = false
+    if (before !== stops || !active()) return
     if (on && core.info?.canElevate && !core.status.elevated) {
       adminOpen.value = true
       return
@@ -276,25 +287,40 @@ export const useConnect = defineStore('connect', () => {
   }
 
   const picking = ref('')
+  let pick = 0
+  let savingServer: Promise<unknown> | undefined
   /** A pick moves a running connection. The explicit Start action also connects from idle. */
   async function chooseServer(id: string, startIfIdle = false): Promise<void> {
     if (picking.value === id) return
     picking.value = id
+    const request = ++pick
+    const before = stops
+    const current = () => request === pick && before === stops
     try {
-      if (core.settings?.server !== id) await core.updateSettings({ server: id })
-      if (picking.value !== id) return
-      if (core.running && core.connection.serverId !== id) await connect()
+      // Selecting the original row again must wait for an earlier write, even if the UI still shows that row.
+      if (savingServer) await savingServer.catch(() => undefined)
+      if (!current()) return
+      const changed = core.settings?.server !== id
+      if (changed) {
+        savingServer = core.updateSettings({ server: id })
+        await savingServer
+      }
+      if (!current()) return
+      if ((core.running && core.connection.serverId !== id) || (changed && core.connection.state === ConnectionStarting)) await connect()
       else if (startIfIdle && core.connection.state === ConnectionIdle) await start()
     } finally {
-      if (picking.value === id) picking.value = ''
+      if (request === pick) {
+        savingServer = undefined
+        picking.value = ''
+      }
     }
   }
 
   /** Another preset: a running connection takes it at once, as a choice from the tray or the connection bar. */
   async function choosePreset(id: string): Promise<void> {
-    if (core.settings?.preset === id) return
-    await core.updateSettings({ preset: id })
-    if (core.connection.state === ConnectionRunning) await connect()
+    const before = stops
+    if (core.settings?.preset !== id) await core.updateSettings({ preset: id })
+    if (before === stops && active() && core.connection.preset !== id) await connect()
   }
 
   return {

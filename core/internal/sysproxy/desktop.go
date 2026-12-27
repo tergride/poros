@@ -32,13 +32,13 @@ func (p *Proxy) target(server string) (desktopSettings, error) {
 	return p.desktop.target(uint16(n)), nil
 }
 
-func (p *Proxy) ownsDesktop(s saved, current desktopSettings) bool {
+func (p *Proxy) desktopTarget(s saved, current desktopSettings) string {
 	for _, server := range s.Targets {
 		if target, err := p.target(server); err == nil && maps.Equal(current, target) {
-			return true
+			return server
 		}
 	}
-	return false
+	return ""
 }
 
 func (p *Proxy) applyDesktop(server string) error {
@@ -55,17 +55,22 @@ func (p *Proxy) applyDesktop(server string) error {
 	}
 	previous, previousTarget := p.saved, p.applied
 	next := maps.Clone(previous)
+	var switched []string
 	for service, settings := range current {
 		item, known := previous[service]
-		if known && !p.ownsDesktop(item, settings) {
-			return errors.New("system proxy settings changed outside Poros")
-		}
-		if !known {
+		var active string
+		if known {
+			active = p.desktopTarget(item, settings)
+			if active == "" {
+				return errors.New("system proxy settings changed outside Poros")
+			}
+		} else {
 			item = saved{Name: service, Settings: settings}
 		}
 		item.Targets = []string{server}
-		if known && previousTarget != server {
-			item.Targets = append(item.Targets, previousTarget)
+		if known && active != server {
+			item.Targets = append(item.Targets, active)
+			switched = append(switched, service)
 		}
 		next[service] = item
 	}
@@ -85,6 +90,9 @@ func (p *Proxy) applyDesktop(server string) error {
 		if err := p.desktop.write(changes); err != nil {
 			return errors.Join(err, p.clearDesktop())
 		}
+	}
+	if err := p.confirmTargets(switched); err != nil {
+		return errors.Join(err, p.clearDesktop())
 	}
 	return nil
 }

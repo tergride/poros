@@ -35,6 +35,17 @@ func TestLeakIsTheHomeProvider(t *testing.T) {
 	if _, leak = dnsServers([]netcheck.Info{vpnDNS}, netcheck.Info{}); leak != LeakUnknown {
 		t.Errorf("unknown home: %v", leak)
 	}
+	unknown := netcheck.Info{IP: "192.0.2.54"}
+	for _, list := range [][]netcheck.Info{nil, {unknown}, {unknown, vpnDNS}} {
+		if _, leak = dnsServers(list, home); leak != LeakUnknown {
+			t.Errorf("missing evidence: %v", leak)
+		}
+	}
+	for _, list := range [][]netcheck.Info{{unknown, homeDNS}, {homeDNS, unknown}, {{ISP: " home telecom "}}} {
+		if _, leak = dnsServers(list, home); leak != LeakFound {
+			t.Errorf("a known match must take priority: %v", leak)
+		}
+	}
 }
 
 func TestNetworkCheckWaitsForTheUser(t *testing.T) {

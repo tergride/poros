@@ -53,6 +53,24 @@ it.each([true, false])('starts a profile once from the menu, running = %s', asyn
   }
 })
 
+it('keeps the original server when selected again before a pending change is saved', async () => {
+  const { core, a, b } = await prepare()
+  const connect = useConnect()
+  const write = core.updateSettings
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => (release = resolve))
+  vi.spyOn(core, 'updateSettings').mockImplementationOnce(async (patch) => {
+    await pending
+    return write(patch)
+  })
+  const first = connect.chooseServer(b.id)
+  const last = connect.chooseServer(a.id)
+  release()
+  await Promise.all([first, last])
+  expect(core.server?.id).toBe(a.id)
+  expect(connect.picking).toBe('')
+})
+
 it('shows a removed active profile until the replacement actually connects', async () => {
   const { core, a, b } = await prepare()
   const connect = useConnect()

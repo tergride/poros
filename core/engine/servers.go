@@ -20,6 +20,24 @@ type serverRecord struct {
 	Lost []string `json:"lost,omitempty"`
 }
 
+func (r serverRecord) sameConnection(other serverRecord) bool {
+	return slices.Equal(r.Lost, other.Lost) && sameServerKey(r.Profile) == sameServerKey(other.Profile)
+}
+
+func changedServerIDs(old, current []serverRecord) map[string]bool {
+	byID := make(map[string]int, len(current))
+	for i, r := range current {
+		byID[r.ID] = i
+	}
+	changed := map[string]bool{}
+	for _, r := range old {
+		if i, ok := byID[r.ID]; !ok || !r.sameConnection(current[i]) {
+			changed[r.ID] = true
+		}
+	}
+	return changed
+}
+
 func (r serverRecord) view(groupID string) Server {
 	p := r.Profile
 	name := strings.TrimSpace(p.Name)
@@ -61,7 +79,7 @@ func (e *Engine) Servers(query ServersQuery) ([]Server, error) {
 			return err
 		}
 		for _, group := range list {
-			if query.GroupID != "" && group.ID != query.GroupID {
+			if len(query.IDs) == 0 && query.GroupID != "" && group.ID != query.GroupID {
 				continue
 			}
 			var records []serverRecord

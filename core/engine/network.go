@@ -33,6 +33,7 @@ type networkCheck struct {
 	state NetworkState
 	// enabled is set by StartNetworkChecks: until then nothing is sent to outside services, as in tests.
 	enabled bool
+	closed  bool
 	serial  uint64
 	cancel  context.CancelFunc
 	running sync.WaitGroup
@@ -55,27 +56,12 @@ func (e *Engine) NetworkState() NetworkState {
 
 // CheckNetwork checks now, at the user's request; the result comes with network.changed.
 func (e *Engine) CheckNetwork() (NetworkState, error) {
-	settings, err := e.Settings()
-	if err != nil {
-		return NetworkState{}, err
-	}
-	if !settings.CheckIP {
-		return NetworkState{}, jsonrpc.Failed(ReasonCheckOff, "the IP and DNS check is turned off")
-	}
-	return e.startNetworkCheck(), nil
+	return e.startNetworkCheck(false)
 }
 
 // requestNetworkCheck checks when the engine may and the user wants it.
 func (e *Engine) requestNetworkCheck() {
-	e.net.mu.Lock()
-	enabled := e.net.enabled
-	e.net.mu.Unlock()
-	if !enabled {
-		return
-	}
-	if settings, err := e.Settings(); err == nil && settings.CheckIP {
-		e.startNetworkCheck()
-	}
+	_, _ = e.startNetworkCheck(true)
 }
 
 // clearNetworkCheck forgets the results: the user turned the check off, or the network went away.
@@ -99,9 +85,22 @@ func (e *Engine) setNetworkState(state NetworkState) {
 }
 
 // startNetworkCheck runs a check in the background; a newer one cancels the one before.
-func (e *Engine) startNetworkCheck() NetworkState {
+func (e *Engine) startNetworkCheck(automatic bool) (NetworkState, error) {
 	e.net.mu.Lock()
 	defer e.net.mu.Unlock()
+	if e.net.closed {
+		return NetworkState{}, context.Canceled
+	}
+	if automatic && !e.net.enabled {
+		return e.net.state, nil
+	}
+	settings, err := e.Settings()
+	if err != nil {
+		return NetworkState{}, err
+	}
+	if !settings.CheckIP {
+		return NetworkState{}, jsonrpc.Failed(ReasonCheckOff, "the IP and DNS check is turned off")
+	}
 	if e.net.cancel != nil {
 		e.net.cancel()
 	}
@@ -123,12 +122,15 @@ func (e *Engine) startNetworkCheck() NetworkState {
 			e.setNetworkState(result)
 		}
 	}()
-	return state
+	return state, nil
 }
 
 func (e *Engine) closeNetworkChecks() {
 	e.net.mu.Lock()
 	e.net.enabled = false
+	e.net.closed = true
+	e.net.serial++
+	e.net.state.Checking = false
 	if e.net.cancel != nil {
 		e.net.cancel()
 	}
@@ -142,9 +144,15 @@ func (e *Engine) runNetworkCheck(ctx context.Context) NetworkState {
 	e.conn.lifecycle.Lock()
 	running := e.conn.running
 	e.conn.lifecycle.Unlock()
+	if ctx.Err() != nil {
+		return NetworkState{}
+	}
 	settings, err := e.Settings()
 	if err != nil {
-		settings = DefaultSettings()
+		return NetworkState{Error: ReasonCheckFailed, ErrorText: err.Error()}
+	}
+	if !settings.CheckIP {
+		return NetworkState{}
 	}
 	// The settings may ask to skip the certificate check of the services.
 	checked := func(client *http.Client, done func()) (*http.Client, func()) {
@@ -236,7 +244,7 @@ func lookupAddresses(ctx context.Context, client familyClient, ipv6 bool) (IPInf
 	wg.Go(func() {
 		c, closeIdle := client(4)
 		defer closeIdle()
-		v4, err4 = netcheck.Lookup(ctx, c, netcheck.Services)
+		v4, err4 = netcheck.Lookup(ctx, c, netcheck.Services, 4)
 	})
 	if ipv6 {
 		wg.Go(func() {
@@ -244,7 +252,7 @@ func lookupAddresses(ctx context.Context, client familyClient, ipv6 bool) (IPInf
 			defer closeIdle()
 			ctx, cancel := context.WithTimeout(ctx, ipv6CheckTimeout)
 			defer cancel()
-			v6, err6 = netcheck.Lookup(ctx, c, netcheck.Services)
+			v6, err6 = netcheck.Lookup(ctx, c, netcheck.Services, 6)
 		})
 	}
 	wg.Wait()
@@ -268,12 +276,19 @@ func lookupAddresses(ctx context.Context, client familyClient, ipv6 bool) (IPInf
 func dnsServers(servers []netcheck.Info, home netcheck.Info) ([]DNSServer, string) {
 	result := make([]DNSServer, len(servers))
 	leak := LeakNone
-	if home.ASN == 0 && home.ISP == "" {
+	if len(servers) == 0 {
 		leak = LeakUnknown
 	}
 	for i, server := range servers {
-		own := (home.ASN != 0 && server.ASN == home.ASN) ||
-			(home.ASN == 0 && home.ISP != "" && strings.EqualFold(server.ISP, home.ISP))
+		var own bool
+		switch {
+		case home.ASN > 0 && server.ASN > 0:
+			own = server.ASN == home.ASN
+		case strings.TrimSpace(home.ISP) != "" && strings.TrimSpace(server.ISP) != "":
+			own = strings.EqualFold(strings.TrimSpace(server.ISP), strings.TrimSpace(home.ISP))
+		case leak != LeakFound:
+			leak = LeakUnknown
+		}
 		result[i] = DNSServer{IP: server.IP, CountryCode: server.CountryCode, City: server.City, ISP: server.ISP, ASN: server.ASN, Home: own}
 		if own {
 			leak = LeakFound

@@ -71,7 +71,7 @@ func ParseDocument(body []byte) (Document, error) {
 	if parseWireGuardConfig(text, &d) {
 		return d, nil
 	}
-	if bytes.Contains(text, []byte("proxies:")) {
+	if isClashConfig(text) {
 		d.Format = FormatClash
 		return d, parseClashDocument(text, &d)
 	}
@@ -123,8 +123,7 @@ func trimDocument(text []byte) []byte {
 	return bytes.TrimFunc(text, unicode.IsSpace)
 }
 
-// decodeDocumentBase64 decodes a body that is one base64 blob, on one line or wrapped at a fixed width. Several
-// blobs, one per line, have ragged widths: they are left to be decoded line by line.
+// decodeDocumentBase64 decodes a body that is one base64 blob, on one line or wrapped at a fixed width.
 func decodeDocumentBase64(text []byte) ([]byte, bool) {
 	if bytes.ContainsAny(text, " \t\r\n") && !isWrappedBase64(text) {
 		return nil, false
@@ -136,9 +135,11 @@ func decodeDocumentBase64(text []byte) ([]byte, bool) {
 	return decodeLinkBase64(string(compact))
 }
 
-// isWrappedBase64 tells lines of one width with a shorter last one, as base64 tools wrap their output.
+// Equal widths alone are ambiguous: separately encoded links without padding can also be concatenated as
+// valid base64, losing the line breaks between servers.
 func isWrappedBase64(text []byte) bool {
 	width, lines, short := 0, 0, false
+	allLinks := true
 	for raw := range bytes.Lines(text) {
 		line := bytes.TrimRight(raw, " \t\r\n")
 		if len(line) == 0 {
@@ -153,8 +154,15 @@ func isWrappedBase64(text []byte) bool {
 		case len(line) < width:
 			short = true
 		}
+		if allLinks && isBase64Text(line) {
+			decoded, ok := decodeLinkBase64(string(line))
+			scheme, _, found := bytes.Cut(trimDocument(decoded), []byte("://"))
+			allLinks = ok && found && isSchemeName(string(scheme))
+		} else {
+			allLinks = false
+		}
 	}
-	return lines >= 2 && width%4 == 0
+	return lines >= 2 && width%4 == 0 && !allLinks
 }
 
 func isBase64Text(text []byte) bool {
@@ -269,6 +277,27 @@ func (d *Document) addServers(index int, name string, servers serverSet) {
 
 type jsonOutbound func(raw json.RawMessage) (servers serverSet, tag string)
 
+// Match the case-insensitive keys of the outbound decoders, including Xray's Protocol and Outbounds.
+type documentFields struct {
+	Protocol       json.RawMessage `json:"protocol"`
+	Type           json.RawMessage `json:"type"`
+	Outbounds      json.RawMessage `json:"outbounds"`
+	Endpoints      json.RawMessage `json:"endpoints"`
+	Servers        json.RawMessage `json:"servers"`
+	Proxies        json.RawMessage `json:"proxies"`
+	ProxyProviders json.RawMessage `json:"proxy-providers"`
+}
+
+func readDocumentFields(raw json.RawMessage) (fields documentFields) {
+	_ = json.Unmarshal(raw, &fields)
+	return fields
+}
+
+func hasProtocolName(raw json.RawMessage) bool {
+	var name string
+	return len(raw) != 0 && json.Unmarshal(raw, &name) == nil && strings.TrimSpace(name) != ""
+}
+
 // parseJSONDocument tells Xray from sing-box by the key that names an outbound's protocol: Xray's "protocol",
 // sing-box's "type". Both wrap them into "outbounds", so Xray goes first.
 func parseJSONDocument(text []byte, d *Document) error {
@@ -277,57 +306,58 @@ func parseJSONDocument(text []byte, d *Document) error {
 		if err := json.Unmarshal(text, &items); err != nil {
 			return err
 		}
-		var first map[string]json.RawMessage
-		if len(items) > 0 {
-			first = jsonFields(items[0])
-		}
-		switch {
-		case first["protocol"] != nil:
-			d.Format = FormatXray
-			d.addOutbounds(items, 0, xrayOutbound)
-		case isXrayConfig(first):
-			d.Format = FormatXray
-			for i, config := range items {
-				d.addXrayConfig(i+1, config)
+		// A broken leading item must not hide the format or shift the indices of the remaining entries.
+		for _, item := range items {
+			fields := readDocumentFields(item)
+			switch {
+			case hasProtocolName(fields.Protocol):
+				d.Format = FormatXray
+				d.addOutbounds(items, 0, xrayOutbound)
+			case isXrayConfig(fields.Outbounds):
+				d.Format = FormatXray
+				for i, config := range items {
+					d.addXrayConfig(i+1, config)
+				}
+			case hasProtocolName(fields.Type):
+				d.Format = FormatSingBox
+				shadowTLS := singBoxShadowTLSTags(items)
+				d.addOutbounds(items, 0, func(raw json.RawMessage) (serverSet, string) { return singBoxConfigOutbound(raw, shadowTLS) })
+			default:
+				continue
 			}
-		case first["type"] != nil:
-			d.Format = FormatSingBox
-			shadowTLS := singBoxShadowTLSTags(items)
-			d.addOutbounds(items, 0, func(raw json.RawMessage) (serverSet, string) { return singBoxConfigOutbound(raw, shadowTLS) })
-		default:
-			return errors.New("the JSON list holds neither sing-box nor Xray outbounds")
+			return nil
 		}
-		return nil
+		return errors.New("the JSON list holds neither sing-box nor Xray outbounds")
 	}
 
-	fields := jsonFields(text)
+	fields := readDocumentFields(text)
 	switch {
-	case isXrayConfig(fields):
+	case isXrayConfig(fields.Outbounds):
 		d.Format = FormatXray
 		d.addXrayConfig(0, text)
-	case fields["protocol"] != nil:
+	case fields.Protocol != nil:
 		d.Format = FormatXray
 		d.addOutbounds([]json.RawMessage{text}, 0, xrayOutbound)
-	case fields["outbounds"] != nil || fields["endpoints"] != nil:
+	case fields.Outbounds != nil || fields.Endpoints != nil:
 		d.Format = FormatSingBox
 		var outbounds, endpoints []json.RawMessage
-		if err := json.Unmarshal(jsonOr(fields["outbounds"], "[]"), &outbounds); err != nil {
+		if err := json.Unmarshal(jsonOr(fields.Outbounds, "[]"), &outbounds); err != nil {
 			return fmt.Errorf("the sing-box outbounds are not a list: %w", err)
 		}
-		if err := json.Unmarshal(jsonOr(fields["endpoints"], "[]"), &endpoints); err != nil {
+		if err := json.Unmarshal(jsonOr(fields.Endpoints, "[]"), &endpoints); err != nil {
 			return fmt.Errorf("the sing-box endpoints are not a list: %w", err)
 		}
 		shadowTLS := singBoxShadowTLSTags(outbounds)
 		read := func(raw json.RawMessage) (serverSet, string) { return singBoxConfigOutbound(raw, shadowTLS) }
 		d.addOutbounds(outbounds, 0, read)
 		d.addOutbounds(endpoints, len(outbounds), read)
-	case fields["type"] != nil:
+	case fields.Type != nil:
 		d.Format = FormatSingBox
 		d.addOutbounds([]json.RawMessage{text}, 0, singBoxOutbound)
-	case fields["servers"] != nil:
+	case fields.Servers != nil:
 		d.Format = FormatSIP008
-		return parseSIP008(fields["servers"], d)
-	case fields["proxies"] != nil:
+		return parseSIP008(fields.Servers, d)
+	case fields.Proxies != nil || fields.ProxyProviders != nil:
 		// Clash written as JSON, which YAML reads too.
 		d.Format = FormatClash
 		return parseClashDocument(text, d)
@@ -354,13 +384,13 @@ func jsonOr(raw json.RawMessage, fallback string) json.RawMessage {
 }
 
 // isXrayConfig tells a whole Xray config by an outbound with "protocol" in its outbounds.
-func isXrayConfig(fields map[string]json.RawMessage) bool {
+func isXrayConfig(raw json.RawMessage) bool {
 	var outbounds []json.RawMessage
-	if json.Unmarshal(fields["outbounds"], &outbounds) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &outbounds) != nil {
 		return false
 	}
 	for _, outbound := range outbounds {
-		if jsonFields(outbound)["protocol"] != nil {
+		if hasProtocolName(readDocumentFields(outbound).Protocol) {
 			return true
 		}
 	}
@@ -442,7 +472,7 @@ func parseSIP008(raw json.RawMessage, d *Document) error {
 		}
 		host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s.Server), "["), "]")
 		server, err := normalizeLinkHost(host)
-		ss := &Shadowsocks{Method: strings.ToLower(strings.TrimSpace(s.Method)), Password: s.Password}
+		ss := &Shadowsocks{Method: shadowsocksMethod(s.Method), Password: s.Password}
 		if ss.Plugin = shadowsocksLinkPlugin(s.Plugin); ss.Plugin != "" {
 			ss.PluginOpts = strings.TrimSpace(s.PluginOpts)
 		}

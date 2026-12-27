@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,77 @@ func serve(t *testing.T, handler http.HandlerFunc) string {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+func TestFetchRedirectPrivacy(t *testing.T) {
+	device := http.Header{
+		"x-hwid":         {"test-id"},
+		"X-Device-Os":    {"test-os"},
+		"X-Ver-Os":       {"version"},
+		"X-Device-Model": {"test-model"},
+	}
+	check := func(r *http.Request, allowed bool) {
+		t.Helper()
+		if r.Referer() != "" {
+			t.Errorf("%s received a Referer", r.URL.Path)
+		}
+		for name, values := range device {
+			want := ""
+			if allowed {
+				want = values[0]
+			}
+			if got := r.Header.Get(name); got != want {
+				t.Errorf("%s: wrong %s header", r.URL.Path, name)
+			}
+		}
+	}
+	var source string
+	other := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		check(r, false)
+		if r.URL.Path == "/other" {
+			http.Redirect(w, r, "/again", http.StatusFound)
+		} else {
+			http.Redirect(w, r, source+"/back", http.StatusTemporaryRedirect)
+		}
+	})
+	source = serve(t, func(w http.ResponseWriter, r *http.Request) {
+		check(r, r.URL.Path != "/back")
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "/next", http.StatusMovedPermanently)
+		case "/next":
+			http.Redirect(w, r, other+"/other", http.StatusTemporaryRedirect)
+		case "/back":
+			w.Write([]byte("ok"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	result, err := Fetch(t.Context(), http.DefaultClient, source+"/start?token=test", "Poros", device)
+	if err != nil || string(result.Body) != "ok" {
+		t.Fatalf("redirect: %v", err)
+	}
+	stop := errors.New("stop")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return stop }}
+	if _, err := Fetch(t.Context(), client, source+"/start", "Poros", device); !errors.Is(err, stop) {
+		t.Fatalf("client redirect policy ignored: %v", err)
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	source, _ := url.Parse("https://provider.example/sub")
+	for target, want := range map[string]bool{
+		"https://PROVIDER.example:443/a": true,
+		"https://provider.example/b":     true,
+		"http://provider.example:443/":   false,
+		"https://provider.example:8443/": false,
+		"https://cdn.provider.example/":  false,
+	} {
+		u, err := url.Parse(target)
+		if err != nil || sameOrigin(source, u) != want {
+			t.Errorf("origin mismatch for %s", target)
+		}
+	}
 }
 
 func TestFetchReadsHeaders(t *testing.T) {
@@ -80,6 +152,19 @@ func TestBodyMetadataInsideBase64(t *testing.T) {
 	}
 }
 
+func TestPartialUserInfoAndBOM(t *testing.T) {
+	h := http.Header{}
+	h.Set("Subscription-Userinfo", "upload=0; total=0; expire=9223372036854775807")
+	body := "\uFEFF#subscription-userinfo: upload=99; download=99999999999999999999; total=42\n" +
+		"// subscription-userinfo: download=15; expire=1000000000000\n#profile-title: Plan"
+	want := Info{Download: 15, HasQuota: true, Expire: 1000000000, Title: "Plan"}
+	for _, data := range []string{body, "\uFEFF" + base64.RawStdEncoding.EncodeToString([]byte(body))} {
+		if got := providerInfo(h, []byte(data)); got != want {
+			t.Errorf("metadata: got %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestFetchFailures(t *testing.T) {
 	notFound := serve(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, "gone", http.StatusNotFound) })
 	if _, err := Fetch(t.Context(), http.DefaultClient, notFound, "Poros", nil); err == nil || !strings.Contains(err.Error(), "404") {
@@ -127,7 +212,7 @@ func TestHeadersWithLineBreaksOrHugeValuesAreIgnored(t *testing.T) {
 	h := http.Header{}
 	h.Set("Profile-Title", strings.Repeat("x", maxHeaderValue))
 	h["Support-Url"] = []string{"https://a.example\r\nX-Evil: 1"}
-	info := infoFromHeaders(h)
+	info := providerInfo(h, nil)
 	if info.Title != "" || info.SupportURL != "" {
 		t.Fatalf("unusable values were kept: %+v", info)
 	}

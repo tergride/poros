@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -53,29 +55,53 @@ const (
 	probeTimeout = 3 * time.Second
 )
 
-// Lookup asks the services in turn who the client is: the client decides the way, through the VPN or around it.
-func Lookup(ctx context.Context, client *http.Client, services []Service) (Info, error) {
+// Lookup tries the next service if a proxy or translator reports a different address family.
+func Lookup(ctx context.Context, client *http.Client, services []Service, family int) (Info, error) {
 	var errs []error
 	for _, service := range services {
+		if ctx.Err() != nil {
+			return Info{}, ctx.Err()
+		}
 		body, err := get(ctx, client, service.URL)
 		if err == nil {
 			var info Info
 			if info, err = service.Parse(body); err == nil {
-				return info, nil
+				addr := address(info.IP)
+				if addr.IsValid() && (addr.Is4() == (family == 4)) {
+					info.IP = addr.String()
+					return info, nil
+				}
+				err = fmt.Errorf("the service did not return an IPv%d address", family)
 			}
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", hostOf(service.URL), err))
 	}
+	if len(errs) == 0 {
+		return Info{}, errNoAddress
+	}
 	return Info{}, errors.Join(errs...)
+}
+
+func address(text string) netip.Addr {
+	addr, err := netip.ParseAddr(strings.TrimSpace(text))
+	if err != nil || addr.Zone() != "" || !addr.IsGlobalUnicast() {
+		return netip.Addr{}
+	}
+	return addr.Unmap()
 }
 
 // Resolver resolves a name the way the user's programs do; its answer does not matter, only who is asked.
 type Resolver func(ctx context.Context, host string) error
 
-var testID = regexp.MustCompile(`^[0-9a-zA-Z]{1,64}$`)
+var testID = regexp.MustCompile(`^[0-9a-zA-Z]{1,63}$`)
 
 // Leak runs a leak test: resolve names under a fresh test ID, then ask which DNS servers asked for them.
 func Leak(ctx context.Context, client *http.Client, base string, resolve Resolver) ([]Info, error) {
+	base = strings.TrimRight(base, "/")
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() == "" {
+		return nil, errors.New("invalid leak test service address")
+	}
 	body, err := get(ctx, client, base+"/id")
 	if err != nil {
 		return nil, err
@@ -84,7 +110,7 @@ func Leak(ctx context.Context, client *http.Client, base string, resolve Resolve
 	if !testID.MatchString(id) {
 		return nil, errors.New("the leak test service gave no test ID")
 	}
-	host := strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://")
+	host := u.Hostname()
 	var wg sync.WaitGroup
 	for i := 1; i <= probes; i++ {
 		wg.Add(1)
@@ -118,7 +144,11 @@ func get(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %s", response.Status)
 	}
-	return io.ReadAll(io.LimitReader(response.Body, maxBody))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
+	if len(body) > maxBody {
+		return nil, errors.New("the service response is too large")
+	}
+	return body, err
 }
 
 func hostOf(url string) string {
@@ -192,8 +222,8 @@ func splitAS(text string) (int, string) {
 	text = strings.TrimSpace(text)
 	head, rest, _ := strings.Cut(text, " ")
 	if len(head) > 2 && strings.EqualFold(head[:2], "AS") {
-		if asn, err := strconv.Atoi(head[2:]); err == nil {
-			return asn, strings.TrimSpace(rest)
+		if asn, err := strconv.ParseUint(head[2:], 10, 32); err == nil {
+			return int(asn), strings.TrimSpace(rest)
 		}
 	}
 	return 0, text
@@ -217,9 +247,16 @@ func parseLeak(body []byte) ([]Info, error) {
 		case "error":
 			return nil, fmt.Errorf("the leak test service: %s", record.Text)
 		case "dns":
+			addr := address(record.IP)
+			if !addr.IsValid() {
+				return nil, errNoAddress
+			}
 			asn, isp := splitAS(record.ASN)
-			servers = append(servers, Info{IP: record.IP, CountryCode: strings.ToUpper(record.Country), City: record.City, ISP: isp, ASN: asn})
+			servers = append(servers, Info{IP: addr.String(), CountryCode: strings.ToUpper(record.Country), City: record.City, ISP: isp, ASN: asn})
 		}
+	}
+	if len(servers) == 0 {
+		return nil, errors.New("the leak test service reported no DNS servers")
 	}
 	return servers, nil
 }

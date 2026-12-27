@@ -7,9 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"net/netip"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -20,7 +18,6 @@ import (
 
 const guardAnchor = "com.apple/000.poros"
 
-var validUtun = regexp.MustCompile("^utun[0-9]+$")
 var pfReference = regexp.MustCompile(`(?i)token\s*:\s*([0-9]+)`)
 
 func pfctl(input string, args ...string) (string, error) {
@@ -40,33 +37,6 @@ func pfctl(input string, args ...string) (string, error) {
 		return string(out) + stderr.String(), nil
 	}
 	return string(out), nil
-}
-
-func validEndpoint(endpoint netip.AddrPort) bool {
-	a := endpoint.Addr()
-	return a.IsGlobalUnicast() && !a.Is4In6() && a.Zone() == "" && endpoint.Port() != 0
-}
-
-// Exceptions never keep state. Removing an exception must also stop
-// previously established connections without a second system-wide reset.
-func macRules(uid uint32, tun string, server netip.AddrPort) (string, error) {
-	if uid == 0 || (tun != "" && !validUtun.MatchString(tun)) || (server != (netip.AddrPort{}) && !validEndpoint(server)) {
-		return "", errors.New("invalid PF policy")
-	}
-	var r strings.Builder
-	r.WriteString("pass out quick on lo0 all no state\n")
-	if tun != "" {
-		fmt.Fprintf(&r, "pass out quick on %s all no state\n", tun)
-	}
-	if server.IsValid() {
-		fmt.Fprintf(&r, "pass out quick proto { tcp udp } from any to %s port %d user %d no state\n", server.Addr(), server.Port(), uid)
-	}
-	fmt.Fprintf(&r, "pass out quick inet proto tcp from any to { 1.1.1.1 8.8.8.8 } port 443 user %d no state\n", uid)
-	r.WriteString("block drop out quick proto { tcp udp } from any to any port { 53 853 }\n")
-	r.WriteString("pass out quick inet from any to { 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 224.0.0.0/4 255.255.255.255 } no state\n")
-	r.WriteString("pass out quick inet6 from any to { fe80::/10 fc00::/7 ff00::/8 } no state\n")
-	r.WriteString("block drop out quick all\n")
-	return r.String(), nil
 }
 
 type macFilter struct {
@@ -166,8 +136,8 @@ func (f *macFilter) close() error {
 	return clearPF(f.token)
 }
 
-func (f *macFilter) apply(tun string, endpoint netip.AddrPort) error {
-	rules, err := macRules(f.uid, tun, endpoint)
+func (f *macFilter) apply(tun string, endpoints PFEndpoints) error {
+	rules, err := macRules(f.uid, tun, endpoints)
 	if err != nil {
 		return err
 	}
@@ -226,7 +196,7 @@ func armPF(uid uint32) (*macFilter, error) {
 	}
 	f := &macFilter{uid: uid, token: match[1]}
 	if err = f.supervise(exec.Command(installed, "pf-recovery")); err == nil {
-		err = f.apply("", netip.AddrPort{})
+		err = f.apply("", nil)
 	}
 	if err == nil && f.healthy() {
 		// This is the only reset. Do not acknowledge activation before it returns.

@@ -197,6 +197,13 @@ func TestParseLink(t *testing.T) {
 			}},
 		},
 		{
+			name: "trojan password ending with a colon",
+			link: "trojan://secret:@t.example.com",
+			want: Profile{Type: TypeTrojan, Server: "t.example.com", ServerPort: 443, Trojan: &Trojan{
+				Password: "secret:", TLS: TLS{Enabled: true},
+			}},
+		},
+		{
 			name: "trojan with security none",
 			link: "trojan://secret@t.example.com:8080?security=none&sni=t.example.com&mux=true",
 			want: Profile{Type: TypeTrojan, Server: "t.example.com", ServerPort: 8080, Trojan: &Trojan{
@@ -229,6 +236,13 @@ func TestParseLink(t *testing.T) {
 			link: "ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTpwYTpzc0AxOTguNTEuMTAwLjQ6ODM4OQ==#legacy%20form",
 			want: Profile{Type: TypeShadowsocks, Name: "legacy form", Server: "198.51.100.4", ServerPort: 8389, Shadowsocks: &Shadowsocks{
 				Method: "chacha20-ietf-poly1305", Password: "pa:ss",
+			}},
+		},
+		{
+			name: "shadowsocks legacy password with URL delimiters",
+			link: "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:a/b#c?d@e%20@ss.example:8388")) + "#SS",
+			want: Profile{Type: TypeShadowsocks, Name: "SS", Server: "ss.example", ServerPort: 8388, Shadowsocks: &Shadowsocks{
+				Method: "aes-256-gcm", Password: "a/b#c?d@e%20",
 			}},
 		},
 		{
@@ -485,6 +499,8 @@ func TestShadowsocksCipherAliases(t *testing.T) {
 			"ss://" + base64.RawURLEncoding.EncodeToString([]byte(login)) + "@ss.example.com:8388",
 			"ss://" + base64.StdEncoding.EncodeToString([]byte(login+"@ss.example.com:8388")),
 			"proxies:\n  - {name: SS, type: ss, server: ss.example.com, port: 8388, password: pw, cipher: " + strings.ToUpper(method) + "}",
+			`{"type":"shadowsocks","server":"ss.example.com","server_port":8388,"password":"pw","method":"` + method + `"}`,
+			`{"servers":[{"server":"ss.example.com","server_port":8388,"password":"pw","method":"` + method + `"}]}`,
 		} {
 			d := mustParseDocument(t, raw)
 			if len(d.Profiles) != 1 || d.Profiles[0].Shadowsocks.Method != prefix+"-ietf-poly1305" {

@@ -60,7 +60,9 @@ export function useSelection(ids: Ref<string[]>) {
     const list = ids.value
     if (list.length === 0) return ''
     const from = list.indexOf(lead.value)
-    const index = from < 0 ? (delta > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, from + delta))
+    const index = from < 0 && Number.isFinite(delta)
+      ? (delta > 0 ? 0 : list.length - 1)
+      : Math.min(list.length - 1, Math.max(0, from + delta))
     const to = list[index]!
     lead.value = to
     if (keys.shift && anchor.value) selected.value = range(to)

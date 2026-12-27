@@ -7,30 +7,33 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
 )
 
 type GuardLink struct {
-	c        *net.UnixConn
-	lost     chan struct{}
-	path     string
-	endpoint atomic.Pointer[netip.AddrPort]
+	c         *net.UnixConn
+	lost      chan struct{}
+	path      string
+	endpoints atomic.Pointer[PFEndpoints]
 }
 
 var activeGuard atomic.Pointer[GuardLink]
 
 func ProtectPath() string { return "" }
 
-func (g *GuardLink) PermitServer(endpoint netip.AddrPort) error {
-	if !validEndpoint(endpoint) || activeGuard.Load() != g {
-		return errors.New("invalid or inactive PF endpoint")
+func (g *GuardLink) PermitServers(endpoints PFEndpoints) (func(), error) {
+	if !endpoints.valid() || activeGuard.Load() != g {
+		return nil, errors.New("invalid or inactive PF endpoints")
 	}
-	g.endpoint.Store(&endpoint)
-	return nil
+	pending := slices.Clone(endpoints)
+	if !g.endpoints.CompareAndSwap(nil, &pending) {
+		return nil, errors.New("PF session already pending")
+	}
+	return func() { g.endpoints.CompareAndSwap(&pending, nil) }, nil
 }
 
 func macDial(path string, op byte) (*net.UnixConn, error) {
@@ -142,15 +145,15 @@ func guardedSocket() (*net.UnixConn, error) {
 	if g == nil {
 		return nil, nil
 	}
-	endpoint := g.endpoint.Swap(nil)
-	if endpoint == nil {
+	endpoints := g.endpoints.Swap(nil)
+	if endpoints == nil {
 		return nil, errors.New("guarded session missing VPN endpoint")
 	}
 	c, err := macDial(g.path, 'T')
 	if err != nil {
 		return nil, err
 	}
-	if err = json.NewEncoder(c).Encode(*endpoint); err == nil {
+	if err = json.NewEncoder(c).Encode(*endpoints); err == nil {
 		err = expect(c, 'Y')
 	}
 	if err != nil {

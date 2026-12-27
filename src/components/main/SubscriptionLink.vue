@@ -56,7 +56,20 @@ async function add(again = true): Promise<void> {
 }
 
 async function paste(): Promise<void> {
-  link.value = (await navigator.clipboard.readText()).trim()
+  if (busy.value) return
+  let text: string
+  try {
+    text = (await navigator.clipboard.readText()).trim()
+  } catch {
+    failure.value = t('common.pasteFailed')
+    return
+  }
+  if (!text) {
+    failure.value = t('profiles.clipboardEmpty')
+    return
+  }
+  failure.value = ''
+  link.value = text
   if (!props.manual) await add()
 }
 
@@ -90,6 +103,7 @@ defineExpose({ add, fill, busy, added })
     <div class="flex gap-2">
       <Input
         v-model="link"
+        :disabled="busy"
         mono
         :class="large ? 'h-[46px] text-sm' : ''"
         :aria-label="t('add.label')"
@@ -97,7 +111,7 @@ defineExpose({ add, fill, busy, added })
         @keydown.enter="add()"
         @blur="manual || add(false)"
       />
-      <Button :size="large ? 'lg' : 'default'" @click="paste"><ClipboardPaste />{{ t('common.paste') }}</Button>
+      <Button :size="large ? 'lg' : 'default'" :disabled="busy" @mousedown.prevent @click="paste"><ClipboardPaste />{{ t('common.paste') }}</Button>
       <Button
         v-if="scan && core.info?.screenScanSupported"
         :size="large ? 'lg' : 'default'"
@@ -106,6 +120,7 @@ defineExpose({ add, fill, busy, added })
         :aria-label="t('qr.scanScreen')"
         v-tooltip="t('qr.scanScreen')"
         data-testid="link-scan"
+        @mousedown.prevent
         @click="fromScreen"
       >
         <QrCode />

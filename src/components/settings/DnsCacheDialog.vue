@@ -30,7 +30,9 @@ const timeout = ref('')
 const subnet = ref('')
 const snapshot = () => JSON.stringify([cache.value, size.value.trim(), ignoreTtl.value, optimistic.value, timeout.value.trim(), subnet.value.trim()])
 let opened = ''
+let session = 0
 watch(open, (shown) => {
+  session++
   block.discard()
   if (!shown) return
   cache.value = settings.cache.value
@@ -56,14 +58,18 @@ const canDone = computed(() => !problem.value && !block.applying)
 const changed = () => snapshot() !== opened
 
 async function done(): Promise<void> {
-  if (problem.value) return
+  if (!canDone.value) return
+  const mine = session
+  const sent = snapshot()
   settings.cache.value = cache.value
   settings.size.value = whole(size.value, 1 << 20)!
   settings.ignoreTtl.value = ignoreTtl.value
   settings.optimistic.value = optimistic.value
   settings.timeout.value = whole(timeout.value, 60)!
   settings.subnet.value = subnet.value.trim()
-  if (await block.apply()) open.value = false
+  if (!(await block.apply()) || session !== mine) return
+  opened = sent
+  if (!changed()) open.value = false
 }
 </script>
 

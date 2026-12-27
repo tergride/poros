@@ -53,6 +53,7 @@ export VITE_POROS_UNIX_PLATFORM="$platform"
     flags+=" -X PorosCore/internal/network.Digest=$digest"
     desktop_tests='TestUnavailableDesktopModes|TestDesktopKeyMigration|TestUnavailableKeyIsNotReplaced|TestTrustedNetworkTool|TestTunSubnetConflict'
     desktop_tests+='|TestLinuxGuardLossClearsProtection|TestLinuxGuardStartupAllowsHandshake|TestPFActivationRequiresConfirmation|TestMacResetPermission'
+    desktop_tests+='|TestPFActiveTransports|TestPFTransportProtocols|TestPFXHTTPDownload'
     desktop_tests+='|TestConnectionThroughSingBox|TestConnectionThroughXray|TestConnectionThroughWireGuard'
     desktop_tests+='|TestF5Login|TestF5LoginScope|TestF5LoginProtection|TestBrowserLoginCancellation'
     desktop_tests+='|TestMissingTunnelSecrets|TestF5EndpointWithoutStoredPassword|TestWireGuardEndpointFile|TestUpdateKeepsWireGuardPeersDistinct'

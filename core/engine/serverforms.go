@@ -42,7 +42,7 @@ func (e *Engine) CheckServer(req SaveServer) (ServerCheck, error) {
 
 // chainLinks are the servers of a chain as they are stored, once the chain may go through them.
 func (e *Engine) chainLinks(id string, p profile.Profile) ([]profile.Profile, error) {
-	if p.Type != profile.TypeChain {
+	if p.Type != profile.TypeChain && (id == "" || p.Type != profile.TypeDirect) {
 		return nil, nil
 	}
 	var links []profile.Profile
@@ -53,6 +53,9 @@ func (e *Engine) chainLinks(id string, p profile.Profile) ([]profile.Profile, er
 		}
 		if problem := chainProblem(store, id, p); problem != nil {
 			return problem
+		}
+		if p.Type != profile.TypeChain {
+			return nil
 		}
 		for _, linkID := range p.Chain.Servers {
 			g, i := store.locate(linkID)

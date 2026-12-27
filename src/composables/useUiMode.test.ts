@@ -6,6 +6,8 @@ describe('the screen of the other mode', () => {
   it('keeps the screen, as far as the other mode has it', () => {
     expect(routeInMode('advanced', '/main')).toBe('/adv/profiles')
     expect(routeInMode('advanced', '/settings/subs')).toBe('/adv/settings/subs')
+    expect(routeInMode('advanced', '/settings/dns')).toBe('/adv/settings/dns')
+    expect(routeInMode('simple', '/adv/settings/dns')).toBe('/settings/dns')
     expect(routeInMode('advanced', '/settings/presets')).toBe('/adv/routing/rules')
     expect(routeInMode('simple', '/adv/settings/look')).toBe('/settings/look')
     expect(routeInMode('simple', '/adv/routing')).toBe('/settings/presets')

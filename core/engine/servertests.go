@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"maps"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,6 +52,8 @@ func errorText(err error) string {
 // SpeedTestServers measures the speed of servers one by one in the background, as the settings say; a newer speed
 // test replaces one that runs.
 func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	servers, err := e.testServersOf(query)
 	if err != nil {
 		return nil, err
@@ -59,10 +63,17 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 		return nil, err
 	}
 	ctx, done := e.tests.start(testSpeed, speedBudget)
+	if done == nil {
+		return nil, context.Canceled
+	}
 	go func() {
 		defer done()
 		report := func(results []ServerSpeed, last bool) {
-			e.tests.publish(testSpeed, ctx, func() {
+			e.tests.publish(testSpeed, ctx, func(ignored map[string]bool) {
+				results = slices.DeleteFunc(results, func(r ServerSpeed) bool { return ignored == nil || ignored[r.ServerID] })
+				if len(results) == 0 && !last {
+					return
+				}
 				e.results.mu.Lock()
 				for _, result := range results {
 					e.results.speed[result.ServerID] = result
@@ -74,11 +85,15 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 		mode := settings.SpeedTestMode
 		download := mode == SpeedTestFull || mode == SpeedTestDownload
 		upload := mode == SpeedTestFull || mode == SpeedTestUpload
+		servers, live := e.takeLive(servers)
 		// measure tests the outbound tag of box and tells it as the server id.
 		measure := func(ctx context.Context, box probe.Box, tag, id string) {
 			results := probe.BatchSpeedTest(ctx, box, []string{tag}, download, upload, mode == SpeedTestSimple,
 				settings.SpeedTestURL, speedTimeout, mode == SpeedTestCountry, 1)
 			for _, result := range results {
+				if live != nil && id == live.id && !e.stillLive(live) {
+					return
+				}
 				if result.Error == nil && ctx.Err() != nil {
 					continue
 				}
@@ -89,8 +104,7 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 				e.addTraffic(id, result.UlBytes, result.DlBytes)
 			}
 		}
-		servers, live := e.takeLive(servers)
-		if live != nil {
+		if live != nil && e.stillLive(live) {
 			measure(probe.LiveInstance(ctx), live.box, config.TagProxy, live.id)
 		}
 		if len(servers) == 0 || ctx.Err() != nil {
@@ -129,6 +143,8 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 
 // IPTestServers finds the address sites see each server's traffic come from, in the background.
 func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	servers, err := e.testServersOf(query)
 	if err != nil {
 		return nil, err
@@ -138,17 +154,27 @@ func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
 		return nil, err
 	}
 	ctx, done := e.tests.start(testIP, ipBudget)
+	if done == nil {
+		return nil, context.Canceled
+	}
 	go func() {
 		defer done()
-		_, _, concurrency := e.latencyTest()
+		_, _, concurrency := e.latencyTest(settings)
 		results := []ServerIP{}
 		servers, live := e.takeLive(servers)
-		if live != nil {
+		if live != nil && e.stillLive(live) {
 			for _, result := range probe.BatchIPTest(probe.LiveInstance(ctx), live.box, []string{config.TagProxy}, 1, true, 0) {
+				if !e.stillLive(live) {
+					break
+				}
 				results = append(results, ServerIP{
 					ServerID: live.id, IP: result.Result.IP, Country: result.Result.CountryCode, Error: errorText(result.Error),
 				})
 			}
+		}
+		if len(servers) == 0 || ctx.Err() != nil {
+			e.finishIPTest(ctx, results)
+			return
 		}
 		in := e.testInput(ctx, servers, settings)
 		t, err := openTestBox(in)
@@ -174,7 +200,8 @@ func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
 }
 
 func (e *Engine) finishIPTest(ctx context.Context, results []ServerIP) {
-	e.tests.publish(testIP, ctx, func() {
+	e.tests.publish(testIP, ctx, func(ignored map[string]bool) {
+		results = slices.DeleteFunc(results, func(r ServerIP) bool { return ignored == nil || ignored[r.ServerID] })
 		e.results.mu.Lock()
 		for _, result := range results {
 			e.results.ip[result.ServerID] = result
@@ -198,6 +225,7 @@ func (e *Engine) resolveServers(parent context.Context, query ServersQuery) (Ser
 		return ServersResolved{}, err
 	}
 	var hosts []string
+	requested := map[string]string{}
 	if err = e.db.View(func(tx *bbolt.Tx) error {
 		store, err := loadServers(tx)
 		if err != nil {
@@ -207,6 +235,7 @@ func (e *Engine) resolveServers(parent context.Context, query ServersQuery) (Ser
 			g, i := store.locate(id)
 			if host := store.servers[store.groups[g].ID][i].Profile.Server; resolvable(host) {
 				hosts = append(hosts, host)
+				requested[id] = host
 			}
 		}
 		return nil
@@ -223,9 +252,10 @@ func (e *Engine) resolveServers(parent context.Context, query ServersQuery) (Ser
 			g, i := s.locate(id)
 			groupID := s.groups[g].ID
 			r := &s.servers[groupID][i]
-			if addr, ok := addresses[r.Profile.Server]; ok {
+			if addr, ok := addresses[r.Profile.Server]; ok && requested[id] == r.Profile.Server {
 				r.Profile = r.Profile.WithAddress(addr.String())
 				s.changed[groupID] = true
+				s.edited[id] = true
 				resolved.Resolved++
 			}
 		}
@@ -245,25 +275,63 @@ func resolvable(host string) bool {
 
 // ClearResults forgets the delay, speed and IP tests of servers.
 func (e *Engine) ClearResults(query ServersQuery) error {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	groups, err := e.queryGroups(query)
 	if err != nil {
 		return err
 	}
-	e.latency.mu.Lock()
-	e.results.mu.Lock()
+	cleared := map[string]bool{}
 	for _, ids := range groups {
 		for _, id := range ids {
-			delete(e.latency.results, id)
-			delete(e.results.speed, id)
-			delete(e.results.ip, id)
+			cleared[id] = true
 		}
 	}
-	e.results.mu.Unlock()
-	e.latency.mu.Unlock()
+	e.forgetResults(cleared, false)
 	for groupID := range groups {
 		e.notify(EventServersChanged, ServersChanged{GroupID: groupID})
 	}
 	return nil
+}
+
+// Drop late measurements of the same profiles as well. A restore replaces all profiles (nil ids).
+func (e *Engine) forgetResults(ids map[string]bool, edited bool) {
+	all := ids == nil
+	if !all && len(ids) == 0 {
+		return
+	}
+	e.tests.mu.Lock()
+	defer e.tests.mu.Unlock()
+	for kind, ignored := range e.tests.ignored {
+		if all {
+			e.tests.ignored[kind] = nil
+		} else if ignored != nil {
+			maps.Copy(ignored, ids)
+		}
+	}
+	e.conn.mu.Lock()
+	active := all || ids[e.conn.state.ServerID] || e.conn.state.State == ConnectionStarting && ids[e.conn.startingServer]
+	if active && edited {
+		e.latency.changedSerial = e.conn.serial
+	}
+	e.conn.mu.Unlock()
+	e.latency.mu.Lock()
+	e.results.mu.Lock()
+	if active {
+		e.latency.pingEpoch++
+	}
+	if all {
+		clear(e.latency.results)
+		clear(e.results.speed)
+		clear(e.results.ip)
+	}
+	for id := range ids {
+		delete(e.latency.results, id)
+		delete(e.results.speed, id)
+		delete(e.results.ip, id)
+	}
+	e.results.mu.Unlock()
+	e.latency.mu.Unlock()
 }
 
 // queryGroups lists the servers a query names by their groups.
@@ -302,6 +370,7 @@ func (e *Engine) CleanServers(req CleanServers) (ServerIDs, error) {
 					seen[key] = true
 				}
 				if drop {
+					s.edited[r.ID] = true
 					removed.IDs = append(removed.IDs, r.ID)
 					continue
 				}
