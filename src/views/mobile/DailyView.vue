@@ -79,7 +79,12 @@ const selected = computed(() => library.value?.servers.find(s => s.id === librar
 const pendingServer = computed(() => panel.value === 'change' && change.value?.id
   ? library.value?.servers.find(s => s.id === change.value?.id) : selected.value)
 const acceptedRisk = ref(false)
-const canStart = computed(() => pendingServer.value?.supported && (!pendingServer.value.unencrypted || acceptedRisk.value))
+const incompatibleDns = computed(() => {
+  const id = panel.value === 'change' ? change.value?.preset : undefined
+  return pendingServer.value?.tcpOnly && library.value?.udpDns?.includes(id || library.value.preset)
+})
+const canStart = computed(() => pendingServer.value?.supported && !incompatibleDns.value &&
+  (!pendingServer.value.unencrypted || acceptedRisk.value))
 watch([panel, pendingServer], () => { acceptedRisk.value = false })
 const groups = computed(() => library.value ? filterGroups(library.value, search.value, stars.value, onlyStarred.value) : [])
 const preset = computed(() => library.value?.presets.find(p => p.id === library.value?.preset))
@@ -685,6 +690,8 @@ onUnmounted(() => {
           <p>{{ t(panel === 'connect' ? 'daily.consent' : 'daily.restart') }}</p>
           <p class="warn">{{ !vpn?.mode || vpn.mode === 'all' ? t('daily.scope') : scope + '. ' + t('daily.splitRisk') }}</p>
           <p v-if="panel === 'connect'">{{ t('daily.monitor') }}</p>
+          <p v-if="pendingServer?.tcpOnly" class="warn">{{ t('daily.tcpOnly') }}</p>
+          <p v-if="incompatibleDns" class="warn">{{ t('daily.tcpOnlyDns') }}</p>
           <template v-if="pendingServer?.unencrypted">
             <p class="warn">{{ t('daily.unencrypted') }}</p>
             <label class="row"><input v-model="acceptedRisk" :disabled="busy" type="checkbox" />{{ t('daily.confirmUnencrypted') }}</label>

@@ -18,7 +18,7 @@ afterEach(() => {
 const library: Library = {
   groups: [{ id: 'group', name: 'North', kind: 'subscription', total: 0, used: 0, expire: 0 }],
   servers: ['Amber', 'Blue'].map(id => ({
-    id, name: id, group: 'group', country: '', protocol: 'vless', supported: true, tcpLatency: true, unencrypted: false,
+    id, name: id, group: 'group', country: '', protocol: 'vless', supported: true, tcpLatency: true, tcpOnly: false, unencrypted: false,
   })),
   server: 'Amber', preset: 'all', presets: [],
 }
@@ -173,6 +173,20 @@ it.each(['en', 'ru'])('cannot start the VPN until consent in %s', async language
     await view.get('.sheet .plain').trigger('click')
     expect(view.find('[role=dialog]').exists()).toBe(false)
     expect(request).toHaveBeenCalledTimes(3)
+  } finally { view.unmount() }
+})
+
+it.each([false, true])('explains TCP-only servers and checks the preset DNS (udp=%s)', async udp => {
+  const servers = library.servers.map(s => ({ ...s, protocol: 'ssh', tcpOnly: true }))
+  vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers, udpDns: [udp ? 'all' : 'custom'] })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    expect(view.get('.sheet').text()).toContain(ru.daily.tcpOnly)
+    expect(view.get('.sheet').text().includes(ru.daily.tcpOnlyDns)).toBe(udp)
+    expect(view.get('.sheet .primary').attributes('disabled') !== undefined).toBe(udp)
   } finally { view.unmount() }
 })
 

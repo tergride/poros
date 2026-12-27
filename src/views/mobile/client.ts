@@ -18,12 +18,14 @@ export interface MobileServer {
   country: string
   supported: boolean
   tcpLatency: boolean
+  tcpOnly: boolean
   unencrypted: boolean
 }
 export interface Library {
   groups: MobileGroup[]
   servers: MobileServer[]
   presets: Preset[]
+  udpDns?: string[]
   server: string
   preset: string
 }

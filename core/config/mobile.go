@@ -11,6 +11,7 @@ import (
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json/badoption"
+	"golang.org/x/crypto/ssh"
 )
 
 func MobileSupported(server profile.Profile) bool {
@@ -20,6 +21,17 @@ func MobileSupported(server profile.Profile) bool {
 	var tls profile.TLS
 	switch server.Type {
 	case profile.TypeWireGuard, profile.TypeSnell:
+		return true
+	case profile.TypeSSH:
+		s := server.SSH
+		if len(s.HostKey) == 0 || (s.Password == "" && s.PrivateKey == "") {
+			return false
+		}
+		for _, line := range s.HostKey {
+			if _, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(line)); err != nil || len(rest) != 0 {
+				return false
+			}
+		}
 		return true
 	case profile.TypeSOCKS:
 		return server.SOCKS.Version == "" || server.SOCKS.Version == "5"
@@ -88,6 +100,18 @@ func MobileUnencrypted(server profile.Profile) bool {
 	return false
 }
 
+func MobileTCPOnly(server profile.Profile) bool {
+	return server.Type == profile.TypeSSH
+}
+
+func MobileUDPDNS(preset Preset) bool {
+	if preset.DNS == "" {
+		return false
+	}
+	resolver, err := remoteDNS(preset.DNS)
+	return err == nil && resolver.Type == C.DNSTypeUDP
+}
+
 // QUIC servers need not listen for TCP connections on the same port.
 func MobileTCP(server profile.Profile) bool {
 	switch server.Type {
@@ -97,7 +121,7 @@ func MobileTCP(server profile.Profile) bool {
 		return server.VMess != nil && server.VMess.Transport.Type != profile.TransportQUIC
 	case profile.TypeTrojan:
 		return server.Trojan != nil && server.Trojan.Transport.Type != profile.TransportQUIC
-	case profile.TypeShadowsocks, profile.TypeAnyTLS, profile.TypeSOCKS, profile.TypeHTTP, profile.TypeSnell:
+	case profile.TypeShadowsocks, profile.TypeAnyTLS, profile.TypeSOCKS, profile.TypeHTTP, profile.TypeSnell, profile.TypeSSH:
 		return true
 	}
 	return false
@@ -137,6 +161,9 @@ func MobileConnection(server profile.Profile, preset Preset, address netip.Addr)
 	if !MobileSupported(server) || !address.IsValid() || address.IsUnspecified() || address.IsMulticast() {
 		return option.Options{}, errors.New("invalid Android profile")
 	}
+	if MobileTCPOnly(server) && MobileUDPDNS(preset) {
+		return option.Options{}, errors.New("incompatible DNS transport")
+	}
 	in := Input{Server: server, Preset: preset, Tun: true, MixedPort: 1,
 		DNS: DNS{Routing: RoutingProxy}}
 	built, err := Build(in)
@@ -167,6 +194,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		Link    string
 		Local   string
 		Address string
+		TCPOnly bool
 	}
 	invalid := errors.New("invalid VPN test input")
 	if len(data) > 65536 || json.Unmarshal([]byte(data), &test) != nil {
@@ -178,10 +206,14 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		}
 		if test.Local != "" {
 			p, err := profile.ParseLink(test.Local)
-			if err != nil || test.ID != "" || test.Port != 0 || p.Server != "10.0.2.2" || p.ServerPort < 1024 || !MobileSupported(p) {
+			if err != nil || test.ID != "" || test.Port != 0 || p.Server != "10.0.2.2" || p.ServerPort < 1024 ||
+				!MobileSupported(p) || test.TCPOnly != MobileTCPOnly(p) {
 				return option.Options{}, invalid
 			}
 			return mobileTunnel(p, netip.MustParseAddr("10.0.2.2"))
+		}
+		if test.TCPOnly {
+			return option.Options{}, invalid
 		}
 		return MobileCheck(test.Port, test.ID)
 	}
@@ -190,7 +222,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		return option.Options{}, invalid
 	}
 	server, err := profile.ParseLink(test.Link)
-	if err != nil || server.Type != profile.TypeVLESS || !MobileSupported(server) || MobileUnencrypted(server) {
+	if err != nil || server.Type != profile.TypeVLESS || test.TCPOnly || !MobileSupported(server) || MobileUnencrypted(server) {
 		return option.Options{}, invalid
 	}
 	return mobileTunnel(server, ip)
@@ -224,6 +256,20 @@ func mobileTunnel(server profile.Profile, address netip.Addr) (option.Options, e
 		Outbounds: proxy.outbounds,
 		Endpoints: proxy.endpoints,
 		Route:     &option.RouteOptions{AutoDetectInterface: true, Final: option.OutboundReference{Tag: TagProxy}},
+	}
+	if MobileTCPOnly(server) {
+		// The check resolver only exists behind the peer. Keep Android's normal DNS query inside the tunnel.
+		resolver, err := remoteDNS("192.0.2.53")
+		if err != nil {
+			return option.Options{}, err
+		}
+		resolver.Type = C.DNSTypeTCP
+		opts.DNS = &option.DNSOptions{RawDNSOptions: option.RawDNSOptions{
+			Servers: []option.DNSServerOptions{resolver}, Final: TagDNSRemote,
+		}}
+		opts.Route.Rules = []option.Rule{routeRule(Rule{
+			Action: ActionHijackDNS, IPCIDR: []string{"192.0.2.53/32"}, Port: []uint16{53},
+		})}
 	}
 	if err := pinMobileServer(opts, address); err != nil {
 		return option.Options{}, errors.New("invalid VPN test input")

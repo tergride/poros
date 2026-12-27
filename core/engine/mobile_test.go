@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +10,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"PorosCore/profile"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestMobileSubscriptionRedirect(t *testing.T) {
@@ -214,6 +219,50 @@ func TestMobileDesktopBackup(t *testing.T) {
 	settings, _ := mobile.Settings()
 	if settings.LogLines == 700 || settings.Preset != "all" {
 		t.Fatal("restored desktop settings")
+	}
+}
+
+func TestMobileSSHSelection(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := profile.Profile{Type: profile.TypeSSH, Name: "Tunnel", Server: "host.example", ServerPort: 22,
+		SSH: &profile.SSH{User: "client", Password: "pw", HostKey: []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))}}}
+	preview, err := e.PreviewMobile(t.Context(), "text", profile.PorosLink(server), "Test", "", "")
+	if err != nil || preview.Unsupported != 0 || preview.Confirm(preview.Token, false) != nil {
+		t.Fatal("could not import a pinned SSH profile", err)
+	}
+	source, err := e.MobilePreset("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := source.MobilePresetEdit
+	edit.Name, edit.DNS = "Packet DNS", "192.0.2.53"
+	result, err := e.SaveMobilePreset(edit)
+	if err != nil || result.Saved == nil {
+		t.Fatal("could not prepare a preset with UDP DNS", err)
+	}
+	lib, err := e.MobileLibrary()
+	if err != nil || len(lib.Servers) != 1 || !lib.Servers[0].TCPOnly || len(lib.UDPDNS) != 1 || lib.UDPDNS[0] != result.Saved.ID {
+		t.Fatal("incorrect mobile DNS capabilities")
+	}
+	if err := e.ChooseMobile(lib.Servers[0].ID, result.Saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.MobileConnection(""); err == nil {
+		t.Fatal("started SSH with packet DNS")
+	}
+	if e.ChooseMobile("", "all") != nil {
+		t.Fatal("could not change preset")
+	}
+	if _, _, err := e.MobileConnection(""); err != nil {
+		t.Fatal(err)
 	}
 }
 

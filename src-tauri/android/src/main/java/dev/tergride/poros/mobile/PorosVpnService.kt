@@ -61,6 +61,7 @@ class PorosVpnService : VpnService() {
     private var systemStart = false
     private var remote = false
     private var test = false
+    private var tcpOnlyCheck = false
     @Volatile private var effective: AppPolicy? = null
     private var building: AppPolicy? = null
     private var rx = 0L
@@ -121,6 +122,7 @@ class PorosVpnService : VpnService() {
                             throw e
                         }
                     }
+                    tcpOnlyCheck = test && !remote && JSONObject(data).optBoolean("tcpOnly")
                     started = NativeCore.startVpn(this, remote, data, approvedServer)
                     check(started && !closing)
                     effective = building
@@ -161,7 +163,7 @@ class PorosVpnService : VpnService() {
         try {
             monitor = TunnelMonitor(getSystemService(ConnectivityManager::class.java), session, remote,
                 { name, mtu -> client?.run({ NativeCore.networkChanged(name, mtu); "{}" }, {}) },
-                { canceled -> TunnelCheck.verify(this, remote, canceled) }, ::refreshNotification)
+                { canceled -> TunnelCheck.verify(this, remote, tcpOnlyCheck, canceled) }, ::refreshNotification)
             monitor?.start()
         } catch (_: RuntimeException) {
             shutdown(true)

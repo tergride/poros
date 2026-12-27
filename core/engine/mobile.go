@@ -340,12 +340,14 @@ type MobileServer struct {
 	Country     string `json:"country"`
 	Supported   bool   `json:"supported"`
 	TCPLatency  bool   `json:"tcpLatency"`
+	TCPOnly     bool   `json:"tcpOnly"`
 	Unencrypted bool   `json:"unencrypted"`
 }
 type MobileLibrary struct {
 	Groups  []MobileGroup  `json:"groups"`
 	Servers []MobileServer `json:"servers"`
 	Presets []Preset       `json:"presets"`
+	UDPDNS  []string       `json:"udpDns,omitempty"`
 	Server  string         `json:"server"`
 	Preset  string         `json:"preset"`
 }
@@ -377,8 +379,20 @@ func (e *Engine) MobileLibrary() (MobileLibrary, error) {
 			lib.Servers = append(lib.Servers, MobileServer{
 				ID: s.ID, Group: g.ID, Name: s.Name, Protocol: s.Protocol, Country: s.Country,
 				Supported: supported, TCPLatency: supported && config.MobileTCP(r.Profile),
+				TCPOnly:     supported && config.MobileTCPOnly(r.Profile),
 				Unencrypted: supported && config.MobileUnencrypted(r.Profile),
 			})
+		}
+	}
+	if slices.ContainsFunc(lib.Servers, func(s MobileServer) bool { return s.TCPOnly }) {
+		for _, view := range lib.Presets {
+			preset, found, err := e.preset(view.ID)
+			if err != nil {
+				return lib, err
+			}
+			if found && config.MobileUDPDNS(preset) {
+				lib.UDPDNS = append(lib.UDPDNS, view.ID)
+			}
 		}
 	}
 	return lib, nil
@@ -427,6 +441,9 @@ func (e *Engine) MobileConnection(approvedServer string) (profile.Profile, confi
 		return profile.Profile{}, config.Preset{}, errors.New("missing preset")
 	}
 	server, err := e.MobileProfile(s.Server)
+	if err == nil && config.MobileTCPOnly(server) && config.MobileUDPDNS(preset) {
+		return profile.Profile{}, config.Preset{}, errors.New("incompatible DNS transport")
+	}
 	if err == nil && config.MobileUnencrypted(server) && (approvedServer == "" || approvedServer != s.Server) {
 		return profile.Profile{}, config.Preset{}, errors.New("unencrypted connection requires confirmation")
 	}

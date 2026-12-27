@@ -42,8 +42,10 @@ class ServiceStartTest {
                 context.startForegroundService(Intent(context, PorosVpnService::class.java))
             }
             await(VpnSession.Phase.ON)
-            TunnelCheck.verify(context, false) { false }
-            val link = JSONObject(fixture.readText()).optString("local")
+            val input = JSONObject(fixture.readText())
+            val tcpOnly = input.optBoolean("tcpOnly")
+            TunnelCheck.verify(context, false, tcpOnly) { false }
+            val link = input.optString("local")
             if (link.isNotEmpty()) {
                 val request = JSONObject().put("action", "preview").put("kind", "text").put("text", link)
                 val preview = JSONObject(String(NativeCore.call(request.toString().toByteArray()), Charsets.UTF_8))
@@ -58,7 +60,7 @@ class ServiceStartTest {
                     while (handover.exists() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(200)
                     check(!handover.exists())
                     await(VpnSession.Phase.ON)
-                    TunnelCheck.verify(context, false) { false }
+                    TunnelCheck.verify(context, false, tcpOnly) { false }
                 }
             }
         } finally {

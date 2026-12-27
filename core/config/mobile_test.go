@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"net/netip"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/sagernet/sing-box/option"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestMobileFixtureSeparatesRemoteAndLoopback(t *testing.T) {
@@ -75,8 +78,57 @@ func TestMobileConnectionKeepsPresetAndTLS(t *testing.T) {
 	}
 }
 
+func testSSHProfile(t *testing.T) profile.Profile {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mustParse(t, sampleLinks(t)["ssh"])
+	p.SSH.HostKey = []string{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))}
+	return p
+}
+
+func TestMobileSSHRequiresHostKeyAndTCPResolver(t *testing.T) {
+	server := testSSHProfile(t)
+	server.Server, server.ServerPort = "10.0.2.2", 8022
+	preset := allPreset
+	preset.DNS = "192.0.2.53"
+	if _, err := MobileConnection(server, preset, netip.MustParseAddr(server.Server)); err == nil {
+		t.Fatal("accepted UDP resolver with a TCP-only server")
+	}
+	preset.DNS = "tls://192.0.2.53"
+	if _, err := MobileConnection(server, preset, netip.MustParseAddr(server.Server)); err != nil {
+		t.Fatal(err)
+	}
+	fixture := func(tcpOnly bool) string {
+		data, err := json.Marshal(map[string]any{"local": profile.PorosLink(server), "tcpOnly": tcpOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if _, err := MobileFixture(fixture(false), false); err == nil {
+		t.Fatal("mismatched probe set")
+	}
+	opts, err := MobileFixture(fixture(true), false)
+	if err != nil || opts.DNS == nil || len(opts.DNS.Servers) != 1 || opts.DNS.Servers[0].Type != "tcp" ||
+		opts.DNS.Servers[0].Options.(*option.RemoteDNSServerOptions).Detour.Tag != TagProxy {
+		t.Fatal("test resolver must go through SSH", err)
+	}
+	server.SSH.HostKey = []string{"ssh-ed25519 invalid"}
+	if MobileSupported(server) {
+		t.Fatal("accepted invalid host key")
+	}
+}
+
 func TestMobileProtocols(t *testing.T) {
 	links := sampleLinks(t)
+	links["ssh pinned"] = profile.PorosLink(testSSHProfile(t))
 	for _, name := range []string{"hysteria2", "hysteria v1"} {
 		links[name+" single"] = strings.ReplaceAll(strings.ReplaceAll(links[name], "&mport=20000-30000", ""), "&hop_interval=30s", "")
 	}
@@ -98,6 +150,7 @@ func TestMobileProtocols(t *testing.T) {
 		"vmess none": true, "vmess zero": true, "trojan plaintext": true, "vless raw http header": true,
 	}
 	ready := map[string]bool{
+		"ssh pinned":           true,
 		"vless reality vision": true, "vless reality grpc": true, "vless ws tls": true, "vless grpc tls": true,
 		"vless httpupgrade": true, "vless h2": true, "vless quic": false,
 		"vmess ws tls": true, "vmess grpc": true, "trojan verified": true, "trojan grpc": true, "anytls": true,
@@ -127,6 +180,9 @@ func TestMobileProtocols(t *testing.T) {
 			}
 			if MobileTCP(server) != tcp {
 				t.Fatal("incorrect latency capability")
+			}
+			if MobileTCPOnly(server) != (name == "ssh pinned") {
+				t.Fatal("incorrect packet capability")
 			}
 			if MobileUnencrypted(server) != open[name] {
 				t.Fatal("incorrect first hop protection")

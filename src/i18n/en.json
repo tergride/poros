@@ -1,5 +1,7 @@
 {
   "daily": {
+    "tcpOnly": "This server only carries TCP traffic. Apps that need UDP may have limited functionality.",
+    "tcpOnlyDns": "In the DNS settings, use HTTPS, TLS, or the default resolver for this server.",
     "advanced": "Advanced mode",
     "advancedHint": "More options in the same sections",
     "monitoring": "Monitoring",

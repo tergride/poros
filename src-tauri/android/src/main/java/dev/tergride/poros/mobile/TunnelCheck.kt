@@ -63,7 +63,7 @@ internal object TunnelCheck {
 
     // A configured interface alone does not prove that the local peer is
     // reachable. Bind every probe to the VPN, including the resolver lookup.
-    fun verify(context: Context, remote: Boolean, canceled: () -> Boolean) {
+    fun verify(context: Context, remote: Boolean, tcpOnly: Boolean = false, canceled: () -> Boolean) {
         val vpn = awaitVpn(context, canceled)
         if (remote) {
             val request = vpn.openConnection(URL("https://example.com/")) as HttpsURLConnection
@@ -92,6 +92,7 @@ internal object TunnelCheck {
                 DataInputStream(socket.getInputStream()).readFully(reply)
                 check(payload.contentEquals(reply))
             }
+            if (tcpOnly) continue
             check(!canceled())
             DatagramSocket().use { socket ->
                 vpn.bindSocket(socket)
