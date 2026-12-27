@@ -1,0 +1,439 @@
+import { invoke } from '@tauri-apps/api/core'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { createAppI18n } from '@/i18n'
+import ru from '@/i18n/ru.json'
+
+import DailyView from './DailyView.vue'
+import { filterGroups } from './client'
+import type { Library, PresetView } from './client'
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+afterEach(() => {
+  vi.resetAllMocks()
+  history.replaceState(null, '')
+})
+
+const library: Library = {
+  groups: [{ id: 'group', name: 'North', kind: 'subscription', total: 0, used: 0, expire: 0 }],
+  servers: ['Amber', 'Blue'].map(id => ({
+    id, name: id, group: 'group', country: '', protocol: 'vless', supported: true, tcpLatency: true, tcpOnly: false, unencrypted: false,
+  })),
+  server: 'Amber', preset: 'all', presets: [],
+}
+
+it.each(['ready', 'expired', 'online', 'share'] as const)('handles a tile press only in the foreground (%s)', async mode => {
+  const state = {
+    phase: mode === 'online' ? 'ON' : 'OFF',
+    pendingTile: 'test-tile',
+    pendingImport: mode === 'share' ? 'incoming' : undefined,
+  }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({
+    ...library, servers: library.servers.map(server => ({ ...server, unencrypted: true })),
+  }).mockResolvedValueOnce(state).mockResolvedValueOnce({ claimed: mode !== 'expired' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'claimTile', token: 'test-tile' } })
+    if (mode === 'ready') {
+      expect(view.get('.sheet input[type="checkbox"]').element).toHaveProperty('checked', false)
+      expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    } else if (mode === 'share') {
+      expect(view.get('.sheet').text()).toContain(ru.daily.review)
+    } else {
+      expect(view.find('.sheet').exists()).toBe(false)
+    }
+    expect(request).toHaveBeenCalledTimes(4)
+  } finally { view.unmount() }
+})
+
+it('keeps the mode across views and reads or clears VPN events only on demand', async () => {
+  const state = { phase: 'ON', seconds: 62, rx: 4194304, tx: 4096 }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce(state).mockResolvedValueOnce({}).mockResolvedValueOnce(library).mockResolvedValueOnce(state)
+    .mockResolvedValueOnce({ entries: [{ phase: 'OFFLINE', time: 1738000000000 }] }).mockResolvedValueOnce({ entries: [] })
+  const open = () => mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  let view = open()
+  try {
+    await flushPromises()
+    await view.get('nav button:last-child').trigger('click')
+    expect(view.text()).not.toContain(ru.daily.journal)
+    await view.get('[role=switch]').trigger('click')
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    expect(view.text()).toContain(ru.daily.journal)
+    view.unmount()
+    view = open()
+    await flushPromises()
+    await view.get('nav button:last-child').trigger('click')
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    const row = (label: string) => view.findAll('button').find(b => b.text() === label)!
+    await row(ru.daily.stats).trigger('click')
+    expect(view.get('.sheet').text()).toContain('00:01:02')
+    expect(view.get('.sheet').text()).toContain('4 MB')
+    expect(request).toHaveBeenCalledTimes(6)
+    await view.get('.sheet .plain').trigger('click')
+    await row(ru.daily.journal).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'journal' } })
+    expect(view.get('.sheet').text()).toContain(ru.android.phase.OFFLINE)
+    await row(ru.daily.clearJournal).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'clearJournal' } })
+    expect(view.get('.sheet').text()).toContain(ru.daily.noEvents)
+    expect(view.get('.sheet').text()).not.toContain(ru.android.phase.OFFLINE)
+  } finally {
+    view.unmount()
+    localStorage.removeItem('poros-advanced')
+  }
+})
+
+it.each(['subscription', 'server'] as const)('uses the chosen %s action for the same HTTPS address', async kind => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce({ kind: 'text', count: 1, names: ['Sample'], token: 'new', skipped: 0, duplicates: 0 })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    await view.findAll('.sheet .row').find(button => button.text() === ru.daily[kind])!.trigger('click')
+    expect(view.get('.sheet').text()).toContain(kind === 'server' ? ru.daily.localPreview : ru.daily.fetch)
+    const text = 'https://proxy.example:8443'
+    await view.get('textarea').setValue(text)
+    expect(request).toHaveBeenCalledTimes(3)
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'preview', kind, name: '', text } })
+    expect(view.get('.sheet').text()).toContain('Sample')
+  } finally { view.unmount() }
+})
+
+it.each(['dismiss', 'preview', 'locked'])('requires consent before handling a shared link (%s)', async action => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: action === 'locked' ? 'ON' : 'OFF', pendingImport: 'external' })
+    .mockResolvedValueOnce({ kind: 'link', token: 'choice', count: 0, names: [] })
+    .mockResolvedValueOnce({ kind: 'text', token: 'preview', count: 1, names: ['Local'] })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain(ru.daily.incoming)
+    expect(request).toHaveBeenCalledTimes(3)
+    if (action !== 'preview') {
+      if (action === 'locked') expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+      await view.get('.sheet .plain').trigger('click')
+      await flushPromises()
+      expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'discardShare', token: 'external' } })
+      expect(view.find('.sheet').exists()).toBe(false)
+      return
+    }
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'reviewShare', token: 'external' } })
+    expect(view.get('.sheet').text()).toContain(ru.daily.chooseLink)
+    await view.get('.sheet .row:last-child').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'resolveLink', kind: 'server', token: 'choice' } })
+    expect(view.get('.sheet').text()).toContain('Local')
+    expect(request).toHaveBeenCalledTimes(5)
+  } finally { view.unmount() }
+})
+
+it('opens the camera only on request and keeps image import available after denial', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockRejectedValueOnce({ code: -33003, message: 'camera_permission' })
+    .mockResolvedValueOnce({ kind: 'text', token: 'qr', count: 1, names: ['Sample'] })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    const option = (name: string) => view.findAll('.sheet .row').find(button => button.text() === name)!
+    expect(request).toHaveBeenCalledTimes(3)
+    await option(ru.daily.camera).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'camera', title: ru.daily.cameraHint } })
+    expect(view.get('[role=alert]').text()).toContain(ru.daily.errors.camera_permission)
+    await option(ru.daily.qr).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'open', kind: 'qr' } })
+    expect(view.get('.sheet').text()).toContain('Sample')
+  } finally { view.unmount() }
+})
+
+it('intersects favorite servers with search by name, group or protocol', () => {
+  const ids = new Set(['Amber'])
+  expect(filterGroups(library, 'blue', ids, true)).toEqual([])
+  expect(filterGroups(library, 'NORTH', ids, true)[0]?.items.map(s => s.id)).toEqual(['Amber'])
+  expect(filterGroups(library, 'vless', ids, false)[0]?.items).toHaveLength(2)
+})
+
+it('skips UDP endpoints in TCP latency checks even when they can connect', async () => {
+  const servers = library.servers.map(s => s.id === 'Blue' ? { ...s, protocol: 'tuic', tcpLatency: false } : s)
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce({ ms: 15 })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['en'])] } })
+  try {
+    await flushPromises()
+    await view.get('.choice').trigger('click')
+    await view.get('.tools .secondary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(4)
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'latency', id: 'Amber' } })
+    await view.get('.search input').setValue('tuic')
+    expect(view.get('.tools .secondary').attributes('disabled')).toBeDefined()
+  } finally { view.unmount() }
+})
+
+it.each(['en', 'ru'])('cannot start the VPN until consent in %s', async language => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: 'OFF' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n([language])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    expect(view.get('[role=dialog]').text()).toContain(language === 'ru' ? ru.daily.scope : 'VPN')
+    expect(request).toHaveBeenCalledTimes(3)
+    await view.get('.sheet .plain').trigger('click')
+    expect(view.find('[role=dialog]').exists()).toBe(false)
+    expect(request).toHaveBeenCalledTimes(3)
+  } finally { view.unmount() }
+})
+
+it.each([false, true])('explains TCP-only servers and checks the preset DNS (udp=%s)', async udp => {
+  const servers = library.servers.map(s => ({ ...s, protocol: 'ssh', tcpOnly: true }))
+  vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers, udpDns: [udp ? 'all' : 'custom'] })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    expect(view.get('.sheet').text()).toContain(ru.daily.tcpOnly)
+    expect(view.get('.sheet').text().includes(ru.daily.tcpOnlyDns)).toBe(udp)
+    expect(view.get('.sheet .primary').attributes('disabled') !== undefined).toBe(udp)
+  } finally { view.unmount() }
+})
+
+it('clears consent to an unencrypted first hop when the sheet is dismissed', async () => {
+  const servers = library.servers.map(s => ({ ...s, unencrypted: true }))
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'STARTING' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    expect(view.get('.sheet').text()).toContain(ru.daily.unencrypted)
+    expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    await view.get('.sheet input').setValue(true)
+    await view.get('.sheet .plain').trigger('click')
+    await view.get('.primary').trigger('click')
+    expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    expect(request).toHaveBeenCalledTimes(3)
+    await view.get('.sheet input').setValue(true)
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(4, 'core_call', { method: 'vpn.start', params: { approvedServer: 'Amber' } })
+  } finally { view.unmount() }
+})
+
+it.each([false, true])('confirms the destination before switching servers (unencrypted=%s)', async unencrypted => {
+  const servers = library.servers.map(s => s.id === 'Blue' ? { ...s, unencrypted } : s)
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
+    .mockResolvedValueOnce({ phase: 'ON' })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers, server: 'Blue' })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'STARTING' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.choice').trigger('click')
+    await view.get('.item:not(.chosen) .row').trigger('click')
+    expect(view.get('.sheet').text()).toContain(ru.daily.restart)
+    expect(view.get('.sheet').text()).toContain('Blue')
+    expect(view.find('.sheet input').exists()).toBe(unencrypted)
+    if (unencrypted) {
+      expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+      await view.get('.sheet input').setValue(true)
+    }
+    expect(request).toHaveBeenCalledTimes(3)
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request.mock.calls.slice(3).map(([, args]) => args)).toEqual([
+      { method: 'vpn.stop', params: null }, { method: 'vpn.state', params: null },
+      { method: 'mobile.call', params: { action: 'select', id: 'Blue' } },
+      { method: 'mobile.call', params: { action: 'library' } },
+      { method: 'vpn.start', params: unencrypted ? { approvedServer: 'Blue' } : null }, { method: 'vpn.state', params: null },
+    ])
+    expect(view.get('.choice').text()).toContain('Blue')
+  } finally { view.unmount() }
+})
+
+const base = { id: 'all', builtin: true, name: 'All traffic', basedOn: '', rules: 2, advanced: false }
+const personal = { ...base, id: 'other', name: 'Custom', basedOn: 'all', builtin: false }
+const routes: Library = { ...library, presets: [base, personal] }
+function presetView(copy = base): PresetView {
+  return { id: copy.id, name: copy.name, builtin: copy.builtin, advanced: false, hidden: 0,
+    default: 'proxy', dns: '', lists: { proxy: '', direct: '', block: '' } }
+}
+
+it('retains the draft on line errors and saves a builtin as an unselected copy', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(presetView())
+    .mockResolvedValueOnce({ problem: { action: 'direct', line: 2, reason: 'duplicate' } })
+    .mockResolvedValueOnce({ saved: personal }).mockResolvedValueOnce(routes)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['en'])] } })
+  try {
+    await flushPromises()
+    await view.get('nav button:nth-child(3)').trigger('click')
+    await view.get('.item .icon').trigger('click')
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain('built-in')
+    const [name, dns] = view.findAll('.sheet input')
+    await name!.setValue('Custom')
+    await dns!.setValue('tls://192.0.2.53')
+    await view.get('.sheet textarea').setValue('example.org')
+    await view.get('.sheet .modes button:nth-child(2)').trigger('click')
+    await view.get('.sheet textarea').setValue('192.0.2.1\nexample.org')
+    await view.get('.sheet .modes button:nth-child(3)').trigger('click')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(view.get('[role=alert]').text()).toContain('Line 2')
+    expect(view.get('textarea').element.value).toBe('192.0.2.1\nexample.org')
+    await view.get('textarea').setValue('192.0.2.1')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(6, 'core_call', { method: 'mobile.call', params: {
+      action: 'savePreset', edit: { id: 'all', name: 'Custom', dns: 'tls://192.0.2.53', default: 'proxy',
+        lists: { proxy: 'example.org', direct: '192.0.2.1', block: '' } },
+    } })
+    expect(request).toHaveBeenCalledTimes(7)
+    expect(view.find('.sheet').exists()).toBe(false)
+    expect(view.get('.item .row[aria-pressed=true]').text()).toContain('All traffic')
+  } finally { view.unmount() }
+})
+
+it('keeps edits after canceling deletion and requires confirmation to remove a preset', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(presetView(personal))
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...routes, presets: [base] })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('nav button:nth-child(3)').trigger('click')
+    await view.get('.item:last-child .icon').trigger('click')
+    await flushPromises()
+    await view.get('.sheet input').setValue('New')
+    await view.get('.sheet .secondary').trigger('click')
+    expect(view.get('.sheet').text()).toContain('Custom')
+    await view.get('.sheet .plain').trigger('click')
+    expect(view.get('input').element.value).toBe('New')
+    expect(request).toHaveBeenCalledTimes(4)
+    await view.get('.sheet .secondary').trigger('click')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(5, 'core_call', { method: 'mobile.call', params: { action: 'removePreset', id: 'other' } })
+    expect(view.findAll('.item')).toHaveLength(1)
+  } finally { view.unmount() }
+})
+
+it('keeps preset and DNS read-only while the VPN is running', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
+    .mockResolvedValueOnce({ phase: 'ON' }).mockResolvedValueOnce(presetView())
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('nav button:nth-child(3)').trigger('click')
+    await view.get('.page .card:last-of-type .row').trigger('click')
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain(ru.daily.errors.disconnect_first)
+    expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    expect(view.get('textarea').attributes('disabled')).toBeDefined()
+    expect(request).toHaveBeenCalledTimes(4)
+  } finally { view.unmount() }
+})
+
+it('cannot save a missing or empty allowlist and requires a separate lockdown confirmation', async () => {
+  const active = { phase: 'ON', mode: 'only', count: 1, alwaysOn: true, lockdown: true }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce(active).mockResolvedValueOnce({
+      mode: 'only', packages: ['app.gone'], apps: [{ name: 'Maps', id: 'app.maps' }], invalid: false,
+    }).mockResolvedValueOnce({}).mockResolvedValueOnce(active)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    expect(view.get('.home .secondary').text()).toContain(ru.daily.vpnSettings)
+    expect(view.text()).not.toContain(ru.android.disconnect)
+    await view.get('.home .card .row:last-child').trigger('click')
+    await flushPromises()
+    const done = () => view.get('.app-picker .primary')
+    expect(done().attributes('disabled')).toBeDefined()
+    await view.get('.app-picker .row.warn').trigger('click')
+    expect(done().attributes('disabled')).toBeDefined()
+    await view.get('.app-picker input[type=checkbox]').setValue(true)
+    expect(done().attributes('disabled')).toBeUndefined()
+    await done().trigger('click')
+    expect(view.text()).toContain(ru.daily.confirmBlock)
+    expect(done().attributes('disabled')).toBeDefined()
+    expect(request).toHaveBeenCalledTimes(4)
+    await view.get('.app-picker input[type=checkbox]').setValue(true)
+    await done().trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(5, 'core_call', { method: 'mobile.call', params: {
+      action: 'applyApps', mode: 'only', packages: ['app.maps'], reconnect: true, blockConfirmed: true,
+    } })
+  } finally { view.unmount() }
+})
+
+it('keeps the active tunnel when an unchanged selection is confirmed', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: 'ON', mode: 'only', count: 1 }).mockResolvedValueOnce({
+      apps: [{ name: 'Maps', id: 'app.maps' }], mode: 'only', packages: ['app.maps'], invalid: false,
+    })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.home .card .row:last-child').trigger('click')
+    await flushPromises()
+    await view.get('.app-picker .primary').trigger('click')
+    await flushPromises()
+    expect(view.find('.app-picker').exists()).toBe(false)
+    expect(request).toHaveBeenCalledTimes(4)
+  } finally { view.unmount() }
+})
+
+it('shows unknown system state while stopped and opens Android settings on request', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: 'OFF', alwaysOn: null, lockdown: null }).mockResolvedValueOnce({})
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.shield').trigger('click')
+    expect(view.findAll('.sheet .end').map(label => label.text())).toEqual([ru.daily.unknown, ru.daily.unknown])
+    await view.get('.sheet .primary').trigger('click')
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'vpnSettings' } })
+  } finally { view.unmount() }
+})
+
+it('discards an unconfirmed preview and removes the entered text', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce({ kind: 'text', count: 1, names: ['Sample'], token: 'review', skipped: 0, duplicates: 0 })
+    .mockResolvedValueOnce({})
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    await view.get('.sheet .row').trigger('click')
+    await view.get('textarea').setValue('test-input')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain('Sample')
+    expect(view.find('textarea').exists()).toBe(false)
+    await view.get('.sheet .plain').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'discard' } })
+    expect(view.text()).toContain(ru.daily.welcome)
+  } finally { view.unmount() }
+})

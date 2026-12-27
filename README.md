@@ -140,6 +140,30 @@ script\release_windows.ps1 -PackageOnly
 script\test_windows_package.ps1
 ```
 
+### Android check build
+
+The Android 10+ debug APK (`dev.tergride.poros.check`) previews HTTPS subscriptions, server links, files, and QR codes from images before saving them. You can refresh subscriptions manually, choose a server and routing preset, and create or restore password-protected Poros backups. Restoring replaces the current groups and servers. Compatible routing presets are optional. Desktop settings and OTP codes stay in the backup.
+
+By default, the VPN covers all apps in the Android user profile. In Apps you can include or exclude visible apps with a launcher. Changing this list reconnects the VPN. If a selected app disappears, fix the list before reconnecting. The selected preset determines which traffic goes through the server.
+
+Use Protection to open Android VPN settings and check always-on VPN and system lockdown while the tunnel is running. Apps outside the VPN may lose network access under lockdown. Without a confirmed block, traffic can go directly during a reconnect.
+
+Compatible sing-box profiles can connect over VLESS, VMess, Trojan, AnyTLS, Hysteria, Hysteria 2, and TUIC with TLS verification enabled. VLESS also supports REALITY through sing-box. Both Hysteria versions require a single port. Realm is unavailable. Shadowsocks supports AEAD and 2022 without plugins or ShadowTLS. TCP latency tests skip UDP-only transports. You can keep other profiles for transfer.
+
+WireGuard imports each peer as a separate server. Choose a peer in the server list. Poros uses the selected routing preset and app list. Importing `AllowedIPs` does not change phone routes.
+
+Automated fixtures are restricted to Poros. Poros checks example.com over the VPN when connecting and once a minute while connected. The on-demand IP and DNS check uses ipinfo.io. A successful response does not rule out leaks.
+
+After `npm ci`, set `JAVA_HOME` to JDK 21, `ANDROID_HOME` to an SDK with platform 37.0 and Build Tools 37.0.0, and `NDK_HOME` to NDK 28.2.13676358. Use PowerShell 7 with Go, Cargo, Node.js and the JDK on PATH.
+
+```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi
+pwsh -NoProfile -File ./script/build_android.ps1 -Abi arm64-v8a
+pwsh -NoProfile -File ./script/build_android.ps1 -Abi armeabi-v7a
+```
+
+The first build initializes the Tauri Android project. Each run checks the debug signature and ZIP alignment before copying its APK to `deployment/android`. The Kotlin plugin and the JNI entry point live in `src-tauri/android` and `core/cmd/poros-mobile`.
+
 ### Commands
 
 | Command | What it does |

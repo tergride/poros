@@ -1,0 +1,12 @@
+[package]
+name = "poros-android"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+links = "poros_android"
+
+[dependencies]
+tauri = "2.12"
+serde_json = "1"
+tokio = { version = "1.54", features = ["time"] }

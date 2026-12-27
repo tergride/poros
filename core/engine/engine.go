@@ -30,6 +30,8 @@ type Notify func(method string, params any)
 // Config is what the host tells the engine.
 type Config struct {
 	DataDir string
+	// Keyring is borrowed only while Open runs. Android supplies it from the calling JNI thread.
+	Keyring secrets.Keyring
 	// Version is the app's version, which providers see as Poros/<version>.
 	Version string
 	// Notify may be nil.
@@ -132,12 +134,17 @@ func Open(cfg Config) (*Engine, error) {
 		}
 		return nil, fmt.Errorf("open %s: %w", DataFile, err)
 	}
-	box, err := openDataKey(db)
+	var box *secrets.Box
+	if cfg.Keyring != nil {
+		box, err = keyringDataKey(db, cfg.Keyring)
+	} else {
+		box, err = openDataKey(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("the data key: %w", err)
 	}
-	if secrets.Desktop {
+	if secrets.Desktop || cfg.Keyring != nil {
 		db, err = compactProfile(db)
 		if err != nil {
 			db.Close()

@@ -5,7 +5,7 @@ package secrets
 import "errors"
 
 func protect(key []byte) ([]byte, error) {
-	if Desktop {
+	if RequiresKeyring {
 		return StoreKey(SystemKeyring(), key)
 	}
 	return append([]byte{schemeNone}, key...), nil
