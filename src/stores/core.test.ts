@@ -15,6 +15,7 @@ import {
   MethodServersList,
   MethodServersTest,
   MethodSettingsGet,
+  MethodSettingsSet,
   MethodSubscriptionsAdd,
   MethodUpdatesState,
   ReasonTestNetworkChanged,
@@ -57,6 +58,66 @@ describe('the core store over a new core', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it.each([
+    { action: 'testServers', flag: 'testing' },
+    { action: 'speedTestServers', flag: 'speedTesting' },
+    { action: 'ipTestServers', flag: 'ipTesting' },
+    { action: 'stopTests', flag: 'testing' },
+  ] as const)('keeps a new test active after a late $action reply from the old core', async ({ action, flag }) => {
+    const client = await platform.useCore()
+    const statuses = vi.spyOn(client, 'onStatus')
+    const core = useCoreStore()
+    await core.start()
+    const status = statuses.mock.calls[0]![0]
+    const call = vi.spyOn(client, 'call')
+    const run = () => core[action === 'stopTests' ? 'testServers' : action]('', ['a'])
+    if (action === 'stopTests') {
+      call.mockResolvedValueOnce(null)
+      await run()
+    }
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    call.mockImplementationOnce(async () => {
+      await gate
+      if (action !== 'stopTests') throw new Error('old core')
+      return null
+    })
+    const old = core[action]()
+    expect(core[flag]).toBe(true)
+    status({ state: 'down', elevated: false })
+    expect(core[flag]).toBe(false)
+    status({ state: 'ready', elevated: false })
+    await core.start()
+    call.mockResolvedValueOnce(null)
+    await run()
+    expect(core[flag]).toBe(true)
+    release()
+    if (action === 'stopTests') await old
+    else await expect(old).rejects.toThrow('old core')
+    expect(core[flag]).toBe(true)
+  })
+
+  it('starts once for concurrent callers and ignores events and status after disposal', async () => {
+    const core = useCoreStore()
+    await Promise.all([core.start(), core.start()])
+    expect(platform.useCore).toHaveBeenCalledOnce()
+    const client = core.core()
+    const debugLog = core.settings!.debugLog
+    core.$dispose()
+    const status = { ...core.status }
+    expect(await client.call(MethodSettingsSet, { debugLog: !debugLog })).toMatchObject({ debugLog: !debugLog })
+    expect(core.settings?.debugLog).toBe(debugLog)
+    vi.useFakeTimers()
+    try {
+      await client.elevate()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await client.status()).toMatchObject({ state: 'ready', elevated: true })
+      expect(core.status).toEqual(status)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('ends a test the old core ran and keeps what was measured until the new one measures again', async () => {

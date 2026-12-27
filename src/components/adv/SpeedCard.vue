@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { Square, Zap } from '@lucide/vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Flag } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { serverTitle } from '@/lib/format'
-import { EventServersSpeedTested, type ServerSpeed } from '@/platform/core-types'
+import type { ServerSpeed } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // «Tools → Other»: the speed of the chosen server, measured as «Speed test» of its menu, in a test core of its own: the
@@ -19,17 +19,22 @@ const server = computed(() => core.server)
 const running = ref(false)
 const result = ref<(ServerSpeed & { at: number }) | null>(null)
 const measuring = ref<{ id: string; name: string; country: string } | null>(null)
-let off: (() => void) | undefined
 
-onMounted(() => {
-  off = core.core().on(EventServersSpeedTested, (report) => {
-    if (!running.value) return
+watch(
+  () => core.speedReport,
+  (report) => {
+    if (!running.value || !report) return
     const own = report.results.find((r) => r.serverId === measuring.value?.id)
     if (own) result.value = { ...own, at: Date.now() }
     if (report.done) running.value = false
-  })
-})
-onBeforeUnmount(() => off?.())
+  },
+  { flush: 'sync' },
+)
+
+// Stopping from the server list or losing the core can end the test without a final report.
+watch(() => core.speedTesting, (active) => {
+  if (!active) running.value = false
+}, { flush: 'sync' })
 
 async function start(): Promise<void> {
   const s = server.value
@@ -37,19 +42,11 @@ async function start(): Promise<void> {
   measuring.value = { id: s.id, name: serverTitle(s.name, s.country), country: s.country }
   result.value = null
   running.value = true
-  await attempt(async () => {
-    try {
-      await core.speedTestServers('', [s.id])
-    } catch (error) {
-      running.value = false
-      throw error
-    }
-  })
+  await attempt(() => core.speedTestServers('', [s.id]))
 }
 
 async function stop(): Promise<void> {
   await attempt(() => core.stopTests())
-  running.value = false
 }
 
 const when = computed(() =>
