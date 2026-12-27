@@ -23,6 +23,10 @@ for (const language of ['ru', 'en']) {
         }
         const invoke = (_: string, args: { method: string, params?: { action: string } }) => {
           if (args.method === 'vpn.state') return Promise.resolve({ phase: 'OFF', checkMode: false, mode: 'all' })
+          if (args.params?.action === 'preset') return Promise.resolve({
+            id: 'all', builtin: true, name: 'All traffic', dns: '', default: 'proxy',
+            lists: { proxy: '', direct: '', block: '' }, advanced: false, hidden: 0,
+          })
           if (args.params?.action === 'applications') return Promise.resolve({
             mode: 'all', packages: [], invalid: false,
             apps: [{ name: sample, id: 'dev.test.long' }, { name: 'Maps', id: 'dev.test.maps' }],
@@ -73,6 +77,17 @@ for (const language of ['ru', 'en']) {
         await expect(done).toBeInViewport()
         await done.click()
         await expect(dialog).toHaveCount(0)
+        await page.getByRole('navigation').getByRole('button', { name: t.routes }).click()
+        await page.locator('.item .icon').first().click()
+        await dialog.getByRole('heading', { name: t.editRoutes }).waitFor()
+        await dialog.getByRole('group', { name: t.routeLists }).getByRole('button', { name: t.routeAction.direct }).click()
+        await dialog.locator('textarea').fill('example.org\n192.0.2.1')
+        await expect(dialog.getByText(t.directTraffic)).toBeVisible()
+        await fits()
+        const save = dialog.getByRole('button', { name: t.saveCopy })
+        await save.scrollIntoViewIfNeeded()
+        await expect(save).toBeInViewport()
+        await dialog.getByRole('button', { name: language === 'ru' ? ru.android.cancel : en.android.cancel }).click()
         await page.getByRole('navigation').getByRole('button', { name: t.home }).click()
         await page.locator('.home .primary').click()
         await expect(dialog.getByText(t.unencrypted)).toBeVisible()

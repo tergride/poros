@@ -340,7 +340,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
 
     private fun runRequest(invoke: Invoke, request: JSONObject, uri: android.net.Uri?) {
         val action = request.optString("action")
-        if (action !in setOf("library", "discard") && vpn.phase !in
+        if (action !in setOf("library", "preset", "discard") && vpn.phase !in
             setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)) {
             invoke.resolve(JSObject().apply { put("error", "disconnect_first") })
             return

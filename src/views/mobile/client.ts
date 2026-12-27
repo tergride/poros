@@ -27,6 +27,22 @@ export interface Library {
   server: string
   preset: string
 }
+export type RouteAction = 'proxy' | 'direct' | 'block'
+export interface PresetEdit {
+  id: string
+  name: string
+  dns: string
+  default: RouteAction
+  lists: Record<RouteAction, string>
+}
+export interface PresetView extends PresetEdit {
+  builtin: boolean
+  advanced: boolean
+  hidden: number
+}
+export type PresetResult =
+  | { saved: Preset }
+  | { problem: { action: RouteAction, line: number, reason: string } }
 export interface Preview {
   token: string
   kind: 'text' | 'subscription' | 'update' | 'backup'
@@ -66,6 +82,8 @@ type Request =
   | { action: 'preview', kind: 'text' | 'update', text?: string, name?: string, id?: string }
   | { action: 'backup', password: string }
   | { action: 'confirm', token: string, routing: boolean }
+  | { action: 'preset' | 'removePreset', id: string }
+  | { action: 'savePreset', edit: PresetEdit }
   | { action: 'select', id?: string, preset?: string }
   | { action: 'remove' | 'latency', id: string }
 

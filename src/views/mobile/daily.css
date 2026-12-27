@@ -119,9 +119,9 @@ nav .here span { background: var(--s4); }
 .app-picker header { padding: 10px 6px; justify-content: flex-start; }
 .app-picker .scroll { padding: 6px 16px 16px; overflow-y: auto; min-height: 0; flex: 1; overscroll-behavior: contain; grid-auto-rows: max-content; }
 .app-picker .card { overflow: visible; }
-.app-picker .modes { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-radius: 17px; padding: 4px; background: var(--s2); }
-.app-picker .modes button { border-radius: 13px; font-size: .88em; padding: 3px; }
-.app-picker .modes [aria-pressed=true] { background: var(--s4); font-weight: 600; }
+.daily .modes { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-radius: 17px; padding: 4px; background: var(--s2); }
+.daily .modes button { border-radius: 13px; font-size: .88em; padding: 3px; }
+.daily .modes [aria-pressed=true] { background: var(--s4); font-weight: 600; }
 .app-picker .hint { display: flex; padding: 14px; background: var(--s1); border-radius: 16px; }
 .app-picker .hint svg { margin-right: 10px; }
 .app-picker label.row { color: var(--t1); cursor: pointer; }

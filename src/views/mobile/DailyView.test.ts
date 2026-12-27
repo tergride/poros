@@ -7,7 +7,7 @@ import ru from '@/i18n/ru.json'
 
 import DailyView from './DailyView.vue'
 import { filterGroups } from './client'
-import type { Library } from './client'
+import type { Library, PresetView } from './client'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 afterEach(() => {
@@ -113,6 +113,90 @@ it.each([false, true])('confirms the destination before switching servers (unenc
       { method: 'vpn.start', params: unencrypted ? { approvedServer: 'Blue' } : null }, { method: 'vpn.state', params: null },
     ])
     expect(view.get('.choice').text()).toContain('Blue')
+  } finally { view.unmount() }
+})
+
+const base = { id: 'all', builtin: true, name: 'All traffic', basedOn: '', rules: 2, advanced: false }
+const personal = { ...base, id: 'other', name: 'Custom', basedOn: 'all', builtin: false }
+const routes: Library = { ...library, presets: [base, personal] }
+function presetView(copy = base): PresetView {
+  return { id: copy.id, name: copy.name, builtin: copy.builtin, advanced: false, hidden: 0,
+    default: 'proxy', dns: '', lists: { proxy: '', direct: '', block: '' } }
+}
+
+it('retains the draft on line errors and saves a builtin as an unselected copy', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(presetView())
+    .mockResolvedValueOnce({ problem: { action: 'direct', line: 2, reason: 'duplicate' } })
+    .mockResolvedValueOnce({ saved: personal }).mockResolvedValueOnce(routes)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['en'])] } })
+  try {
+    await flushPromises()
+    await view.get('nav button:nth-child(3)').trigger('click')
+    await view.get('.item .icon').trigger('click')
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain('built-in')
+    const [name, dns] = view.findAll('.sheet input')
+    await name!.setValue('Custom')
+    await dns!.setValue('tls://192.0.2.53')
+    await view.get('.sheet textarea').setValue('example.org')
+    await view.get('.sheet .modes button:nth-child(2)').trigger('click')
+    await view.get('.sheet textarea').setValue('192.0.2.1\nexample.org')
+    await view.get('.sheet .modes button:nth-child(3)').trigger('click')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(view.get('[role=alert]').text()).toContain('Line 2')
+    expect(view.get('textarea').element.value).toBe('192.0.2.1\nexample.org')
+    await view.get('textarea').setValue('192.0.2.1')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(6, 'core_call', { method: 'mobile.call', params: {
+      action: 'savePreset', edit: { id: 'all', name: 'Custom', dns: 'tls://192.0.2.53', default: 'proxy',
+        lists: { proxy: 'example.org', direct: '192.0.2.1', block: '' } },
+    } })
+    expect(request).toHaveBeenCalledTimes(7)
+    expect(view.find('.sheet').exists()).toBe(false)
+    expect(view.get('.item .row[aria-pressed=true]').text()).toContain('All traffic')
+  } finally { view.unmount() }
+})
+
+it('keeps edits after canceling deletion and requires confirmation to remove a preset', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(presetView(personal))
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...routes, presets: [base] })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('nav button:nth-child(3)').trigger('click')
+    await view.get('.item:last-child .icon').trigger('click')
+    await flushPromises()
+    await view.get('.sheet input').setValue('New')
+    await view.get('.sheet .secondary').trigger('click')
+    expect(view.get('.sheet').text()).toContain('Custom')
+    await view.get('.sheet .plain').trigger('click')
+    expect(view.get('input').element.value).toBe('New')
+    expect(request).toHaveBeenCalledTimes(4)
+    await view.get('.sheet .secondary').trigger('click')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(5, 'core_call', { method: 'mobile.call', params: { action: 'removePreset', id: 'other' } })
+    expect(view.findAll('.item')).toHaveLength(1)
+  } finally { view.unmount() }
+})
+
+it('keeps preset and DNS read-only while the VPN is running', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
+    .mockResolvedValueOnce({ phase: 'ON' }).mockResolvedValueOnce(presetView())
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('nav button:nth-child(3)').trigger('click')
+    await view.get('.page .card:last-of-type .row').trigger('click')
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain(ru.daily.errors.disconnect_first)
+    expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    expect(view.get('textarea').attributes('disabled')).toBeDefined()
+    expect(request).toHaveBeenCalledTimes(4)
   } finally { view.unmount() }
 })
 

@@ -16,6 +16,51 @@ import (
 	"PorosCore/internal/qr"
 )
 
+func TestMobilePresetBridge(t *testing.T) {
+	var host Host
+	defer host.Close()
+	if _, err := host.Info(t.TempDir(), new(testKeys)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(r request, reply any) {
+		t.Helper()
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(host.Call(data), reply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var view engine.MobilePresetView
+	send(request{Action: "preset", ID: "all"}, &view)
+	if !view.Builtin || len(view.Lists) != 3 || view.Default != "proxy" {
+		t.Fatal("missing preset")
+	}
+	edit := view.MobilePresetEdit
+	edit.Name = "Local"
+	edit.Lists["block"] = "invalid private text"
+	data, _ := json.Marshal(request{Action: "savePreset", Edit: &edit})
+	if got := string(host.Call(data)); got != `{"problem":{"action":"block","line":1,"reason":"invalid_entry"}}` {
+		t.Fatal("expected a safe line error")
+	}
+	edit.Lists["block"] = "example.org"
+	var result engine.MobilePresetResult
+	send(request{Action: "savePreset", Edit: &edit}, &result)
+	if result.Saved == nil || result.Saved.BasedOn != "all" || result.Saved.Rules != 1 {
+		t.Fatal("missing saved preset")
+	}
+	if got := string(host.Call([]byte(`{"action":"savePreset","edit":{"extra":true}}`))); got != `{"error":"invalid"}` {
+		t.Fatal("accepted invalid preset payload")
+	}
+	send(request{Action: "removePreset", ID: result.Saved.ID}, &struct{}{})
+	var library engine.MobileLibrary
+	send(request{Action: "library"}, &library)
+	if len(library.Presets) != 2 {
+		t.Fatal("preset still present after removal")
+	}
+}
+
 func TestMobileWireGuardPeers(t *testing.T) {
 	var host Host
 	defer host.Close()

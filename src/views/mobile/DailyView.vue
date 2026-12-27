@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {
   Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleCheck, CircleHelp, ClipboardPaste,
-  DatabaseBackup, File, Gauge, Globe, HardDriveDownload, House, Info, Layers, LayoutGrid, Link, LoaderCircle, Lock,
-  Plus, Power, QrCode, RefreshCw, Search, Server, Shield, SlidersHorizontal, Square, Star, Trash2, X,
+  Copy, DatabaseBackup, File, Gauge, Globe, HardDriveDownload, House, Info, Layers, LayoutGrid, Link, LoaderCircle, Lock,
+  Pencil, Plus, Power, QrCode, RefreshCw, Search, Server, Shield, SlidersHorizontal, Square, Star, Trash2, X,
 } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -14,7 +14,7 @@ import { isCoreError } from '@/platform/core'
 import type { AppInfo } from '@/platform/core-types'
 
 import { elapsed, favorites, filterGroups, mobile, native, startVpn } from './client'
-import type { AppList, AppMode, Library, MobileGroup, MobileServer, Preview, VpnState } from './client'
+import type { AppList, AppMode, Library, MobileGroup, MobileServer, PresetResult, PresetView, Preview, RouteAction, VpnState } from './client'
 
 const { t, te, locale } = useI18n()
 const tabs = [
@@ -22,7 +22,7 @@ const tabs = [
   { id: 'routes', icon: Layers }, { id: 'more', icon: SlidersHorizontal },
 ] as const
 type Tab = typeof tabs[number]['id']
-type Panel = 'add' | 'text' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection' | 'apps' | ''
+type Panel = 'add' | 'text' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection' | 'apps' | 'editRoutes' | 'deletePreset' | ''
 const tab = ref<Tab>('home')
 const panel = ref<Panel>('')
 const library = ref<Library>()
@@ -79,6 +79,11 @@ watch([panel, pendingServer], () => { acceptedRisk.value = false })
 const groups = computed(() => library.value ? filterGroups(library.value, search.value, stars.value, onlyStarred.value) : [])
 const preset = computed(() => library.value?.presets.find(p => p.id === library.value?.preset))
 const presetName = (id: string, label: string) => ['all', 'hardened'].includes(id) ? t('daily.' + id) : label
+const directions = ['proxy', 'direct', 'block'] as const
+const direction = ref<RouteAction>('proxy')
+const draft = ref<PresetView>()
+const editing = computed(() => library.value?.presets.find(p => p.id === draft.value?.id))
+const locked = computed(() => active.value || waiting.value || busy.value)
 const protocol = (s: MobileServer) => s.protocol.toUpperCase()
 const flag = (country: string) => /^[A-Za-z]{2}$/.test(country)
   ? Array.from(country.toUpperCase(), c => String.fromCodePoint(c.charCodeAt(0) + 127397)).join('') : ''
@@ -147,13 +152,14 @@ function show(next: Panel) {
 }
 function close() {
   if (busy.value) return
-  show('')
+  show(panel.value === 'deletePreset' ? 'editRoutes' : '')
 }
 function back() {
   if (!busy.value) panel.value = ''
 }
 watch(panel, (next, previous) => {
   if (next !== 'apps') appList.value = undefined
+  if (next !== 'editRoutes' && next !== 'deletePreset') draft.value = undefined
   password.value = ''
   if (next !== 'text') text.value = name.value = ''
   if (previous === 'review') {
@@ -162,6 +168,42 @@ watch(panel, (next, previous) => {
   }
   if (next !== 'review') routing.value = false
 })
+
+function openPreset(id: string) {
+  return run(async () => {
+    const view = await mobile<PresetView>({ action: 'preset', id })
+    if (view.builtin) view.name = t('daily.copyName', { name: presetName(id, view.name) })
+    draft.value = view
+    direction.value = 'proxy'
+    show('editRoutes')
+  })
+}
+function savePreset() {
+  if (!draft.value || locked.value) return
+  const { id, name, dns, default: other, lists } = draft.value
+  return run(async () => {
+    const result = await mobile<PresetResult>({ action: 'savePreset', edit: { id, name, dns, default: other, lists } })
+    if ('problem' in result) {
+      const { action, line, reason } = result.problem
+      direction.value = action
+      const key = reason === 'duplicate' ? 'duplicateRule' : 'invalidRule'
+      problem.value = t('daily.' + key, { line, list: t('daily.routeAction.' + action) })
+      return
+    }
+    show('')
+    await refresh()
+    notice.value = t(result.saved.id === library.value?.preset ? 'daily.savedPreset' : 'daily.choosePreset', { name: result.saved.name })
+  })
+}
+function removePreset() {
+  const view = draft.value
+  if (locked.value || !view || view.builtin || panel.value !== 'deletePreset') return
+  return run(async () => {
+    await mobile({ action: 'removePreset', id: view.id })
+    show('')
+    await refresh()
+  })
+}
 
 function openApps() {
   return run(async () => {
@@ -431,13 +473,18 @@ onUnmounted(() => {
         </div>
         <p>{{ t('daily.preset') }}</p>
         <div class="card">
-          <button v-for="route in library.presets" :key="route.id" class="row" :disabled="busy || waiting || testing" :aria-pressed="route.id === library.preset" @click="choose({ preset: route.id })">
-            <CircleCheck v-if="route.id === library.preset" class="ok" /><i v-else class="radio" />
-            <span>{{ presetName(route.id, route.name) }}<small>{{ route.builtin ? t('daily.' + route.id + 'Hint') : t('daily.rules', { n: route.rules }) }}</small></span>
-          </button>
+          <div v-for="route in library.presets" :key="route.id" class="item">
+            <button class="row grow" :disabled="busy || waiting || testing" :aria-pressed="route.id === library.preset" @click="choose({ preset: route.id })">
+              <CircleCheck v-if="route.id === library.preset" class="ok" /><i v-else class="radio" />
+              <span>{{ presetName(route.id, route.name) }}<small>{{ route.builtin ? t('daily.' + route.id + 'Hint') : t('daily.rules', { n: route.rules }) }}</small></span>
+            </button>
+            <button class="icon" :disabled="busy || testing" :aria-label="t(route.builtin ? 'daily.copyPreset' : 'daily.editPreset', { name: presetName(route.id, route.name) })" @click="openPreset(route.id)">
+              <Copy v-if="route.builtin" /><Pencil v-else />
+            </button>
+          </div>
         </div>
         <div class="card">
-          <button class="row" @click="diagnose"><Globe />DNS<small class="end">{{ t('daily.remoteDns') }}</small><ChevronRight /></button>
+          <button class="row" :disabled="!preset || busy || testing" @click="preset && openPreset(preset.id)"><Globe />DNS<small class="end">{{ t('daily.remoteDns') }}</small><ChevronRight /></button>
           <button class="row" @click="show('protection')"><Lock />{{ t('daily.protection') }}<ChevronRight class="end" /></button>
         </div>
         <p>{{ t('daily.routingOrder') }}</p>
@@ -544,6 +591,34 @@ onUnmounted(() => {
         <template v-else-if="panel === 'remove'">
           <p>{{ t('daily.deleteHint', { name: target?.name }) }}</p>
           <button class="secondary warn" :disabled="busy" @click="remove">{{ t('daily.remove') }}</button>
+        </template>
+        <template v-else-if="panel === 'editRoutes' && draft">
+          <p v-if="draft.builtin">{{ t('daily.builtinCopy') }}</p>
+          <label>{{ t('daily.presetName') }}<input v-model="draft.name" :disabled="locked" maxlength="96" autocomplete="off" /></label>
+          <label>DNS · {{ t('daily.remoteDns') }}
+            <input v-model="draft.dns" :disabled="locked" :placeholder="t('daily.defaultDns')" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <small>{{ t('daily.dnsFormat') }}</small>
+          </label>
+          <strong>{{ t('daily.routeLists') }}</strong>
+          <div class="modes" role="group" :aria-label="t('daily.routeLists')">
+            <button v-for="item in directions" :key="item" :aria-pressed="direction === item" @click="direction = item">{{ t('daily.routeAction.' + item) }}</button>
+          </div>
+          <label>{{ t(draft.advanced ? 'daily.advancedLines' : 'daily.routeLines') }}
+            <textarea v-model="draft.lists[direction]" :disabled="locked" :aria-label="t('daily.routeAction.' + direction)" rows="4" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+          </label>
+          <small v-if="draft.hidden">{{ t('daily.extraRules', { n: draft.hidden }) }}</small>
+          <strong>{{ t('daily.routeDefault') }}</strong>
+          <div class="modes" role="group" :aria-label="t('daily.routeDefault')">
+            <button v-for="item in directions" :key="item" :disabled="locked" :aria-pressed="draft.default === item" @click="draft.default = item">{{ t('daily.routeAction.' + item) }}</button>
+          </div>
+          <p v-if="draft.default === 'direct' || draft.lists.direct.trim()" class="warn">{{ t('daily.directTraffic') }}</p>
+          <p v-if="active || waiting" class="warn">{{ t('daily.errors.disconnect_first') }}</p>
+          <button class="primary" :disabled="locked || !draft.name.trim()" @click="savePreset">{{ t(draft.builtin ? 'daily.saveCopy' : 'daily.savePreset') }}</button>
+          <button v-if="!draft.builtin" class="secondary" :disabled="locked" @click="show('deletePreset')"><Trash2 />{{ t('daily.deletePreset') }}</button>
+        </template>
+        <template v-else-if="panel === 'deletePreset' && draft">
+          <p>{{ t('daily.deletePresetHint', { name: editing?.name }) }}</p>
+          <button class="primary" :disabled="locked" @click="removePreset">{{ t('daily.deletePreset') }}</button>
         </template>
         <template v-else-if="panel === 'connect' || panel === 'change'">
           <strong v-if="pendingServer">{{ pendingServer.name }} · {{ protocol(pendingServer) }}</strong>

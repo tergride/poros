@@ -17,15 +17,16 @@ import (
 )
 
 type request struct {
-	Action   string `json:"action"`
-	Kind     string `json:"kind"`
-	Text     string `json:"text"`
-	Name     string `json:"name"`
-	Password string `json:"password"`
-	ID       string `json:"id"`
-	Preset   string `json:"preset"`
-	Token    string `json:"token"`
-	Routing  bool   `json:"routing"`
+	Action   string                   `json:"action"`
+	Kind     string                   `json:"kind"`
+	Text     string                   `json:"text"`
+	Name     string                   `json:"name"`
+	Password string                   `json:"password"`
+	ID       string                   `json:"id"`
+	Preset   string                   `json:"preset"`
+	Edit     *engine.MobilePresetEdit `json:"edit,omitempty"`
+	Token    string                   `json:"token"`
+	Routing  bool                     `json:"routing"`
 }
 
 // Only the action's public data or a stable reason is returned. Errors from a
@@ -62,6 +63,17 @@ func (h *Host) call(ctx context.Context, r request) (any, error) {
 	switch r.Action {
 	case "library":
 		return e.MobileLibrary()
+	case "preset":
+		return e.MobilePreset(r.ID)
+	case "savePreset":
+		if r.Edit == nil {
+			return nil, jsonrpc.Failed(engine.ReasonInvalidValue, "missing preset")
+		}
+		return e.SaveMobilePreset(*r.Edit)
+	case "removePreset":
+		if err := e.RemovePreset(r.ID); err != nil {
+			return nil, err
+		}
 	case "preview":
 		h.preview = nil
 		if r.Kind == "qr" {
