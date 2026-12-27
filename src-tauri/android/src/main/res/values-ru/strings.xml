@@ -1,0 +1,8 @@
+<resources>
+    <string name="vpn_channel">Poros · VLESS</string>
+    <string name="vpn_starting">Проверяем туннель…</string>
+    <string name="vpn_on">Тестовый VPN подключён</string>
+    <string name="vpn_offline">Ожидаем сеть</string>
+    <string name="vpn_retrying">Восстанавливаем соединение…</string>
+    <string name="vpn_stop">Отключить</string>
+</resources>

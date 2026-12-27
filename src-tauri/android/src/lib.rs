@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 use std::time::Duration;
-use tauri::{Manager, State, Wry, plugin::PluginHandle};
+use tauri::{
+    Manager, RunEvent, State, WebviewWindowBuilder, Wry, ipc::Channel, plugin::PluginHandle,
+};
 
 struct Native(PluginHandle<Wry>);
 
@@ -10,14 +12,18 @@ async fn core_call(
     method: String,
     params: Option<Value>,
 ) -> Result<Value, Value> {
-    if method != "app.info" || params.is_some() {
-        return Err(json!({"code": -32600, "message": "Unsupported mobile call"}));
-    }
+    let command = match (method.as_str(), params) {
+        ("app.info", None) => "appInfo",
+        ("vpn.state", None) => "vpnState",
+        ("vpn.start", None) => "vpnStart",
+        ("vpn.stop", None) => "vpnStop",
+        _ => return Err(json!({"code": -32600, "message": "Unsupported mobile call"})),
+    };
     let response = tokio::time::timeout(
         Duration::from_secs(15),
         native
             .0
-            .run_mobile_plugin_async::<Value>("appInfo", json!({})),
+            .run_mobile_plugin_async::<Value>(command, json!({})),
     )
     .await
     .map_err(|_| json!({"code": -33003, "message": "not_answering"}))?
@@ -35,8 +41,38 @@ pub fn builder() -> tauri::Builder<Wry> {
                 .setup(|app, api| {
                     let handle =
                         api.register_android_plugin("dev.tergride.poros.mobile", "CorePlugin")?;
+                    // A new Activity registers its Android window before the plugin resumes.
+                    // Reattach the configured webview without restarting the process or VPN.
+                    let owner = app.clone();
+                    let resumed = Channel::<Value>::new(move |_| {
+                        let app = owner.clone();
+                        owner.run_on_main_thread(move || {
+                            let Some(config) = app.config().app.windows.first() else {
+                                return;
+                            };
+                            if app.get_webview_window(&config.label).is_none()
+                                && WebviewWindowBuilder::from_config(&app, config)
+                                    .and_then(|builder| builder.build())
+                                    .is_err()
+                            {
+                                eprintln!("Could not restore the Android webview");
+                            }
+                        })
+                    });
+                    handle.run_mobile_plugin::<Value>(
+                        "watchActivity",
+                        json!({ "resumed": resumed }),
+                    )?;
                     app.manage(Native(handle));
                     Ok(())
+                })
+                .on_event(|_, event| {
+                    if let RunEvent::ExitRequested {
+                        api, code: None, ..
+                    } = event
+                    {
+                        api.prevent_exit();
+                    }
                 })
                 .build(),
         )

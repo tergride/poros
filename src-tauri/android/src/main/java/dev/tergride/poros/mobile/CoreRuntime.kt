@@ -6,6 +6,8 @@ import java.util.concurrent.Executors
 
 internal object NativeCore {
     external fun info(dir: String, keys: ProfileKeys): ByteArray
+    external fun startVpn(service: PorosVpnService, remote: Boolean, fixture: String): Boolean
+    external fun stopVpn()
     external fun close(): Boolean
 }
 
@@ -53,9 +55,11 @@ internal class CoreRuntime(
             }
         }
 
-        fun close() {
+        fun close(beforeRelease: () -> Unit = {}) {
             worker.execute {
+                if (closed) return@execute
                 closed = true
+                beforeRelease()
                 if (clients.remove(this) && clients.isEmpty()) {
                     try {
                         release()

@@ -1,0 +1,64 @@
+package dev.tergride.poros.mobile
+
+// Only the main thread advances the session. A late worker result cannot
+// resurrect a canceled connection or reset its clock on Activity recreation.
+internal class VpnSession {
+    enum class Phase { OFF, PERMISSION, STARTING, ON, OFFLINE, RETRYING, STOPPING, DENIED, FAILED }
+
+    var phase = Phase.OFF
+        private set
+    private var since: Long? = null
+    private var retryDelay = 1000L
+
+    private val active: Boolean
+        get() = phase == Phase.ON || phase == Phase.STARTING || phase == Phase.RETRYING || phase == Phase.OFFLINE
+
+    fun request(): Boolean {
+        if (phase != Phase.OFF && phase != Phase.DENIED && phase != Phase.FAILED) return false
+        phase = Phase.PERMISSION
+        since = null
+        retryDelay = 1000L
+        return true
+    }
+
+    fun authorize(granted: Boolean): Boolean {
+        if (phase != Phase.PERMISSION) return false
+        phase = if (granted) Phase.STARTING else Phase.DENIED
+        return granted
+    }
+
+    fun connected(now: Long): Boolean {
+        if (!active || phase == Phase.ON) return false
+        if (since == null) since = now
+        retryDelay = 1000L
+        phase = Phase.ON
+        return true
+    }
+
+    fun elapsed(now: Long) = if (phase == Phase.ON) (now - (since ?: now)).coerceAtLeast(0) / 1000 else 0L
+
+    fun networkChanged(online: Boolean) {
+        if (!active) return
+        retryDelay = 1000L
+        if (!online) phase = Phase.OFFLINE
+        else if (phase != Phase.STARTING) phase = Phase.RETRYING
+    }
+
+    fun retry(): Long? {
+        if (!active || phase == Phase.OFFLINE) return null
+        phase = Phase.RETRYING
+        val delay = retryDelay
+        retryDelay = (delay * 2).coerceAtMost(30000L)
+        return delay
+    }
+
+    fun stop(): Boolean {
+        if (!active) return false
+        phase = Phase.STOPPING
+        return true
+    }
+
+    fun finish(failed: Boolean) {
+        phase = if (failed) Phase.FAILED else Phase.OFF
+    }
+}

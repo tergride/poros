@@ -18,8 +18,7 @@ type Host struct {
 	dir  string
 }
 
-// Info is the only method exposed by the check build. The keyring must not
-// outlive the JNI frame in which the first call opens the database.
+// The keyring must not outlive the JNI frame that opens the database.
 func (h *Host) Info(dir string, keys secrets.Keyring) ([]byte, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

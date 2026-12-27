@@ -140,7 +140,7 @@ script\test_windows_package.ps1
 
 ### Android check build
 
-The debug APK for Android 10 or later calls `app.info` in the embedded Go core and displays the engine versions. It uses a separate application ID (`dev.tergride.poros.check`) and has no VPN service.
+The Android 10+ debug APK (`dev.tergride.poros.check`) checks the embedded Go core and shows the engine versions. An automated test can provide a temporary VLESS profile for local TCP, UDP, and DNS checks or an HTTPS request through a test server. Only Poros traffic uses this VPN. Manual profile entry is unavailable.
 
 After `npm ci`, set `JAVA_HOME` to JDK 21, `ANDROID_HOME` to an SDK with platform 37.0 and Build Tools 37.0.0, and `NDK_HOME` to NDK 28.2.13676358. Use PowerShell 7 with Go, Cargo, Node.js and the JDK on PATH.
 
