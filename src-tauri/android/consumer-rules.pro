@@ -1,0 +1,3 @@
+-keep class dev.tergride.poros.mobile.NativeCore { *; }
+-keep class dev.tergride.poros.mobile.ProfileKeys { *; }
+-keep class dev.tergride.poros.mobile.CorePlugin { *; }

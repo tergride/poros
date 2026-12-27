@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	Desktop            = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
-	schemeKeyring byte = 2
+	Desktop              = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+	RequiresKeyring      = Desktop || runtime.GOOS == "android"
+	schemeKeyring   byte = 2
 )
 
 var errKeyring = errors.New("profile key unavailable in the system key store")

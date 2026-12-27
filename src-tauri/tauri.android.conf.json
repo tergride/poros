@@ -1,0 +1,18 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "identifier": "dev.tergride.poros.check",
+  "build": {
+    "beforeBuildCommand": "npm run build:android",
+    "frontendDist": "../build-android"
+  },
+  "app": {
+    "windows": [{ "label": "main", "title": "Poros", "url": "android.html" }],
+    "security": {
+      "capabilities": [{ "identifier": "android", "windows": ["main"], "permissions": [] }]
+    }
+  },
+  "bundle": {
+    "android": { "minSdkVersion": 29 },
+    "icon": ["android/src/main/res/drawable-nodpi/poros.png"]
+  }
+}

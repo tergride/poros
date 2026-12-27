@@ -34,8 +34,8 @@ var ErrKeyUnavailable = errors.New("the profile key is unavailable")
 // Windows supports importing a foreign DPAPI file with missing credentials. On
 // Unix an unavailable key must never be treated as a request for a new one.
 func openDataKey(db *bbolt.DB) (*secrets.Box, error) {
-	if secrets.Desktop {
-		return desktopDataKey(db)
+	if secrets.RequiresKeyring {
+		return keyringDataKey(db, profileKeys)
 	}
 	var box *secrets.Box
 	err := db.Update(func(tx *bbolt.Tx) error {

@@ -16,7 +16,7 @@ var compactKey = []byte("compactAfterKeyMigration")
 
 // A legacy key is replaced only after reading it back from the system store.
 // If compaction fails or the process exits, the marker makes the next open retry it.
-func desktopDataKey(db *bbolt.DB) (*secrets.Box, error) {
+func keyringDataKey(db *bbolt.DB, ring secrets.Keyring) (*secrets.Box, error) {
 	// A system authorization dialog must never hold a transaction open.
 	var stored []byte
 	err := db.View(func(tx *bbolt.Tx) error {
@@ -30,7 +30,7 @@ func desktopDataKey(db *bbolt.DB) (*secrets.Box, error) {
 	}
 	defer clear(stored)
 	if stored != nil && !secrets.LegacyKey(stored) {
-		key, err := secrets.LoadKey(profileKeys, stored)
+		key, err := secrets.LoadKey(ring, stored)
 		if err != nil {
 			return nil, ErrKeyUnavailable
 		}
@@ -47,7 +47,7 @@ func desktopDataKey(db *bbolt.DB) (*secrets.Box, error) {
 		return nil, ErrKeyUnavailable
 	}
 	defer clear(key)
-	ref, err := secrets.StoreKey(profileKeys, key)
+	ref, err := secrets.StoreKey(ring, key)
 	if err != nil {
 		return nil, ErrKeyUnavailable
 	}

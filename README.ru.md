@@ -135,6 +135,20 @@ script\release_windows.ps1 -PackageOnly
 script\test_windows_package.ps1
 ```
 
+### Проверочная сборка Android
+
+Отладочный APK для Android 10 и новее запрашивает `app.info` у встроенного Go-ядра и показывает версии движков. У него отдельный идентификатор `dev.tergride.poros.check`. Службы VPN пока нет.
+
+После `npm ci` укажи в `JAVA_HOME` путь к JDK 21, в `ANDROID_HOME` — к SDK с платформой 37.0 и Build Tools 37.0.0, в `NDK_HOME` — к NDK 28.2.13676358. Понадобятся PowerShell 7 и доступные в PATH Go, Cargo, Node.js и JDK.
+
+```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi
+pwsh -NoProfile -File ./script/build_android.ps1 -Abi arm64-v8a
+pwsh -NoProfile -File ./script/build_android.ps1 -Abi armeabi-v7a
+```
+
+При первой сборке Tauri создаёт проект Android. Для каждой архитектуры скрипт проверяет отладочную подпись и выравнивание внутри APK, затем кладёт файл в `deployment/android`. Плагин Kotlin находится в `src-tauri/android`, вход JNI — в `core/cmd/poros-mobile`.
+
 ### Команды
 
 | Команда | Что делает |

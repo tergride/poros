@@ -138,6 +138,20 @@ script\release_windows.ps1 -PackageOnly
 script\test_windows_package.ps1
 ```
 
+### Android check build
+
+The debug APK for Android 10 or later calls `app.info` in the embedded Go core and displays the engine versions. It uses a separate application ID (`dev.tergride.poros.check`) and has no VPN service.
+
+After `npm ci`, set `JAVA_HOME` to JDK 21, `ANDROID_HOME` to an SDK with platform 37.0 and Build Tools 37.0.0, and `NDK_HOME` to NDK 28.2.13676358. Use PowerShell 7 with Go, Cargo, Node.js and the JDK on PATH.
+
+```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi
+pwsh -NoProfile -File ./script/build_android.ps1 -Abi arm64-v8a
+pwsh -NoProfile -File ./script/build_android.ps1 -Abi armeabi-v7a
+```
+
+The first build initializes the Tauri Android project. Each run checks the debug signature and ZIP alignment before copying its APK to `deployment/android`. The Kotlin plugin and the JNI entry point live in `src-tauri/android` and `core/cmd/poros-mobile`.
+
 ### Commands
 
 | Command | What it does |
