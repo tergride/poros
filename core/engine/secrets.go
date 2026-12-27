@@ -264,7 +264,7 @@ func openValue(box *secrets.Box, v any) {
 // checkSecrets refuses a start with secrets of the settings or of an endpoint that is on that were saved on another
 // computer. Only that leaves them empty: the settings and an endpoint that is on cannot be saved so. The servers of
 // the connection are checked as they are resolved.
-func (e *Engine) checkSecrets(s Settings) error {
+func checkSecrets(s Settings, records []endpointRecord) error {
 	if s.ProxyAuth && s.ProxyPassword == "" {
 		return failure(ReasonSecretsLost, "the password of the local proxy was saved on another computer")
 	}
@@ -274,14 +274,6 @@ func (e *Engine) checkSecrets(s Settings) error {
 	}
 	if s.WARP && device.PrivateKey == "" {
 		return failure(ReasonSecretsLost, "the key of the WARP device was saved on another computer: register the device again")
-	}
-	var records []endpointRecord
-	err := e.db.View(func(tx *bbolt.Tx) (err error) {
-		records, err = loadEndpoints(tx)
-		return err
-	})
-	if err != nil {
-		return err
 	}
 	for _, r := range records {
 		if r.On && len(r.Need) > 0 {

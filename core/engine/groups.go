@@ -242,6 +242,7 @@ func (e *Engine) keepServerChosen(groupID string) {
 	slices.SortStableFunc(list, func(a, b groupRecord) int {
 		return cmp.Compare(boolRank(a.ID != groupID), boolRank(b.ID != groupID))
 	})
+	previous := settings
 	settings.Server = ""
 	for _, rec := range list {
 		if servers, err := e.serverRecords(rec.ID); err == nil && len(servers) > 0 {
@@ -252,7 +253,7 @@ func (e *Engine) keepServerChosen(groupID string) {
 	if err = e.db.Update(func(tx *bbolt.Tx) error { return putJSON(tx, bucketSettings, keySettings, settings) }); err != nil {
 		return
 	}
-	e.notify(EventSettingsChanged, settings)
+	e.settingsChanged(previous, settings)
 }
 
 func boolRank(b bool) int {

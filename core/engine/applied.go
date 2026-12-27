@@ -2,18 +2,16 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"slices"
-
-	"PorosCore/config"
 )
 
 // appliedConnection belongs to one start and its running session. Only the result of the comparison
 // crosses the API. conn.mu protects the snapshot, including while a browser login is pending.
 type appliedConnection struct {
-	settings           Settings
-	servers, endpoints []string
-	changed, edited    bool
+	settings             Settings
+	servers, endpoints   []string
+	changed, edited      bool
+	intentChanged, login bool
 }
 
 func (a *appliedConnection) needsRestart() bool {
@@ -47,38 +45,6 @@ func (e *Engine) beginApplied(ctx context.Context, settings Settings) {
 	state := e.conn.state
 	state.Preset = settings.Preset
 	e.setState(state)
-}
-
-// Serialize the route snapshot with edits, then release writeMu before any network or login work.
-func (e *Engine) startRoute(ctx context.Context, settings Settings) (route serverRoute, preset config.Preset, endpoints []endpointRecord, err error) {
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-	route, found, err := e.serverWithLinks(settings.Server)
-	var missing missingLink
-	switch {
-	case errors.As(err, &missing):
-		err = failure(ReasonNoServer, "%v", err)
-	case err == nil && !found:
-		err = failure(ReasonNoServer, "the chosen server is no longer in its subscription")
-	}
-	if err != nil {
-		return
-	}
-	preset, endpoints, found, err = e.connectionPreset(settings.Preset)
-	if err != nil {
-		return
-	}
-	if !found {
-		err = failure(ReasonStartFailed, "the preset %q is gone", settings.Preset)
-		return
-	}
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	if err = ctx.Err(); err == nil {
-		e.conn.applied.servers = route.ids
-		e.conn.applied.endpoints = preset.Endpoints
-	}
-	return
 }
 
 // A change of settings can be undone. An edit of a route stays pending until the next start.

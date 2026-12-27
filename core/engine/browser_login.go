@@ -59,7 +59,10 @@ func (e *Engine) browserLogin(parent context.Context, raw string, beforeBlock bo
 	deadline, _ := ctx.Deadline()
 	pending := &pendingLogin{ctx: ctx, request: browserRequest{URL: raw, Expires: deadline.UnixMilli()}, reply: make(chan browserResult, 1)}
 	e.conn.mu.Lock()
-	if err := ctx.Err(); err != nil {
+	if a := e.conn.applied; a != nil {
+		a.login = true
+	}
+	if err := e.conn.checkIntent(ctx); err != nil {
 		e.conn.mu.Unlock()
 		return browserResult{}, err
 	}
@@ -96,6 +99,9 @@ func (e *Engine) browserLogin(parent context.Context, raw string, beforeBlock bo
 		}
 		switch result.Status {
 		case "ok":
+			if err := e.checkStartIntent(ctx); err != nil {
+				return browserResult{}, err
+			}
 			return result, nil
 		case "cancelled":
 			return browserResult{}, failure(ReasonLoginCancelled, "F5 login cancelled")
@@ -207,7 +213,7 @@ func (e *Engine) prepareLogins(ctx context.Context, settings Settings, gateways 
 		}
 		logins.sessions[g.Tag] = result
 	}
-	if err := ctx.Err(); err != nil {
+	if err := e.checkStartIntent(ctx); err != nil {
 		return f5Logins{}, err
 	}
 	if beforeBlock {

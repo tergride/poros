@@ -437,10 +437,9 @@ func asksSignIn(text string) bool {
 	return false
 }
 
-// endpointsOn gives the endpoints a connection runs with: those that are on, in the user's order.
-func (e *Engine) endpointsOn() ([]endpointRecord, error) {
-	records, err := e.endpointRecords()
-	return slices.DeleteFunc(records, func(r endpointRecord) bool { return !r.On || len(r.Need) > 0 }), err
+// enabledEndpoints filters a freshly read list in place, keeping the user's order.
+func enabledEndpoints(records []endpointRecord) []endpointRecord {
+	return slices.DeleteFunc(records, func(r endpointRecord) bool { return !r.On || len(r.Need) > 0 })
 }
 
 // withEndpoints adds the endpoints to the preset of a connection: the rules of each go to its outbound, right after
@@ -472,9 +471,10 @@ func (e *Engine) connectionPreset(id string) (config.Preset, []endpointRecord, b
 	if err != nil || !found {
 		return preset, nil, found, err
 	}
-	endpoints, err := e.endpointsOn()
+	records, err := e.endpointRecords()
 	if err != nil {
 		return config.Preset{}, nil, false, err
 	}
+	endpoints := enabledEndpoints(records)
 	return withEndpoints(preset, endpoints), endpoints, true, nil
 }

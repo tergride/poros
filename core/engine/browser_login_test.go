@@ -214,6 +214,48 @@ func TestBrowserLoginCancellation(t *testing.T) {
 	}
 }
 
+func TestF5LoginCannotPublishAfterSelectionChange(t *testing.T) {
+	e, states, servers := openRestartTest(t)
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	e.conn.mu.Lock()
+	serial := e.nextRequest()
+	e.setState(ConnectionState{State: ConnectionStarting})
+	e.conn.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	plan, err := e.prepareConnection(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.browserLogin(ctx, "https://vpn.example:443", false)
+		done <- err
+	}()
+	login := waitBrowserLogin(t, states)
+	if _, err := e.claimBrowserLogin(ByID{ID: login.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.finishBrowserLogin(browserResult{ID: login.ID, Status: "ok", MRHSession: "test", F5ST: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	setSettings(t, e, func(s *Settings) { s.TunMTU-- })
+	if err := e.checkStartIntent(ctx); err != nil {
+		t.Fatalf("a pending settings edit canceled the login: %v", err)
+	}
+	setSettings(t, e, func(s *Settings) { s.Server = servers.IDs[1] })
+	stale := ConnectionState{State: ConnectionRunning, ServerID: plan.settings.Server}
+	err = e.publishStart(ctx, serial, stale)
+	var failed connError
+	if !errors.As(err, &failed) || failed.reason != ReasonLoginCancelled || e.ConnectionState().State != ConnectionStarting {
+		t.Fatalf("the old approval was not rejected: %v", err)
+	}
+}
+
 func TestF5LoginProtection(t *testing.T) {
 	gateways := []config.F5Gateway{
 		{Tag: config.TagProxy, URL: "https://vpn.example:443", SAML: true},

@@ -134,11 +134,13 @@ func (e *Engine) settingsChanged(previous, settings Settings) {
 	e.notify(EventSettingsChanged, settings)
 	e.updateApplied(func(a *appliedConnection) {
 		a.changed = connectionSettingsChanged(a.settings, settings)
+		if e.conn.state.State == ConnectionStarting && startIntentChanged(a.settings, settings) {
+			a.intentChanged = true
+		}
 	})
 	// A browser can wait for minutes while the start owns the lifecycle. Let a
 	// new protection policy take effect without waiting for the old approval.
-	if settings.KillSwitch != previous.KillSwitch || settings.Tun != previous.Tun || settings.SystemProxy != previous.SystemProxy ||
-		settings.Server != previous.Server || settings.Preset != previous.Preset {
+	if startIntentChanged(previous, settings) {
 		if login := e.ConnectionState().Login; login != nil {
 			_, _ = e.finishBrowserLogin(browserResult{ID: login.ID, Status: "cancelled"})
 		}

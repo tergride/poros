@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -346,8 +347,12 @@ func (c *otpCodes) fillServer(p profile.Profile, links []profile.Profile) (profi
 }
 
 // fillOTP puts the codes into the profiles of a start; the HOTP counters it spent are kept.
-func (e *Engine) fillOTP(profiles ...[]profile.Profile) error {
+func (e *Engine) fillOTP(ctx context.Context, profiles ...[]profile.Profile) error {
 	e.writeMu.Lock()
+	if err := e.checkStartIntent(ctx); err != nil {
+		e.writeMu.Unlock()
+		return err
+	}
 	var spent bool
 	err := e.db.Update(func(tx *bbolt.Tx) error {
 		entries, err := loadOTP(tx)
@@ -364,6 +369,9 @@ func (e *Engine) fillOTP(profiles ...[]profile.Profile) error {
 		}
 		if spent = codes.spent; !spent {
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		return putJSON(tx, bucketOTP, keyOTP, codes.entries)
 	})

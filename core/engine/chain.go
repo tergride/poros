@@ -28,29 +28,34 @@ type serverRoute struct {
 	ids    []string
 }
 
-// Keep the IDs from the same catalog as the profiles. The chain can change while a login is pending.
 func (e *Engine) serverWithLinks(id string) (route serverRoute, found bool, err error) {
 	err = e.db.View(func(tx *bbolt.Tx) error {
-		store, err := loadServers(tx)
-		if err != nil {
-			return err
-		}
-		route.server, route.links, found, err = resolveServer(store, id)
-		if err == nil && found {
-			g, i := store.locate(id)
-			group := store.groups[g]
-			route.ids = []string{id}
-			if chain := store.servers[group.ID][i].Profile.Chain; chain != nil {
-				route.ids = append(route.ids, chain.Servers...)
-			}
-			for _, proxy := range []string{group.Settings.FrontProxy, group.Settings.LandingProxy} {
-				if proxy != "" {
-					route.ids = append(route.ids, proxy)
-				}
-			}
-		}
+		route, found, err = readServerRoute(tx, id)
 		return err
 	})
+	return route, found, err
+}
+
+// Keep the IDs from the same catalog as the profiles. The chain can change while a login is pending.
+func readServerRoute(tx *bbolt.Tx, id string) (route serverRoute, found bool, err error) {
+	store, err := loadServers(tx)
+	if err != nil {
+		return route, false, err
+	}
+	route.server, route.links, found, err = resolveServer(store, id)
+	if err == nil && found {
+		g, i := store.locate(id)
+		group := store.groups[g]
+		route.ids = []string{id}
+		if chain := store.servers[group.ID][i].Profile.Chain; chain != nil {
+			route.ids = append(route.ids, chain.Servers...)
+		}
+		for _, proxy := range []string{group.Settings.FrontProxy, group.Settings.LandingProxy} {
+			if proxy != "" {
+				route.ids = append(route.ids, proxy)
+			}
+		}
+	}
 	return route, found, err
 }
 

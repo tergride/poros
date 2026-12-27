@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -161,6 +162,32 @@ func otpProfile(kind, password, otpID string) profile.Profile {
 		p.OpenConnect = &profile.OpenConnect{Username: "{otp}", Password: password, OTP: otpID}
 	}
 	return p
+}
+
+func TestCanceledStartKeepsHOTP(t *testing.T) {
+	e, events := openTest(t, tempDir(t))
+	entry, err := e.SaveOTP(OTPEntry{Name: "Office", Secret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", Kind: OTPKindHOTP, Algorithm: OTPSHA1, Digits: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(*events)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The clock is read inside the transaction, after the initial intent check.
+	e.now = func() time.Time {
+		cancel()
+		return time.Unix(59, 0)
+	}
+	profiles := []profile.Profile{otpProfile(profile.TypeOpenVPN, "pw{otp}", entry.ID)}
+	if err := e.fillOTP(ctx, profiles); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled start: %v", err)
+	}
+	if got, err := e.OTPEntry(entry.ID); err != nil || got.Counter != entry.Counter {
+		t.Fatalf("HOTP counter after cancellation: %d, %v", got.Counter, err)
+	}
+	if len(*events) != before {
+		t.Error("canceled start announced a counter change")
+	}
 }
 
 func TestOTPFillsTheSignIn(t *testing.T) {

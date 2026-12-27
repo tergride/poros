@@ -5,11 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"math/rand/v2"
 	"net"
 	"net/netip"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,13 +21,8 @@ import (
 
 	"PorosCore/config"
 	"PorosCore/internal/boxbox"
-	"PorosCore/internal/boxmain"
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/marker"
-	"PorosCore/internal/netmon"
-	"PorosCore/internal/network"
-	"PorosCore/internal/probe"
-	"PorosCore/internal/xray"
 	"PorosCore/profile"
 
 	// Xray's protocols and transports register themselves.
@@ -253,39 +246,52 @@ func (e *Engine) runStart(ctx context.Context, serial uint64) {
 	}
 	began := time.Now()
 	state, err := e.startRunning(ctx)
-	if err == nil && stopErr != nil {
-		state.Error, state.ErrorText = ReasonStopTimeout, stopErr.Error()
-	}
 	took := time.Since(began).Round(time.Millisecond)
-	switch {
-	case err == nil:
-		log.Printf("connection: running in %s", took)
-	case ctx.Err() != nil:
+	if err == nil {
+		if stopErr != nil {
+			state.Error, state.ErrorText = ReasonStopTimeout, stopErr.Error()
+		}
+		if err = e.publishStart(ctx, serial, state); err == nil {
+			log.Printf("connection: running in %s", took)
+			return
+		}
+		_ = e.stopRunning(true)
+	}
+	if ctx.Err() != nil {
 		log.Printf("connection: the start was cancelled after %s", took)
-	default:
+	} else {
 		log.Printf("connection: the start failed after %s: %v", took, err)
 	}
-	if err != nil {
-		state = ConnectionState{State: ConnectionIdle, Error: ReasonStartFailed, ErrorText: err.Error()}
-		var failed connError
-		if errors.As(err, &failed) {
-			state.Error = failed.reason
-		}
-		if e.helperGuard() && state.Error == ReasonKillSwitchFailed && ctx.Err() == nil {
-			// A refused prompt must stay visible and must not trigger another one.
-			_ = e.releaseKillSwitch()
-			e.failKillSwitch(state.Error, err)
-		} else {
-			e.afterFailedStart(held, ctx.Err() != nil)
-		}
+	state = ConnectionState{State: ConnectionIdle, Error: ReasonStartFailed, ErrorText: err.Error()}
+	var failed connError
+	if errors.As(err, &failed) {
+		state.Error = failed.reason
 	}
+	if e.helperGuard() && state.Error == ReasonKillSwitchFailed && ctx.Err() == nil {
+		// A refused prompt must stay visible and must not trigger another one.
+		_ = e.releaseKillSwitch()
+		e.failKillSwitch(state.Error, err)
+	} else {
+		e.afterFailedStart(held, ctx.Err() != nil)
+	}
+	_ = e.publishStart(ctx, serial, state)
+}
+
+// The selection can change while the OS applies the proxy. Recheck under the same lock as publication.
+func (e *Engine) publishStart(ctx context.Context, serial uint64, state ConnectionState) error {
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
-	// A newer request is waiting for the lifecycle and will set the state; this result is already out of date.
-	if serial == e.conn.serial {
-		e.setState(state)
-		go e.requestNetworkCheck()
+	if serial != e.conn.serial {
+		return context.Canceled
 	}
+	if state.State == ConnectionRunning {
+		if err := e.conn.checkIntent(ctx); err != nil {
+			return err
+		}
+	}
+	e.setState(state)
+	go e.requestNetworkCheck()
+	return nil
 }
 
 func (e *Engine) runStop(serial uint64, changesNetwork bool) {
@@ -324,341 +330,38 @@ func (e *Engine) isLatest(serial uint64) bool {
 // startRunning brings a connection up; the caller holds the lifecycle and nothing runs. Cancelling ctx stops it at
 // the next step: sing-box opening the TUN cannot be interrupted, so what it opened is closed again.
 func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
-	if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
-		return ConnectionState{}, failure(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
-	}
-	// Keep the settings snapshot and its event ordered with settings.changed.
-	e.writeMu.Lock()
-	settings, err := e.Settings()
-	if err == nil && settings.Server != "" {
-		e.beginApplied(ctx, settings)
-	}
-	e.writeMu.Unlock()
+	plan, err := e.prepareConnection(ctx)
 	if err != nil {
 		return ConnectionState{}, err
 	}
-	if settings.Tun && !windowsTun {
-		if problems := tunPreflight(settings); problems != "" {
-			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
-		}
-		if (settings.KillSwitch != KillSwitchOff && !e.helperGuard()) || network.Status() != "ready" || netmon.DefaultInterface() == nil {
-			return ConnectionState{}, failure(ReasonTunUnavailable, "TUN requires a compatible mode, an installed helper and an active network")
-		}
-	}
-	if settings.SystemProxy && !e.sysProxy.Supported() {
-		return ConnectionState{}, failure(ReasonSystemProxyUnavailable, "the system proxy is not available in this session")
-	}
-	if settings.Tun && settings.KillSwitch == KillSwitchConnected && (elevated() || e.helperGuard()) && !e.mayNeedBrowserLogin() {
-		if err = e.armBeforeTunnel(); err != nil {
-			return ConnectionState{}, err
-		}
-	}
-	if settings.Server == "" {
-		return ConnectionState{}, failure(ReasonNoServer, "no server is chosen")
-	}
-	if err := e.checkSecrets(settings); err != nil {
-		return ConnectionState{}, err
-	}
-	route, preset, endpointsOn, err := e.startRoute(ctx, settings)
+	settings := plan.settings
+	gateways := config.F5Gateways(plan.route.server, plan.route.links, plan.endpoints)
+	logins, err := e.prepareLogins(ctx, settings, gateways)
 	if err != nil {
 		return ConnectionState{}, err
 	}
-	server, links := route.server, route.links
-	endpoints := make([]profile.Profile, len(endpointsOn))
-	for i, endpoint := range endpointsOn {
-		endpoints[i] = endpoint.Profile
+	if err = e.checkStartIntent(ctx); err != nil {
+		return ConnectionState{}, err
 	}
-	// Before the rights: they would not help, and the prompt for them would come for nothing. This core's own TUN is
-	// already down: the earlier connection stopped before this start.
-	if settings.Tun && marker.Taken(marker.Tun) {
-		return ConnectionState{}, tunTaken()
-	}
-	if settings.Tun && windowsTun && !elevated() {
-		return ConnectionState{}, failure(ReasonNeedsElevation, "TUN needs administrator rights")
-	}
-	// Only the local profile selection precedes this point. Before any DNS lookup
-	// or adapter cleanup, finish explicit F5 sign-ins and confirm the TUN block.
-	logins, err := e.prepareLogins(ctx, settings, config.F5Gateways(server, links, endpoints))
+	port, systemPort, err := e.prepareNetwork(ctx, plan)
 	if err != nil {
 		return ConnectionState{}, err
 	}
-	tune := tuningOf(settings)
-	entry := config.Entry(server, links)
-	if !elevated() && tune.Spoofs(entry, settings.RealityOnXray) {
-		return ConnectionState{}, failure(ReasonSpoofNeedsElevation, "a forged TLS handshake needs administrator rights")
-	}
-	onXray := config.RunsOnXray(entry, settings.RealityOnXray)
-	log.Printf("connection: starting %s on %s, TUN %t, System %t, kill switch %s, IPv6 %t, preset %s, %d endpoints",
-		server.Type, coreName(onXray), settings.Tun, settings.SystemProxy, settings.KillSwitch, settings.IPv6, settings.Preset, len(endpoints))
-	listen := "127.0.0.1"
-	if settings.AllowLAN {
-		listen = "0.0.0.0"
-	}
-	port := e.proxyPort(settings)
-	if !portFree(net.JoinHostPort(listen, strconv.Itoa(int(port)))) {
-		return ConnectionState{}, portBusy(port)
-	}
-	systemPort, err := e.systemPortOf(settings)
+	built, err := e.buildConnection(ctx, plan, port, systemPort, logins)
 	if err != nil {
 		return ConnectionState{}, err
 	}
-	e.clearFailure()
-	if settings.Tun && windowsTun && !waitTunGone(ctx, tunGoneTimeout) {
-		if ctx.Err() != nil {
-			return ConnectionState{}, ctx.Err()
-		}
-		return ConnectionState{}, failure(ReasonTunBusy, "Windows still holds the TUN adapter of an earlier start; try again, or restart Windows if it stays")
-	}
-	if settings.Tun && windowsTun {
-		if removed, err := removeStaleTun(); err != nil {
-			log.Printf("connection: the TUN adapter an earlier run left behind could not be removed: %v", err)
-		} else if removed {
-			log.Print("connection: removed the TUN adapter an earlier run left behind")
-		}
-	}
-	// Recheck after adapter cleanup, which can take seconds. An existing pair of blocks is reused.
-	guarded := settings.KillSwitch != KillSwitchOff
-	if guarded && settings.Tun {
-		if err = e.armBlock(); err != nil {
-			return ConnectionState{}, err
-		}
-	}
-
-	// The codes of OTP go in last: a HOTP code spent on a start that fails before would be lost.
-	signIns := []profile.Profile{server}
-	if err = e.fillOTP(signIns, links, endpoints); err != nil {
+	if err = e.checkStartIntent(ctx); err != nil {
 		return ConnectionState{}, err
 	}
-	server = signIns[0]
-
-	in := config.Input{
-		Server:        server,
-		Links:         links,
-		Preset:        withDefaultDNS(preset, settings),
-		DNS:           dnsOf(settings),
-		WARP:          warpOf(settings),
-		Endpoints:     endpoints,
-		Tun:           settings.Tun,
-		TunOptions:    tunOf(settings),
-		AllowLAN:      settings.AllowLAN,
-		Auth:          proxyAuthOf(settings),
-		SystemPort:    systemPort,
-		DisableIPv6:   !settings.IPv6,
-		MixedPort:     port,
-		RealityOnXray: settings.RealityOnXray,
-		LogLevel:      singBoxLogLevel(settings.DebugLog),
-		FindProcess:   settings.Stats,
-		Tuning:        tune,
-		NTP:           ntpOf(settings),
-	}
-	pfGuarded := runtime.GOOS == "darwin" && guarded && settings.Tun
-	if guarded && settings.Tun && !windowsTun {
-		// Subnets routed around the TUN lose Poros's socket credentials.
-		// Let the preset route them through its direct outbound instead.
-		in.TunOptions.Routing = false
-	}
-	if onXray {
-		if in.Bridge, err = newBridge(); err != nil {
-			return ConnectionState{}, err
-		}
-		// Only the TUN would catch Xray's own connections; without it they go out as the system routes them.
-		if iface := netmon.DefaultInterface(); iface != nil && settings.Tun {
-			in.Interface = iface.Name
-		}
-		resolveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
-		in.Resolved, err = resolveHosts(resolveCtx, e.systemResolver(), config.XrayHosts(entry, settings.RealityOnXray), !settings.IPv6, pfGuarded)
-		cancel()
-		if ctx.Err() != nil {
-			return ConnectionState{}, ctx.Err()
-		}
-		if err != nil {
-			return ConnectionState{}, failure(ReasonStartFailed, "%v", err)
-		}
-	}
-	// With the TUN sing-box dials out of the network adapter, past the TUN of another client, whose DNS may answer the
-	// servers' names with fake addresses that lead only into that TUN.
-	if settings.Tun {
-		resolveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
-		hosts := config.ServerHosts(entry, endpoints, settings.RealityOnXray)
-		var pinned map[string]netip.Addr
-		if (runtime.GOOS == "linux" && settings.DNSDirect == "") || pfGuarded {
-			// Once resolved sends all queries to the TUN, repeated bootstrap
-			// lookups would expose the server name on the physical link.
-			pinned, err = resolveHosts(resolveCtx, e.systemResolver(), hosts, !settings.IPv6, pfGuarded)
-		} else {
-			pinned = pastFakes(resolveCtx, e.systemResolver(), hosts, !settings.IPv6)
-		}
-		cancel()
-		if ctx.Err() != nil {
-			return ConnectionState{}, ctx.Err()
-		}
-		if err != nil {
-			return ConnectionState{}, failure(ReasonStartFailed, "%v", err)
-		}
-		if len(pinned) > 0 {
-			log.Printf("connection: pinned %d server addresses before TUN startup", len(pinned))
-			if in.Resolved == nil {
-				in.Resolved = map[string]netip.Addr{}
-			}
-			maps.Copy(in.Resolved, pinned)
-		}
-	}
-	configs, err := config.Build(in)
-	var locked *config.KeyPasswordError
-	if errors.As(err, &locked) {
-		return ConnectionState{}, failure(ReasonKeyPassword, "%s: %v", locked.Server, locked.Err)
-	}
-	if errors.Is(err, profile.ErrUnsupported) {
-		return ConnectionState{}, failure(ReasonServerUnsupported, "%v", err)
-	}
-	if err != nil {
-		return ConnectionState{}, failure(ReasonStartFailed, "%v", err)
-	}
-	if err = logins.apply(&configs.SingBox); err != nil {
-		return ConnectionState{}, err
-	}
-	singBox, err := configs.SingBoxJSON()
-	if err != nil {
-		return ConnectionState{}, err
-	}
-
-	if ctx.Err() != nil {
-		return ConnectionState{}, ctx.Err()
-	}
-	if pfGuarded {
-		clearPending, err := e.permitServers(in)
+	if plan.pfGuarded() {
+		clearPending, err := e.permitServers(built.input)
 		if err != nil {
 			return ConnectionState{}, err
 		}
 		defer clearPending()
 	}
-	running := &runningConnection{iface: in.Interface, tun: settings.Tun, port: port, systemPort: systemPort}
-	// Xray listens first: sing-box dials its bridge.
-	if configs.Xray != nil {
-		if running.xray, err = xray.CreateXrayInstance(string(configs.Xray)); err != nil {
-			return ConnectionState{}, failure(ReasonStartFailed, "Xray: %v", err)
-		}
-		if err = running.xray.Start(); err != nil {
-			running.xray.Close()
-			return ConnectionState{}, failure(ReasonStartFailed, "Xray: %v", err)
-		}
-	}
-	if running.marks, err = holdMarks(port, settings.Tun); err != nil {
-		if running.xray != nil {
-			running.xray.Close()
-		}
-		return ConnectionState{}, err
-	}
-	// The counters join before the box starts, so that they see the first connection too. Without the statistics
-	// there are none: no speed, no traffic of the server and no list of connections.
-	counter := &trafficCounter{serverID: settings.Server}
-	var tracker *trafficcontrol.Manager
-	var history *historyTracker
-	trackTraffic := func(box *boxbox.Box) {
-		if settings.Stats {
-			tracker = trafficcontrol.NewManager()
-			box.Router().AppendTracker(counter)
-			box.Router().AppendTracker(tracker)
-		}
-		if historyOn(settings) {
-			history = newHistoryTracker(settings.Server)
-			box.Router().AppendTracker(history)
-		}
-	}
-	if settings.Tun && !windowsTun {
-		err = running.openTunnel(ctx, singBox, guarded, trackTraffic)
-	} else {
-		running.box, running.cancel, err = boxmain.Create(singBox, trackTraffic)
-	}
-	if err != nil && settings.Tun && windowsTun && tunFailed(err) && ctx.Err() == nil {
-		// Windows may have stalled on the adapter, as on bringing back one left behind: Wintun removes it on the
-		// failure, and a second try makes a new one.
-		log.Printf("connection: the TUN did not open, trying once more: %v", err)
-		if waitTunGone(ctx, tunGoneTimeout) {
-			running.box, running.cancel, err = boxmain.Create(singBox, trackTraffic)
-		}
-	}
-	if err != nil {
-		running.marks.release()
-		if running.xray != nil {
-			running.xray.Close()
-		}
-		if ctx.Err() != nil {
-			return ConnectionState{}, ctx.Err()
-		}
-		if settings.Tun && !windowsTun {
-			return ConnectionState{}, failure(ReasonTunUnavailable, "%v", err)
-		}
-		return ConnectionState{}, failure(ReasonStartFailed, "sing-box: %v", err)
-	}
-	e.conn.running = running
-	if running.network != nil {
-		go e.watchNetwork(running)
-	}
-	if running.tun {
-		e.noteTun()
-	}
-	e.conn.box.Store(running.box)
-	e.conn.tracker.Store(tracker)
-	e.conn.history.Store(history)
-	e.conn.onXray.Store(configs.Xray != nil)
-	if settings.Tun {
-		e.setGuarding(guarded, true)
-	}
-	trafficCtx, stopTraffic := context.WithCancel(context.Background())
-	running.stopTraffic = stopTraffic
-	if settings.Stats {
-		e.traffic.mu.Lock()
-		e.traffic.active = counter
-		e.traffic.mu.Unlock()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			e.reportTraffic(trafficCtx, counter)
-		}()
-		running.stopTraffic = func() {
-			stopTraffic()
-			<-done
-		}
-	}
-	if history != nil {
-		go e.keepHistory(trafficCtx, history)
-	}
-	// OpenVPN and OpenConnect refuse connections until their handshake is done: the connection is up only then.
-	auth := e.handleF5(logins, settings.Tun)
-	if err = probe.AwaitTunnelsWithAuth(ctx, running.box, config.TagProxy, auth); err != nil && ctx.Err() == nil {
-		_ = e.stopRunning(true)
-		return ConnectionState{}, err
-	}
-	// So do the endpoints, and the start fails with the one that did not come up.
-	for i, endpoint := range endpointsOn {
-		if err = probe.AwaitTunnelsWithAuth(ctx, running.box, config.EndpointTag(i), auth); err != nil && ctx.Err() == nil {
-			_ = e.stopRunning(true)
-			var problem connError
-			if errors.As(err, &problem) {
-				return ConnectionState{}, problem
-			}
-			return ConnectionState{}, failure(ReasonEndpointFailed, "%s: %v", endpoint.Profile.Name, err)
-		}
-	}
-	if ctx.Err() != nil {
-		_ = e.stopRunning(true)
-		return ConnectionState{}, ctx.Err()
-	}
-	state := ConnectionState{State: ConnectionRunning, ServerID: settings.Server, Tun: settings.Tun, Servers: route.ids,
-		Endpoints: preset.Endpoints, Preset: settings.Preset}
-	if err = e.syncProxyOf(settings); err != nil {
-		if settings.SystemProxy && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
-			stopErr := e.stopRunning(false)
-			return ConnectionState{}, failure(ReasonSystemProxyFailed, "%v", errors.Join(err, stopErr))
-		}
-		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
-		log.Printf("connection: system proxy: %v", err)
-	}
-	state.SystemProxy = running.systemProxy
-	state.Since = e.now().UnixMilli()
-	go e.pingConnection(trafficCtx, running.box, settings.Server)
-	return state, nil
+	return e.launchConnection(ctx, plan, built, logins)
 }
 
 // syncProxyOf points the system proxy at Poros when the settings ask for it and gives it back otherwise. Apply may

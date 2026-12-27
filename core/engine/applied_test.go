@@ -170,7 +170,7 @@ func TestRestartRequiredChainEditedDuringLogin(t *testing.T) {
 	settings := DefaultSettings()
 	settings.Server = chain.ID
 	e.beginApplied(t.Context(), settings)
-	route, _, _, err := e.startRoute(t.Context(), settings)
+	plan, err := e.readConnectionPlan(t.Context(), settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestRestartRequiredChainEditedDuringLogin(t *testing.T) {
 		}
 	}
 	e.conn.mu.Lock()
-	state.State, state.ServerID, state.Servers = ConnectionRunning, chain.ID, route.ids
+	state.State, state.ServerID, state.Servers = ConnectionRunning, chain.ID, plan.route.ids
 	e.setState(state)
 	e.conn.mu.Unlock()
 	for _, got := range []ConnectionState{waitState(t, states), e.ConnectionState()} {

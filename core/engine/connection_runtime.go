@@ -1,0 +1,194 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"log"
+	"runtime"
+
+	"github.com/sagernet/sing-box/common/trafficcontrol"
+
+	"PorosCore/config"
+	"PorosCore/internal/boxbox"
+	"PorosCore/internal/boxmain"
+	"PorosCore/internal/probe"
+	"PorosCore/internal/xray"
+	"PorosCore/profile"
+)
+
+func (e *Engine) launchConnection(ctx context.Context, plan *connectionPlan, built *connectionConfig, logins f5Logins) (ConnectionState, error) {
+	settings := plan.settings
+	guarded := settings.KillSwitch != KillSwitchOff
+	running := &runningConnection{
+		iface:      built.input.Interface,
+		tun:        settings.Tun,
+		port:       built.input.MixedPort,
+		systemPort: built.input.SystemPort,
+	}
+	var trackers connectionTrackers
+	if err := running.startEngines(ctx, built, guarded, trackers.attach(settings)); err != nil {
+		return ConnectionState{}, err
+	}
+	// Once sing-box has started, even a canceled start goes through stopRunning.
+	trafficCtx := e.publishConnection(running, guarded, trackers)
+	if err := running.awaitReady(ctx, plan.endpoints, e.handleF5(logins, settings.Tun)); err != nil {
+		_ = e.stopRunning(true)
+		return ConnectionState{}, err
+	}
+	if err := e.checkStartIntent(ctx); err != nil {
+		_ = e.stopRunning(true)
+		return ConnectionState{}, err
+	}
+	state := ConnectionState{State: ConnectionRunning, ServerID: settings.Server, Tun: settings.Tun, Servers: plan.route.ids,
+		Endpoints: plan.preset.Endpoints, Preset: settings.Preset}
+	if err := e.syncProxyOf(settings); err != nil {
+		if settings.SystemProxy && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+			stopErr := e.stopRunning(false)
+			return ConnectionState{}, failure(ReasonSystemProxyFailed, "%v", errors.Join(err, stopErr))
+		}
+		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
+		log.Printf("connection: system proxy: %v", err)
+	}
+	state.SystemProxy = running.systemProxy
+	state.Since = e.now().UnixMilli()
+	go e.pingConnection(trafficCtx, running.box, settings.Server)
+	return state, nil
+}
+
+func (r *runningConnection) startEngines(ctx context.Context, built *connectionConfig, guarded bool, trackTraffic func(*boxbox.Box)) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			r.marks.release()
+			if r.xray != nil {
+				r.xray.Close()
+			}
+		}
+	}()
+	// Xray listens first: sing-box dials its bridge.
+	if built.xray != nil {
+		if r.xray, err = xray.CreateXrayInstance(string(built.xray)); err != nil {
+			return failure(ReasonStartFailed, "Xray: %v", err)
+		}
+		if err = r.xray.Start(); err != nil {
+			return failure(ReasonStartFailed, "Xray: %v", err)
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if r.marks, err = holdMarks(r.port, r.tun); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if r.tun && !windowsTun {
+		err = r.openTunnel(ctx, built.singBox, guarded, trackTraffic)
+	} else {
+		r.box, r.cancel, err = boxmain.Create(built.singBox, trackTraffic)
+	}
+	if err != nil && r.tun && windowsTun && tunFailed(err) && ctx.Err() == nil {
+		// Wintun removes the stalled adapter on failure. A second try makes a new one.
+		log.Printf("connection: the TUN did not open, trying once more: %v", err)
+		if waitTunGone(ctx, tunGoneTimeout) && ctx.Err() == nil {
+			r.box, r.cancel, err = boxmain.Create(built.singBox, trackTraffic)
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if r.tun && !windowsTun {
+		return failure(ReasonTunUnavailable, "%v", err)
+	}
+	return failure(ReasonStartFailed, "sing-box: %v", err)
+}
+
+type connectionTrackers struct {
+	counter *trafficCounter
+	tracker *trafficcontrol.Manager
+	history *historyTracker
+}
+
+// Attach before sing-box starts so the trackers see the first connection.
+func (t *connectionTrackers) attach(settings Settings) func(*boxbox.Box) {
+	if settings.Stats {
+		t.counter = &trafficCounter{serverID: settings.Server}
+	}
+	return func(box *boxbox.Box) {
+		if t.counter != nil {
+			t.tracker = trafficcontrol.NewManager()
+			box.Router().AppendTracker(t.counter)
+			box.Router().AppendTracker(t.tracker)
+		}
+		if historyOn(settings) {
+			t.history = newHistoryTracker(settings.Server)
+			box.Router().AppendTracker(t.history)
+		}
+	}
+}
+
+func (e *Engine) publishConnection(r *runningConnection, guarded bool, trackers connectionTrackers) context.Context {
+	e.conn.running = r
+	if r.network != nil {
+		go e.watchNetwork(r)
+	}
+	if r.tun {
+		e.noteTun()
+	}
+	e.conn.box.Store(r.box)
+	e.conn.tracker.Store(trackers.tracker)
+	e.conn.history.Store(trackers.history)
+	e.conn.onXray.Store(r.xray != nil)
+	if r.tun {
+		e.setGuarding(guarded, true)
+	}
+	trafficCtx, stopTraffic := context.WithCancel(context.Background())
+	r.stopTraffic = stopTraffic
+	if trackers.counter != nil {
+		e.traffic.mu.Lock()
+		e.traffic.active = trackers.counter
+		e.traffic.mu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			e.reportTraffic(trafficCtx, trackers.counter)
+		}()
+		r.stopTraffic = func() {
+			stopTraffic()
+			<-done
+		}
+	}
+	if trackers.history != nil {
+		go e.keepHistory(trafficCtx, trackers.history)
+	}
+	return trafficCtx
+}
+
+// OpenVPN and OpenConnect refuse connections until their handshake is done.
+func (r *runningConnection) awaitReady(ctx context.Context, endpoints []profile.Profile, auth probe.BrowserAuth) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := probe.AwaitTunnelsWithAuth(ctx, r.box, config.TagProxy, auth); err != nil && ctx.Err() == nil {
+		return err
+	}
+	for i, endpoint := range endpoints {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := probe.AwaitTunnelsWithAuth(ctx, r.box, config.EndpointTag(i), auth); err != nil && ctx.Err() == nil {
+			var problem connError
+			if errors.As(err, &problem) {
+				return problem
+			}
+			return failure(ReasonEndpointFailed, "%s: %v", endpoint.Name, err)
+		}
+	}
+	return ctx.Err()
+}
