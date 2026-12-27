@@ -5,6 +5,7 @@ import android.net.VpnService
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -20,6 +21,8 @@ class ServiceStartTest {
         val context = runner.targetContext
         val session = PorosVpnService.session
         val marker = File(context.cacheDir, "vpn-test-mode")
+        val fixture = File(context.cacheDir, "vpn-check.json")
+        val handover = File(context.cacheDir, "vpn-handover")
         fun await(phase: VpnSession.Phase) {
             val end = SystemClock.elapsedRealtime() + 25000
             do {
@@ -40,11 +43,30 @@ class ServiceStartTest {
             }
             await(VpnSession.Phase.ON)
             TunnelCheck.verify(context, false) { false }
+            val link = JSONObject(fixture.readText()).optString("local")
+            if (link.isNotEmpty()) {
+                val request = JSONObject().put("action", "preview").put("kind", "text").put("text", link)
+                val preview = JSONObject(String(NativeCore.call(request.toString().toByteArray()), Charsets.UTF_8))
+                check(preview.getInt("count") == 1 && preview.getInt("unsupported") == 0)
+                check(!preview.toString().contains(link))
+                NativeCore.call("""{"action":"discard"}""".toByteArray())
+            }
+            if (InstrumentationRegistry.getArguments().getString("handover") == "external") {
+                for (next in listOf("mobile", "wifi")) {
+                    handover.writeText(next)
+                    val deadline = SystemClock.elapsedRealtime() + 50000
+                    while (handover.exists() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(200)
+                    check(!handover.exists())
+                    await(VpnSession.Phase.ON)
+                    TunnelCheck.verify(context, false) { false }
+                }
+            }
         } finally {
             runner.runOnMainSync { PorosVpnService.stop() }
             await(VpnSession.Phase.OFF)
             marker.delete()
-            File(context.cacheDir, "vpn-check.json").delete()
+            handover.delete()
+            fixture.delete()
         }
     }
 }

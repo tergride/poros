@@ -10,8 +10,43 @@ import (
 	"strings"
 	"testing"
 
+	"PorosCore/engine"
 	"PorosCore/internal/qr"
 )
+
+func TestMobileQUICSelectionWithoutTCPProbe(t *testing.T) {
+	var host Host
+	defer host.Close()
+	if _, err := host.Info(t.TempDir(), new(testKeys)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(r request) []byte {
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return host.Call(b)
+	}
+	link := "hysteria2://secret@127.0.0.1:18443/?sni=peer.example#Lab"
+	var preview engine.MobilePreview
+	if err := json.Unmarshal(send(request{Action: "preview", Kind: "text", Text: link}), &preview); err != nil ||
+		preview.Count != 1 || preview.Unsupported != 0 {
+		t.Fatal("invalid preview")
+	}
+	send(request{Action: "confirm", Token: preview.Token})
+	var lib engine.MobileLibrary
+	if err := json.Unmarshal(send(request{Action: "library"}), &lib); err != nil || len(lib.Servers) != 1 ||
+		!lib.Servers[0].Supported || lib.Servers[0].TCPLatency || lib.Server != lib.Servers[0].ID {
+		t.Fatal("QUIC profile not selected")
+	}
+	if string(send(request{Action: "latency", ID: lib.Server})) != `{"error":"incompatible"}` {
+		t.Fatal("TCP probe was not rejected by the core")
+	}
+	opts, err := host.VPN()
+	if err != nil || len(opts.Outbounds) == 0 || opts.Outbounds[0].Type != "hysteria2" {
+		t.Fatal("could not build VPN from the selected profile")
+	}
+}
 
 func TestQRPreviewAndDiscard(t *testing.T) {
 	var host Host

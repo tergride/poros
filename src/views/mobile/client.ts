@@ -17,6 +17,7 @@ export interface MobileServer {
   protocol: string
   country: string
   supported: boolean
+  tcpLatency: boolean
 }
 export interface Library {
   groups: MobileGroup[]

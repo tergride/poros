@@ -12,8 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The check profile only enables the TUN and protected VLESS dialer. Android
-// maintains the routes and default network, without a Linux netlink monitor.
+// Android maintains the routes and default network without a Linux netlink
+// monitor. Outbound sockets must be protected before they connect.
 type androidVPN struct {
 	adapter.PlatformInterface
 	establish func(netip.Prefix, netip.Prefix, uint32) int

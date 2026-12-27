@@ -305,14 +305,14 @@ function switchTo() {
   })
 }
 const testing = ref(false)
+const tcpServers = computed(() => groups.value.flatMap(g => g.items).filter(s => s.supported && s.tcpLatency))
 let batch = 0
 async function testLatency() {
   const current = ++batch
   if (testing.value) { testing.value = false; return }
   if (active.value || waiting.value) { problem.value = t('daily.errors.disconnect_first'); return }
   testing.value = true
-  const servers = groups.value.flatMap(g => g.items).filter(s => s.supported)
-  for (const server of servers) {
+  for (const server of tcpServers.value) {
     if (current !== batch || stopped || active.value || tab.value !== 'servers') break
     try {
       const result = await mobile<{ ms: number }>({ action: 'latency', id: server.id })
@@ -393,7 +393,7 @@ onUnmounted(() => {
         <header><h1>{{ t('daily.servers') }}</h1><button class="icon" :aria-label="t('daily.add')" :disabled="testing" @click="begin('add')"><Plus /></button></header>
         <label class="search"><Search /><input v-model="search" type="search" :placeholder="t('daily.search')" :aria-label="t('daily.search')" /></label>
         <div class="tools">
-          <button class="secondary grow" :disabled="busy" @click="testLatency"><Gauge />{{ testing ? t('android.cancel') : t('daily.latency') }}</button>
+          <button class="secondary grow" :disabled="busy || (!testing && !tcpServers.length)" @click="testLatency"><Gauge />{{ testing ? t('android.cancel') : t('daily.latency') }}</button>
           <button class="icon" :class="{ starred: onlyStarred }" :aria-pressed="onlyStarred" :aria-label="t('daily.starred')" @click="onlyStarred = !onlyStarred"><Star /></button>
         </div>
         <p v-if="!groups.length">{{ t('daily.empty') }}</p>

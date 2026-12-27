@@ -303,12 +303,13 @@ type MobileGroup struct {
 	Expire int64  `json:"expire"`
 }
 type MobileServer struct {
-	ID        string `json:"id"`
-	Group     string `json:"group"`
-	Name      string `json:"name"`
-	Protocol  string `json:"protocol"`
-	Country   string `json:"country"`
-	Supported bool   `json:"supported"`
+	ID         string `json:"id"`
+	Group      string `json:"group"`
+	Name       string `json:"name"`
+	Protocol   string `json:"protocol"`
+	Country    string `json:"country"`
+	Supported  bool   `json:"supported"`
+	TCPLatency bool   `json:"tcpLatency"`
 }
 type MobileLibrary struct {
 	Groups  []MobileGroup  `json:"groups"`
@@ -341,7 +342,11 @@ func (e *Engine) MobileLibrary() (MobileLibrary, error) {
 		}
 		for _, r := range rows {
 			s := r.view(g.ID)
-			lib.Servers = append(lib.Servers, MobileServer{s.ID, g.ID, s.Name, s.Protocol, s.Country, mobileServerCompatible(r, g.Settings)})
+			supported := mobileServerCompatible(r, g.Settings)
+			lib.Servers = append(lib.Servers, MobileServer{
+				ID: s.ID, Group: g.ID, Name: s.Name, Protocol: s.Protocol, Country: s.Country,
+				Supported: supported, TCPLatency: supported && config.MobileTCP(r.Profile),
+			})
 		}
 	}
 	return lib, nil

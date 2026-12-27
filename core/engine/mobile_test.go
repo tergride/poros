@@ -149,7 +149,8 @@ func TestMobileDesktopBackup(t *testing.T) {
 func TestMobileImportAndChoice(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	line := vless("first.example", "First")
-	p, err := e.PreviewMobile(t.Context(), "text", line+"\n"+line+"\n"+"trojan://pw@other.example:443#Other", "Test", "", "")
+	input := strings.Join([]string{line, line, "trojan://pw@other.example:443#Other", "socks5://other.example:1080#Unsupported"}, "\n")
+	p, err := e.PreviewMobile(t.Context(), "text", input, "Test", "", "")
 	if err != nil || p.Duplicates != 1 || p.Unsupported != 1 {
 		t.Fatal("missing summary", err)
 	}
@@ -157,17 +158,20 @@ func TestMobileImportAndChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib, err := e.MobileLibrary()
-	if err != nil || len(lib.Servers) != 3 {
+	if err != nil || len(lib.Servers) != 4 {
 		t.Fatal("missing servers")
 	}
-	if e.ChooseMobile(lib.Servers[2].ID, "hardened") == nil {
+	if !lib.Servers[2].Supported || !lib.Servers[2].TCPLatency || lib.Servers[3].TCPLatency {
+		t.Fatal("incorrect connection or latency capabilities")
+	}
+	if e.ChooseMobile(lib.Servers[3].ID, "hardened") == nil {
 		t.Fatal("unsupported server selected")
 	}
-	if err = e.ChooseMobile(lib.Servers[1].ID, "hardened"); err != nil {
+	if err = e.ChooseMobile(lib.Servers[2].ID, "hardened"); err != nil {
 		t.Fatal(err)
 	}
 	selected, preset, err := e.MobileConnection()
-	if err != nil || selected.Name != "First" || !preset.Hardened {
+	if err != nil || selected.Name != "Other" || !preset.Hardened {
 		t.Fatal("selection not applied")
 	}
 }

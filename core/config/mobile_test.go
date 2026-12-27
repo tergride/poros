@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"PorosCore/internal/boxmain"
 	"PorosCore/profile"
 
 	"github.com/gofrs/uuid/v5"
@@ -71,6 +72,86 @@ func TestMobileConnectionKeepsPresetAndTLS(t *testing.T) {
 	server.VLESS.TLS.Insecure = true
 	if _, err := MobileConnection(server, allPreset, address); err == nil {
 		t.Fatal("accepted insecure TLS")
+	}
+}
+
+func TestMobileProtocols(t *testing.T) {
+	links := sampleLinks(t)
+	for _, name := range []string{"hysteria2", "hysteria v1"} {
+		links[name+" single"] = strings.ReplaceAll(strings.ReplaceAll(links[name], "&mport=20000-30000", ""), "&hop_interval=30s", "")
+	}
+	links["trojan verified"] = "trojan://pw@proxy.example:443?sni=cert.example"
+	links["ss plaintext"] = "ss://none:pw@proxy.example:443"
+	ready := map[string]bool{
+		"vless reality vision": true, "vless reality grpc": true, "vless ws tls": true, "vless grpc tls": true,
+		"vless httpupgrade": true, "vless h2": true, "vless quic": false,
+		"vmess ws tls": true, "vmess grpc": true, "trojan verified": true, "trojan grpc": true, "anytls": true,
+		"ss aead": true, "ss 2022 uot": true, "tuic": false, "hysteria2 single": false, "hysteria v1 single": false,
+	}
+	address := netip.MustParseAddr("192.0.2.7")
+	for name, link := range links {
+		t.Run(name, func(t *testing.T) {
+			server := mustParse(t, link)
+			tcp, supported := ready[name]
+			if MobileSupported(server) != supported {
+				t.Fatalf("want supported=%t", supported)
+			}
+			opts, err := MobileConnection(server, allPreset, address)
+			if !supported {
+				if err == nil {
+					t.Fatal("blocked profile built a tunnel")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if MobileTCP(server) != tcp {
+				t.Fatal("incorrect latency capability")
+			}
+			out := opts.Outbounds[0].Options
+			if out.(option.ServerOptionsWrapper).TakeServerOptions().Server != address.String() {
+				t.Fatal("first hop was not pinned")
+			}
+			if tls, ok := out.(option.OutboundTLSOptionsWrapper); ok {
+				settings := tls.TakeOutboundTLSOptions()
+				if settings == nil || settings.Insecure || settings.ServerName == "" ||
+					(name == "trojan verified" && settings.ServerName != "cert.example") {
+					t.Fatal("lost server identity")
+				}
+			}
+			data, err := (Configs{SingBox: opts}).SingBoxJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := boxmain.Check(data); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestMobileLocalFixture(t *testing.T) {
+	for _, test := range []struct {
+		host  string
+		valid bool
+	}{
+		{"10.0.2.2:8443", true}, {"10.0.2.2:80", false}, {"10.0.2.3:8443", false}, {"edge.example:8443", false},
+	} {
+		input := map[string]string{"local": "trojan://pw@" + test.host + "?sni=peer.example"}
+		data, _ := json.Marshal(input)
+		opts, err := MobileFixture(string(data), false)
+		if test.valid != (err == nil) || err == nil && (len(opts.Outbounds) != 1 || opts.DNS != nil) {
+			t.Fatal("unexpected local fixture policy")
+		}
+		if _, err := MobileFixture(string(data), true); err == nil {
+			t.Fatal("local fixture accepted in remote mode")
+		}
+		input["link"] = input["local"]
+		data, _ = json.Marshal(input)
+		if _, err := MobileFixture(string(data), false); err == nil {
+			t.Fatal("mixed fixture accepted")
+		}
 	}
 }
 

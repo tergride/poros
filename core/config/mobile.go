@@ -14,9 +14,77 @@ import (
 )
 
 func MobileSupported(server profile.Profile) bool {
-	return server.Type == profile.TypeVLESS && server.VLESS != nil &&
-		server.VLESS.TLS.Enabled && !server.VLESS.TLS.Insecure && !RunsOnXray(server, false) &&
-		validateServer(server, nil) == nil
+	if validateServer(server, nil) != nil || RunsOnXray(server, false) {
+		return false
+	}
+	var tls profile.TLS
+	switch server.Type {
+	case profile.TypeVLESS:
+		tls = server.VLESS.TLS
+	case profile.TypeVMess:
+		tls = server.VMess.TLS
+	case profile.TypeTrojan:
+		tls = server.Trojan.TLS
+	case profile.TypeShadowsocks:
+		ss := server.Shadowsocks
+		if ss.Plugin != "" || ss.ShadowTLS.Version != 0 {
+			return false
+		}
+		switch ss.Method {
+		case "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
+			"2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+			return true
+		}
+		return false
+	case profile.TypeHysteria2:
+		if server.Hysteria2.Realm.On() || len(server.Hysteria2.ServerPorts) != 0 {
+			return false
+		}
+		tls = server.Hysteria2.TLS
+	case profile.TypeHysteria:
+		if len(server.Hysteria.ServerPorts) != 0 {
+			return false
+		}
+		tls = server.Hysteria.TLS
+	case profile.TypeTUIC:
+		tls = server.TUIC.TLS
+	case profile.TypeAnyTLS:
+		tls = server.AnyTLS.TLS
+	default:
+		return false
+	}
+	return tls.Enabled && !tls.Insecure
+}
+
+// QUIC servers need not listen for TCP connections on the same port.
+func MobileTCP(server profile.Profile) bool {
+	switch server.Type {
+	case profile.TypeVLESS:
+		return server.VLESS != nil && server.VLESS.Transport.Type != profile.TransportQUIC
+	case profile.TypeVMess:
+		return server.VMess != nil && server.VMess.Transport.Type != profile.TransportQUIC
+	case profile.TypeTrojan:
+		return server.Trojan != nil && server.Trojan.Transport.Type != profile.TransportQUIC
+	case profile.TypeShadowsocks, profile.TypeAnyTLS:
+		return true
+	}
+	return false
+}
+
+func pinMobileServer(out option.Outbound, address netip.Addr) error {
+	proxy, ok := out.Options.(option.ServerOptionsWrapper)
+	if !ok || out.Tag != TagProxy {
+		return errors.New("unsupported Android outbound")
+	}
+	destination := proxy.TakeServerOptions()
+	if wrapper, ok := out.Options.(option.OutboundTLSOptionsWrapper); ok {
+		if tls := wrapper.TakeOutboundTLSOptions(); tls != nil && tls.ServerName == "" {
+			tls.ServerName = destination.Server
+		}
+	}
+	destination.Server = address.String()
+	proxy.ReplaceServerOptions(destination)
+	return nil
 }
 
 // MobileConnection uses the same preset as desktop. Android owns the interface
@@ -32,14 +100,9 @@ func MobileConnection(server profile.Profile, preset Preset, address netip.Addr)
 		return option.Options{}, err
 	}
 	opts := built.SingBox
-	proxy, ok := opts.Outbounds[0].Options.(*option.VLESSOutboundOptions)
-	if !ok {
-		return option.Options{}, errors.New("unsupported Android outbound")
+	if err := pinMobileServer(opts.Outbounds[0], address); err != nil {
+		return option.Options{}, err
 	}
-	if proxy.TLS != nil && proxy.TLS.ServerName == "" {
-		proxy.TLS.ServerName = server.Server
-	}
-	proxy.Server = address.String()
 	opts.Log = &option.LogOptions{Disabled: true}
 	opts.Inbounds = mobileInbounds()
 	return opts, nil
@@ -58,6 +121,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		Port    int
 		ID      string
 		Link    string
+		Local   string
 		Address string
 	}
 	invalid := errors.New("invalid VPN test input")
@@ -68,25 +132,34 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		if test.Link != "" || test.Address != "" {
 			return option.Options{}, invalid
 		}
+		if test.Local != "" {
+			p, err := profile.ParseLink(test.Local)
+			if err != nil || test.ID != "" || test.Port != 0 || p.Server != "10.0.2.2" || p.ServerPort < 1024 || !MobileSupported(p) {
+				return option.Options{}, invalid
+			}
+			opts, err := MobileConnection(p, Preset{Name: "Test", DefaultOutbound: OutboundProxy}, netip.MustParseAddr("10.0.2.2"))
+			if err != nil {
+				return option.Options{}, invalid
+			}
+			return isolatedMobileTunnel(opts.Outbounds[0]), nil
+		}
 		return MobileCheck(test.Port, test.ID)
 	}
 	ip, err := netip.ParseAddr(test.Address)
-	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() || test.Port != 0 || test.ID != "" {
+	if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() || test.Port != 0 || test.ID != "" || test.Local != "" {
 		return option.Options{}, invalid
 	}
 	server, err := profile.ParseLink(test.Link)
-	if err != nil || !MobileSupported(server) {
+	if err != nil || server.Type != profile.TypeVLESS || !MobileSupported(server) {
 		return option.Options{}, invalid
-	}
-	if server.VLESS.TLS.ServerName == "" {
-		server.VLESS.TLS.ServerName = server.Server
 	}
 	opts, err := mobileTunnel(server)
 	if err != nil {
 		return option.Options{}, invalid
 	}
-	// Preserve TLS and transport identities when pinning the first hop.
-	opts.Outbounds[0].Options.(*option.VLESSOutboundOptions).Server = ip.String()
+	if err := pinMobileServer(opts.Outbounds[0], ip); err != nil {
+		return option.Options{}, invalid
+	}
 	return opts, nil
 }
 
@@ -112,10 +185,14 @@ func mobileTunnel(server profile.Profile) (option.Options, error) {
 	if err != nil {
 		return option.Options{}, err
 	}
+	return isolatedMobileTunnel(proxy), nil
+}
+
+func isolatedMobileTunnel(proxy option.Outbound) option.Options {
 	return option.Options{
 		Log:       &option.LogOptions{Disabled: true},
 		Inbounds:  mobileInbounds(),
 		Outbounds: []option.Outbound{proxy},
 		Route:     &option.RouteOptions{AutoDetectInterface: true},
-	}, nil
+	}
 }

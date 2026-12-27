@@ -17,7 +17,7 @@ for (const language of ['ru', 'en']) {
         const sample = 'Helsinki'.repeat(18)
         const library = {
           groups: [{ id: 'group', name: sample, kind: 'subscription', total: 102400, used: 51200, expire: 0 }],
-          servers: [{ id: 'test', name: sample, group: 'group', protocol: 'vless', supported: true, country: 'FI' }],
+          servers: [{ id: 'test', name: sample, group: 'group', protocol: 'vless', supported: true, tcpLatency: true, country: 'FI' }],
           presets: ['all', 'hardened'].map(id => ({ id, name: id, builtin: true })),
           server: 'test', preset: 'all',
         }

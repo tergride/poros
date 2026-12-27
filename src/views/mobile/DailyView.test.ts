@@ -18,7 +18,7 @@ afterEach(() => {
 const library: Library = {
   groups: [{ id: 'group', name: 'North', kind: 'subscription', total: 0, used: 0, expire: 0 }],
   servers: ['Amber', 'Blue'].map(id => ({
-    id, name: id, group: 'group', country: '', protocol: 'vless', supported: true,
+    id, name: id, group: 'group', country: '', protocol: 'vless', supported: true, tcpLatency: true,
   })),
   server: 'Amber', preset: 'all', presets: [],
 }
@@ -28,6 +28,23 @@ it('intersects favorite servers with search by name, group or protocol', () => {
   expect(filterGroups(library, 'blue', ids, true)).toEqual([])
   expect(filterGroups(library, 'NORTH', ids, true)[0]?.items.map(s => s.id)).toEqual(['Amber'])
   expect(filterGroups(library, 'vless', ids, false)[0]?.items).toHaveLength(2)
+})
+
+it('skips UDP endpoints in TCP latency checks even when they can connect', async () => {
+  const servers = library.servers.map(s => s.id === 'Blue' ? { ...s, protocol: 'tuic', tcpLatency: false } : s)
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce({ ms: 15 })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['en'])] } })
+  try {
+    await flushPromises()
+    await view.get('.choice').trigger('click')
+    await view.get('.tools .secondary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(4)
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'latency', id: 'Amber' } })
+    await view.get('.search input').setValue('tuic')
+    expect(view.get('.tools .secondary').attributes('disabled')).toBeDefined()
+  } finally { view.unmount() }
 })
 
 it.each(['en', 'ru'])('cannot start the VPN until consent in %s', async language => {

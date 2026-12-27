@@ -105,6 +105,9 @@ func (h *Host) call(ctx context.Context, r request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !config.MobileTCP(server) {
+			return nil, jsonrpc.Failed("incompatible", "no TCP endpoint")
+		}
 		start := time.Now()
 		d := net.Dialer{Timeout: 5 * time.Second}
 		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(server.Server, strconv.Itoa(server.ServerPort)))
