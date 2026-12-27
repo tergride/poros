@@ -49,7 +49,7 @@ func MobileSupported(server profile.Profile) bool {
 		return !server.Trojan.TLS.Insecure
 	case profile.TypeShadowsocks:
 		ss := server.Shadowsocks
-		if ss.Plugin != "" || ss.ShadowTLS.Version != 0 {
+		if ss.Plugin != "" || ss.ShadowTLS.Version != 0 && ss.ShadowTLS.TLS.Insecure {
 			return false
 		}
 		switch ss.Method {
@@ -101,7 +101,14 @@ func MobileUnencrypted(server profile.Profile) bool {
 }
 
 func MobileTCPOnly(server profile.Profile) bool {
-	return server.Type == profile.TypeSSH
+	switch server.Type {
+	case profile.TypeSSH:
+		return true
+	case profile.TypeShadowsocks:
+		s := server.Shadowsocks
+		return s != nil && s.ShadowTLS.Version != 0 && !s.UDPOverTCP && s.Multiplex.Mode != profile.SwitchOn
+	}
+	return false
 }
 
 func MobileUDPDNS(preset Preset) bool {
@@ -140,8 +147,18 @@ func pinMobileServer(opts option.Options, address netip.Addr) error {
 		return errors.New("missing Android outbound")
 	}
 	out := opts.Outbounds[0]
+	if ss, ok := out.Options.(*option.ShadowsocksOutboundOptions); ok && ss.Detour.Tag != "" {
+		if out.Tag != TagProxy || ss.Detour.Tag != TagProxy+tagShadowTLS || len(opts.Outbounds) < 2 ||
+			opts.Outbounds[1].Tag != ss.Detour.Tag || opts.Outbounds[1].Type != C.TypeShadowTLS {
+			return errors.New("unsupported Android detour")
+		}
+		// Pin the actual first hop. A detoured Shadowsocks outbound sends its destination to ShadowTLS.
+		out = opts.Outbounds[1]
+	} else if out.Tag != TagProxy {
+		return errors.New("unsupported Android outbound")
+	}
 	proxy, ok := out.Options.(option.ServerOptionsWrapper)
-	if !ok || out.Tag != TagProxy {
+	if !ok {
 		return errors.New("unsupported Android outbound")
 	}
 	destination := proxy.TakeServerOptions()

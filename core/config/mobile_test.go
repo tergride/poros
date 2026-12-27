@@ -129,6 +129,14 @@ func TestMobileSSHRequiresHostKeyAndTCPResolver(t *testing.T) {
 func TestMobileProtocols(t *testing.T) {
 	links := sampleLinks(t)
 	links["ssh pinned"] = profile.PorosLink(testSSHProfile(t))
+	shadow := mustParse(t, links["ss over shadowtls"])
+	shadow.Shadowsocks.UDPOverTCP = true
+	links["shadowtls uot"] = profile.PorosLink(shadow)
+	shadow.Shadowsocks.UDPOverTCP = false
+	shadow.Shadowsocks.Multiplex = profile.Multiplex{Mode: profile.SwitchOn, Protocol: "h2mux"}
+	links["shadowtls mux"] = profile.PorosLink(shadow)
+	shadow.Shadowsocks.ShadowTLS.TLS.Insecure = true
+	links["shadowtls insecure"] = profile.PorosLink(shadow)
 	for _, name := range []string{"hysteria2", "hysteria v1"} {
 		links[name+" single"] = strings.ReplaceAll(strings.ReplaceAll(links[name], "&mport=20000-30000", ""), "&hop_interval=30s", "")
 	}
@@ -150,7 +158,8 @@ func TestMobileProtocols(t *testing.T) {
 		"vmess none": true, "vmess zero": true, "trojan plaintext": true, "vless raw http header": true,
 	}
 	ready := map[string]bool{
-		"ssh pinned":           true,
+		"ssh pinned":        true,
+		"ss over shadowtls": true, "shadowtls uot": true, "shadowtls mux": true,
 		"vless reality vision": true, "vless reality grpc": true, "vless ws tls": true, "vless grpc tls": true,
 		"vless httpupgrade": true, "vless h2": true, "vless quic": false,
 		"vmess ws tls": true, "vmess grpc": true, "trojan verified": true, "trojan grpc": true, "anytls": true,
@@ -181,7 +190,7 @@ func TestMobileProtocols(t *testing.T) {
 			if MobileTCP(server) != tcp {
 				t.Fatal("incorrect latency capability")
 			}
-			if MobileTCPOnly(server) != (name == "ssh pinned") {
+			if MobileTCPOnly(server) != (name == "ssh pinned" || name == "ss over shadowtls") {
 				t.Fatal("incorrect packet capability")
 			}
 			if MobileUnencrypted(server) != open[name] {
@@ -195,6 +204,13 @@ func TestMobileProtocols(t *testing.T) {
 				}
 			} else {
 				out := opts.Outbounds[0].Options
+				if ss, ok := out.(*option.ShadowsocksOutboundOptions); ok && server.Shadowsocks.ShadowTLS.Version != 0 {
+					if ss.Detour.Tag == "" || opts.Outbounds[1].Tag != ss.Detour.Tag ||
+						(opts.Outbounds[1].Options.(*option.ShadowTLSOutboundOptions)).TLS.ServerName != server.Shadowsocks.ShadowTLS.TLS.ServerName {
+						t.Fatal("broken ShadowTLS detour or identity")
+					}
+					out = opts.Outbounds[1].Options
+				}
 				if out.(option.ServerOptionsWrapper).TakeServerOptions().Server != address.String() {
 					t.Fatal("first hop was not pinned")
 				}
