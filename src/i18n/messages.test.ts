@@ -100,15 +100,11 @@ describe('the reasons of failures', () => {
     .map(([, value]) => value as string)
   const installReasons = [coreTypes.InstallBusy, coreTypes.InstallDamaged, coreTypes.InstallFailed]
 
-  it('of the core are found among its constants', () => {
-    expect(coreReasons).toContain(coreTypes.ReasonInvalidURL)
-    expect(coreReasons.length).toBeGreaterThan(40)
-  })
-
   it('of the core, the shell and the updater have words in both languages', () => {
-    const reasons = [...coreReasons, ...Object.values(shellReasons)]
+    const reasons = [...coreReasons, ...Object.values(shellReasons), 'unknown', 'details'].map((reason) => `reason.${reason}`).sort()
     for (const locale of ['en', 'ru'] as const) {
-      expect(reasons.filter((reason) => typeof messages[locale].get(`reason.${reason}`) !== 'string'), locale).toEqual([])
+      const words = strings(locale).map(([key]) => key).filter((key) => key.startsWith('reason.'))
+      expect(words.sort(), locale).toEqual(reasons)
       const updater = installReasons.filter((reason) => typeof messages[locale].get(`updates.failed.${reason}`) !== 'string')
       expect(updater, locale).toEqual([])
     }

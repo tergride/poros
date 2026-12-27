@@ -243,15 +243,29 @@ func apiConstants(t *testing.T, prefix string) map[string]string {
 		for _, spec := range gen.Specs {
 			valueSpec := spec.(*ast.ValueSpec)
 			for i, name := range valueSpec.Names {
-				if !strings.HasPrefix(name.Name, prefix) || i >= len(valueSpec.Values) {
+				if !strings.HasPrefix(name.Name, prefix) {
 					continue
 				}
-				if literal, ok := valueSpec.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING {
-					value, _ := strconv.Unquote(literal.Value)
-					values[value] = name.Name
+				if i >= len(valueSpec.Values) {
+					t.Fatalf("api.go: %s needs an explicit value", name.Name)
 				}
+				literal, ok := valueSpec.Values[i].(*ast.BasicLit)
+				if !ok || literal.Kind != token.STRING {
+					t.Fatalf("api.go: %s must be a string literal", name.Name)
+				}
+				value, err := strconv.Unquote(literal.Value)
+				if err != nil || strings.TrimSpace(value) == "" {
+					t.Fatalf("api.go: invalid or empty value for %s: %s", name.Name, literal.Value)
+				}
+				if other, ok := values[value]; ok {
+					t.Fatalf("api.go: %s and %s both declare %q", other, name.Name, value)
+				}
+				values[value] = name.Name
 			}
 		}
+	}
+	if len(values) == 0 {
+		t.Fatalf("api.go: no %s constants found", prefix)
 	}
 	return values
 }
