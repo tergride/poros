@@ -84,6 +84,7 @@ type Request =
   | { action: 'library' | 'discard' | 'paste' | 'applications' | 'vpnSettings' | 'journal' | 'clearJournal' }
   | { action: 'applyApps', mode: AppMode, packages: string[], reconnect: boolean, blockConfirmed: boolean }
   | { action: 'open', kind: 'text' | 'backup' | 'qr', password?: string, name?: string }
+  | { action: 'camera', title: string }
   | { action: 'preview', kind: 'server' | 'subscription', text: string, name: string }
   | { action: 'preview', kind: 'update', id: string }
   | { action: 'resolveLink', kind: 'server' | 'subscription', token: string }

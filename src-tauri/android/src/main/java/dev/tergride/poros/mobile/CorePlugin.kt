@@ -1,6 +1,8 @@
 package dev.tergride.poros.mobile
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.ClipboardManager
 import android.net.VpnService
@@ -21,6 +23,8 @@ import androidx.lifecycle.LifecycleOwner
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
@@ -46,13 +50,17 @@ internal class ActivityWatch {
     lateinit var resumed: Channel
 }
 
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(alias = "camera", strings = [Manifest.permission.CAMERA])])
 class CorePlugin(owner: Activity) : Plugin(owner) {
     private val app = owner.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val vpn = PorosVpnService.session
     private var permission: Invoke? = null
     private var document: Pair<Invoke, JSONObject>? = null
+    private var cameraRequest: Pair<Invoke, String>? = null
+    private var scanner: QrCamera? = null
+    private val canImport: Boolean
+        get() = vpn.phase in setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)
     private var resumed: Channel? = null
     private val dir = File(owner.applicationContext.noBackupFilesDir, "profile")
     private val pending = AtomicBoolean()
@@ -121,6 +129,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             }
 
             override fun onPause(owner: LifecycleOwner) {
+                if (owner === current) scanner?.cancel()
                 main.removeCallbacks(restore)
             }
 
@@ -138,6 +147,9 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 }
                 session.close()
                 if (owner === current) {
+                    scanner?.cancel()
+                    cameraRequest?.first?.reject("closed")
+                    cameraRequest = null
                     document?.first?.reject("closed")
                     document = null
                     if (permission != null) {
@@ -258,17 +270,31 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 invoke.resolve()
                 return@post
             }
-            if (owner == null || document != null || pending.get()) {
+            if (owner == null || document != null || cameraRequest != null || pending.get()) {
                 invoke.reject("busy")
                 return@post
             }
-            if (action == "reviewShare") {
+            if (action == "reviewShare" || action == "camera") {
                 if (!owner.hasWindowFocus()) {
                     invoke.reject("unavailable")
                     return@post
                 }
-                if (vpn.phase !in setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)) {
+                if (!canImport) {
                     invoke.resolve(JSObject().apply { put("error", "disconnect_first") })
+                    return@post
+                }
+                if (action == "camera") {
+                    cameraRequest = invoke to request.optString("title").take(100)
+                    if (owner.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        cameraPermission(invoke)
+                    } else {
+                        try {
+                            requestPermissionForAlias("camera", invoke, "cameraPermission")
+                        } catch (_: RuntimeException) {
+                            cameraRequest = null
+                            invoke.resolve(JSObject().apply { put("error", "camera_failed") })
+                        }
+                    }
                     return@post
                 }
                 val value = SharedImport.take(request.optString("token"))
@@ -319,6 +345,32 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             }
             runRequest(invoke, request, null)
         }
+    }
+
+    @PermissionCallback
+    fun cameraPermission(invoke: Invoke) {
+        val (original, title) = cameraRequest ?: return
+        if (original !== invoke) return
+        cameraRequest = null
+        val owner = current as? AppCompatActivity
+        val core = client
+        val failure = when {
+            owner == null || owner.isFinishing || core == null -> "canceled"
+            owner.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED -> "camera_permission"
+            !canImport -> "disconnect_first"
+            !pending.compareAndSet(false, true) -> "busy"
+            else -> null
+        }
+        if (failure != null) {
+            invoke.resolve(JSObject().apply { put("error", failure) })
+            return
+        }
+        scanner = QrCamera(checkNotNull(owner), checkNotNull(core)) { result ->
+            scanner = null
+            pending.set(false)
+            invoke.resolve(JSObject(result))
+        }
+        scanner?.show(title)
     }
 
     private fun applications(invoke: Invoke, request: JSONObject) {
@@ -373,8 +425,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
 
     private fun runRequest(invoke: Invoke, request: JSONObject, uri: android.net.Uri?) {
         val action = request.optString("action")
-        if (action !in setOf("library", "preset", "discard") && vpn.phase !in
-            setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)) {
+        if (action !in setOf("library", "preset", "discard") && !canImport) {
             invoke.resolve(JSObject().apply { put("error", "disconnect_first") })
             return
         }

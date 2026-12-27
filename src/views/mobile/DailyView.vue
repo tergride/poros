@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Check, ChevronRight, CircleCheck, CircleHelp, ClipboardPaste,
+  Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, Camera, ChartNoAxesColumn, Check, ChevronRight, CircleCheck, CircleHelp, ClipboardPaste,
   Copy, DatabaseBackup, File, Gauge, Globe, HardDriveDownload, House, Info, Layers, LayoutGrid, Link, LoaderCircle, Lock,
   Logs, Pencil, Plus, Power, QrCode, RefreshCw, Search, Server, Settings2, Shield, SlidersHorizontal, Square, Star, Trash2, X,
 } from '@lucide/vue'
@@ -601,6 +601,7 @@ onUnmounted(() => {
           <div class="card">
             <button class="row" @click="show('subscription')"><Link />{{ t('daily.subscription') }}<ChevronRight class="end" /></button>
             <button class="row" @click="show('server')"><Server />{{ t('daily.server') }}<ChevronRight class="end" /></button>
+            <button class="row" :disabled="locked" @click="review({ action: 'camera', title: t('daily.cameraHint') })"><Camera />{{ t('daily.camera') }}<ChevronRight class="end" /></button>
             <button class="row" :disabled="busy" @click="review({ action: 'open', kind: 'qr' })"><QrCode />{{ t('daily.qr') }}<ChevronRight class="end" /></button>
             <button class="row" :disabled="busy" @click="review({ action: 'open', kind: 'text', name: t('daily.file') })"><File />{{ t('daily.file') }}<ChevronRight class="end" /></button>
             <button class="row" @click="show('restore')"><DatabaseBackup />{{ t('daily.restore') }}<ChevronRight class="end" /></button>

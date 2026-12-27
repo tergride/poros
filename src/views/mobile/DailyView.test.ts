@@ -114,6 +114,29 @@ it.each(['dismiss', 'preview', 'locked'])('requires consent before handling a sh
   } finally { view.unmount() }
 })
 
+it('opens the camera only on request and keeps image import available after denial', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockRejectedValueOnce({ code: -33003, message: 'camera_permission' })
+    .mockResolvedValueOnce({ kind: 'text', token: 'qr', count: 1, names: ['Sample'] })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    const option = (name: string) => view.findAll('.sheet .row').find(button => button.text() === name)!
+    expect(request).toHaveBeenCalledTimes(3)
+    await option(ru.daily.camera).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'camera', title: ru.daily.cameraHint } })
+    expect(view.get('[role=alert]').text()).toContain(ru.daily.errors.camera_permission)
+    await option(ru.daily.qr).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'open', kind: 'qr' } })
+    expect(view.get('.sheet').text()).toContain('Sample')
+  } finally { view.unmount() }
+})
+
 it('intersects favorite servers with search by name, group or protocol', () => {
   const ids = new Set(['Amber'])
   expect(filterGroups(library, 'blue', ids, true)).toEqual([])
