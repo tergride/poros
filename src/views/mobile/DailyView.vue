@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
-  Activity, ArrowDownLeft, ArrowUpRight, Check, ChevronRight, CircleCheck, CircleHelp, ClipboardPaste,
-  DatabaseBackup, File, Gauge, Globe, HardDriveDownload, House, Layers, Link, LoaderCircle, Lock,
+  Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleCheck, CircleHelp, ClipboardPaste,
+  DatabaseBackup, File, Gauge, Globe, HardDriveDownload, House, Info, Layers, LayoutGrid, Link, LoaderCircle, Lock,
   Plus, Power, QrCode, RefreshCw, Search, Server, Shield, SlidersHorizontal, Square, Star, Trash2, X,
 } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -14,7 +14,7 @@ import { isCoreError } from '@/platform/core'
 import type { AppInfo } from '@/platform/core-types'
 
 import { elapsed, favorites, filterGroups, mobile, native } from './client'
-import type { Library, MobileGroup, MobileServer, Preview, VpnState } from './client'
+import type { AppList, AppMode, Library, MobileGroup, MobileServer, Preview, VpnState } from './client'
 
 const { t, te, locale } = useI18n()
 const tabs = [
@@ -22,7 +22,7 @@ const tabs = [
   { id: 'routes', icon: Layers }, { id: 'more', icon: SlidersHorizontal },
 ] as const
 type Tab = typeof tabs[number]['id']
-type Panel = 'add' | 'text' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection' | ''
+type Panel = 'add' | 'text' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection' | 'apps' | ''
 const tab = ref<Tab>('home')
 const panel = ref<Panel>('')
 const library = ref<Library>()
@@ -48,6 +48,28 @@ const phase = computed(() => vpn.value?.phase ?? 'OFF')
 const active = computed(() => ['STARTING', 'ON', 'RETRYING', 'OFFLINE'].includes(phase.value))
 const waiting = computed(() => ['PERMISSION', 'STOPPING'].includes(phase.value))
 const first = computed(() => library.value && !library.value.groups.length)
+const scope = computed(() => {
+  const mode = vpn.value?.mode ?? 'all'
+  return mode === 'all' ? t('daily.allApps') : mode === 'unknown' ? t('daily.unknown')
+    : t('daily.modes.' + mode) + ' · ' + vpn.value?.count
+})
+const systemStatus = (value?: boolean | null) => t('daily.' + (value == null ? 'unknown' : value ? 'on' : 'off'))
+const modes = ['all', 'only', 'except'] as const
+const appList = ref<AppList>()
+const mode = ref<AppMode>('all')
+const packages = ref(new Set<string>())
+const appSearch = ref('')
+const confirmApps = ref(false)
+const blockConfirmed = ref(false)
+const split = computed(() => mode.value !== 'all')
+const missing = computed(() => {
+  const installed = new Set(appList.value?.apps.map(app => app.id))
+  return [...packages.value].filter(id => !installed.has(id))
+})
+const filteredApps = computed(() => {
+  const query = appSearch.value.trim().toLocaleLowerCase()
+  return appList.value?.apps.filter(app => [app.name, app.id].some(value => value.toLocaleLowerCase().includes(query)))
+})
 const selected = computed(() => library.value?.servers.find(s => s.id === library.value?.server))
 const groups = computed(() => library.value ? filterGroups(library.value, search.value, stars.value, onlyStarred.value) : [])
 const preset = computed(() => library.value?.presets.find(p => p.id === library.value?.preset))
@@ -126,6 +148,7 @@ function back() {
   if (!busy.value) panel.value = ''
 }
 watch(panel, (next, previous) => {
+  if (next !== 'apps') appList.value = undefined
   password.value = ''
   if (next !== 'text') text.value = name.value = ''
   if (previous === 'review') {
@@ -134,6 +157,42 @@ watch(panel, (next, previous) => {
   }
   if (next !== 'review') routing.value = false
 })
+
+function openApps() {
+  return run(async () => {
+    const list = await mobile<AppList>({ action: 'applications' })
+    list.apps.sort((a, b) => a.name.localeCompare(b.name, locale.value))
+    appList.value = list
+    appSearch.value = ''
+    mode.value = list.mode
+    packages.value = new Set(list.packages)
+    confirmApps.value = blockConfirmed.value = false
+    show('apps')
+  })
+}
+function applyApps() {
+  if (split.value && (!packages.value.size || missing.value.length)) return
+  const saved = appList.value
+  if (saved && !saved.invalid && !vpn.value?.policyError && saved.mode === mode.value
+    && (!split.value || (saved.packages.length === packages.value.size && saved.packages.every(id => packages.value.has(id))))) {
+    show('')
+    return
+  }
+  if (!confirmApps.value && (active.value || (split.value && vpn.value?.lockdown))) {
+    confirmApps.value = true
+    return
+  }
+  return run(async () => {
+    try {
+      await mobile({ action: 'applyApps', mode: mode.value, packages: split.value ? [...packages.value] : [],
+        reconnect: active.value && confirmApps.value, blockConfirmed: blockConfirmed.value })
+      show('')
+    } finally { await sync() }
+  })
+}
+function vpnSettings() {
+  return run(async () => { await mobile({ action: 'vpnSettings' }) })
+}
 
 function begin(next: Panel) {
   if (active.value || waiting.value) { problem.value = t('daily.errors.disconnect_first'); return }
@@ -193,6 +252,7 @@ function star(id: string) {
 }
 function toggle() {
   if (performance.now() - lastToggle < 500 || busy.value || waiting.value) return
+  if (vpn.value?.alwaysOn) return vpnSettings()
   if (!active.value) {
     if (!selected.value?.supported) { navigate('servers'); return }
     show('connect')
@@ -215,6 +275,7 @@ function start() {
 function choose(next: { id?: string, preset?: string }) {
   if (next.id && next.id === selected.value?.id) { navigate('home'); return }
   if (next.preset && next.preset === preset.value?.id) return
+  if (vpn.value?.alwaysOn) { show('protection'); return }
   change.value = next
   if (active.value) show('change')
   else void switchTo()
@@ -316,12 +377,13 @@ onUnmounted(() => {
             <div><small><Gauge />{{ t('daily.ping') }}</small><b>{{ diagnosis ? diagnosis.ms + ' ' + t('daily.ms') : '—' }}</b></div>
           </div>
           <button :class="active ? 'secondary' : 'primary'" :disabled="waiting || busy || testing" @click="toggle">
-            <Square v-if="active" /><Power v-else />
-            {{ active ? t('android.disconnect') : selected?.supported ? t('android.connect') : t('daily.choose') }}
+            <Shield v-if="vpn?.alwaysOn" /><Square v-else-if="active" /><Power v-else />
+            {{ vpn?.alwaysOn ? t('daily.vpnSettings') : active ? t('android.disconnect') : selected?.supported ? t('android.connect') : t('daily.choose') }}
           </button>
+          <p v-if="vpn?.policyError" class="warn">{{ t('daily.errors.invalid_apps') }}</p>
           <div class="card">
             <button class="row" @click="navigate('routes')"><Layers />{{ t('daily.preset') }}<small class="end">{{ presetName(library.preset, preset?.name ?? '') }}</small><ChevronRight /></button>
-            <button class="row" @click="show('protection')"><Shield />{{ t('daily.protection') }}<ChevronRight class="end" /></button>
+            <button class="row" @click="openApps"><LayoutGrid />{{ t('daily.apps') }}<small class="end">{{ scope }}</small><ChevronRight /></button>
           </div>
           <button class="row muted" @click="diagnose"><Activity />{{ t('daily.diagnose') }}<ChevronRight class="end" /></button>
         </div>
@@ -356,6 +418,9 @@ onUnmounted(() => {
 
       <section v-else-if="tab === 'routes'" class="page stack">
         <h1>{{ t('daily.routes') }}</h1>
+        <div class="card">
+          <button class="row" @click="openApps"><LayoutGrid />{{ t('daily.apps') }}<small class="end">{{ scope }}</small><ChevronRight /></button>
+        </div>
         <p>{{ t('daily.preset') }}</p>
         <div class="card">
           <button v-for="route in library.presets" :key="route.id" class="row" :disabled="busy || waiting || testing" :aria-pressed="route.id === library.preset" @click="choose({ preset: route.id })">
@@ -367,12 +432,13 @@ onUnmounted(() => {
           <button class="row" @click="diagnose"><Globe />DNS<small class="end">{{ t('daily.remoteDns') }}</small><ChevronRight /></button>
           <button class="row" @click="show('protection')"><Lock />{{ t('daily.protection') }}<ChevronRight class="end" /></button>
         </div>
-        <p>{{ t('daily.scope') }}</p>
+        <p>{{ t('daily.routingOrder') }}</p>
       </section>
 
       <section v-else class="page stack">
         <h1>{{ t('daily.more') }}</h1>
         <div class="card">
+          <button class="row" @click="openApps"><LayoutGrid />{{ t('daily.apps') }}<small class="end">{{ scope }}</small><ChevronRight /></button>
           <button class="row" @click="diagnose"><Activity />{{ t('daily.diagnose') }}<ChevronRight class="end" /></button>
           <button class="row" @click="show('protection')"><Shield />{{ t('daily.protection') }}<ChevronRight class="end" /></button>
         </div>
@@ -394,7 +460,45 @@ onUnmounted(() => {
       </button>
     </nav>
 
-    <div v-if="panel" class="scrim" @click.self="close">
+    <section v-if="panel === 'apps' && appList" class="app-picker" role="dialog" aria-modal="true" aria-labelledby="appsTitle">
+      <header><button class="icon" :aria-label="t('daily.close')" :disabled="busy" @click="close"><ArrowLeft /></button>
+        <h2 id="appsTitle">{{ t('daily.apps') }}</h2></header>
+      <div class="scroll stack">
+        <div class="modes">
+          <button v-for="item in modes" :key="item" :aria-pressed="item === mode" :disabled="busy"
+            @click="mode = item; confirmApps = blockConfirmed = false">{{ t('daily.modes.' + item) }}</button>
+        </div>
+        <p v-if="appList.invalid" class="warn">{{ t('daily.errors.invalid_apps') }}</p>
+        <p class="hint" :class="{ warn: split && vpn?.lockdown }"><Info />{{ t('daily.' + (split && vpn?.lockdown ? 'blockedApps.' : 'appHint.') + mode) }}</p>
+        <template v-if="confirmApps">
+          <p class="warn">{{ t('daily.restart') }}</p>
+          <label v-if="split && vpn?.lockdown" class="row"><input v-model="blockConfirmed" type="checkbox" />{{ t('daily.confirmBlock') }}</label>
+          <button class="plain" :disabled="busy" @click="confirmApps = blockConfirmed = false">{{ t('daily.editApps') }}</button>
+        </template>
+        <template v-else-if="split">
+          <label class="search"><Search /><input v-model="appSearch" type="search" :placeholder="t('daily.findApp')" :aria-label="t('daily.findApp')" /></label>
+          <p>{{ t('daily.selectedApps', { count: packages.size, total: appList.apps.length }) }}</p>
+          <button v-for="id in missing" :key="id" class="row warn" :disabled="busy" @click="packages.delete(id)">{{ t('daily.missingApp', { id }) }}<X class="end" /></button>
+          <div class="card">
+            <label v-for="app in filteredApps" :key="app.id" class="row">
+              <LayoutGrid /><span class="grow">{{ app.name }}<small>{{ app.id }}</small></span>
+              <input v-model="packages" :value="app.id" :disabled="busy" type="checkbox" />
+            </label>
+          </div>
+          <p v-if="!filteredApps?.length">{{ t('daily.empty') }}</p>
+          <small>{{ t('daily.visibility') }}</small>
+        </template>
+        <button v-else class="row card" @click="show('protection')"><Shield />{{ t('daily.protection') }}<ChevronRight class="end" /></button>
+      </div>
+      <footer class="stack">
+        <p v-if="problem" role="alert" class="warn">{{ problem }}</p>
+        <p v-else-if="split && !packages.size" class="warn">{{ t('daily.pickApp') }}</p>
+        <button class="primary" :disabled="busy || waiting || (split && (!packages.size || !!missing.length || (confirmApps && !!vpn?.lockdown && !blockConfirmed)))" @click="applyApps">
+          {{ t(confirmApps ? 'daily.reconnect' : 'daily.done') }}
+        </button>
+      </footer>
+    </section>
+    <div v-else-if="panel" class="scrim" @click.self="close">
       <section :key="panel" class="sheet stack" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
         <header><h2 id="sheetTitle">{{ t('daily.' + panel) }}</h2><button class="icon" :aria-label="t('daily.close')" :disabled="busy" @click="close"><X /></button></header>
         <template v-if="panel === 'add'">
@@ -435,7 +539,7 @@ onUnmounted(() => {
         </template>
         <template v-else-if="panel === 'connect' || panel === 'change'">
           <p>{{ t(panel === 'connect' ? 'daily.consent' : 'daily.restart') }}</p>
-          <p class="warn">{{ t('daily.scope') }}</p>
+          <p class="warn">{{ !vpn?.mode || vpn.mode === 'all' ? t('daily.scope') : scope + '. ' + t('daily.splitRisk') }}</p>
           <p v-if="panel === 'connect'">{{ t('daily.monitor') }}</p>
           <button class="primary" :disabled="busy" @click="panel === 'connect' ? start() : switchTo()">{{ t('daily.continue') }}</button>
         </template>
@@ -450,8 +554,14 @@ onUnmounted(() => {
           <p>{{ t('daily.counters') }}</p>
         </template>
         <template v-else-if="panel === 'protection'">
-          <p>{{ t('daily.scope') }}</p>
+          <div class="card">
+            <div class="row">{{ t('daily.alwaysOn') }}<small class="end">{{ systemStatus(vpn?.alwaysOn) }}</small></div>
+            <div class="row">{{ t('daily.lockdown') }}<small class="end">{{ systemStatus(vpn?.lockdown) }}</small></div>
+          </div>
+          <p v-if="vpn?.alwaysOn">{{ t('daily.managed') }}</p>
           <p>{{ t(vpn?.lockdown ? 'daily.blocked' : 'daily.notBlocked') }}</p>
+          <p>{{ t('daily.splitRisk') }}</p>
+          <button class="primary" :disabled="busy" @click="vpnSettings">{{ t('daily.vpnSettings') }}</button>
           <p><CircleHelp /> {{ t('daily.limits') }}</p>
         </template>
         <p v-if="problem" role="alert" class="warn">{{ problem }}</p>

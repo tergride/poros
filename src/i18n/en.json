@@ -1,5 +1,39 @@
 {
   "daily": {
+    "apps": "Apps",
+    "modes": {
+      "all": "All",
+      "only": "Only these",
+      "except": "Except these"
+    },
+    "allApps": "All apps",
+    "appHint": {
+      "all": "All apps use the VPN. The preset applies inside the tunnel.",
+      "only": "Only the selected apps use the VPN. Other apps connect directly.",
+      "except": "Selected apps connect directly. All other apps use the VPN."
+    },
+    "blockedApps": {
+      "only": "Android blocks traffic outside the VPN. Unselected apps may lose network access.",
+      "except": "Android blocks traffic outside the VPN. Selected apps may lose network access."
+    },
+    "confirmBlock": "I understand that apps outside the VPN may lose network access.",
+    "editApps": "Back to list",
+    "findApp": "Find an app",
+    "selectedApps": "Selected {count} of {total}",
+    "missingApp": "App unavailable. Remove {id}",
+    "pickApp": "Select apps or switch back to All.",
+    "visibility": "Lists visible apps with a launcher in this profile. Poros keeps its checks on the VPN.",
+    "routingOrder": "Android selects apps for the VPN. Poros then applies the preset to their traffic.",
+    "done": "Done",
+    "reconnect": "Reconnect",
+    "alwaysOn": "Always-on VPN",
+    "lockdown": "Block connections without VPN",
+    "on": "On",
+    "off": "Off",
+    "unknown": "Unknown",
+    "managed": "Android manages this VPN. Turn off always-on VPN in Android settings before stopping it or changing servers and presets.",
+    "splitRisk": "System lockdown may leave apps outside the VPN offline. The preset controls routes inside the VPN.",
+    "vpnSettings": "Android VPN settings",
     "home": "Home",
     "servers": "Servers",
     "routes": "Routes",
@@ -73,6 +107,12 @@
     "busy": "Please wait…",
     "close": "Close",
     "errors": {
+      "invalid_apps": "Check the app list. Remove unavailable apps or select the mode again.",
+      "apps_failed": "The new list could not be applied. The previous list is active.",
+      "restore_failed": "Could not restore the previous tunnel. Check your apps and reconnect.",
+      "confirm_block": "Confirm that apps may lose network access.",
+      "always_on": "Turn off always-on VPN in Android settings.",
+      "settings_failed": "Open Android VPN settings manually.",
       "failed": "Could not complete the action. Check the input and connection.",
       "duplicate": "This subscription is already in your list.",
       "fetch_failed": "Could not download the subscription. Check the link and network connection.",

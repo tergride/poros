@@ -1,5 +1,7 @@
 package dev.tergride.poros.mobile
 
+import android.content.ContextWrapper
+import android.util.AtomicFile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.file.Files
@@ -14,6 +16,28 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeCoreTest {
+    @Test
+    fun localAppSelectionSurvivesReopeningAndRejectsUnreadableData() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = Files.createTempDirectory(target.cacheDir.toPath(), "selection").toFile()
+        val context = object : ContextWrapper(target) {
+            override fun getNoBackupFilesDir() = dir
+        }
+        val routing = AppRouting(context)
+        assertEquals(AppPolicy.all, routing.load())
+        val selected = AppPolicy("only", setOf("app.maps"))
+        routing.save(selected)
+        assertEquals(selected, AppRouting(context).load())
+        val file = AtomicFile(dir.resolve("vpn-apps.json"))
+        val out = file.startWrite()
+        out.write(0)
+        file.failWrite(out)
+        assertEquals(selected, routing.load())
+        file.baseFile.writeText("""{"mode":"only","packages":[]}""")
+        assertEquals(null, routing.load())
+        assertTrue(JSONObject(routing.list()).getBoolean("invalid"))
+    }
+
     @Test
     fun importRequiresConfirmationAndSurvivesReopening() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

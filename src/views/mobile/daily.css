@@ -111,6 +111,23 @@ nav .here span { background: var(--s4); }
 }
 .daily .sheet { position: relative; background: var(--s1); border-top: 1px solid var(--line2); border-radius: 24px 24px 0 0; padding: 12px 18px 18px; max-height: 96%; overflow-y: auto; overscroll-behavior: contain; }
 .sheet header { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.daily .app-picker {
+  position: absolute; top: 0; bottom: 0; left: 0; right: 0; z-index: 2; background: var(--s0);
+  display: flex; flex-direction: column; align-items: center;
+}
+.app-picker > * { width: 100%; max-width: 560px; }
+.app-picker header { padding: 10px 6px; justify-content: flex-start; }
+.app-picker .scroll { padding: 6px 16px 16px; overflow-y: auto; min-height: 0; flex: 1; overscroll-behavior: contain; grid-auto-rows: max-content; }
+.app-picker .card { overflow: visible; }
+.app-picker .modes { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-radius: 17px; padding: 4px; background: var(--s2); }
+.app-picker .modes button { border-radius: 13px; font-size: .88em; padding: 3px; }
+.app-picker .modes [aria-pressed=true] { background: var(--s4); font-weight: 600; }
+.app-picker .hint { display: flex; padding: 14px; background: var(--s1); border-radius: 16px; }
+.app-picker .hint svg { margin-right: 10px; }
+.app-picker label.row { color: var(--t1); cursor: pointer; }
+.app-picker input[type=checkbox] { margin-left: 8px; margin-right: 0; flex: none; accent-color: var(--blue); }
+.app-picker .scroll > label input[type=checkbox] { margin: 0 12px 0 0; }
+.app-picker footer { border-top: 1px solid var(--line); padding: 12px 16px; }
 .spinner { animation: spin 1s linear infinite; margin-right: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 360px), (max-height: 680px) {

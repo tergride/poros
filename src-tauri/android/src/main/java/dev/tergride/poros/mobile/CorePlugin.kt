@@ -7,6 +7,7 @@ import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
@@ -114,7 +115,12 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 put("checkMode", PorosVpnService.checkMode(app))
                 put("rx", PorosVpnService.received())
                 put("tx", PorosVpnService.sent())
-                put("lockdown", PorosVpnService.lockdown())
+                put("alwaysOn", PorosVpnService.alwaysOn() ?: JSONObject.NULL)
+                put("lockdown", PorosVpnService.lockdown() ?: JSONObject.NULL)
+                val policy = PorosVpnService.policy()
+                put("mode", policy?.mode ?: "unknown")
+                put("count", policy?.packages?.size ?: 0)
+                put("policyError", PorosVpnService.policyError)
             })
         }
     }
@@ -182,6 +188,10 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
     @Command
     fun vpnStop(invoke: Invoke) {
         main.post {
+            if (PorosVpnService.alwaysOn() == true) {
+                invoke.resolve(JSObject().apply { put("error", "always_on") })
+                return@post
+            }
             PorosVpnService.stop()
             invoke.resolve()
         }
@@ -195,6 +205,19 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             val owner = current as? AppCompatActivity
             if (owner == null || document != null || pending.get()) {
                 invoke.reject("busy")
+                return@post
+            }
+            if (action == "vpnSettings") {
+                try {
+                    owner.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                    invoke.resolve()
+                } catch (_: RuntimeException) {
+                    invoke.resolve(JSObject().apply { put("error", "settings_failed") })
+                }
+                return@post
+            }
+            if (action == "applications" || action == "applyApps") {
+                applications(invoke, request)
                 return@post
             }
             if (action == "paste") {
@@ -214,6 +237,43 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 return@post
             }
             runRequest(invoke, request, null)
+        }
+    }
+
+    private fun applications(invoke: Invoke, request: JSONObject) {
+        val core = client
+        if (core == null || !pending.compareAndSet(false, true)) {
+            invoke.reject("busy")
+            return
+        }
+        fun finish(error: String) {
+            pending.set(false)
+            invoke.resolve(JSObject().apply { if (error.isNotEmpty()) put("error", error) })
+        }
+        val apps = AppRouting(app)
+        if (request.optString("action") == "applications") {
+            core.run({ apps.list() }) { result ->
+                pending.set(false)
+                invoke.resolve(JSObject(result))
+            }
+            return
+        }
+        val policy = try {
+            apps.parse(request)
+        } catch (_: Exception) {
+            finish("invalid_apps")
+            return
+        }
+        if (vpn.phase in setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)) {
+            core.run({
+                try {
+                    apps.save(apps.checked(policy))
+                    PorosVpnService.savedPolicy()
+                    ""
+                } catch (_: Exception) { "invalid_apps" }
+            }) { error -> finish(if (error.isEmpty()) "" else "invalid_apps") }
+        } else {
+            PorosVpnService.change(policy, request.opt("reconnect") == true, request.opt("blockConfirmed") == true, ::finish)
         }
     }
 
@@ -242,7 +302,10 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             invoke.reject("busy")
             return
         }
-        session.run({ MobileFiles.execute(app.contentResolver, request, uri) }) { result ->
+        session.run({
+            if (action == "library") AppRouting(app).load()
+            MobileFiles.execute(app.contentResolver, request, uri)
+        }) { result ->
             pending.set(false)
             try {
                 invoke.resolve(JSObject(result))

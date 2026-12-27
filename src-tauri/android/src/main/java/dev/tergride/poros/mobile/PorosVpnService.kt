@@ -11,6 +11,7 @@ import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
+import android.os.UserManager
 import java.io.File
 import org.json.JSONObject
 
@@ -26,12 +27,30 @@ class PorosVpnService : VpnService() {
             ?: File(context.cacheDir, "vpn-check.json")
         internal fun isRemote(context: Context) = running?.remote ?: remoteProfile(context).isFile
         internal fun checkMode(context: Context) = File(context.cacheDir, "vpn-test-mode").isFile
-        internal fun lockdown() = running?.isLockdownEnabled == true
+        internal fun alwaysOn() = running?.let {
+            when {
+                it.effective != null || it.test -> it.isAlwaysOn
+                it.systemStart -> true
+                else -> null
+            }
+        }
+        internal fun lockdown() = running?.takeIf { it.effective != null || it.test }?.isLockdownEnabled
+        internal fun policy() = running?.effective ?: AppRouting.saved
+        @Volatile internal var policyError = false
+            private set
+        internal fun savedPolicy() { policyError = false }
+
+        internal fun change(policy: AppPolicy, confirmed: Boolean, blocked: Boolean, reply: (String) -> Unit) {
+            val service = running
+            if (service == null || service.test || !confirmed) return reply("disconnect_first")
+            if (service.isLockdownEnabled && policy.mode != "all" && !blocked) return reply("confirm_block")
+            service.replacePolicy(policy, reply)
+        }
         internal fun received() = running?.let { (TrafficStats.getUidRxBytes(it.applicationInfo.uid) - it.rx).coerceAtLeast(0) } ?: 0L
         internal fun sent() = running?.let { (TrafficStats.getUidTxBytes(it.applicationInfo.uid) - it.tx).coerceAtLeast(0) } ?: 0L
 
         internal fun stop() {
-            if (session.stop()) running?.shutdown(false)
+            if (alwaysOn() != true && session.stop()) running?.shutdown(false)
         }
     }
 
@@ -39,8 +58,11 @@ class PorosVpnService : VpnService() {
     private var client: CoreRuntime.Client? = null
     @Volatile private var closing = false
     private var started = false
+    private var systemStart = false
     private var remote = false
     private var test = false
+    @Volatile private var effective: AppPolicy? = null
+    private var building: AppPolicy? = null
     private var rx = 0L
     private var tx = 0L
     private var monitor: TunnelMonitor? = null
@@ -52,7 +74,13 @@ class PorosVpnService : VpnService() {
             if (running == null) stopSelf()
             return START_NOT_STICKY
         }
-        if (running != null) return START_NOT_STICKY
+        if (running != null) {
+            running?.refreshNotification()
+            return if (!test && alwaysOn() == true) START_STICKY else START_NOT_STICKY
+        }
+        // Android 10 cannot report isAlwaysOn until the VPN owns an interface.
+        // System starts use the protected service action, sticky restarts a null intent.
+        systemStart = intent == null || intent.action == SERVICE_INTERFACE
         running = this
         try {
             val file = profile(this)
@@ -65,10 +93,13 @@ class PorosVpnService : VpnService() {
                 NotificationChannel(CHANNEL, getString(R.string.vpn_channel), NotificationManager.IMPORTANCE_LOW)
             )
             startForeground(NOTIFICATION, notification())
-            if (session.phase != VpnSession.Phase.STARTING) {
+            if (session.phase != VpnSession.Phase.STARTING && (test || !session.restore(
+                    systemStart, prepare(this) == null, getSystemService(UserManager::class.java).isUserUnlocked
+                ))) {
                 shutdown(false)
                 return START_NOT_STICKY
             }
+            policyError = false
             val core = CoreRuntime.shared.Client(File(noBackupFilesDir, "profile"))
             client = core
             core.info { info ->
@@ -80,8 +111,18 @@ class PorosVpnService : VpnService() {
                     } finally {
                         if (remote) check(file.delete())
                     }
+                    if (!test) {
+                        val apps = AppRouting(this)
+                        building = try {
+                            apps.checked(checkNotNull(apps.load()))
+                        } catch (e: Exception) {
+                            policyError = true
+                            throw e
+                        }
+                    }
                     started = NativeCore.startVpn(this, remote, data)
                     check(started && !closing)
+                    effective = building
                     true
                 } catch (error: Exception) {
                     if (!closing) android.util.Log.w("PorosVPN", "Check failed: native=$started, ${error.javaClass.simpleName}")
@@ -95,26 +136,67 @@ class PorosVpnService : VpnService() {
                         shutdown(true)
                         return@post
                     }
-                    try {
-                        monitor = TunnelMonitor(getSystemService(ConnectivityManager::class.java), session, remote,
-                            { canceled -> TunnelCheck.verify(this, remote, canceled) },
-                            {
-                                if (notified != session.phase) {
-                                    notified = session.phase
-                                    notifications.notify(NOTIFICATION, notification())
-                                }
-                            })
-                        monitor?.start()
-                    } catch (_: RuntimeException) {
-                        shutdown(true)
-                    }
+                    startMonitor()
                 }
             }
         } catch (error: RuntimeException) {
             android.util.Log.w("PorosVPN", "Service failed: ${error.javaClass.simpleName}")
             shutdown(true)
         }
-        return START_NOT_STICKY
+        return if (!test && !closing && systemStart) START_STICKY else START_NOT_STICKY
+    }
+
+    private var notifiedAlwaysOn = false
+
+    private fun refreshNotification() {
+        if (!closing && (notified != session.phase || notifiedAlwaysOn != isAlwaysOn)) {
+            notified = session.phase
+            notifiedAlwaysOn = isAlwaysOn
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+        }
+    }
+
+    private fun startMonitor() {
+        try {
+            monitor = TunnelMonitor(getSystemService(ConnectivityManager::class.java), session, remote,
+                { canceled -> TunnelCheck.verify(this, remote, canceled) }, ::refreshNotification)
+            monitor?.start()
+        } catch (_: RuntimeException) {
+            shutdown(true)
+        }
+    }
+
+    private fun replacePolicy(next: AppPolicy, reply: (String) -> Unit) {
+        val core = client
+        val previous = effective
+        if (core == null || previous == null || closing || !session.reconfigure()) return reply("busy")
+        monitor?.close()
+        monitor = null
+        refreshNotification()
+        // Keep the foreground owner and serialize replacement with revocation and stop.
+        core.run({
+            val apps = AppRouting(this)
+            fun start(policy: AppPolicy) {
+                if (started) NativeCore.stopVpn()
+                started = false
+                effective = null
+                check(!closing)
+                building = apps.checked(policy)
+                started = NativeCore.startVpn(this, true, "")
+                check(started && !closing)
+                effective = policy
+            }
+            val result = previous.replaceWith(next, { apps.checked(it) }, ::start, apps::save)
+            if (result == "restore_failed" && !closing) policyError = true
+            result
+        }) { error ->
+            main.post {
+                if (!closing) {
+                    if (started && effective != null) startMonitor() else shutdown(true)
+                }
+                reply(if (closing && error.isEmpty()) "restore_failed" else error)
+            }
+        }
     }
 
     // Only fixtures are restricted to Poros. detachFd transfers ownership to Go
@@ -129,7 +211,11 @@ class PorosVpnService : VpnService() {
             .addRoute("0.0.0.0", 0)
             .addRoute("::", 0)
             .addDnsServer(if (remote) "1.1.1.1" else "192.0.2.53")
-            .apply { if (test) addAllowedApplication(packageName) }
+            .apply {
+                if (test) addAllowedApplication(packageName)
+                else checkNotNull(building).apply(packageName,
+                    { addAllowedApplication(it) }, { addDisallowedApplication(it) })
+            }
             .establish()?.use { it.detachFd() } ?: -1
     }
 
@@ -155,7 +241,9 @@ class PorosVpnService : VpnService() {
                     setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 }
             }
-            .addAction(Notification.Action.Builder(null, getString(R.string.vpn_stop), stop).build())
+            .apply {
+                if (alwaysOn() != true) addAction(Notification.Action.Builder(null, getString(R.string.vpn_stop), stop).build())
+            }
             .build()
     }
 

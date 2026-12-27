@@ -27,6 +27,18 @@ internal class VpnSession {
         return granted
     }
 
+    fun restore(systemStart: Boolean, prepared: Boolean, unlocked: Boolean): Boolean {
+        return systemStart && prepared && unlocked && request() && authorize(true)
+    }
+
+    fun reconfigure(): Boolean {
+        if (phase != Phase.ON && phase != Phase.OFFLINE && phase != Phase.RETRYING) return false
+        phase = Phase.STARTING
+        since = null
+        retryDelay = 1000L
+        return true
+    }
+
     fun connected(now: Long): Boolean {
         if (!active || phase == Phase.ON) return false
         if (since == null) since = now

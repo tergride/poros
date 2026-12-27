@@ -38,16 +38,28 @@ export interface Preview {
   backup?: BackupInfo
 }
 export type VpnPhase = 'ON' | 'OFF' | 'DENIED' | 'PERMISSION' | 'STARTING' | 'STOPPING' | 'OFFLINE' | 'RETRYING' | 'FAILED'
+export type AppMode = 'all' | 'only' | 'except'
+export interface AppList {
+  apps: { id: string, name: string }[]
+  mode: AppMode
+  packages: string[]
+  invalid: boolean
+}
 export interface VpnState {
   phase: VpnPhase
   seconds: number
   rx: number
   tx: number
-  lockdown: boolean
+  alwaysOn: boolean | null
+  lockdown: boolean | null
+  mode: AppMode | 'unknown'
+  count: number
+  policyError: boolean
 }
 
 type Request =
-  | { action: 'library' | 'discard' | 'paste' }
+  | { action: 'library' | 'discard' | 'paste' | 'applications' | 'vpnSettings' }
+  | { action: 'applyApps', mode: AppMode, packages: string[], reconnect: boolean, blockConfirmed: boolean }
   | { action: 'open', kind: 'text' | 'backup' | 'qr', password?: string, name?: string }
   | { action: 'preview', kind: 'text' | 'update', text?: string, name?: string, id?: string }
   | { action: 'backup', password: string }

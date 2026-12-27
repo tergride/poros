@@ -11,7 +11,7 @@ import type { Library } from './client'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 afterEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   history.replaceState(null, '')
 })
 
@@ -67,6 +67,68 @@ it('switches servers only after confirmation and stopping the active tunnel', as
       { method: 'vpn.start', params: null }, { method: 'vpn.state', params: null },
     ])
     expect(view.get('.choice').text()).toContain('Blue')
+  } finally { view.unmount() }
+})
+
+it('cannot save a missing or empty allowlist and requires a separate lockdown confirmation', async () => {
+  const active = { phase: 'ON', mode: 'only', count: 1, alwaysOn: true, lockdown: true }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce(active).mockResolvedValueOnce({
+      mode: 'only', packages: ['app.gone'], apps: [{ name: 'Maps', id: 'app.maps' }], invalid: false,
+    }).mockResolvedValueOnce({}).mockResolvedValueOnce(active)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    expect(view.get('.home .secondary').text()).toContain(ru.daily.vpnSettings)
+    expect(view.text()).not.toContain(ru.android.disconnect)
+    await view.get('.home .card .row:last-child').trigger('click')
+    await flushPromises()
+    const done = () => view.get('.app-picker .primary')
+    expect(done().attributes('disabled')).toBeDefined()
+    await view.get('.app-picker .row.warn').trigger('click')
+    expect(done().attributes('disabled')).toBeDefined()
+    await view.get('.app-picker input[type=checkbox]').setValue(true)
+    expect(done().attributes('disabled')).toBeUndefined()
+    await done().trigger('click')
+    expect(view.text()).toContain(ru.daily.confirmBlock)
+    expect(done().attributes('disabled')).toBeDefined()
+    expect(request).toHaveBeenCalledTimes(4)
+    await view.get('.app-picker input[type=checkbox]').setValue(true)
+    await done().trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(5, 'core_call', { method: 'mobile.call', params: {
+      action: 'applyApps', mode: 'only', packages: ['app.maps'], reconnect: true, blockConfirmed: true,
+    } })
+  } finally { view.unmount() }
+})
+
+it('keeps the active tunnel when an unchanged selection is confirmed', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: 'ON', mode: 'only', count: 1 }).mockResolvedValueOnce({
+      apps: [{ name: 'Maps', id: 'app.maps' }], mode: 'only', packages: ['app.maps'], invalid: false,
+    })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.home .card .row:last-child').trigger('click')
+    await flushPromises()
+    await view.get('.app-picker .primary').trigger('click')
+    await flushPromises()
+    expect(view.find('.app-picker').exists()).toBe(false)
+    expect(request).toHaveBeenCalledTimes(4)
+  } finally { view.unmount() }
+})
+
+it('shows unknown system state while stopped and opens Android settings on request', async () => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: 'OFF', alwaysOn: null, lockdown: null }).mockResolvedValueOnce({})
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.shield').trigger('click')
+    expect(view.findAll('.sheet .end').map(label => label.text())).toEqual([ru.daily.unknown, ru.daily.unknown])
+    await view.get('.sheet .primary').trigger('click')
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'vpnSettings' } })
   } finally { view.unmount() }
 })
 

@@ -21,8 +21,12 @@ for (const language of ['ru', 'en']) {
           presets: ['all', 'hardened'].map(id => ({ id, name: id, builtin: true })),
           server: 'test', preset: 'all',
         }
-        const invoke = (_: string, args: { method: string }) => {
-          if (args.method === 'vpn.state') return Promise.resolve({ phase: 'OFF', checkMode: false })
+        const invoke = (_: string, args: { method: string, params?: { action: string } }) => {
+          if (args.method === 'vpn.state') return Promise.resolve({ phase: 'OFF', checkMode: false, mode: 'all' })
+          if (args.params?.action === 'applications') return Promise.resolve({
+            mode: 'all', packages: [], invalid: false,
+            apps: [{ name: sample, id: 'dev.test.long' }, { name: 'Maps', id: 'dev.test.maps' }],
+          })
           if (args.method === 'app.info') return Promise.resolve({ singBox: '1', xray: '2' })
           if (location.search === '?empty') return Promise.resolve({ ...library, groups: [], servers: [] })
           return Promise.resolve(library)
@@ -57,6 +61,18 @@ for (const language of ['ru', 'en']) {
           await page.getByRole('navigation').getByRole('button', { name }).click()
           await fits()
         }
+        await page.getByRole('button', { name: t.apps + ' ' + t.allApps }).click()
+        const dialog = page.getByRole('dialog')
+        await dialog.getByRole('button', { name: t.modes.only }).click()
+        await fits()
+        const done = dialog.getByRole('button', { name: t.done })
+        await expect(done).toBeDisabled()
+        await dialog.getByRole('searchbox').fill('maps')
+        await dialog.getByRole('checkbox').check({ timeout: 3500 })
+        await expect(done).toBeEnabled()
+        await expect(done).toBeInViewport()
+        await done.click()
+        await expect(dialog).toHaveCount(0)
       }
       expect(problems).toEqual([])
     })

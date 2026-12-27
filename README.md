@@ -142,7 +142,11 @@ script\test_windows_package.ps1
 
 The Android 10+ debug APK (`dev.tergride.poros.check`) previews HTTPS subscriptions, server links, files, and QR codes from images before saving them. You can refresh subscriptions manually, choose a server and routing preset, and create or restore password-protected Poros backups. Restoring replaces the current groups and servers. Compatible routing presets are optional. Desktop settings and OTP codes stay in the backup.
 
-The VPN covers all apps in the Android user profile. The selected preset determines which traffic goes through the server. Connections currently require a sing-box VLESS profile with verified TLS or REALITY. Automated fixtures are restricted to Poros. Poros checks example.com over the VPN when connecting and once a minute while connected. The on-demand IP and DNS check uses ipinfo.io. A successful response does not rule out leaks.
+By default, the VPN covers all apps in the Android user profile. In Apps you can include or exclude visible apps with a launcher. Changing this list reconnects the VPN. If a selected app disappears, fix the list before reconnecting. The selected preset determines which traffic goes through the server.
+
+Use Protection to open Android VPN settings and check always-on VPN and system lockdown while the tunnel is running. Apps outside the VPN may lose network access under lockdown. Without a confirmed block, traffic can go directly during a reconnect.
+
+Connections currently require a sing-box VLESS profile with verified TLS or REALITY. Automated fixtures are restricted to Poros. Poros checks example.com over the VPN when connecting and once a minute while connected. The on-demand IP and DNS check uses ipinfo.io. A successful response does not rule out leaks.
 
 After `npm ci`, set `JAVA_HOME` to JDK 21, `ANDROID_HOME` to an SDK with platform 37.0 and Build Tools 37.0.0, and `NDK_HOME` to NDK 28.2.13676358. Use PowerShell 7 with Go, Cargo, Node.js and the JDK on PATH.
 
