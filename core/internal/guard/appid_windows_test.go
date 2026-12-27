@@ -56,6 +56,16 @@ func TestPermitPorosByItsPathInLowerCase(t *testing.T) {
 	}
 }
 
+func TestInvalidAppIDCannotArmFilters(t *testing.T) {
+	var backend wfpBackend
+	var data [4]byte
+	for _, invalid := range []*fwpByteBlob{nil, {size: 4}, {size: 0, data: &data[0]}, {size: 2, data: &data[0]}, {size: 3, data: &data[0]}} {
+		if err := backend.armForApp(&config{}, nil, invalid); err == nil {
+			t.Fatal("accepted a missing or incomplete app ID")
+		}
+	}
+}
+
 func TestAppAndTunnelPermitsAreSeparate(t *testing.T) {
 	copyID := func() *fwpByteBlob {
 		t.Helper()

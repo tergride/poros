@@ -160,14 +160,24 @@ func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
 		return err
 	}
 	defer fwpmFreeMemory0(unsafe.Pointer(&appID))
+	return b.armForApp(cfg, events, appID)
+}
+
+// The caller owns the WFP application ID until the transaction completes.
+// The public guard configuration cannot select an executable.
+func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, appID *fwpByteBlob) error {
+	if appID == nil || appID.data == nil || appID.size < 4 || appID.size%2 != 0 {
+		return fmt.Errorf("invalid WFP application ID")
+	}
 	var tuns []tunAdapter
 	b.tunName = cfg.TunName
 	if b.tunName != "" {
+		var err error
 		if tuns, err = findTuns(b.tunName); err != nil {
 			return err
 		}
 	}
-	if err = b.arm(cfg, tuns, appID); err != nil {
+	if err := b.arm(cfg, tuns, appID); err != nil {
 		return err
 	}
 	if len(b.divertFilters) > 0 {
