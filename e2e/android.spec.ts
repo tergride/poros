@@ -54,7 +54,7 @@ for (const language of ['ru', 'en']) {
         await page.getByText(t.welcome).waitFor()
         await fits()
         await page.getByRole('button', { name: t.add }).click()
-        await page.getByRole('button', { name: t.text }).click()
+        await page.getByRole('button', { name: t.subscription, exact: true }).click()
         await page.setViewportSize({ width, height: Math.max(260, height - 315) })
         await page.locator('textarea').fill('sample')
         await page.getByRole('button', { name: t.review }).scrollIntoViewIfNeeded()

@@ -45,7 +45,7 @@ export type PresetResult =
   | { problem: { action: RouteAction, line: number, reason: string } }
 export interface Preview {
   token: string
-  kind: 'text' | 'subscription' | 'update' | 'backup'
+  kind: 'text' | 'subscription' | 'update' | 'backup' | 'link' | 'subscriptionLink'
   count: number
   name: string
   names: string[]
@@ -69,6 +69,7 @@ export interface AppList {
 }
 export interface VpnState {
   phase: VpnPhase
+  pendingImport?: string
   seconds: number
   rx: number
   tx: number
@@ -83,9 +84,12 @@ type Request =
   | { action: 'library' | 'discard' | 'paste' | 'applications' | 'vpnSettings' | 'journal' | 'clearJournal' }
   | { action: 'applyApps', mode: AppMode, packages: string[], reconnect: boolean, blockConfirmed: boolean }
   | { action: 'open', kind: 'text' | 'backup' | 'qr', password?: string, name?: string }
-  | { action: 'preview', kind: 'text' | 'update', text?: string, name?: string, id?: string }
+  | { action: 'preview', kind: 'server' | 'subscription', text: string, name: string }
+  | { action: 'preview', kind: 'update', id: string }
+  | { action: 'resolveLink', kind: 'server' | 'subscription', token: string }
   | { action: 'backup', password: string }
   | { action: 'confirm', token: string, routing: boolean }
+  | { action: 'reviewShare' | 'discardShare', token: string }
   | { action: 'preset' | 'removePreset', id: string }
   | { action: 'savePreset', edit: PresetEdit }
   | { action: 'select', id?: string, preset?: string }

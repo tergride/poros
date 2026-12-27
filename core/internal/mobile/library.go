@@ -90,6 +90,13 @@ func (h *Host) call(ctx context.Context, r request) (any, error) {
 		}
 		h.preview = p
 		return p, nil
+	case "resolveLink":
+		p, err := h.preview.ResolveLink(ctx, r.Token, r.Kind)
+		if err != nil {
+			return nil, err
+		}
+		h.preview = p
+		return p, nil
 	case "discard":
 		h.preview = nil
 	case "confirm":

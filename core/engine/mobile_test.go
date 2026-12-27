@@ -25,6 +25,77 @@ func TestMobileSubscriptionRedirect(t *testing.T) {
 	}
 }
 
+func TestMobileLinkChoice(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		fmt.Fprint(w, vless("edge.example", "Chosen"))
+	}))
+	defer server.Close()
+	e.client = server.Client()
+	link := server.URL + "/private-token"
+	for _, test := range []struct {
+		kind, input string
+		count       int
+	}{
+		{"server", server.URL, 1},
+		{"text", strings.Replace(server.URL, "://", "://user:pass@", 1), 1},
+		{"text", server.URL + "\nhttp://127.0.0.1:8080", 2},
+	} {
+		p, err := e.PreviewMobile(t.Context(), test.kind, test.input, "", "", "")
+		if err != nil || p.Kind != "text" || p.Count != test.count || requests.Load() != 0 {
+			t.Fatal("proxy import must stay local", err)
+		}
+	}
+	choice := func(input, kind string) *MobilePreview {
+		t.Helper()
+		p, err := e.PreviewMobile(t.Context(), "text", input, "", "", "")
+		if err != nil || p.Kind != kind || p.Confirm(p.Token, false) == nil {
+			t.Fatal("expected an unconfirmed link", err)
+		}
+		raw, _ := json.Marshal(p)
+		if strings.Contains(string(raw), "private-token") || strings.Contains(string(raw), server.URL) {
+			t.Fatal("exposed link to WebView")
+		}
+		return p
+	}
+	p := choice(server.URL, "link")
+	if _, err := p.ResolveLink(t.Context(), "wrong", "subscription"); err == nil {
+		t.Fatal("accepted wrong token")
+	}
+	proxy, err := p.ResolveLink(t.Context(), p.Token, "server")
+	if err != nil || proxy.Count != 1 || proxy.Kind != "text" {
+		t.Fatal("did not preview proxy")
+	}
+	if _, err := p.ResolveLink(t.Context(), p.Token, "subscription"); err == nil {
+		t.Fatal("reused link token")
+	}
+	p = choice("poros://addsub/"+link, "subscriptionLink")
+	if _, err := p.ResolveLink(t.Context(), p.Token, "server"); err == nil {
+		t.Fatal("an explicit subscription is not a proxy")
+	}
+	p = choice("http://127.0.0.1:8080", "link")
+	if _, err := p.ResolveLink(t.Context(), p.Token, "subscription"); err == nil {
+		t.Fatal("accepted HTTP subscription")
+	}
+	if retry, err := p.ResolveLink(t.Context(), p.Token, "server"); err != nil || retry.Count != 1 {
+		t.Fatal("could not correct the choice after a rejected download")
+	}
+	p = choice(link, "link")
+	if requests.Load() != 0 {
+		t.Fatal("fetched a subscription before consent")
+	}
+	sub, err := p.ResolveLink(t.Context(), p.Token, "subscription")
+	if err != nil || sub.Kind != "subscription" || sub.Count != 1 || requests.Load() != 1 {
+		t.Fatal("expected one download", err)
+	}
+	lib, err := e.MobileLibrary()
+	if err != nil || len(lib.Groups) != 0 {
+		t.Fatal("a preview must not save a group")
+	}
+}
+
 func TestMobileReviewedSubscription(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	var requests atomic.Int32
@@ -34,7 +105,7 @@ func TestMobileReviewedSubscription(t *testing.T) {
 	defer server.Close()
 	e.client = server.Client()
 	link := server.URL + "/secret-token"
-	preview, err := e.PreviewMobile(t.Context(), "text", link, "Test", "", "")
+	preview, err := e.PreviewMobile(t.Context(), "subscription", link, "Test", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -63,6 +63,57 @@ it('keeps the mode across views and reads or clears VPN events only on demand', 
   }
 })
 
+it.each(['subscription', 'server'] as const)('uses the chosen %s action for the same HTTPS address', async kind => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce({ kind: 'text', count: 1, names: ['Sample'], token: 'new', skipped: 0, duplicates: 0 })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    await view.findAll('.sheet .row').find(button => button.text() === ru.daily[kind])!.trigger('click')
+    expect(view.get('.sheet').text()).toContain(kind === 'server' ? ru.daily.localPreview : ru.daily.fetch)
+    const text = 'https://proxy.example:8443'
+    await view.get('textarea').setValue(text)
+    expect(request).toHaveBeenCalledTimes(3)
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'preview', kind, name: '', text } })
+    expect(view.get('.sheet').text()).toContain('Sample')
+  } finally { view.unmount() }
+})
+
+it.each(['dismiss', 'preview', 'locked'])('requires consent before handling a shared link (%s)', async action => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: action === 'locked' ? 'ON' : 'OFF', pendingImport: 'external' })
+    .mockResolvedValueOnce({ kind: 'link', token: 'choice', count: 0, names: [] })
+    .mockResolvedValueOnce({ kind: 'text', token: 'preview', count: 1, names: ['Local'] })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain(ru.daily.incoming)
+    expect(request).toHaveBeenCalledTimes(3)
+    if (action !== 'preview') {
+      if (action === 'locked') expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+      await view.get('.sheet .plain').trigger('click')
+      await flushPromises()
+      expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'discardShare', token: 'external' } })
+      expect(view.find('.sheet').exists()).toBe(false)
+      return
+    }
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'reviewShare', token: 'external' } })
+    expect(view.get('.sheet').text()).toContain(ru.daily.chooseLink)
+    await view.get('.sheet .row:last-child').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'resolveLink', kind: 'server', token: 'choice' } })
+    expect(view.get('.sheet').text()).toContain('Local')
+    expect(request).toHaveBeenCalledTimes(5)
+  } finally { view.unmount() }
+})
+
 it('intersects favorite servers with search by name, group or protocol', () => {
   const ids = new Set(['Amber'])
   expect(filterGroups(library, 'blue', ids, true)).toEqual([])

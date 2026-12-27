@@ -1,6 +1,8 @@
 package dev.tergride.poros.mobile
 
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.util.AtomicFile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,12 +12,37 @@ import java.util.concurrent.TimeUnit
 import java.util.UUID
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeCoreTest {
+    @Test
+    fun receivedTextStaysBoundToOnePendingRequest() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            fun share(text: String) = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+            val first = checkNotNull(SharedImport.offer(share("socks5://host:123")))
+            for (bad in listOf(
+                share("  "), share("x\u0000y"), share("я".repeat(66000)),
+                share("link").setType("text/html"),
+                share("link").putExtra(Intent.EXTRA_STREAM, Uri.parse("content://other/file")),
+                share("link").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY),
+                Intent(Intent.ACTION_VIEW, Uri.parse("poros://addsub.evil/example")),
+                Intent(Intent.ACTION_VIEW, Uri.parse("poros://route/invalid")),
+                Intent(Intent.ACTION_VIEW, Uri.parse("poros://addsub/")),
+            )) assertNull(SharedImport.offer(bad))
+            assertEquals(first, SharedImport.id())
+            val link = "poros://addsub/https://example.invalid/test"
+            val second = checkNotNull(SharedImport.offer(Intent(Intent.ACTION_VIEW, Uri.parse(link))))
+            assertNull(SharedImport.take(first))
+            assertEquals(link, SharedImport.take(second))
+            assertNull(SharedImport.take(second))
+            assertNull(SharedImport.id())
+        }
+    }
+
     @Test
     fun localAppSelectionSurvivesReopeningAndRejectsUnreadableData() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext

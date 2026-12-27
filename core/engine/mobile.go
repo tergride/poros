@@ -49,6 +49,23 @@ type MobilePreview struct {
 	Routing     bool        `json:"routing"`
 	expires     time.Time
 	apply       func(bool) error
+	resolve     func(context.Context, string) (*MobilePreview, error)
+}
+
+// Files, QR images and shared text can contain an ambiguous HTTPS link.
+// The WebView chooses the operation by token without seeing the address.
+func (p *MobilePreview) ResolveLink(ctx context.Context, token, kind string) (*MobilePreview, error) {
+	if p == nil || p.resolve == nil || p.Token != token || time.Now().After(p.expires) {
+		return nil, jsonrpc.Failed("preview_expired", "expired link")
+	}
+	if kind != "subscription" && (kind != "server" || p.Kind != "link") {
+		return nil, jsonrpc.Failed(ReasonInvalidValue, "invalid link type")
+	}
+	preview, err := p.resolve(ctx, kind)
+	if err == nil {
+		p.resolve = nil
+	}
+	return preview, err
 }
 
 func (p *MobilePreview) Confirm(token string, routing bool) error {
@@ -73,6 +90,35 @@ func mobileServerCompatible(r serverRecord, g GroupSettings) bool {
 
 func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, id string) (*MobilePreview, error) {
 	p := &MobilePreview{Token: newID(), Kind: kind, Names: []string{}}
+	text = strings.TrimSpace(text)
+	if kind == "text" || kind == "subscription" {
+		lower := strings.ToLower(text)
+		wrapped := strings.HasPrefix(lower, "poros://addsub/") || strings.HasPrefix(lower, "throne://addsub/")
+		if wrapped {
+			link, err := e.ParseLink(OutsideLink{Link: text})
+			if err != nil {
+				return nil, err
+			}
+			text = link.URL
+			if strings.TrimSpace(name) == "" {
+				name = link.Name
+			}
+		}
+		if kind == "text" && !strings.ContainsAny(text, "\r\n") {
+			u, err := url.Parse(text)
+			if wrapped || err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.User == nil && u.Host != "" {
+				p.Kind = "link"
+				if wrapped {
+					p.Kind = "subscriptionLink"
+				}
+				p.expires = time.Now().Add(5 * time.Minute)
+				p.resolve = func(ctx context.Context, choice string) (*MobilePreview, error) {
+					return e.PreviewMobile(ctx, choice, text, name, "", "")
+				}
+				return p, nil
+			}
+		}
+	}
 	known := map[string]bool{}
 	store, err := e.groups()
 	if err != nil {
@@ -159,23 +205,6 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 		now := e.now().UnixMilli()
 		rec := groupRecord{ID: newID(), Kind: GroupManual, Name: strings.TrimSpace(name), AddedAt: now}
 		var rows []serverRecord
-		text = strings.TrimSpace(text)
-		if kind == "text" {
-			lower := strings.ToLower(text)
-			if strings.HasPrefix(lower, "poros://addsub/") || strings.HasPrefix(lower, "throne://addsub/") {
-				link, err := e.ParseLink(OutsideLink{Link: text})
-				if err != nil {
-					return nil, err
-				}
-				text = link.URL
-				if rec.Name == "" {
-					rec.Name = link.Name
-				}
-				kind = "subscription"
-			} else if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
-				kind = "subscription"
-			}
-		}
 		switch kind {
 		case "subscription", "update":
 			var old []serverRecord
@@ -210,11 +239,12 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 				return nil, failure.rpc()
 			}
 			rows, _ = e.applySubscription(&rec, doc, info, old, now)
-		case "text":
+		case "text", "server":
 			doc, err := profile.ParseDocument([]byte(text))
 			if err != nil || len(doc.Profiles) == 0 {
 				return nil, jsonrpc.Failed(ReasonNoServers, "no servers")
 			}
+			kind = "text"
 			if rec.Name == "" {
 				rec.Name = "Poros"
 			}

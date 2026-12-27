@@ -32,7 +32,7 @@ class SubscriptionTest {
             val ready = ArrayBlockingQueue<String>(1)
             client.info { ready.offer(it) }
             check(JSONObject(checkNotNull(ready.poll(15, TimeUnit.SECONDS))).has("singBox"))
-            val preview = call("preview", JSONObject().put("kind", "text").put("text", link))
+            val preview = call("preview", JSONObject().put("kind", "subscription").put("text", link))
             check(preview.getInt("count") > 0 && call("library").getJSONArray("groups").length() == 0)
             call("confirm", JSONObject().put("token", preview.getString("token")))
             val id = call("library").getJSONArray("groups").getJSONObject(0).getString("id")

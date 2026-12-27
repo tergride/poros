@@ -22,8 +22,8 @@ const tabs = [
   { id: 'routes', icon: Layers }, { id: 'more', icon: SlidersHorizontal },
 ] as const
 type Tab = typeof tabs[number]['id']
-type Panel = 'add' | 'text' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection'
-  | 'apps' | 'editRoutes' | 'deletePreset' | 'journal' | 'stats' | ''
+type Panel = 'add' | 'subscription' | 'server' | 'linkType' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection'
+  | 'apps' | 'editRoutes' | 'deletePreset' | 'journal' | 'stats' | 'incoming' | ''
 const tab = ref<Tab>('home')
 const panel = ref<Panel>('')
 const library = ref<Library>()
@@ -32,6 +32,8 @@ const vpn = ref<VpnState>()
 const advanced = ref(false)
 const events = ref<VpnEvent[]>([])
 const preview = ref<Preview>()
+const incoming = ref('')
+const shareCurrent = computed(() => incoming.value === vpn.value?.pendingImport)
 const routing = ref(false)
 const text = ref('')
 const name = ref('')
@@ -163,12 +165,15 @@ function back() {
   if (!busy.value) panel.value = ''
 }
 watch(panel, (next, previous) => {
+  if (previous === 'incoming' && next !== 'review' && next !== 'linkType') {
+    void mobile({ action: 'discardShare', token: incoming.value }).catch(() => {})
+  }
   if (next !== 'journal') events.value = []
   if (next !== 'apps') appList.value = undefined
   if (next !== 'editRoutes' && next !== 'deletePreset') draft.value = undefined
   password.value = ''
-  if (next !== 'text') text.value = name.value = ''
-  if (previous === 'review') {
+  if (next !== 'server' && next !== 'subscription') text.value = name.value = ''
+  if (previous === 'review' || (previous === 'linkType' && next !== 'review')) {
     if (preview.value) void mobile({ action: 'discard' }).catch(() => {})
     preview.value = undefined
   }
@@ -255,7 +260,7 @@ function review(request: Parameters<typeof mobile>[0]) {
   if (active.value || waiting.value) { problem.value = t('daily.errors.disconnect_first'); return }
   return run(async () => {
     preview.value = await mobile<Preview>(request)
-    show('review')
+    show(preview.value.kind === 'link' || preview.value.kind === 'subscriptionLink' ? 'linkType' : 'review')
   })
 }
 function paste() {
@@ -361,6 +366,12 @@ function switchTo() {
   })
 }
 const testing = ref(false)
+watch([vpn, busy, testing], () => {
+  const token = vpn.value?.pendingImport
+  if (!token || token === incoming.value || !library.value || panel.value || busy.value || testing.value || document.hidden) return
+  incoming.value = token
+  show('incoming')
+})
 const tcpServers = computed(() => groups.value.flatMap(g => g.items).filter(s => s.supported && s.tcpLatency))
 let batch = 0
 async function testLatency() {
@@ -588,18 +599,36 @@ onUnmounted(() => {
         <header><h2 id="sheetTitle">{{ t('daily.' + panel) }}</h2><button class="icon" :aria-label="t('daily.close')" :disabled="busy" @click="close"><X /></button></header>
         <template v-if="panel === 'add'">
           <div class="card">
-            <button class="row" @click="show('text')"><Link />{{ t('daily.text') }}<ChevronRight class="end" /></button>
+            <button class="row" @click="show('subscription')"><Link />{{ t('daily.subscription') }}<ChevronRight class="end" /></button>
+            <button class="row" @click="show('server')"><Server />{{ t('daily.server') }}<ChevronRight class="end" /></button>
             <button class="row" :disabled="busy" @click="review({ action: 'open', kind: 'qr' })"><QrCode />{{ t('daily.qr') }}<ChevronRight class="end" /></button>
             <button class="row" :disabled="busy" @click="review({ action: 'open', kind: 'text', name: t('daily.file') })"><File />{{ t('daily.file') }}<ChevronRight class="end" /></button>
             <button class="row" @click="show('restore')"><DatabaseBackup />{{ t('daily.restore') }}<ChevronRight class="end" /></button>
           </div>
         </template>
-        <template v-else-if="panel === 'text'">
-          <label>{{ t('daily.group') }}<input v-model="name" maxlength="96" :disabled="busy" autocomplete="off" /></label>
-          <label>{{ t('daily.input') }}<textarea v-model="text" rows="4" :disabled="busy" autocapitalize="off" autocomplete="off" :spellcheck="false" /></label>
-          <button class="plain" :disabled="busy" @click="paste"><ClipboardPaste />{{ t('daily.paste') }}</button>
+        <template v-else-if="panel === 'incoming'">
+          <p>{{ t('daily.incomingHint') }}</p>
           <p>{{ t('daily.fetch') }}</p>
-          <button class="primary" :disabled="busy || !text.trim()" @click="review({ action:'preview', kind:'text', text, name })">{{ t('daily.review') }}</button>
+          <p v-if="!shareCurrent && !busy && !problem" class="warn">{{ t('daily.errors.share_expired') }}</p>
+          <p v-else-if="active || waiting" class="warn">{{ t('daily.errors.disconnect_first') }}</p>
+          <button class="primary" :disabled="locked || !shareCurrent" @click="review({ action: 'reviewShare', token: incoming })">{{ t('daily.review') }}</button>
+        </template>
+        <template v-else-if="panel === 'linkType' && preview">
+          <p v-if="preview.kind === 'link'">{{ t('daily.chooseLink') }}</p>
+          <p>{{ t('daily.fetch') }}</p>
+          <div class="card">
+            <button class="row" :disabled="locked" @click="review({ action: 'resolveLink', kind: 'subscription', token: preview.token })"><Link />{{ t('daily.subscription') }}<ChevronRight class="end" /></button>
+            <button v-if="preview.kind === 'link'" class="row" :disabled="locked" @click="review({ action: 'resolveLink', kind: 'server', token: preview.token })">
+              <Server /><span>{{ t('daily.server') }}<small>{{ t('daily.localPreview') }}</small></span><ChevronRight class="end" />
+            </button>
+          </div>
+        </template>
+        <template v-else-if="panel === 'subscription' || panel === 'server'">
+          <label>{{ t('daily.group') }}<input v-model="name" maxlength="96" :disabled="busy" autocomplete="off" /></label>
+          <label>{{ t(panel === 'subscription' ? 'daily.subscriptionInput' : 'daily.serverInput') }}<textarea v-model="text" rows="4" :disabled="busy" autocapitalize="off" autocomplete="off" :spellcheck="false" /></label>
+          <button class="plain" :disabled="busy" @click="paste"><ClipboardPaste />{{ t('daily.paste') }}</button>
+          <p>{{ t(panel === 'subscription' ? 'daily.fetch' : 'daily.localPreview') }}</p>
+          <button class="primary" :disabled="locked || !text.trim()" @click="review({ action:'preview', kind: panel, text, name })">{{ t('daily.review') }}</button>
         </template>
         <template v-else-if="panel === 'review' && preview">
           <strong>{{ preview.name || t('daily.restore') }}</strong>

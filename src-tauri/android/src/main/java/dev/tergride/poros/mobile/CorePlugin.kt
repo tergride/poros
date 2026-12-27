@@ -160,6 +160,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 put("available", PorosVpnService.profile(app).isFile)
                 put("remote", PorosVpnService.isRemote(app))
                 put("checkMode", PorosVpnService.checkMode(app))
+                put("pendingImport", SharedImport.id())
                 put("rx", PorosVpnService.received())
                 put("tx", PorosVpnService.sent())
                 put("alwaysOn", PorosVpnService.alwaysOn() ?: JSONObject.NULL)
@@ -252,8 +253,30 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         main.post {
             val action = request.optString("action")
             val owner = current as? AppCompatActivity
+            if (action == "discardShare") {
+                SharedImport.take(request.optString("token"))
+                invoke.resolve()
+                return@post
+            }
             if (owner == null || document != null || pending.get()) {
                 invoke.reject("busy")
+                return@post
+            }
+            if (action == "reviewShare") {
+                if (!owner.hasWindowFocus()) {
+                    invoke.reject("unavailable")
+                    return@post
+                }
+                if (vpn.phase !in setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)) {
+                    invoke.resolve(JSObject().apply { put("error", "disconnect_first") })
+                    return@post
+                }
+                val value = SharedImport.take(request.optString("token"))
+                if (value == null) {
+                    invoke.resolve(JSObject().apply { put("error", "share_expired") })
+                    return@post
+                }
+                runRequest(invoke, JSONObject().put("action", "preview").put("kind", "text").put("text", value), null)
                 return@post
             }
             if (action == "journal" || action == "clearJournal") {

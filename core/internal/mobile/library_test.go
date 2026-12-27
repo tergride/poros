@@ -16,6 +16,45 @@ import (
 	"PorosCore/internal/qr"
 )
 
+func TestMobileSharedLinkToken(t *testing.T) {
+	var host Host
+	defer host.Close()
+	if _, err := host.Info(t.TempDir(), new(testKeys)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(r request) (p struct {
+		Token string `json:"token"`
+		Kind  string `json:"kind"`
+		Count int    `json:"count"`
+		Error string `json:"error"`
+	}) {
+		t.Helper()
+		data, _ := json.Marshal(r)
+		raw := host.Call(data)
+		if err := json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	input := request{Action: "preview", Kind: "text", Text: "https://127.0.0.1:8443"}
+	link := send(input)
+	if link.Kind != "link" || link.Token == "" {
+		t.Fatal("missing choice")
+	}
+	send(request{Action: "discard"})
+	if send(request{Action: "resolveLink", Kind: "server", Token: link.Token}).Error != "preview_expired" {
+		t.Fatal("resolved discarded link")
+	}
+	link = send(input)
+	preview := send(request{Action: "resolveLink", Kind: "server", Token: link.Token})
+	if preview.Kind != "text" || preview.Count != 1 || preview.Token == "" || preview.Token == link.Token {
+		t.Fatal("expected a fresh confirmation")
+	}
+	if send(request{Action: "confirm", Token: link.Token}).Error != "preview_expired" {
+		t.Fatal("link choice saved without preview")
+	}
+}
+
 func TestMobilePresetBridge(t *testing.T) {
 	var host Host
 	defer host.Close()
