@@ -36,6 +36,10 @@ type latencyTest struct {
 	network atomic.Uint64
 	mu      sync.Mutex
 	results map[string]int
+	// A running connection still uses the previous profile until it is restarted. Guarded by conn.mu.
+	changedSerial uint64
+	// A manual reset also discards a periodic measurement already in flight.
+	pingEpoch uint64
 }
 
 // Kinds of tests: a newer test of a kind replaces one that runs.
@@ -51,28 +55,47 @@ type testRuns struct {
 	mu      sync.Mutex
 	current [testKinds]context.Context
 	cancel  [testKinds]context.CancelFunc
-	running sync.WaitGroup
+	// A nil map during a run discards the entire snapshot after restoring profiles.
+	ignored [testKinds]map[string]bool
+	running *sync.WaitGroup
+	stopMu  sync.Mutex
+	closed  bool
 }
 
 // start cancels the test of the kind that runs and gives the context of the new one, which done ends.
 func (t *testRuns) start(kind int, budget time.Duration) (context.Context, func()) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed {
+		return nil, nil
+	}
 	if t.cancel[kind] != nil {
 		t.cancel[kind]()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	t.current[kind] = ctx
 	t.cancel[kind] = cancel
-	t.running.Add(1)
+	t.ignored[kind] = map[string]bool{}
+	if t.running == nil {
+		t.running = &sync.WaitGroup{}
+	}
+	running := t.running
+	running.Add(1)
 	return ctx, func() {
 		cancel()
-		t.running.Done()
+		t.mu.Lock()
+		if t.current[kind] == ctx {
+			t.current[kind], t.cancel[kind], t.ignored[kind] = nil, nil, nil
+		}
+		t.mu.Unlock()
+		running.Done()
 	}
 }
 
 // stopAll cancels every test and waits for them to end.
 func (t *testRuns) stopAll() {
+	t.stopMu.Lock()
+	defer t.stopMu.Unlock()
 	t.mu.Lock()
 	for _, cancel := range t.cancel {
 		if cancel != nil {
@@ -80,15 +103,23 @@ func (t *testRuns) stopAll() {
 		}
 	}
 	clear(t.current[:])
+	clear(t.cancel[:])
+	clear(t.ignored[:])
+	// A new request may start while canceled workers wind down. It belongs to
+	// the next batch, and must not extend or race this Wait.
+	running := t.running
+	t.running = nil
 	t.mu.Unlock()
-	t.running.Wait()
+	if running != nil {
+		running.Wait()
+	}
 }
 
-func (t *testRuns) publish(kind int, ctx context.Context, report func()) {
+func (t *testRuns) publish(kind int, ctx context.Context, report func(ignored map[string]bool)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.current[kind] == ctx {
-		report()
+		report(t.ignored[kind])
 	}
 }
 
@@ -101,10 +132,12 @@ func (e *Engine) latencyOf(id string) int {
 // TestServers measures the servers asked for in the background; a newer test replaces one that runs. Each result
 // comes with servers.tested.
 func (e *Engine) TestServers(query ServersQuery) (any, error) {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	return e.testServers(query, nil)
 }
 
-// testServers starts a test; onDone, unless nil, gets every result of a test that ran to its end.
+// The caller holds writeMu so no edit can fall between taking the snapshot and registering the run.
 func (e *Engine) testServers(query ServersQuery, onDone func(context.Context, map[string]int)) (any, error) {
 	servers, err := e.testServersOf(query)
 	if err != nil {
@@ -115,6 +148,9 @@ func (e *Engine) testServers(query ServersQuery, onDone func(context.Context, ma
 		return nil, err
 	}
 	ctx, done := e.tests.start(testLatency, latencyBudget)
+	if done == nil {
+		return nil, context.Canceled
+	}
 	go func() {
 		defer done()
 		servers, live := e.takeLive(servers)
@@ -135,8 +171,10 @@ type liveServer struct {
 
 // takeLive takes the server of the running connection out of the servers of a test.
 func (e *Engine) takeLive(servers []config.TestServer) ([]config.TestServer, *liveServer) {
+	e.conn.mu.Lock()
 	box := e.conn.box.Load()
-	state := e.ConnectionState()
+	state := e.conn.state
+	e.conn.mu.Unlock()
 	if box == nil || state.State != ConnectionRunning {
 		return servers, nil
 	}
@@ -145,6 +183,13 @@ func (e *Engine) takeLive(servers []config.TestServer) ([]config.TestServer, *li
 		return servers, nil
 	}
 	return slices.Delete(slices.Clone(servers), i, i+1), &liveServer{id: state.ServerID, box: box}
+}
+
+func (e *Engine) stillLive(live *liveServer) bool {
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	return e.conn.state.State == ConnectionRunning && e.conn.state.ServerID == live.id && e.conn.box.Load() == live.box &&
+		(e.latency.changedSerial == 0 || e.latency.changedSerial != e.conn.serial)
 }
 
 // testServersOf picks the servers of a query with what they connect with, as resolveServer gives it.
@@ -181,7 +226,12 @@ func (e *Engine) testServersOf(query ServersQuery) ([]config.TestServer, error) 
 func queryIDs(store *serverStore, query ServersQuery) []string {
 	var ids []string
 	if len(query.IDs) > 0 {
+		seen := make(map[string]bool)
 		for _, id := range query.IDs {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
 			if g, _ := store.locate(id); g >= 0 {
 				ids = append(ids, id)
 			}
@@ -367,7 +417,10 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 	// Delay failures until the network has been checked at the end. Publishing
 	// them sooner would let manual cleanup remove servers after a disconnect.
 	publish := func(id string, ms int) {
-		e.tests.publish(testLatency, ctx, func() {
+		e.tests.publish(testLatency, ctx, func(ignored map[string]bool) {
+			if ignored == nil || ignored[id] {
+				return
+			}
 			all[id] = ms
 			if ms <= 0 {
 				return
@@ -378,13 +431,15 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 			e.notify(EventServersTested, ServersTested{Results: []ServerLatency{{ServerID: id, Latency: ms}}})
 		})
 	}
-	if !offline && live != nil {
-		if ms, measured := e.latencyThrough(ctx, live.box); measured {
+	url, timeout, concurrency := e.latencyTest(settings)
+	// A malformed test address saved by an older version says nothing about the servers.
+	complete := validHTTPURL(url)
+	if complete && !offline && live != nil && e.stillLive(live) {
+		if ms, measured := e.latencyThrough(ctx, live.box, url, timeout); measured && e.stillLive(live) {
 			publish(live.id, ms)
 		}
 	}
-	complete := true
-	if len(servers) > 0 && ctx.Err() == nil && !unreliable() {
+	if complete && len(servers) > 0 && ctx.Err() == nil && !unreliable() {
 		in := e.testInput(ctx, servers, settings)
 		box, ok := openLatencyBox(ctx, in)
 		complete = ok && len(in.Servers) == len(servers)
@@ -393,7 +448,6 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 			publish(tag, -1)
 		}
 		if box.box != nil {
-			url, timeout, concurrency := e.latencyTest()
 			probe.BatchURLTestTo(ctx, box.box, box.tags, url, concurrency, false, timeout, func(result *probe.URLTestResult) {
 				ms := -1
 				if result.Error == nil {
@@ -404,7 +458,7 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 		}
 	}
 	var confirmed map[string]int
-	e.tests.publish(testLatency, ctx, func() {
+	e.tests.publish(testLatency, ctx, func(ignored map[string]bool) {
 		report := ServersTested{Done: true, Results: []ServerLatency{}}
 		switch {
 		case unreliable():
@@ -414,6 +468,12 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 		}
 		e.latency.mu.Lock()
 		for id, ms := range all {
+			if ignored == nil || ignored[id] {
+				if report.Reason == "" {
+					report.Reason = ReasonTestIncomplete
+				}
+				continue
+			}
 			if ms > 0 {
 				continue
 			}
@@ -437,9 +497,8 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 
 // latencyThrough measures the delay through the running connection, the way a delay test measures through each
 // server; names are found as for the rest of its traffic. measured is false when ctx ended first.
-func (e *Engine) latencyThrough(ctx context.Context, box *boxbox.Box) (latency int, measured bool) {
+func (e *Engine) latencyThrough(ctx context.Context, box *boxbox.Box, url string, timeout time.Duration) (latency int, measured bool) {
 	latency = -1
-	url, timeout, _ := e.latencyTest()
 	probe.BatchURLTestTo(probe.LiveInstance(ctx), box, []string{config.TagProxy}, url, 1, false, timeout, func(result *probe.URLTestResult) {
 		if result.Error == nil {
 			latency = max(1, int(result.Duration.Milliseconds()))
@@ -451,6 +510,7 @@ func (e *Engine) latencyThrough(ctx context.Context, box *boxbox.Box) (latency i
 // pingConnection keeps the delay of the server in use current: now and then it measures through the running
 // connection until ctx ends with the connection.
 func (e *Engine) pingConnection(ctx context.Context, box *boxbox.Box, serverID string) {
+	live := &liveServer{id: serverID, box: box}
 	timer := time.NewTimer(pingFirst)
 	defer timer.Stop()
 	for {
@@ -459,23 +519,44 @@ func (e *Engine) pingConnection(ctx context.Context, box *boxbox.Box, serverID s
 			return
 		case <-timer.C:
 		}
+		settings, err := e.Settings()
+		url, timeout, _ := e.latencyTest(settings)
+		if err != nil || !validHTTPURL(url) {
+			timer.Reset(pingInterval)
+			continue
+		}
 		generation := e.latency.network.Load()
 		offline := netmon.Offline()
-		latency, measured := e.latencyThrough(ctx, box)
-		if !measured {
+		e.latency.mu.Lock()
+		epoch := e.latency.pingEpoch
+		e.latency.mu.Unlock()
+		latency, measured := e.latencyThrough(ctx, box, url, timeout)
+		if !measured || !e.stillLive(live) {
 			return
 		}
 		if latency < 0 && (offline || netmon.Offline() || generation != e.latency.network.Load()) {
 			latency = 0
 		}
+		// Keep the event ordered with a concurrent edit or reset, just as a batch report is.
+		e.tests.mu.Lock()
 		e.latency.mu.Lock()
+		if epoch != e.latency.pingEpoch {
+			e.latency.mu.Unlock()
+			e.tests.mu.Unlock()
+			timer.Reset(pingInterval)
+			continue
+		}
 		e.latency.results[serverID] = latency
 		e.latency.mu.Unlock()
 		e.notify(EventServersTested, ServersTested{Results: []ServerLatency{{ServerID: serverID, Latency: latency}}})
+		e.tests.mu.Unlock()
 		timer.Reset(pingInterval)
 	}
 }
 
 func (e *Engine) closeLatencyTests() {
+	e.tests.mu.Lock()
+	e.tests.closed = true
+	e.tests.mu.Unlock()
 	e.tests.stopAll()
 }

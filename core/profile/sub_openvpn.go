@@ -47,6 +47,10 @@ func splitOpenVPNConfig(text []byte) ([]openVPNLine, error) {
 				block, body = nil, nil
 				continue
 			}
+			if block.args[0] == "<auth-user-pass>" {
+				// Leading and trailing spaces are part of the credentials.
+				line = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+			}
 			body = append(body, line)
 			continue
 		}
@@ -197,7 +201,9 @@ func readOpenVPNConfig(text []byte) (Profile, OpenVPNFiles, error) {
 			if err != nil {
 				return Profile{}, files, err
 			}
-			r, network := OpenVPNRemote{}, ""
+			var r OpenVPNRemote
+			var network string
+			var connectionPort int
 			for _, item := range sub {
 				switch item.args[0] {
 				case "remote":
@@ -208,9 +214,12 @@ func readOpenVPNConfig(text []byte) (Profile, OpenVPNFiles, error) {
 					}
 				case "port", "rport":
 					if len(item.args) > 1 {
-						r.Port, _ = strconv.Atoi(item.args[1])
+						connectionPort, _ = strconv.Atoi(item.args[1])
 					}
 				}
+			}
+			if r.Port == 0 {
+				r.Port = connectionPort
 			}
 			if r.Network == "" {
 				r.Network = network

@@ -15,6 +15,8 @@ const settingsPage = provideSettingsPage()
 // The question before leaving with changes not applied: the answer resolves the navigation it holds.
 const asking = ref<((go: boolean) => void) | null>(null)
 function ask(): Promise<boolean> | boolean {
+  asking.value?.(false)
+  asking.value = null
   if (!settingsPage.dirty) return true
   return new Promise((resolve) => (asking.value = resolve))
 }

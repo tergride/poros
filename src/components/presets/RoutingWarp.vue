@@ -64,13 +64,16 @@ const registering = ref(false)
 const failure = ref('')
 watch(termsOpen, () => (failure.value = ''))
 async function register(): Promise<void> {
+  if (registering.value) return
+  const requested = mode.value
+  const current = requested === WARPModeMASQUE ? masque : wireGuard
+  const before = current.value
   registering.value = true
   failure.value = ''
   try {
-    const saved = await core.core().call(MethodWARPRegister, { mode: mode.value })
-    // The kept device replaces what the page had of it.
-    if (isMasque.value) masque.value = saved.warpMasque
-    else wireGuard.value = saved.warpWireGuard
+    const saved = await core.core().call(MethodWARPRegister, { mode: requested })
+    // The terms may have closed while registering. Keep newer edits and the other mode's device.
+    if (current.value === before) current.value = requested === WARPModeMASQUE ? saved.warpMasque : saved.warpWireGuard
     termsOpen.value = false
   } catch (error) {
     failure.value = failureOf(error)
@@ -142,7 +145,7 @@ function saveHosts(): void {
       </label>
     </div>
     <div class="flex items-center gap-2 pt-1 pb-2.5">
-      <Button size="sm" data-testid="warp-register" @click="termsOpen = true"><Download />{{ t('routing.warp.register') }}</Button>
+      <Button size="sm" :disabled="registering" data-testid="warp-register" @click="termsOpen = true"><Download />{{ t('routing.warp.register') }}</Button>
       <Button size="sm" data-testid="warp-hosts" @click="hostsOpen = true">{{ t('routing.warp.hosts') }}</Button>
     </div>
   </SettingsCard>

@@ -57,13 +57,15 @@ func singBoxLogLevel(debug bool) string {
 type connection struct {
 	// mu guards state, serial and cancelStart. A newer start or a stop raises serial and cancels the start that
 	// runs, and a request that is no longer the last one leaves the state to the one that is.
-	mu           sync.Mutex
-	state        ConnectionState
-	serial       uint64
-	resumeServer string
-	installing   bool
-	cancelStart  context.CancelFunc
-	login        *pendingLogin
+	mu             sync.Mutex
+	state          ConnectionState
+	serial         uint64
+	resumeServer   string
+	startingServer string
+	installing     bool
+	closing        bool
+	cancelStart    context.CancelFunc
+	login          *pendingLogin
 	// lifecycle runs one start or stop at a time and guards running.
 	lifecycle sync.Mutex
 	running   *runningConnection
@@ -179,24 +181,30 @@ func (e *Engine) setState(state ConnectionState) {
 // StartConnection connects with the current settings in the background; a running connection is replaced.
 func (e *Engine) StartConnection() (ConnectionState, error) {
 	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	return e.startConnectionLocked()
+}
+
+func (e *Engine) startConnectionLocked() (ConnectionState, error) {
+	if e.conn.closing {
+		return ConnectionState{}, context.Canceled
+	}
 	if e.conn.installing {
-		e.conn.mu.Unlock()
 		return ConnectionState{}, jsonrpc.Failed(ReasonUpdateInstalling, "Poros is installing an update")
 	}
 	serial := e.nextRequest()
 	ctx, cancel := context.WithCancel(context.Background())
 	e.conn.cancelStart = cancel
 	e.setState(ConnectionState{State: ConnectionStarting})
-	state := e.conn.state
-	e.conn.mu.Unlock()
 	go e.runStart(ctx, serial)
-	return state, nil
+	return e.conn.state, nil
 }
 
 // nextRequest makes a request the last one and cancels a start that runs; the caller holds conn.mu.
 func (e *Engine) nextRequest() uint64 {
 	e.conn.serial++
 	e.conn.resumeServer = ""
+	e.conn.startingServer = ""
 	if e.conn.cancelStart != nil {
 		e.conn.cancelStart()
 		e.conn.cancelStart = nil
@@ -207,6 +215,10 @@ func (e *Engine) nextRequest() uint64 {
 // StopConnection disconnects in the background; a start that runs is cancelled where it can be.
 func (e *Engine) StopConnection() (ConnectionState, error) {
 	e.conn.mu.Lock()
+	if e.conn.closing {
+		e.conn.mu.Unlock()
+		return ConnectionState{}, context.Canceled
+	}
 	serial := e.nextRequest()
 	active := e.conn.state.State != ConnectionIdle
 	if active {
@@ -343,7 +355,19 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if err := e.checkSecrets(settings); err != nil {
 		return ConnectionState{}, err
 	}
+	// A profile can change while a browser login is pending. Order its snapshot
+	// with edits before the running state has a ServerID to invalidate.
+	e.writeMu.Lock()
 	server, links, found, err := e.serverWithLinks(settings.Server)
+	e.conn.mu.Lock()
+	if ctx.Err() == nil && err == nil && found {
+		e.conn.startingServer = settings.Server
+	}
+	e.conn.mu.Unlock()
+	e.writeMu.Unlock()
+	if ctx.Err() != nil {
+		return ConnectionState{}, ctx.Err()
+	}
 	var missing missingLink
 	if errors.As(err, &missing) {
 		return ConnectionState{}, failure(ReasonNoServer, "%v", err)
@@ -495,18 +519,6 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 			maps.Copy(in.Resolved, pinned)
 		}
 	}
-	if pfGuarded {
-		address := config.TransportAddress(entry.Server, in.Resolved)
-		if !address.IsValid() || entry.ServerPort < 1 || entry.ServerPort > 65535 {
-			return ConnectionState{}, failure(ReasonTunUnavailable, "PF requires a fixed server address and port")
-		}
-		e.ks.mu.Lock()
-		filter, ok := e.ks.link.(interface{ PermitServer(netip.AddrPort) error })
-		e.ks.mu.Unlock()
-		if !ok || filter.PermitServer(netip.AddrPortFrom(address, uint16(entry.ServerPort))) != nil {
-			return ConnectionState{}, failure(ReasonKillSwitchFailed, "could not bind VPN endpoint to PF")
-		}
-	}
 	configs, err := config.Build(in)
 	var locked *config.KeyPasswordError
 	if errors.As(err, &locked) {
@@ -528,6 +540,22 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 
 	if ctx.Err() != nil {
 		return ConnectionState{}, ctx.Err()
+	}
+	if pfGuarded {
+		filter, ok := e.guard.(interface {
+			permitServers(GuardLink, config.Input) (func(), error)
+		})
+		if !ok {
+			return ConnectionState{}, failure(ReasonKillSwitchFailed, "PF guard unavailable")
+		}
+		e.ks.mu.Lock()
+		link := e.ks.link
+		e.ks.mu.Unlock()
+		clearPending, err := filter.permitServers(link, in)
+		if err != nil {
+			return ConnectionState{}, err
+		}
+		defer clearPending()
 	}
 	running := &runningConnection{iface: in.Interface, tun: settings.Tun, port: port, systemPort: systemPort}
 	// Xray listens first: sing-box dials its bridge.
@@ -621,8 +649,6 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if history != nil {
 		go e.keepHistory(trafficCtx, history)
 	}
-	go e.pingConnection(trafficCtx, running.box, settings.Server)
-
 	// OpenVPN and OpenConnect refuse connections until their handshake is done: the connection is up only then.
 	auth := e.handleF5(logins, settings.Tun)
 	if err = probe.AwaitTunnelsWithAuth(ctx, running.box, config.TagProxy, auth); err != nil && ctx.Err() == nil {
@@ -656,6 +682,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	}
 	state.SystemProxy = running.systemProxy
 	state.Since = e.now().UnixMilli()
+	go e.pingConnection(trafficCtx, running.box, settings.Server)
 	return state, nil
 }
 
@@ -788,23 +815,30 @@ func (e *Engine) syncSystemProxy() {
 // onDefaultInterface reconnects a connection on Xray when the network changes: its sockets are bound to the old
 // interface. sing-box follows the network on its own.
 func (e *Engine) onDefaultInterface(iface *control.Interface, _ int) {
-	e.latency.network.Add(1)
+	generation := e.latency.network.Add(1)
 	// Without a network the addresses found before are no longer the user's: they go until it comes back.
 	if iface == nil {
 		e.clearNetworkCheck()
 		return
 	}
+	name := iface.Name
 	// The monitor waits for its callbacks, and a start may hold the lifecycle for long.
 	go func() {
 		e.conn.lifecycle.Lock()
 		running := e.conn.running
-		changed := running != nil && running.iface != "" && running.iface != iface.Name
-		e.conn.lifecycle.Unlock()
-		if changed && e.ConnectionState().State == ConnectionRunning {
-			e.StartConnection()
-			return
+		changed := running != nil && running.iface != "" && running.iface != name
+		e.conn.mu.Lock()
+		current := !e.conn.closing && generation == e.latency.network.Load()
+		restart := current && changed && e.conn.state.State == ConnectionRunning
+		if restart {
+			// A concurrent Stop must not be overwritten by this callback.
+			_, _ = e.startConnectionLocked()
 		}
-		e.requestNetworkCheck()
+		e.conn.mu.Unlock()
+		e.conn.lifecycle.Unlock()
+		if current && !restart {
+			e.requestNetworkCheck()
+		}
 	}()
 }
 
@@ -879,10 +913,7 @@ func (e *Engine) takeResumeServer() error {
 }
 
 func (e *Engine) closeConnection() error {
-	e.conn.mu.Lock()
-	state := e.conn.state
-	e.nextRequest()
-	e.conn.mu.Unlock()
+	state := e.ConnectionState()
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
 	handover := e.ks.handover.Load()

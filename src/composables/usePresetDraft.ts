@@ -50,6 +50,7 @@ export function ruleDraft(endpoint: boolean): RuleDraft & { told(error: unknown)
   const { t } = useI18n()
   const draft = ref<PresetCopy | null>(null)
   const failure = ref('')
+  let checkRequest = 0
 
   function told(error: unknown): string {
     if (isCoreError(error) && typeof error.data?.rule === 'number') return problemText(error.data, t)
@@ -57,13 +58,18 @@ export function ruleDraft(endpoint: boolean): RuleDraft & { told(error: unknown)
   }
 
   async function checked(rules: PresetRule[]): Promise<PresetRule[] | null> {
-    if (!draft.value) return null
+    const target = draft.value
+    if (!target) return null
+    const previous = target.rules
+    const request = ++checkRequest
+    const current = () => request === checkRequest && draft.value === target && target.rules === previous
     try {
-      const result = await core.core().call(MethodPresetsCheck, { advanced: draft.value.advanced, endpoint, rules })
+      const result = await core.core().call(MethodPresetsCheck, { advanced: target.advanced, endpoint, rules })
+      if (!current()) return null
       failure.value = ''
       return result.rules
     } catch (error) {
-      failure.value = told(error)
+      if (current()) failure.value = told(error)
       return null
     }
   }
@@ -76,11 +82,14 @@ export function ruleDraft(endpoint: boolean): RuleDraft & { told(error: unknown)
     ruleOpen: ref(null),
     checked,
     async apply(rules) {
-      if (!draft.value) return false
-      draft.value.rules = rules
+      const copy = draft.value
+      if (!copy) return false
+      copy.rules = rules
+      const pending = copy.rules
       const result = await checked(rules)
-      if (result && draft.value) draft.value.rules = result
-      return result !== null
+      if (!result || draft.value !== copy || copy.rules !== pending) return false
+      copy.rules = result
+      return true
     },
     targets() {
       if (endpoint) return []
@@ -101,6 +110,7 @@ export function providePresetDraft(): PresetDraft {
   const rules = ruleDraft(false)
   const { draft, failure, told } = rules
   const saved = ref('')
+  let loadRequest = 0
 
   const shownName = (preset: Pick<Preset, 'id' | 'name' | 'builtin'> | undefined) =>
     !preset ? '' : preset.builtin && te(`presets.name.${preset.id}`) ? t(`presets.name.${preset.id}`) : preset.name
@@ -110,15 +120,21 @@ export function providePresetDraft(): PresetDraft {
     dirty: computed(() => draft.value !== null && !draft.value.builtin && JSON.stringify(draft.value) !== saved.value),
     toAdvancedOpen: ref(false),
     async load(id) {
+      const request = ++loadRequest
+      draft.value = null
+      saved.value = ''
+      value.listsOpen.value = false
+      value.ruleOpen.value = null
+      value.toAdvancedOpen.value = false
       failure.value = ''
       try {
         const copy = await core.core().call(MethodPresetsGet, { id })
+        if (request !== loadRequest) return false
         draft.value = copy
         saved.value = JSON.stringify(copy)
         return true
       } catch (error) {
-        draft.value = null
-        failure.value = told(error)
+        if (request === loadRequest) failure.value = told(error)
         return false
       }
     },
@@ -133,11 +149,17 @@ export function providePresetDraft(): PresetDraft {
         return null
       }
       try {
-        const preset = await core.core().call(MethodPresetsSave, copy)
-        await value.load(preset.id)
+        const sent = JSON.stringify(copy)
+        const preset = await core.core().call(MethodPresetsSave, JSON.parse(sent) as PresetCopy)
+        if (draft.value !== copy) return null
+        const stored = await core.core().call(MethodPresetsGet, { id: preset.id })
+        if (draft.value !== copy) return null
+        // The core normalizes the saved rules. Keep any edits made while saving on top of that baseline.
+        saved.value = JSON.stringify(stored)
+        if (JSON.stringify(copy) === sent) draft.value = stored
         return preset
       } catch (error) {
-        failure.value = told(error)
+        if (draft.value === copy) failure.value = told(error)
         return null
       }
     },
@@ -153,10 +175,6 @@ export function providePresetDraft(): PresetDraft {
     () => ui.replacedPreset,
     (replaced) => {
       if (!replaced || draft.value?.id !== replaced.id) return
-      draft.value = null
-      value.listsOpen.value = false
-      value.ruleOpen.value = null
-      value.toAdvancedOpen.value = false
       void value.load(replaced.id)
     },
     { flush: 'sync' },

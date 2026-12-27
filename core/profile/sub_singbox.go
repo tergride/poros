@@ -545,7 +545,7 @@ func singBoxShadowsocksOutbound(raw json.RawMessage) (Profile, error) {
 		return Profile{}, err
 	}
 	s := &Shadowsocks{
-		Method:     strings.ToLower(strings.TrimSpace(o.Method)),
+		Method:     shadowsocksMethod(o.Method),
 		Password:   o.Password,
 		Plugin:     shadowsocksLinkPlugin(o.Plugin),
 		UDPOverTCP: bool(o.UDPOverTCP),
@@ -787,19 +787,26 @@ type singBoxReserved []int
 
 func (r *singBoxReserved) UnmarshalJSON(data []byte) error {
 	var numbers []int
-	if json.Unmarshal(data, &numbers) == nil {
+	// Decoding null into an int silently produces zero.
+	if json.Unmarshal(data, &numbers) == nil && (len(numbers) == 0 || !bytes.Contains(data, []byte("null"))) {
 		*r = numbers
 		return nil
 	}
 	var text string
 	if json.Unmarshal(data, &text) == nil {
+		if text == "" {
+			*r = nil
+			return nil
+		}
 		if decoded, ok := decodeLinkBase64(text); ok {
 			for _, b := range decoded {
-				*r = append(*r, int(b))
+				numbers = append(numbers, int(b))
 			}
+			*r = numbers
+			return nil
 		}
 	}
-	return nil
+	return errors.New("the WireGuard reserved bytes must be a list of numbers or base64")
 }
 
 type singBoxWireGuardPeer struct {

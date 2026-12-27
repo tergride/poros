@@ -3,8 +3,12 @@ package probe
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -63,13 +67,24 @@ func ipTest(ctx context.Context, client *http.Client, timeout time.Duration) (IP
 		return res, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return res, fmt.Errorf("IP lookup returned HTTP %d", resp.StatusCode)
+	}
+	const maxBody = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
 		return res, err
 	}
-	err = json.Unmarshal(data, &res)
-	if err != nil {
-		return res, err
+	if len(data) > maxBody {
+		return res, errors.New("IP lookup response too large")
 	}
+	if err = json.Unmarshal(data, &res); err != nil {
+		return IPInfo{}, err
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(res.IP))
+	if err != nil || addr.Zone() != "" || !addr.IsGlobalUnicast() {
+		return IPInfo{}, errors.New("IP lookup did not return a valid address")
+	}
+	res.IP = addr.Unmap().String()
 	return res, nil
 }

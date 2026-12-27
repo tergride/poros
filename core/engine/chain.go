@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/sagernet/bbolt"
 
@@ -49,6 +50,13 @@ func checkChain(s *serverStore, id string, p profile.Profile) error {
 
 // chainProblem is why a chain cannot go through its servers, nil when it can; a server that is gone is its Value.
 func chainProblem(s *serverStore, id string, p profile.Profile) *profile.Problem {
+	// A referenced server must remain a valid hop when its protocol changes in the editor.
+	if id != "" && (p.Type == profile.TypeChain || p.Type == profile.TypeDirect) && s.usedAsHop(id) {
+		if p.Type == profile.TypeDirect {
+			return profile.NewProblem(profile.ProblemChainDirect, "a server used in a chain cannot be Direct").In("chain.servers")
+		}
+		return profile.NewProblem(profile.ProblemChainInChain, "a chain cannot go through another chain").In("chain.servers")
+	}
 	if p.Type != profile.TypeChain {
 		return nil
 	}
@@ -68,6 +76,20 @@ func chainProblem(s *serverStore, id string, p profile.Profile) *profile.Problem
 		}
 	}
 	return nil
+}
+
+func (s *serverStore) usedAsHop(id string) bool {
+	for _, group := range s.groups {
+		if group.Settings.FrontProxy == id || group.Settings.LandingProxy == id {
+			return true
+		}
+		for _, r := range s.servers[group.ID] {
+			if r.ID != id && r.Profile.Chain != nil && slices.Contains(r.Profile.Chain.Servers, id) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkCustom has sing-box read a custom outbound in a connection of its own, as a start would.

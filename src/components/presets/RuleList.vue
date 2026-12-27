@@ -44,14 +44,15 @@ const adding = ref(false)
 const picking = ref(false)
 
 async function add(): Promise<void> {
-  const value = newValue.value.trim()
+  const entered = newValue.value
+  const value = entered.trim()
   if (!draft.value || adding.value || (!value && newKind.value !== CondPrivate)) return
   adding.value = true
   try {
     const rules = await checked([...draft.value.rules, newRule(newKind.value, value, newAction.value)])
     if (rules && draft.value) {
       draft.value.rules = rules
-      newValue.value = ''
+      if (newValue.value === entered) newValue.value = ''
     }
   } finally {
     adding.value = false
@@ -180,7 +181,7 @@ const blur = (event: KeyboardEvent) => (event.target as HTMLInputElement).blur()
       data-testid="rule-row"
     >
       <span v-if="advanced">
-        <Switch :model-value="!rule.off" size="sm" :aria-label="t('rules.on')" @update:model-value="(on: boolean) => (rule.off = !on)" />
+        <Switch :model-value="!rule.off" size="sm" :aria-label="t('rules.on')" @update:model-value="(on: boolean) => replace(i, { ...rule, off: !on })" />
       </span>
       <template v-if="inRow(rule)">
         <Select
@@ -217,7 +218,7 @@ const blur = (event: KeyboardEvent) => (event.target as HTMLInputElement).blur()
         class="h-8 w-full"
         :aria-label="t('rules.action')"
         data-testid="rule-action"
-        @update:model-value="(action: string) => (rule.action = action)"
+        @update:model-value="(action: string) => replace(i, { ...rule, action })"
       />
       <Button variant="ghost" size="icon-sm" :disabled="i === 0" :aria-label="t('rules.up')" @click="apply(moved(draft.rules, i, -1))"><ArrowUp /></Button>
       <Button variant="ghost" size="icon-sm" :disabled="i === draft.rules.length - 1" :aria-label="t('rules.down')" @click="apply(moved(draft.rules, i, 1))">

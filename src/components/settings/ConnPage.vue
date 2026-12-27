@@ -2,14 +2,12 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import AdminDialog from '@/components/main/AdminDialog.vue'
 import OptionRow from '@/components/settings/OptionRow.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Button, Dialog, Segmented, Switch } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useSetting } from '@/composables/useSetting'
-import { useSettingsPage } from '@/composables/useSettingsBlock'
 import { localProxyHost } from '@/platform/core'
 import { KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -23,8 +21,6 @@ const { t } = useI18n()
 const allowLan = useSetting('allowLan')
 const checkIp = useSetting('checkIp')
 const ipv6 = useSetting('ipv6')
-// The advanced mode keeps the dialog of rights in its shell, for every section.
-const inShell = useSettingsPage() !== null
 const reality = useSetting('realityOnXray')
 
 const confirmReset = ref(false)
@@ -99,5 +95,4 @@ const protectionHint = computed(() => {
       <Button variant="primary" data-testid="confirm-pf-reset" @click="allowReset">{{ t('helper.pfConfirm') }}</Button>
     </template>
   </Dialog>
-  <AdminDialog v-if="!inShell" />
 </template>

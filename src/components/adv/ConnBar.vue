@@ -101,7 +101,7 @@ const lockTitle = computed(() =>
         </span>
         <span v-if="on && server && latencyText(server.latency)" class="flex-none">
           ·
-          <span :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
+          <span v-tooltip="t('ping.hint')" :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
         </span>
       </small>
     </div>

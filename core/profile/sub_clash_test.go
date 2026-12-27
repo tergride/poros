@@ -661,10 +661,13 @@ proxies:
 `
 	flow := "proxies: [{name: A, type: socks5, server: 192.0.2.40, port: 1080}, {name: B, type: http, server: 192.0.2.41, port: 8080}]\n"
 	for name, body := range map[string]string{
-		"merge keys":  merges,
-		"flow list":   flow,
-		"base64":      base64.StdEncoding.EncodeToString([]byte(merges)),
-		"crlf and cr": "\uFEFF" + strings.ReplaceAll(strings.ReplaceAll(flow, "\n", "\r\n"), ", {", ",\r  {"),
+		"merge keys":    merges,
+		"flow list":     flow,
+		"flow map":      "{mixed-port: 7890, " + strings.TrimSpace(flow) + "}",
+		"quoted key":    strings.Replace(merges, "proxies:", `"proxies" :`, 1),
+		"single quotes": strings.Replace(flow, "proxies:", "'proxies':", 1),
+		"base64":        base64.StdEncoding.EncodeToString([]byte(merges)),
+		"crlf and cr":   "\uFEFF" + strings.ReplaceAll(strings.ReplaceAll(flow, "\n", "\r\n"), ", {", ",\r  {"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := mustParseDocument(t, body)
@@ -708,6 +711,8 @@ proxy-groups:
 		"null":           {"proxies:\nrules: []\n", "the Clash config has no proxies list"},
 		"root list":      {"- proxies: []\n", "the Clash config has no proxies list"},
 		"only providers": {providers, "the Clash config only lists proxy-providers, which are not downloaded"},
+		"providers yaml": {"proxy-providers: {}", "the Clash config only lists proxy-providers"},
+		"providers json": {`{"proxy-providers": {}}`, "the Clash config only lists proxy-providers"},
 		"bad yaml":       {"proxies:\n  - name: a\n   type: ss\n", "the Clash config cannot be read: line 2: did not find expected '-' indicator"},
 		"unknown anchor": {"proxies:\n  - *nowhere\n", "the Clash config cannot be read: unknown anchor 'nowhere' referenced"},
 	} {

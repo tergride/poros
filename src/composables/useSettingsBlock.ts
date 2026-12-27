@@ -26,7 +26,7 @@ export interface SettingsBlock {
   readonly applying: boolean
   readonly problem: string
   setting<K extends keyof Settings>(key: K): WritableComputedRef<Settings[K]>
-  /** False when the core refused the values. */
+  /** False when the core refused the values or newer changes are still pending. */
   apply(): Promise<boolean>
   discard(): void
 }
@@ -34,7 +34,7 @@ export interface SettingsBlock {
 /** The blocks of a settings page of the advanced mode, for the question before leaving it with changes. */
 export interface SettingsPage {
   readonly dirty: boolean
-  /** False when the core refused the values of a block, which then tells why. */
+  /** False when a block was refused or still has unsaved changes. */
   apply(): Promise<boolean>
   discard(): void
 }
@@ -60,7 +60,8 @@ export function provideSettingsPage(): SettingsPage {
       for (const block of blocks.value) {
         if (block.dirty && !(await block.apply())) applied = false
       }
-      return applied
+      // Earlier cards can be edited again while a later request is pending.
+      return applied && !page.dirty
     },
     discard() {
       for (const block of blocks.value) block.discard()
@@ -119,7 +120,7 @@ export function useSettingsBlock(describeProblem?: (error: unknown) => string | 
         await core.updateSettings(sent)
       } catch (error) {
         logError('settings refused', error)
-        problem.value = describeProblem?.(error) ?? failure(error)
+        if (same(changes.value, sent)) problem.value = describeProblem?.(error) ?? failure(error)
         return false
       } finally {
         applying.value = false

@@ -61,6 +61,9 @@ test('a first start goes through the wizard to the servers', async ({ page }) =>
   await page.getByRole('button', { name: 'Проверить серверы' }).click()
   await expect(page.getByTestId('server').first()).toContainText('42 мс')
   await expect(page.getByTestId('server').nth(2)).toContainText('нет ответа')
+  await page.getByTestId('server').first().getByText('42 мс', { exact: true }).hover()
+  await expect(page.getByTestId('tooltip')).toContainText('HTTP-запроса через сервер')
+  await shot(page, 'main-latency')
 })
 
 test('a completed setup cannot be opened through the former URL, menu or help', async ({ page }) => {
@@ -89,6 +92,19 @@ test('the empty list in simple mode explains how to add a single server', async 
     'Это ссылка на один сервер, а не подписка. Серверы вручную добавляются в расширенном режиме.',
   )
   await shot(page, 'main-empty-single')
+})
+
+test('a clipboard read failure keeps the typed subscription and allows manual entry', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Пропустить' }).click()
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+  const input = page.getByLabel('Ссылка подписки')
+  await input.fill('https://sub.example.com/u/8f3a2c')
+  await page.getByRole('button', { name: 'Вставить', exact: true }).click()
+  await expect(page.getByTestId('link-failure')).toContainText('Не удалось прочитать буфер обмена')
+  await expect(input).toHaveValue('https://sub.example.com/u/8f3a2c')
+  await input.press('Enter')
+  await expect(page.getByTestId('server')).toHaveCount(3)
 })
 
 test('the address of the local proxy says what it is and copies its links', async ({ page }) => {

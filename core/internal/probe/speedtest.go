@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -110,11 +111,20 @@ func BatchSpeedTest(ctx context.Context, i Box, outboundTags []string, testDl, t
 		}
 
 		if countryOnly {
-			queuer <- struct{}{}
+			select {
+			case <-ctx.Done():
+				res.Cancelled = true
+				continue
+			case queuer <- struct{}{}:
+			}
 			wg.Add(1)
 			go func(res *SpeedTestResult, tag string, outbound adapter.Outbound) {
 				defer func() { <-queuer }()
 				defer wg.Done()
+				if ctx.Err() != nil {
+					res.Cancelled = true
+					return
+				}
 				dial, closeDial, err := speedDialer(ctx, i, tag, outbound)
 				if err == nil {
 					err = countryTest(ctx, dial, res)
@@ -122,7 +132,6 @@ func BatchSpeedTest(ctx context.Context, i Box, outboundTags []string, testDl, t
 				}
 				if err != nil && !errors.Is(err, context.Canceled) {
 					res.Error = err
-					fmt.Println("Failed to countryTest with err:", err)
 				}
 				CountryResults.AddResult(res)
 			}(res, tag, outbound)
@@ -139,7 +148,6 @@ func BatchSpeedTest(ctx context.Context, i Box, outboundTags []string, testDl, t
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			res.Error = err
-			fmt.Println("Failed to speedtest with err:", err)
 		}
 		if !testDl && !simpleDL {
 			res.DlSpeed = ""
@@ -170,13 +178,21 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 	}
 	client, closeClient := dialerHTTPClient(dialer, timeout)
 	defer closeClient()
+	// A custom download URL may contain a private path or a signed query.
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		next.Header.Del("Referer")
+		return nil
+	}
 
 	res.ServerName = "N/A"
 	res.ServerCountry = "N/A"
 
 	req, err := http.NewRequestWithContext(ctx, "GET", testURL, nil)
 	if err != nil {
-		return err
+		return errors.New("invalid download URL")
 	}
 
 	done := make(chan struct{})
@@ -192,13 +208,30 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 		reqStart := time.Now()
 		resp, err := client.Do(req)
 		if err != nil {
+			var requestErr *url.Error
+			if errors.As(err, &requestErr) {
+				err = requestErr.Err
+			}
 			downloadErr = err
 			return
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			downloadErr = fmt.Errorf("download returned HTTP %d", resp.StatusCode)
+			return
+		}
 		latencyMs.Store(int32(time.Since(reqStart).Milliseconds()))
 		startNs.Store(time.Now().UnixNano())
-		_, _ = io.Copy(&counted, resp.Body)
+		n, err := io.Copy(&counted, resp.Body)
+		// The measurement window may end during a large download.
+		if n > 0 && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return
+		}
+		if err != nil {
+			downloadErr = err
+		} else if n == 0 {
+			downloadErr = errors.New("download returned no data")
+		}
 	}()
 
 	ticker := time.NewTicker(speedtestSampleInterval)
@@ -209,8 +242,10 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 
 	sample := func() {
 		n := counted.n.Load()
-		if start := startNs.Load(); start != 0 {
+		if start := startNs.Load(); start != 0 && n > 0 && res.Error == nil {
 			res.DlSpeed = BrateToStr(CalculateBRate(float64(n), time.Unix(0, start)))
+		} else {
+			res.DlSpeed = ""
 		}
 		res.DlBytes = n
 		res.Latency = latencyMs.Load()
@@ -394,6 +429,7 @@ func measureStreams(parent context.Context, duration time.Duration, transfer fun
 	defer cancel()
 	var counted countingWriter
 	var failed error
+	var failedStreams int
 	var access sync.Mutex
 	var wg sync.WaitGroup
 	start := time.Now()
@@ -404,6 +440,7 @@ func measureStreams(parent context.Context, duration time.Duration, transfer fun
 			for ctx.Err() == nil {
 				if err := transfer(ctx, &counted); err != nil && ctx.Err() == nil {
 					access.Lock()
+					failedStreams++
 					if failed == nil {
 						failed = err
 					}
@@ -418,6 +455,9 @@ func measureStreams(parent context.Context, duration time.Duration, transfer fun
 		return 0, 0, parent.Err()
 	}
 	n := counted.n.Load()
+	if failedStreams == httpsStreams {
+		return n, 0, failed
+	}
 	if n == 0 {
 		if failed == nil {
 			failed = errors.New("nothing came through in time")

@@ -124,7 +124,7 @@ const wireGuard = computed(() => core.info?.canElevate && server.value?.protocol
           <template v-if="!on && group"><template v-if="ipText"> · </template>{{ group.name }}</template>
           <template v-if="server && latencyText(server.latency)">
             ·
-            <span :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
+            <span v-tooltip="t('ping.hint')" :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
           </template>
         </template>
       </span>

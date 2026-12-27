@@ -141,16 +141,18 @@ const coreName = computed(() => (check.value ? (check.value.core === CoreXray ? 
 const problem = computed(() => (check.value?.problem ? profileProblemText(check.value.problem, t, te) : ''))
 
 const clean = (): Profile | null => (draft.value ? cleanProfile(form.value, draft.value as unknown as Profile) : null)
+const invalidJson = computed(() => tab.value === 'json' && !!jsonError.value)
 
 // The core reads the profile once typing pauses; an answer to an older profile is dropped.
 let asked = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(
-  [draft, form],
+  [draft, form, invalidJson],
   (_, __, cleanup) => {
     const n = ++asked
+    check.value = null
     cleanup(() => clearTimeout(timer))
-    if (!draft.value || !form.value) return
+    if (!draft.value || !form.value || invalidJson.value) return
     timer = setTimeout(async () => {
       const profile = clean()
       if (!profile) return
@@ -182,18 +184,22 @@ function onJson(text: string): void {
     jsonError.value = line ? t('profileEditor.jsonLine', { line }) : t('profileEditor.notJson')
     return
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || typeof (parsed as Draft).type !== 'string') {
+  if (typeof parsed !== 'object' || parsed === null || !('type' in parsed) || typeof parsed.type !== 'string') {
     jsonError.value = t('profileEditor.jsonNoType')
     return
   }
+  if (!formOf(parsed.type)) {
+    jsonError.value = t('profileEditor.jsonUnknownType')
+    return
+  }
   jsonError.value = ''
-  draft.value = parsed as Draft
+  draft.value = parsed
 }
 
 async function save(): Promise<void> {
   const edit = ui.profileEdit
   const profile = clean()
-  if (!edit || !profile) return
+  if (!edit || !profile || !canSave.value) return
   saving.value = true
   failure.value = ''
   try {
@@ -213,9 +219,9 @@ async function save(): Promise<void> {
 }
 
 // JSON that does not read yet is a change too; what saving would drop, as the values of fields that do not apply, is not.
-const canSave = computed(() => !saving.value && !!draft.value && !(tab.value === 'json' && !!jsonError.value))
+const canSave = computed(() => !saving.value && !!draft.value && !!form.value && !invalidJson.value)
 const changed = () =>
-  !!draft.value && ((tab.value === 'json' && jsonError.value !== '') || !sameProfile(clean(), cleanProfile(form.value, opened as unknown as Profile)))
+  !!draft.value && (invalidJson.value || !sameProfile(clean(), cleanProfile(form.value, opened as unknown as Profile)))
 </script>
 
 <template>

@@ -144,12 +144,14 @@ async function dialogByKeyboard(page: Page, dialog: Locator, name: string): Prom
   await expect(dialog, `${name} closes with Escape`).toBeHidden()
 }
 
-/** Opens the item of an open menu by the arrows. */
-async function menuItem(page: Page, name: string): Promise<void> {
-  // An item under the resting pointer of an earlier click would take the focus from the keyboard.
+/** Opens a menu with the keyboard and reaches an item by the arrows. */
+async function menuItem(page: Page, key: 'Enter' | 'Shift+F10', name: string): Promise<void> {
+  // Moving the pointer after the opening key can cancel the menu's keyboard focus.
   await page.mouse.move(0, 0)
+  await page.keyboard.press(key)
   const item = page.getByRole('menuitem', { name })
   await expect(item).toBeVisible()
+  await expect(page.locator('[role="menu"]:focus-within').filter({ has: item })).toBeVisible()
   for (let i = 0; i < 20 && !(await item.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('ArrowDown')
   await expect(item).toBeFocused()
   await page.keyboard.press('Enter')
@@ -250,8 +252,7 @@ test('the simple mode: the wizard, Start and Stop, the dialogs and the settings'
 
   // An update downloaded while connected asks before the restart.
   await tabTo(page, page.getByRole('button', { name: 'Меню' }))
-  await page.keyboard.press('Enter')
-  await menuItem(page, 'Проверить обновления')
+  await menuItem(page, 'Enter', 'Проверить обновления')
   await expect(page.getByTestId('updates')).toContainText('Версия 0.1.1 загружена и готова к установке.')
   await tabTo(page, page.getByRole('link', { name: 'К серверам' }))
   await page.keyboard.press('Enter')
@@ -366,8 +367,7 @@ test('the advanced mode: the rail, the tabs, the settings and the table of profi
   await expect(rows.nth(2)).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('Home')
 
-  await page.keyboard.press('Shift+F10')
-  await menuItem(page, 'QR-код и ссылка')
+  await menuItem(page, 'Shift+F10', 'QR-код и ссылка')
   await dialogByKeyboard(page, page.getByRole('dialog', { name: 'Germany' }), 'dialog-qr')
 
   await tabTo(page, page.getByTestId('profiles-table').locator('xpath=..'))

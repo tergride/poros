@@ -109,6 +109,34 @@ func TestLogsGiveTheLastLines(t *testing.T) {
 	}
 }
 
+func TestLogTailStartsOnlyAtALineBoundary(t *testing.T) {
+	dir := tempDir(t)
+	e, _ := openTest(t, dir)
+	path := filepath.Join(dir, "logs", "core.log")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("replacement\nnext\n")
+	if chunk, err := e.Logs(LogsQuery{After: 3}); err != nil || !chunk.Reset || len(chunk.Lines) != 2 || chunk.Lines[0] != "replacement" {
+		t.Fatalf("the old cursor pointed into the replacement: %+v, %v", chunk, err)
+	}
+	const tail = 256 << 10
+	write("old\n" + strings.Repeat("x", tail-1) + "\n")
+	if chunk, err := e.Logs(LogsQuery{}); err != nil || len(chunk.Lines) != 1 || len(chunk.Lines[0]) != tail-1 {
+		t.Fatalf("whole line on boundary: %d lines, %v", len(chunk.Lines), err)
+	}
+	write(strings.Repeat("y", tail+8))
+	if chunk, err := e.Logs(LogsQuery{}); err != nil || chunk.Next != 0 || len(chunk.Lines) != 0 {
+		t.Fatalf("cursor landed in an incomplete line: %d, %v", chunk.Next, err)
+	}
+}
+
 // startTrojanServer runs a Trojan server on loopback; stop takes it down.
 func startTrojanServer(t *testing.T) (link string, stop func()) {
 	t.Helper()

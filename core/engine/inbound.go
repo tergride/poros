@@ -29,11 +29,7 @@ func validateInbound(s Settings) error {
 	if strings.Contains(s.ProxyUsername, ":") {
 		return jsonrpc.Failed(ReasonInvalidValue, "the username of the local proxy cannot hold a colon")
 	}
-	if s.LatencyURL != "" && !strings.HasPrefix(s.LatencyURL, "http://") && !strings.HasPrefix(s.LatencyURL, "https://") {
-		return jsonrpc.Failed(ReasonInvalidValue, "the delay test asks for an http:// or https:// address, not %q", s.LatencyURL)
-	}
-	timeout := time.Duration(s.LatencyTimeout) * time.Millisecond
-	if timeout < minLatencyTimeout || timeout > maxLatencyTimeout {
+	if s.LatencyTimeout < int(minLatencyTimeout.Milliseconds()) || s.LatencyTimeout > int(maxLatencyTimeout.Milliseconds()) {
 		return jsonrpc.Failed(ReasonInvalidValue, "latencyTimeout must be from %d to %d ms, not %d",
 			minLatencyTimeout.Milliseconds(), maxLatencyTimeout.Milliseconds(), s.LatencyTimeout)
 	}
@@ -78,14 +74,10 @@ func proxyChanged(a, b Settings) bool {
 }
 
 // latencyTest is what a delay test asks for, how long it waits and how many servers it tests at once.
-func (e *Engine) latencyTest() (url string, timeout time.Duration, concurrency int) {
-	s, err := e.Settings()
-	if err != nil {
-		s = DefaultSettings()
+func (e *Engine) latencyTest(s Settings) (url string, timeout time.Duration, concurrency int) {
+	timeout = defaultLatencyTimeout
+	if s.LatencyTimeout >= int(minLatencyTimeout.Milliseconds()) && s.LatencyTimeout <= int(maxLatencyTimeout.Milliseconds()) {
+		timeout = time.Duration(s.LatencyTimeout) * time.Millisecond
 	}
-	timeout = time.Duration(s.LatencyTimeout) * time.Millisecond
-	if timeout <= 0 {
-		timeout = defaultLatencyTimeout
-	}
-	return cmp.Or(s.LatencyURL, e.latencyURL), timeout, cmp.Or(s.LatencyConcurrency, defaultLatencyConcurrency)
+	return cmp.Or(s.LatencyURL, e.latencyURL, latencyURL), timeout, cmp.Or(s.LatencyConcurrency, defaultLatencyConcurrency)
 }

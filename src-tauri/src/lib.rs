@@ -44,6 +44,8 @@ struct Shell {
     links: Mutex<Vec<String>>,
     /// What was last written into the system, to write only changes.
     integration: Mutex<Option<Integration>>,
+    settings_revision: Revision,
+    connection_revision: Revision,
     installing: AtomicBool,
     data_conflict: Option<data_dir::Conflict>,
     /// Poros is on its way out: nothing starts any more.
@@ -53,6 +55,26 @@ struct Shell {
     instance: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     /// The shortcuts of Windows from the settings.
     hotkeys: hotkeys::Hotkeys,
+}
+
+// A reply to a startup query can arrive after a change event or a restart.
+// Serialize its last check with invalidation so the newer change always wins.
+#[derive(Default)]
+struct Revision(Mutex<u64>);
+
+impl Revision {
+    fn advance(&self) -> u64 {
+        let mut current = self.0.lock().unwrap();
+        *current += 1;
+        *current
+    }
+
+    fn apply(&self, revision: u64, action: impl FnOnce()) {
+        let current = self.0.lock().unwrap();
+        if *current == revision {
+            action();
+        }
+    }
 }
 
 #[tauri::command]
@@ -493,8 +515,12 @@ struct WindowSink(AppHandle);
 impl Sink for WindowSink {
     fn event(&self, method: &str, params: Value) {
         match method {
-            "settings.changed" => apply_settings(&self.0, &params),
+            "settings.changed" => {
+                self.0.state::<Shell>().settings_revision.advance();
+                apply_settings(&self.0, &params);
+            }
             "connection.changed" => {
+                self.0.state::<Shell>().connection_revision.advance();
                 browser_login::sync(&self.0, &params);
                 tray::set_look(&self.0, tray::Look::of(&params));
             }
@@ -508,22 +534,44 @@ impl Sink for WindowSink {
     }
 
     fn status(&self, status: &CoreStatus) {
-        if status.state == CoreState::Ready {
+        let shell = self.0.state::<Shell>();
+        let settings_revision = shell.settings_revision.advance();
+        let connection_revision = shell.connection_revision.advance();
+        if status.state == CoreState::Ready && status.reason.is_none() {
             let app = self.0.clone();
-            tauri::async_runtime::spawn(async move {
+            // Setup registers Core after starting its supervisor.
+            let _ = self.0.run_on_main_thread(move || {
+                if app.state::<Shell>().exiting.load(Ordering::Relaxed) {
+                    return;
+                }
                 let core = app.state::<Core>().inner().clone();
-                if let Ok(settings) = core.call("settings.get", Value::Null).await {
-                    apply_settings(&app, &settings);
-                }
-                if let Ok(connection) = core.call("connection.state", Value::Null).await {
-                    tray::set_look(&app, tray::Look::of(&connection));
-                }
+                tauri::async_runtime::spawn(async move {
+                    let shell = app.state::<Shell>();
+                    if let Ok(settings) = core.call("settings.get", Value::Null).await {
+                        shell.settings_revision.apply(settings_revision, || {
+                            apply_settings(&app, &settings);
+                        });
+                    }
+                    if let Ok(connection) = core.call("connection.state", Value::Null).await {
+                        shell.connection_revision.apply(connection_revision, || {
+                            tray::set_look(&app, tray::Look::of(&connection));
+                        });
+                    }
+                });
             });
-        } else {
+        } else if status.state != CoreState::Ready {
             browser_login::sync(&self.0, &Value::Null);
             tray::set_look(&self.0, tray::Look::Off);
             if status.reason == Some(core_process::REASON_KEY_UNAVAILABLE) {
-                show_window(&self.0);
+                let app = self.0.clone();
+                let _ = self.0.run_on_main_thread(move || {
+                    if !app.state::<Shell>().exiting.load(Ordering::Relaxed)
+                        && app.state::<Core>().status().reason
+                            == Some(core_process::REASON_KEY_UNAVAILABLE)
+                    {
+                        show_window(&app);
+                    }
+                });
             }
         }
         let _ = self.0.emit_to("main", "core-status", status);
@@ -695,6 +743,8 @@ pub fn run() {
                 close_to_tray: AtomicBool::new(false),
                 links: Mutex::new(Vec::new()),
                 integration: Mutex::new(None),
+                settings_revision: Revision::default(),
+                connection_revision: Revision::default(),
                 installing: AtomicBool::new(false),
                 data_conflict,
                 exiting: AtomicBool::new(false),
@@ -787,6 +837,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_state_replies_cannot_undo_newer_events() {
+        let settings = Revision::default();
+        let connection = Revision::default();
+        let initial_settings = settings.advance();
+        let initial_connection = connection.advance();
+        let mut applied = Vec::new();
+        connection.advance();
+        settings.apply(initial_settings, || applied.push("settings"));
+        connection.apply(initial_connection, || applied.push("stale connection"));
+        let restarted = settings.advance();
+        settings.apply(initial_settings, || applied.push("old core"));
+        settings.apply(restarted, || applied.push("new core"));
+        assert_eq!(applied, ["settings", "new core"]);
+    }
 
     #[test]
     fn the_window_fits_above_the_taskbar() {

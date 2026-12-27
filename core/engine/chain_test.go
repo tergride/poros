@@ -58,6 +58,65 @@ func TestSaveCompoundServers(t *testing.T) {
 	}
 }
 
+func TestEditReferencedServer(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	hops, err := e.AddServers(AddServers{NewGroup: "Hops", Text: trojanLink("a.example", "A") + "\n" + trojanLink("b.example", "B")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := e.AddServers(AddServers{NewGroup: "Target", Text: trojanLink("c.example", "C")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b, c := hops.IDs[0], hops.IDs[1], target.IDs[0]
+	chain, err := e.SaveServer(SaveServer{GroupID: target.Group.ID, Profile: chainProfile(a, c)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.latency.results[c] = 100
+	if _, err := e.ConfigureGroup(ConfigureGroup{ID: target.Group.ID, Settings: GroupSettings{FrontProxy: b}}); err != nil {
+		t.Fatal(err)
+	}
+	if e.latencyOf(c) != 0 {
+		t.Fatal("adding a front proxy kept a measurement of the old route")
+	}
+	for _, id := range []string{a, b} {
+		for _, p := range []profile.Profile{{Type: profile.TypeDirect, Direct: &profile.Direct{}}, chainProfile(c, a)} {
+			if id == a && p.Chain != nil {
+				p = chainProfile(b, c)
+			}
+			req := SaveServer{ID: id, Profile: p}
+			if check, err := e.CheckServer(req); err != nil || check.Problem == nil {
+				t.Errorf("check accepted a referenced %s: %v", p.Type, err)
+			}
+			if _, err := e.SaveServer(req); reason(err) != ReasonInvalidValue {
+				t.Errorf("replacing a hop with %s: %v", p.Type, err)
+			}
+		}
+	}
+	if _, err := e.MoveServers(MoveServers{GroupID: target.Group.ID, IDs: []string{a, b}}); reason(err) != ReasonInvalidValue {
+		t.Fatalf("moved the group's own proxy into it: %v", err)
+	}
+	got, err := e.Servers(ServersQuery{GroupID: target.Group.ID, IDs: hops.IDs})
+	if err != nil || len(got) != 2 || got[0].GroupID != hops.Group.ID || got[1].GroupID != hops.Group.ID {
+		t.Fatalf("a rejected move must leave both hops in place: %v", err)
+	}
+	e.latency.results[chain.ID], e.latency.results[c] = -1, 21
+	if _, err := e.ConfigureGroup(ConfigureGroup{ID: hops.Group.ID, Settings: GroupSettings{ServerAddress: "edge.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	if e.latencyOf(chain.ID) != 0 || e.latencyOf(c) != 0 {
+		t.Fatal("a new hop address must invalidate dependent routes")
+	}
+	e.latency.results[chain.ID], e.latency.results[c] = -1, 21
+	if err := e.RemoveGroup(hops.Group.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.latencyOf(chain.ID) != 0 || e.latencyOf(c) != 0 {
+		t.Fatal("removing the proxy group kept results of broken routes")
+	}
+}
+
 // A chain of two Trojan servers on loopback: the page opens only while both of them run.
 func TestConnectionThroughAChain(t *testing.T) {
 	e, states := openConnectionTest(t)

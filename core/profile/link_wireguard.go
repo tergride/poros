@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/netip"
 	"strconv"
@@ -10,6 +11,13 @@ import (
 // parseWireGuardLink reads wireguard://privatekey@host:port?publickey=&address=&reserved=&mtu=#name, as v2rayN and
 // Throne write it, also as wg://. Throne's key names are read too.
 func parseWireGuardLink(link string) (Profile, error) {
+	// Some exporters put a standard base64 key in userinfo without escaping its slashes.
+	scheme, rest, _ := strings.Cut(link, "://")
+	if key, endpoint, ok := strings.Cut(rest, "@"); ok && strings.Contains(key, "/") {
+		if raw, err := base64.StdEncoding.DecodeString(unescapeLinkText(key)); err == nil && len(raw) == 32 {
+			link = scheme + "://" + strings.ReplaceAll(key, "/", "%2F") + "@" + endpoint
+		}
+	}
 	l, err := parseShareLink(link)
 	if err != nil {
 		return Profile{}, err

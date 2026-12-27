@@ -27,6 +27,18 @@ const (
 	warpKey        = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
 )
 
+func TestStillLostOnlyRequiresCurrentProtocol(t *testing.T) {
+	lost := []string{"trojan.password", customSecret, "socks.password"}
+	p := profile.Profile{Type: profile.TypeSOCKS, SOCKS: &profile.SOCKS{}}
+	if got := stillLost(p, lost); !slices.Equal(got, []string{"socks.password"}) {
+		t.Fatalf("missing fields after changing protocol: %v", got)
+	}
+	p = profile.Profile{Type: profile.TypeCustom, Custom: &profile.Custom{}}
+	if got := stillLost(p, lost); !slices.Equal(got, []string{customSecret}) {
+		t.Fatalf("lost custom outbound: %v", got)
+	}
+}
+
 // filled is a data folder with each kind of record that holds secrets.
 type filled struct {
 	provider *provider

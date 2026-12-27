@@ -52,22 +52,26 @@ const changed = () => lists.value !== null && JSON.stringify(lists.value) !== op
 const canApply = computed(() => !!read.value && read.value.problems.length === 0)
 
 watch(open, async (shown) => {
+  const mine = ++serial
+  checkSoon.cancel()
   if (!shown) return
   tab.value = tabs.value[0]!
   lists.value = null
   read.value = null
   failure.value = ''
   try {
-    lists.value = (await core.core().call(MethodPresetsWriteLists, { advanced: props.advanced, endpoint: props.endpoint, rules: props.rules })).lists
+    const result = await core.core().call(MethodPresetsWriteLists, { advanced: props.advanced, endpoint: props.endpoint, rules: props.rules })
+    if (mine !== serial || !open.value) return
+    lists.value = result.lists
     opened = JSON.stringify(lists.value)
     await check()
   } catch (error) {
-    failure.value = reason(error)
+    if (mine === serial) failure.value = reason(error)
   }
 })
 
 async function check(): Promise<PresetListsRead | null> {
-  if (!lists.value) return null
+  if (!open.value || !lists.value) return null
   const mine = ++serial
   try {
     const result = await core.core().call(MethodPresetsReadLists, {
@@ -76,22 +80,27 @@ async function check(): Promise<PresetListsRead | null> {
       rules: props.rules,
       lists: { ...lists.value },
     })
-    if (mine === serial) {
-      read.value = result
-      failure.value = ''
-    }
+    if (mine !== serial || !open.value) return null
+    read.value = result
+    failure.value = ''
     return result
   } catch (error) {
-    failure.value = reason(error)
+    if (mine === serial) failure.value = reason(error)
     return null
   }
 }
 
 const checkSoon = useDebounceFn(check, 250)
 
+function edited(): void {
+  serial++
+  void checkSoon()
+}
+
 async function apply(): Promise<void> {
+  checkSoon.cancel()
   const result = await check()
-  if (!result || result.problems.length > 0) return
+  if (!result || !open.value || result.problems.length > 0) return
   emit('apply', result.rules)
   open.value = false
 }
@@ -162,7 +171,7 @@ const title = computed(() => {
             :kinds="kinds"
             :aria-label="t(`action.${action}`)"
             data-testid="lists-text"
-            @update:model-value="checkSoon"
+            @update:model-value="edited"
           />
         </template>
         <Banner v-if="failure">{{ failure }}</Banner>

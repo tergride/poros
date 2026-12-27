@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ArrowLeft, Check, Layers, Lock, TextAlignStart } from '@lucide/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 
 import PresetEditor from '@/components/presets/PresetEditor.vue'
 import { Banner, Button, Dialog, Input } from '@/components/ui'
@@ -22,22 +22,34 @@ const { t } = useI18n()
 const editor = providePresetDraft()
 const { draft, failure, listsOpen, toAdvancedOpen } = editor
 
-onMounted(() => void editor.load(String(route.params.id)))
+watch(
+  () => route.params.id,
+  (id) => {
+    if (id) void editor.load(String(id))
+  },
+  { immediate: true },
+)
 
 const baseName = computed(() => editor.shownName(core.presets.find((p) => p.id === draft.value?.basedOn)))
 const back = () => router.push('/settings/presets')
 
+const saving = ref(false)
 async function store(): Promise<boolean> {
-  const saved = await editor.save()
-  if (!saved) return false
-  restart.presetSaved(saved.id)
+  if (saving.value) return false
+  saving.value = true
   try {
+    const saved = await editor.save()
+    if (!saved) return false
+    restart.presetSaved(saved.id)
+    if (editor.dirty.value) return false
     // The preset in use changes; a running connection takes it when the user restarts it from the chip.
     await core.updateSettings({ preset: saved.id })
-    return true
+    return !editor.dirty.value
   } catch (error) {
     await attempt(() => Promise.reject(error))
     return false
+  } finally {
+    saving.value = false
   }
 }
 
@@ -47,7 +59,15 @@ async function save(): Promise<void> {
 
 // The question before leaving with changes: the answer resolves the navigation it holds.
 const asking = ref<((go: boolean) => void) | null>(null)
-onBeforeRouteLeave(() => (editor.dirty.value ? new Promise<boolean>((resolve) => (asking.value = resolve)) : true))
+function ask(): Promise<boolean> | boolean {
+  asking.value?.(false)
+  asking.value = null
+  if (saving.value) return false
+  if (!editor.dirty.value) return true
+  return new Promise((resolve) => (asking.value = resolve))
+}
+onBeforeRouteLeave(ask)
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || ask())
 function answer(choice: 'save' | 'leave' | 'stay'): void {
   const resolve = asking.value
   asking.value = null
@@ -93,7 +113,7 @@ function answer(choice: 'save' | 'leave' | 'stay'): void {
     </div>
     <div class="flex items-center gap-2 border-t border-line px-5 py-3">
       <Button variant="ghost" class="mr-auto" data-testid="preset-cancel" @click="back">{{ t('common.cancel') }}</Button>
-      <Button variant="primary" :disabled="!draft || draft.builtin" data-testid="preset-save" @click="save">{{ t('presetEdit.save') }}</Button>
+      <Button variant="primary" :disabled="saving || !draft || draft.builtin" data-testid="preset-save" @click="save">{{ t('presetEdit.save') }}</Button>
     </div>
     <Dialog :open="asking !== null" :title="t('adv.unsaved.title')" @update:open="(o) => !o && answer('stay')">
       <p class="text-t2">{{ t('adv.unsaved.text') }}</p>

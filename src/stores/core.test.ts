@@ -3,6 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as platform from '@/platform'
 import {
+  ConnectionIdle,
+  ConnectionRunning,
+  EventConnectionChanged,
+  EventConnectionTraffic,
+  EventNetworkChanged,
   EventServersTested,
   MethodOTPList,
   MethodServersList,
@@ -11,7 +16,10 @@ import {
   MethodSubscriptionsAdd,
   MethodUpdatesState,
   ReasonTestNetworkChanged,
+  type ConnectionState,
+  type NetworkState,
   type ServersTested,
+  type Traffic,
 } from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 
@@ -65,6 +73,36 @@ describe('the core store over a new core', () => {
     expect(core.testing).toBe(false)
     expect(core.servers.every((server, i) => server.latency === (i === 0 ? 0 : 40 + i))).toBe(true)
     expect(core.network.direct.ip).toBe('192.0.2.1')
+  })
+
+  it('discards stale exit measurements and ends unfinished work when the core goes down', async () => {
+    const client = await platform.useCore()
+    const events = vi.spyOn(client, 'on')
+    const statuses = vi.spyOn(client, 'onStatus')
+    const core = useCoreStore()
+    await core.start()
+    const change = events.mock.calls.find(([event]) => event === EventConnectionChanged)![1] as (value: ConnectionState) => void
+    const network = events.mock.calls.find(([event]) => event === EventNetworkChanged)![1] as (value: NetworkState) => void
+    const traffic = events.mock.calls.find(([event]) => event === EventConnectionTraffic)![1] as (value: Traffic) => void
+    const previous = {
+      ...core.network, checkedAt: 1, checking: true,
+      direct: { ...core.network.direct, ip: '192.0.2.1' },
+      proxy: { ...core.network.proxy, ip: '198.51.100.1' },
+    }
+    change({ ...core.connection, state: ConnectionRunning, since: 2 })
+    network(previous)
+    expect(core.network.proxy.ip).toBe('')
+    network({ ...previous, checkedAt: 3 })
+    expect(core.network.proxy.ip).toBe('198.51.100.1')
+    const sample = { upload: 1, download: 2, totalUpload: 3, totalDownload: 4 }
+    traffic(sample)
+    expect(core.speedHistory).toHaveLength(1)
+    statuses.mock.calls[0]![0]({ state: 'down', elevated: false })
+    traffic(sample)
+    expect(core.connection.state).toBe(ConnectionIdle)
+    expect(core.traffic).toBeNull()
+    expect(core.speedHistory).toEqual([])
+    expect(core.network).toMatchObject({ checking: false, proxy: { ip: '' }, direct: { ip: '192.0.2.1' } })
   })
 
   it('clears failures when offline and ends the warning after a reliable test', async () => {
@@ -134,6 +172,35 @@ describe('the core store over a new core', () => {
     release()
     await starting
     expect(core.loaded).toBe(true)
+  })
+
+  it('ignores late settings from a failed snapshot while retrying it', async () => {
+    const client = await platform.useCore()
+    const call = client.call.bind(client)
+    const settings = await client.call(MethodSettingsGet)
+    let releaseFirst!: () => void
+    let releaseRetry!: () => void
+    const first = new Promise<void>((resolve) => (releaseFirst = resolve))
+    const retry = new Promise<void>((resolve) => (releaseRetry = resolve))
+    let reads = 0
+    vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      if (method === MethodSettingsGet) {
+        const old = ++reads === 1
+        await (old ? first : retry)
+        return { ...settings, debugLog: old }
+      }
+      if (method === MethodOTPList && reads === 1) throw new Error('incomplete snapshot')
+      return call(method, ...params)
+    })
+    const core = useCoreStore()
+    await expect(core.start()).rejects.toThrow('incomplete snapshot')
+    const loading = core.start()
+    await vi.waitFor(() => expect(reads).toBe(2))
+    releaseFirst()
+    await settle()
+    releaseRetry()
+    await loading
+    expect(core.settings?.debugLog).toBe(false)
   })
 
   it('batches latency results by id, keeps the list stable and preserves measurements across a pending read', async () => {
@@ -223,6 +290,25 @@ describe('the core store over a new core', () => {
     await core.restartCore(false)
     expect(core.status.elevated).toBe(true)
     expect(core.info?.elevated).toBe(true)
+  })
+
+  it('ends a restart that requires user intervention without waiting for a later retry', async () => {
+    const client = await platform.useCore()
+    const statuses = vi.spyOn(client, 'onStatus')
+    const core = useCoreStore()
+    await core.start()
+    vi.spyOn(client, 'restart').mockImplementation(async () => {
+      statuses.mock.calls[0]![0]({ state: 'down', elevated: false, reason: platform.StatusKeyUnavailable, error: 'key unavailable' })
+    })
+    await expect(core.restartCore(false)).rejects.toThrow('key unavailable')
+  })
+
+  it('rejects a fallback core that lost the requested rights', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const client = core.core()
+    vi.spyOn(client, 'elevate').mockImplementation(() => client.restart())
+    await expect(core.restartCore(true)).rejects.toThrow('administrator rights')
   })
 
   it('stops waiting when a replacement never becomes ready', async () => {

@@ -15,6 +15,39 @@ import (
 	"PorosCore/profile"
 )
 
+func TestStoppingMeasurementsWaitsOnlyForTheCanceledBatch(t *testing.T) {
+	var e Engine
+	old, finish := e.tests.start(testIP, time.Minute)
+	stopped := make(chan struct{})
+	go func() {
+		e.tests.stopAll()
+		close(stopped)
+	}()
+	select {
+	case <-old.Done():
+	case <-time.After(3 * time.Second):
+		finish()
+		t.Fatal("the old batch was not canceled")
+	}
+	next, finishNext := e.tests.start(testIP, time.Minute)
+	finish()
+	select {
+	case <-stopped:
+	case <-time.After(3 * time.Second):
+		finishNext()
+		t.Fatal("stop waited for a later batch")
+	}
+	if next.Err() != nil {
+		t.Error("stop canceled a later batch")
+	}
+	finishNext()
+	e.closeLatencyTests()
+	if _, done := e.tests.start(testIP, time.Minute); done != nil {
+		done()
+		t.Error("accepted a measurement after shutdown")
+	}
+}
+
 func TestLatencyOnlyPublishesTheCurrentRun(t *testing.T) {
 	var events []ServersTested
 	e := &Engine{latency: latencyTest{results: map[string]int{"a": 42}}, notify: func(method string, payload any) {
@@ -38,6 +71,30 @@ func TestLatencyOnlyPublishesTheCurrentRun(t *testing.T) {
 	e.runLatencyTest(current, []config.TestServer{{Tag: "a"}}, DefaultSettings(), nil)
 	if len(events) != 1 || !events[0].Done || events[0].Reason != ReasonTestIncomplete || e.latencyOf("a") != 0 {
 		t.Fatalf("the current deadline must still end the test: %v", events)
+	}
+}
+
+func TestLatencyDoesNotConfirmAnInvalidTargetOrAnEndedConnection(t *testing.T) {
+	for _, invalidURL := range []bool{true, false} {
+		var report ServersTested
+		e := &Engine{latency: latencyTest{results: map[string]int{"a": -1}}, notify: func(_ string, payload any) {
+			report = payload.(ServersTested)
+		}}
+		ctx, done := e.tests.start(testLatency, time.Minute)
+		settings := DefaultSettings()
+		var servers []config.TestServer
+		var live *liveServer
+		if invalidURL {
+			settings.LatencyURL = "http://"
+			servers = []config.TestServer{{Tag: "a"}}
+		} else {
+			live = &liveServer{id: "a"}
+		}
+		confirmed := e.runLatencyTest(ctx, servers, settings, live)
+		done()
+		if confirmed != nil || !report.Done || report.Reason != ReasonTestIncomplete || e.latencyOf("a") != 0 {
+			t.Errorf("invalid URL %t: confirmed %v, report %+v", invalidURL, confirmed, report)
+		}
 	}
 }
 

@@ -42,27 +42,40 @@ func (e *Engine) Logs(q LogsQuery) (LogsChunk, error) {
 	size := info.Size()
 	// A log shorter than the byte asked for began anew; one that grew by more than the screen holds is read from
 	// its end, as at the first query.
-	chunk := LogsChunk{Reset: q.After > size}
+	chunk := LogsChunk{Lines: []string{}}
 	start := q.After
-	if q.After <= 0 || q.After > size || size-q.After > tail {
+	readTail := start <= 0 || start > size || size-start > tail
+	if !readTail {
+		// A replacement log can already be longer than the old one.
+		var before [1]byte
+		if _, err = file.ReadAt(before[:], start-1); err != nil && !errors.Is(err, io.EOF) {
+			return LogsChunk{}, err
+		}
+		readTail = before[0] != '\n'
+	}
+	skipPartial := false
+	if readTail {
 		chunk.Reset = q.After != 0
 		start = max(0, size-tail)
+		if start > 0 {
+			// Include the preceding byte so a complete line at the boundary survives.
+			start--
+			skipPartial = true
+		}
 	}
 	data, err := io.ReadAll(io.NewSectionReader(file, start, size-start))
 	if err != nil {
 		return LogsChunk{}, err
 	}
-	if start > 0 && start != q.After {
-		// The first line read is cut.
+	if skipPartial {
 		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
 			data, start = data[newline+1:], start+int64(newline+1)
 		} else {
-			data = nil
+			return chunk, nil
 		}
 	}
 	whole := bytes.LastIndexByte(data, '\n') + 1
 	chunk.Next = start + int64(whole)
-	chunk.Lines = []string{}
 	if whole == 0 {
 		return chunk, nil
 	}

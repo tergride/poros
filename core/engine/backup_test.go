@@ -31,6 +31,23 @@ func backupSource(t *testing.T) (*Engine, string, string, string) {
 	return e, added.IDs[0], preset.ID, code.ID
 }
 
+func TestRestoreDiscardsResultsOnlyForProfileRestore(t *testing.T) {
+	e, id, _, _ := backupSource(t)
+	file, err := e.CreateBackup(BackupParts{Parts: []string{BackupProfiles, BackupSettings}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.latency.results[id] = -1
+	for _, part := range []string{BackupSettings, BackupProfiles} {
+		if _, err := e.RestoreBackup(BackupRestore{Text: file.Text, Parts: []string{part}}); err != nil {
+			t.Fatal(err)
+		}
+		if (e.latencyOf(id) == 0) != (part == BackupProfiles) {
+			t.Fatalf("unexpected result after restoring %s", part)
+		}
+	}
+}
+
 func TestVLESSVerificationMigration(t *testing.T) {
 	dir := tempDir(t)
 	e, err := Open(Config{DataDir: dir, Version: "0.8.1"})

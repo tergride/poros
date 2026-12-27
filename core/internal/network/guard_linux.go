@@ -191,7 +191,7 @@ func (g *guardServer) handle(c *net.UnixConn, mark bool) {
 			return
 		}
 		defer g.tunnel.Unlock()
-		if serveSession(c, g.allowLink) == nil {
+		if serveSession(c, nil, g.allowLink) == nil {
 			c.Write([]byte{4})
 		}
 	}

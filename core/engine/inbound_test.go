@@ -43,6 +43,10 @@ func TestLocalProxySettings(t *testing.T) {
 		"a password without name": func(s *Settings) { s.ProxyAuth, s.ProxyPassword = true, "pw" },
 		"a name with a colon":     func(s *Settings) { s.ProxyAuth, s.ProxyUsername, s.ProxyPassword = true, "a:b", "pw" },
 		"a test address":          func(s *Settings) { s.LatencyURL = "cp.cloudflare.com" },
+		"a missing host":          func(s *Settings) { s.LatencyURL = "https://:443/path" },
+		"an invalid test port":    func(s *Settings) { s.LatencyURL = "https://test.example:65536" },
+		"an invalid speed URL":    func(s *Settings) { s.SpeedTestMode, s.SpeedTestURL = SpeedTestSimple, "http://" },
+		"an overflowing timeout":  func(s *Settings) { s.LatencyTimeout = 18_446_744_076_710 },
 		"a test without time":     func(s *Settings) { s.LatencyTimeout = 10 },
 		"a test of no servers":    func(s *Settings) { s.LatencyConcurrency = 0 },
 	} {

@@ -36,6 +36,12 @@ describe('settings saved under a running connection', () => {
     await core.updateSettings({ killSwitch: KillSwitchOff, systemProxy: false })
     expect(restart.needed).toBe(false)
 
+    const debugLog = core.settings!.debugLog
+    await core.updateSettings({ debugLog: !debugLog })
+    expect(restart.needed).toBe(true)
+    await core.updateSettings({ debugLog })
+    expect(restart.needed).toBe(false)
+
     await core.updateSettings({ allowLan: true })
     expect(restart.needed).toBe(true)
     expect(core.connection.state).toBe(ConnectionRunning)
@@ -58,6 +64,54 @@ describe('settings saved under a running connection', () => {
     expect(restart.needed).toBe(true)
     await core.updateSettings({ allowLan: original })
     expect(restart.needed).toBe(false)
+  })
+
+  it('keeps the original snapshot and preset edits through browser login events', async () => {
+    const core = await running()
+    const restart = useRestartNeeded()
+    const connected = core.connection
+    const original = core.settings!.allowLan
+    const starting = { ...connected, state: ConnectionStarting }
+    const login = { id: 'login', gateway: 'vpn.example.org', opened: false }
+    core.connection = starting
+    await core.updateSettings({ allowLan: !original })
+    core.connection = { ...starting, login }
+    core.connection = { ...starting, login: { ...login, opened: true } }
+    core.connection = connected
+    expect(restart.needed).toBe(true)
+    await core.updateSettings({ allowLan: original })
+    expect(restart.needed).toBe(false)
+
+    core.connection = starting
+    restart.presetSaved(connected.preset!)
+    core.connection = { ...starting, login }
+    core.connection = connected
+    expect(restart.needed).toBe(true)
+  })
+
+  it('matches edits during startup against the links and endpoints reported at completion', async () => {
+    const core = await running()
+    const restart = useRestartNeeded()
+    const connected = { ...core.connection, servers: [core.connection.serverId, 'link'], endpoints: ['endpoint'] }
+    const starting = { ...core.connection, state: ConnectionStarting, servers: undefined, endpoints: undefined }
+    core.connection = starting
+    restart.serverSaved('other')
+    restart.endpointChanged('unused', false)
+    core.connection = connected
+    expect(restart.needed).toBe(false)
+
+    core.connection = starting
+    restart.serverSaved('link')
+    restart.endpointChanged('endpoint', false)
+    core.connection = connected
+    expect(restart.serverEdited).toBe(true)
+    expect(restart.endpointEdited).toBe(true)
+
+    core.connection = starting
+    restart.endpointChanged('new', true)
+    core.connection = connected
+    expect(restart.serverEdited).toBe(false)
+    expect(restart.endpointEdited).toBe(true)
   })
 
   it('count a preset saved while it runs, and leave nothing to apply once the connection stops', async () => {

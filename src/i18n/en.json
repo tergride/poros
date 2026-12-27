@@ -176,6 +176,7 @@
     "close": "Close",
     "add": "Add",
     "paste": "Paste",
+    "pasteFailed": "Couldn’t read the clipboard. Paste the text directly into the field.",
     "save": "Save",
     "remove": "Remove",
     "copy": "Copy",
@@ -403,6 +404,7 @@
     "ended": "The subscription ended on {date}. Providers usually turn the servers off until it is renewed."
   },
   "ping": {
+    "hint": "Poros times an HTTP request through the server until the test site returns its first response headers. This includes connection setup. Pinging the server directly can be faster.",
     "none": "no answer",
     "untested": "—",
     "ms": "{n} ms"
@@ -442,7 +444,7 @@
     "pfTitle": "Allow PF state resets",
     "pfHint": "Each time system protection starts, calls, downloads, and SSH sessions may be interrupted.",
     "pfWarning": "Each time TUN Kill switch protection starts, Poros will clear macOS packet filter states for all apps and users. This can interrupt active connections. Traffic may go out directly until the reset completes.",
-    "pfExceptions": "Apps under this account can directly reach the VPN server address and port and DNS over HTTPS at 1.1.1.1 and 8.8.8.8. To revoke permission, disconnect TUN and turn off system protection first.",
+    "pfExceptions": "During a connection, apps under this account can directly reach the VPN server and active endpoints at up to 32 specific combinations of IP address, port and protocol. DNS over HTTPS at 1.1.1.1 and 8.8.8.8 is also available. To revoke permission, disconnect TUN and turn off system protection first.",
     "pfConfirm": "Allow future resets",
     "pfRequired": "Allow PF state resets in connection settings to use system protection.",
     "pfPending": "Allow PF state resets in connection settings to use Kill switch. Continuing without protection turns off Kill switch. Traffic may go out directly if the tunnel drops.",
@@ -689,7 +691,7 @@
       "showChangesHint": "After an update by hand, show which servers came and went.",
       "deviceInfo": "Send device information",
       "deviceInfoHint": "With the subscription request Poros sends the provider a HWID and the system version.",
-      "deviceInfoNote": "The HWID is a random ID that Poros makes once and keeps with its data. A provider that limits the devices of a subscription tells this computer from others by it: with a limit of three devices, for example, a fourth may get no servers.",
+      "deviceInfoNote": "Poros generates a random HWID once and stores it with its data. A provider can use this ID to limit the number of devices on a subscription. If a redirect changes the protocol, host, or port, Poros stops sending the HWID and other device details.",
       "update": "Updates",
       "request": "Request",
       "auto": "Auto",
@@ -1915,6 +1917,7 @@
     "fileTooLarge": "The file is larger than 1 MB",
     "jsonLine": "JSON error on line {line}",
     "jsonNoType": "A profile is a JSON object with a type field",
+    "jsonUnknownType": "Unknown profile type. Check the type field.",
     "jsonHint": "The profile as Poros stores it. The core checks it as you type; errors show under the tabs.",
     "show": "Show",
     "hide": "Hide",

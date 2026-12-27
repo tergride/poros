@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"slices"
 	"time"
 
@@ -329,6 +330,10 @@ func dialedNames(raw any) []string {
 		hosts = append(hosts, o.Server)
 		for _, remote := range o.Servers {
 			hosts = append(hosts, remote.Server)
+		}
+	case *option.OpenConnectEndpointOptions:
+		if gateway, err := url.Parse(o.Server); err == nil {
+			hosts = append(hosts, gateway.Hostname())
 		}
 	case option.ServerOptionsWrapper:
 		hosts = append(hosts, o.TakeServerOptions().Server)

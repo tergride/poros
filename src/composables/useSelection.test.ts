@@ -58,6 +58,15 @@ describe('rows selected as in a list of Windows', () => {
     expect(useSelection(ref([])).step(1)).toBe('')
   })
 
+  it('goes to the requested edge with Home and End before any row has been selected', () => {
+    const s = useSelection(ref(['a', 'b', 'c']))
+    expect(s.step(-Infinity)).toBe('a')
+    s.clear()
+    expect(s.step(Infinity)).toBe('c')
+    s.step(-1, { shift: true })
+    expect(s.selected.value).toEqual(['b', 'c'])
+  })
+
   it('lets go of rows that are no longer shown', async () => {
     const ids = ref(['a', 'b', 'c'])
     const s = useSelection(ids)

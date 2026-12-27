@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -72,6 +73,10 @@ func TestAddSubscriptionRejectsLinks(t *testing.T) {
 		"":                    ReasonInvalidURL,
 		"sub.example.com/u/1": ReasonInvalidURL,
 		"https://":            ReasonInvalidURL,
+		"https://:443/a":      ReasonInvalidURL,
+		"https://a:0":         ReasonInvalidURL,
+		"https://a:65536":     ReasonInvalidURL,
+		"https://a:bad":       ReasonInvalidURL,
 		"ftp://sub.example":   ReasonInvalidURL,
 		// The simple mode adds no server by hand and tells the user why.
 		vless("de.example.com", "DE"): ReasonSingleServer,
@@ -208,6 +213,9 @@ func TestUpdateSubscriptionKeepsServerIDs(t *testing.T) {
 	before, _ := e.Servers(ServersQuery{})
 
 	// DE stays as it was, NL gets a new path, FI goes and SE comes.
+	for _, s := range before {
+		e.latency.results[s.ID] = 45
+	}
 	p.serve(http.StatusOK, vless("de.example.com", "DE"), vlessPath("nl.example.com", "NL", "/new"), vless("se.example.com", "SE"))
 	*events = nil
 	update, err := e.UpdateSubscription(t.Context(), added.Group.ID)
@@ -222,6 +230,9 @@ func TestUpdateSubscriptionKeepsServerIDs(t *testing.T) {
 	if len(after) != 3 || after[0].ID != before[0].ID || after[1].ID != before[1].ID || after[2].Name != "SE" ||
 		after[2].ID == before[2].ID {
 		t.Fatalf("servers that continue keep their IDs\nbefore %+v\n after %+v", before, after)
+	}
+	if after[0].Latency != 45 || after[1].Latency != 0 || e.latencyOf(before[2].ID) != 0 {
+		t.Fatal("only an unchanged route may keep its last measurement")
 	}
 	if len(*events) != 2 || (*events)[1].params != (ServersChanged{added.Group.ID}) {
 		t.Fatalf("an update announces the subscriptions and the servers: %+v", *events)
@@ -476,6 +487,55 @@ func TestUpdateDue(t *testing.T) {
 	e.updateDue(t.Context())
 	if p.requests() != 2 {
 		t.Fatalf("due and on, fetched %d times", p.requests())
+	}
+}
+
+func TestUpdateDueRechecksQueuedSubscriptions(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	now := time.UnixMilli(1_000_000)
+	e.now = func() time.Time { return now }
+	body := []byte(vless("de.example.com", "DE"))
+	feeds := feedTransport{"/first": body, "/second": body}
+	e.client = &http.Client{Transport: feeds}
+	var second string
+	for _, path := range []string{"/first", "/second"} {
+		now = now.Add(time.Second)
+		added, err := e.AddSubscription(t.Context(), AddSubscription{URL: "https://provider.example" + path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second = added.Group.ID
+	}
+	now = now.Add(7 * time.Hour)
+	requests := 0
+	e.client.Transport = auditTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.Path == "/first" {
+			if _, err := e.ConfigureGroup(ConfigureGroup{ID: second, Settings: GroupSettings{Update: GroupUpdateNever}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return feeds.RoundTrip(r)
+	})
+	e.updateDue(t.Context())
+	if requests != 1 {
+		t.Fatalf("got %d updates after disabling the second", requests)
+	}
+	if _, err := e.UpdateSubscription(t.Context(), second); err != nil || requests != 2 {
+		t.Fatalf("manual update: %v, %d requests", err, requests)
+	}
+}
+
+func TestCancelledSubscriptionIsNotAdded(t *testing.T) {
+	e, events := openTest(t, tempDir(t))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e.client = &http.Client{Transport: auditTransport(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return feedTransport{"/sub": []byte(vless("de.example.com", "DE"))}.RoundTrip(r)
+	})}
+	if _, err := e.AddSubscription(ctx, AddSubscription{URL: "https://provider.example/sub"}); err == nil || len(*events) != 0 {
+		t.Fatalf("canceled subscription: %v, %d events", err, len(*events))
 	}
 }
 

@@ -17,7 +17,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('opens the current menu only on request and keeps Exit working across traffic updates', async () => {
+function mountTray() {
   vi.useFakeTimers()
   setActivePinia(createPinia())
   vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())
@@ -34,8 +34,31 @@ it('opens the current menu only on request and keeps Exit working across traffic
       return () => h('div')
     },
   }), { global: { plugins: [router, createAppI18n(['en'])] } })
+  return { wrapper, core, open: menu.mock.calls[0]![0], popup, tooltip, exit }
+}
+
+it.each(['missing', 'ready'])('shows a hidden window for a helper prompt or a failed check, helper = %s', async (networkHelper) => {
+  const { wrapper, core, open, popup } = mountTray()
+  const show = vi.spyOn(platform.appControls, 'show').mockResolvedValue()
   try {
-    const open = menu.mock.calls[0]![0]
+    await core.start()
+    core.info = { ...core.info!, canElevate: false, helperGuard: true, networkHelper }
+    if (networkHelper === 'ready') vi.spyOn(core.core(), 'call').mockRejectedValueOnce(new Error('helper unavailable'))
+    open()
+    const tun = popup.mock.calls[0]![0].find((item) => item.kind === 'check' && item.text === 'TUN')
+    if (tun?.kind !== 'check') throw new Error('no TUN switch')
+    tun.action()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(show).toHaveBeenCalledOnce()
+    expect(core.settings?.tun).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('opens the current menu only on request and keeps Exit working across traffic updates', async () => {
+  const { wrapper, core, open, popup, tooltip, exit } = mountTray()
+  try {
     open()
     expect(popup.mock.calls[0]![0].at(-1)).toMatchObject({ text: 'Exit' })
 

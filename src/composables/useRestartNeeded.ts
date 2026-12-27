@@ -68,6 +68,7 @@ const builtWith = (s: Settings) =>
     s.ntpOutbound,
     s.xraySystemCerts,
     s.insecureDefault,
+    s.debugLog,
     s.stats,
     s.trafficHistory,
   ])
@@ -89,20 +90,29 @@ export const useRestartNeeded = defineStore('restartNeeded', () => {
   const dialogOpen = ref(false)
 
   // A fast start can read its settings and finish within the same tick.
-  let startingWith = ''
+  let startingWith: { settings: string; servers: Set<string>; endpoints: Set<string>; enabledEndpoint: boolean } | undefined
   watch(
-    () => core.connection,
+    () => core.settings && core.connection,
     (now, before) => {
+      if (!now || !core.settings) return
       if (now.state === ConnectionStarting) {
-        startingWith = now.preset && core.settings ? builtWith({ ...core.settings, preset: now.preset }) : ''
-        if (now.preset) savedPresets.value = []
+        // Opening and closing a browser login reports the same start again, after it read its settings.
+        if (now.preset && before?.state === ConnectionStarting && before.preset === now.preset) return
+        startingWith = now.preset ? {
+          settings: builtWith({ ...core.settings, preset: now.preset }),
+          servers: new Set(),
+          endpoints: new Set(),
+          enabledEndpoint: false,
+        } : undefined
+        if (startingWith) savedPresets.value = []
       } else {
-        if (now.state === ConnectionRunning && before?.state !== ConnectionRunning && core.settings) {
-          applied.value = startingWith || builtWith({ ...core.settings, preset: now.preset ?? core.settings.preset })
-          serverEdited.value = false
-          endpointEdited.value = false
+        if (now.state === ConnectionRunning && before?.state !== ConnectionRunning) {
+          applied.value = startingWith?.settings ?? builtWith({ ...core.settings, preset: now.preset ?? core.settings.preset, tun: now.tun })
+          // Only the running state names the links and endpoints the start used.
+          serverEdited.value = (now.servers ?? [now.serverId]).some((id) => startingWith?.servers.has(id))
+          endpointEdited.value = !!startingWith?.enabledEndpoint || !!now.endpoints?.some((id) => startingWith?.endpoints.has(id))
         }
-        startingWith = ''
+        startingWith = undefined
       }
     },
     { immediate: true, flush: 'sync' },
@@ -139,11 +149,16 @@ export const useRestartNeeded = defineStore('restartNeeded', () => {
 
   /** Marks a saved server, if the running connection goes through it. */
   function serverSaved(id: string): void {
+    if (startingWith) startingWith.servers.add(id)
     if (core.running && (core.connection.servers ?? [core.connection.serverId]).includes(id)) serverEdited.value = true
   }
 
   /** Marks a changed endpoint, if the running connection runs with it or it is on now. */
   function endpointChanged(id: string, on: boolean): void {
+    if (startingWith) {
+      startingWith.endpoints.add(id)
+      startingWith.enabledEndpoint ||= on
+    }
     if (core.running && (on || (core.connection.endpoints ?? []).includes(id))) endpointEdited.value = true
   }
 

@@ -1,4 +1,5 @@
 import { watchDebounced } from '@vueuse/core'
+import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -8,6 +9,7 @@ import { appControls, hotkeys, onTrayMenu, popupMenu, setTrayTooltip } from '@/p
 import { ConnectionIdle, MethodOTPCode, type OTPCode, type Preset } from '@/platform/core-types'
 import { useConnect } from '@/composables/useConnect'
 import { useCoreStore } from '@/stores/core'
+import { useUiStore } from '@/stores/ui'
 
 /**
  * Keeps the tray menu in step with the core; actions that need a question show the window first. Until the core has
@@ -16,6 +18,7 @@ import { useCoreStore } from '@/stores/core'
  */
 export function useTray(): void {
   const core = useCoreStore()
+  const ui = useUiStore()
   const connect = useConnect()
   const router = useRouter()
   const attempt = useAttempt()
@@ -44,10 +47,16 @@ export function useTray(): void {
     presetName,
   }
 
+  // The helper prompt can also come from a restored connection while the window starts hidden.
+  watch(() => connect.pendingTun, (request) => {
+    if (request) void attempt(appControls.show)
+  })
+
   // A dialog that opens in a hidden window would wait unseen; so would a failure told only in the window.
   async function withWindow(action: () => Promise<void>): Promise<void> {
+    const previous = ui.notice
     await attempt(action)
-    if (connect.modesOpen || connect.adminOpen || core.ready === false) await appControls.show()
+    if (connect.modesOpen || connect.adminOpen || !core.ready || (ui.notice?.tone === 'warn' && ui.notice !== previous)) await appControls.show()
   }
 
   async function showAt(path: string): Promise<void> {

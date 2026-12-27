@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { type Ref, computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { speedSeconds } from '@/lib/speedChart'
-import { type CoreClient, type CoreStatus, useCore } from '@/platform'
+import { type CoreClient, type CoreStatus, StatusDataDamaged, StatusKeyUnavailable, useCore } from '@/platform'
 import { localProxyPort } from '@/platform/core'
 import type {
   AppInfo,
@@ -138,6 +138,7 @@ export const useCoreStore = defineStore('core', () => {
   const synchronized = ref(false)
   const generation = ref(0)
   let serverRequest = 0
+  let loadRequest = 0
 
   const running = computed(() => connection.value.state === ConnectionRunning)
   const pendingProtection = computed(() => {
@@ -210,16 +211,22 @@ export const useCoreStore = defineStore('core', () => {
     }
   }
 
-  // Reads everything again: at the start and whenever a new core takes over. A new core knows no delays and no
-  // addresses yet; the ones measured before stay until it measures again, since the servers and the network are the
-  // same. A test the old core ran is over: its results never come.
+  // Keep the direct address across restarts. The exit and DNS results belong to a particular connection.
+  function currentNetwork(next: NetworkState): NetworkState {
+    if (running.value && next.checkedAt >= connection.value.since) return next
+    return { ...next, proxy: noAddress, dns: [], leak: '' }
+  }
+
+  // A retry can start while some replies from the failed snapshot are still on the way.
   async function load(): Promise<void> {
     const c = core()
     const epoch = generation.value
+    const request = ++loadRequest
+    const current = () => epoch === generation.value && request === loadRequest
     async function read<T>(target: Ref<T>, result: Promise<T>, accept?: (next: T) => boolean): Promise<void> {
       const previous = target.value
       const next = await result
-      if (epoch === generation.value && target.value === previous && (!accept || accept(next))) target.value = next
+      if (current() && target.value === previous && (!accept || accept(next))) target.value = next
     }
     const conn = read(connection, c.call(MethodConnectionState))
     // The address and update status can arrive after the server list. Auto-start and
@@ -235,15 +242,15 @@ export const useCoreStore = defineStore('core', () => {
       read(otp, c.call(MethodOTPList)),
       read(endpoints, c.call(MethodEndpointsList)),
     ]).then(() => {
-      if (epoch === generation.value) homeReady.value = true
+      if (current()) homeReady.value = true
     })
     await Promise.all([
       home,
-      read(network, Promise.all([c.call(MethodNetworkState), conn]).then(([net]) => net),
+      read(network, Promise.all([c.call(MethodNetworkState), conn]).then(([net]) => currentNetwork(net)),
         (net) => net.checkedAt !== 0 || net.checking || network.value.checkedAt === 0 || connection.value.state !== ConnectionIdle),
       read(updates, c.call(MethodUpdatesState)),
     ])
-    if (epoch !== generation.value) return
+    if (!current()) return
     loaded.value = true
     synchronized.value = true
   }
@@ -269,6 +276,15 @@ export const useCoreStore = defineStore('core', () => {
     return read
   }
 
+  function setConnection(next: ConnectionState): void {
+    connection.value = next
+    if (next.state !== ConnectionRunning) {
+      traffic.value = null
+      speedHistory.value = []
+    }
+    network.value = currentNetwork(network.value)
+  }
+
   function subscribe(c: CoreClient): void {
     c.on(EventSettingsChanged, (next) => (settings.value = next))
     c.on(EventGroupsChanged, (next) => (groups.value = next))
@@ -276,18 +292,13 @@ export const useCoreStore = defineStore('core', () => {
     c.on(EventPresetsChanged, (next) => (presets.value = next))
     c.on(EventOTPChanged, (next) => (otp.value = next))
     c.on(EventEndpointsChanged, (next) => (endpoints.value = next))
-    c.on(EventConnectionChanged, (next) => {
-      connection.value = next
-      if (next.state !== ConnectionRunning) {
-        traffic.value = null
-        speedHistory.value = []
-      }
-    })
+    c.on(EventConnectionChanged, setConnection)
     c.on(EventConnectionTraffic, (next) => {
+      if (!running.value) return
       traffic.value = next
       speedHistory.value = [...speedHistory.value.slice(-speedSeconds), next]
     })
-    c.on(EventNetworkChanged, (next) => (network.value = next))
+    c.on(EventNetworkChanged, (next) => (network.value = currentNetwork(next)))
     c.on(EventKillSwitchChanged, (next) => (killSwitch.value = next))
     c.on(EventUpdatesChanged, (next) => (updates.value = next))
     c.on(EventServersTested, (report) => {
@@ -313,6 +324,9 @@ export const useCoreStore = defineStore('core', () => {
       const wasReady = ready.value
       if (next.state !== 'ready') {
         if (next.state !== status.value.state) generation.value++
+        // A dead core sends no final connection or network event.
+        setConnection({ ...idle })
+        network.value.checking = false
         loadFailed.value = false
         flush()
         remaining.clear()
@@ -365,21 +379,27 @@ export const useCoreStore = defineStore('core', () => {
     const epoch = generation.value
     const client = core()
     await (elevated ? client.elevate() : client.restart())
-    // A regular restart inherits the shell's rights when Poros itself was started as administrator.
-    const readyAgain = () => generation.value !== epoch && ready.value && synchronized.value && (!elevated || status.value.elevated)
-    if (readyAgain()) return
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        stop()
-        reject(new Error(status.value.error || 'the core did not become ready after the restart'))
-      }, 120_000)
-      const stop = watch(readyAgain, (ready) => {
-        if (!ready) return
-        clearTimeout(timer)
-        stop()
-        resolve()
+    // A locked key store or damaged data needs a separate user action. Do not resume this command on a later retry.
+    const settled = () => generation.value !== epoch && (
+      (ready.value && synchronized.value) || status.value.reason === StatusDataDamaged || status.value.reason === StatusKeyUnavailable
+    )
+    if (!settled()) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          stop()
+          reject(new Error(status.value.error || 'the core did not become ready after the restart'))
+        }, 120_000)
+        const stop = watch(settled, (done) => {
+          if (!done) return
+          clearTimeout(timer)
+          stop()
+          resolve()
+        })
       })
-    })
+    }
+    if (!ready.value) throw new Error(status.value.error || 'the core failed to start')
+    // A regular restart may inherit rights. After a crash, an elevated core can come back without them.
+    if (elevated && !status.value.elevated) throw new Error('the restarted core has no administrator rights')
   }
 
   /** A delay test of a group, of all servers, or of those ids names. */

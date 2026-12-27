@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/sagernet/bbolt"
@@ -246,8 +245,20 @@ func (e *Engine) validateSettingsTx(tx *bbolt.Tx, settings Settings) error {
 	if !slices.Contains([]string{SpeedTestFull, SpeedTestDownload, SpeedTestUpload, SpeedTestSimple, SpeedTestCountry}, settings.SpeedTestMode) {
 		return jsonrpc.Failed(ReasonInvalidValue, "unknown speed test mode %q", settings.SpeedTestMode)
 	}
-	if settings.SpeedTestMode == SpeedTestSimple && !strings.HasPrefix(settings.SpeedTestURL, "http://") && !strings.HasPrefix(settings.SpeedTestURL, "https://") {
-		return jsonrpc.Failed(ReasonInvalidValue, "the simple speed test downloads an http:// or https:// address")
+	badLatency := settings.LatencyURL != "" && !validHTTPURL(settings.LatencyURL)
+	badSpeed := settings.SpeedTestMode == SpeedTestSimple && !validHTTPURL(settings.SpeedTestURL)
+	if badLatency || badSpeed {
+		// Earlier versions checked just the scheme. Let unrelated settings still be saved.
+		previous, err := readSettings(tx)
+		if err != nil {
+			return err
+		}
+		if badLatency && settings.LatencyURL != previous.LatencyURL {
+			return jsonrpc.Failed(ReasonInvalidValue, "the delay test needs a valid HTTP or HTTPS address")
+		}
+		if badSpeed && (settings.SpeedTestURL != previous.SpeedTestURL || settings.SpeedTestMode != previous.SpeedTestMode) {
+			return jsonrpc.Failed(ReasonInvalidValue, "the simple speed test needs a valid HTTP or HTTPS address")
+		}
 	}
 	if !slices.Contains([]string{"", "1.1"}, settings.SubscriptionHTTP) {
 		return jsonrpc.Failed(ReasonInvalidValue, "subscriptionHttp must be empty or 1.1, not %q", settings.SubscriptionHTTP)

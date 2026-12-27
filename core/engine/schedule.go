@@ -50,14 +50,18 @@ func (e *Engine) updateDue(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if rec.manual() || !updatesItself(rec, settings) || now.Before(dueAt(rec, settings)) {
+		if !updateIsDue(rec, settings, now) {
 			continue
 		}
 		// A failure is kept on the subscription for the interface to show.
-		if _, err := e.UpdateSubscription(ctx, rec.ID); err != nil && ctx.Err() == nil {
+		if _, err := e.updateSubscription(ctx, rec.ID, true); err != nil && ctx.Err() == nil {
 			log.Printf("subscription %s: update failed: %v", rec.ID, err)
 		}
 	}
+}
+
+func updateIsDue(rec groupRecord, settings Settings, now time.Time) bool {
+	return !rec.manual() && len(rec.Lost) == 0 && updatesItself(rec, settings) && !now.Before(dueAt(rec, settings))
 }
 
 // updatesItself tells whether a subscription updates on a schedule: as its group says, or as the settings of all

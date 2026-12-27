@@ -102,10 +102,10 @@ func Serve(token string) error {
 	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return err
 	}
-	return serveSession(c, nil)
+	return serveSession(c, nil, nil)
 }
 
-func serveSession(c *net.UnixConn, allow func(string, *rollback) error) (result error) {
+func serveSession(c *net.UnixConn, prepare, allow func(string, *rollback) error) (result error) {
 	c.SetDeadline(time.Now().Add(40 * time.Second))
 	var r Request
 	dec := json.NewDecoder(io.LimitReader(c, 16384))
@@ -131,6 +131,15 @@ func serveSession(c *net.UnixConn, allow func(string, *rollback) error) (result 
 		return err
 	}
 	defer unix.Close(fd)
+	var access, cleanup rollback
+	defer func() { result = errors.Join(result, access.undo(), cleanup.undo()) }()
+	// Some clients start their handshake as soon as the reader gets its FD.
+	// Keep routing and DNS unchanged until that reader confirms readiness.
+	if prepare != nil {
+		if err = prepare(name, &access); err != nil {
+			return err
+		}
+	}
 	if _, _, err = c.WriteMsgUnix([]byte{1}, unix.UnixRights(fd), nil); err != nil {
 		return err
 	}
@@ -138,13 +147,11 @@ func serveSession(c *net.UnixConn, allow func(string, *rollback) error) (result 
 	if err = expect(c, 2); err != nil {
 		return err
 	}
-	var cleanup rollback
-	defer func() { result = errors.Join(result, cleanup.undo()) }()
 	if err = activate(name, r, &cleanup); err != nil {
 		return err
 	}
 	if allow != nil {
-		if err = allow(name, &cleanup); err != nil {
+		if err = allow(name, &access); err != nil {
 			return err
 		}
 	}

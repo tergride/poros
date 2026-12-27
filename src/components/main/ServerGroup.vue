@@ -129,7 +129,10 @@ function latencyText(latency: number): string {
             <KeyRound class="size-3.5 text-warn" :aria-label="t('servers.lost')" />
           </span>
         </span>
-        <span :class="['font-mono text-[12.5px] font-medium whitespace-nowrap', toneClass[latencyTone(server.latency)]]">
+        <span
+          v-tooltip="server.latency ? t('ping.hint') : undefined"
+          :class="['font-mono text-[12.5px] font-medium whitespace-nowrap', toneClass[latencyTone(server.latency)]]"
+        >
           {{ latencyText(server.latency) }}
         </span>
         <LoaderCircle v-if="server.id === picking" class="size-4 animate-spin justify-self-end text-act" />

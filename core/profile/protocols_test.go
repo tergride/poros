@@ -136,6 +136,29 @@ func TestWireGuardConfigFile(t *testing.T) {
 	}
 }
 
+func TestWireGuardUnescapedPrivateKey(t *testing.T) {
+	key := strings.Replace(testWGPrivate, "+", "/", 1)
+	link := "wg://" + key + "@wg.example:51820?publickey=" + testWGPublic + "&address=10.0.0.1/32"
+	p := mustParseLink(t, link)
+	if p.Server != "wg.example" || p.WireGuard.PrivateKey != key {
+		t.Fatal("the slash in the private key was treated as the start of a path")
+	}
+}
+
+func TestWireGuardInvalidReservedSkipsOnlyThatPeer(t *testing.T) {
+	body := `{"type":"wireguard","address":["10.0.0.2/32"],"private_key":"` + testWGPrivate + `","peers":[
+		{"address":"a.example","port":51820,"public_key":"` + testWGPublic + `","reserved":"!secret!"},
+		{"address":"b.example","port":51820,"public_key":"` + testWGPublic + `","reserved":false},
+		{"address":"bad.example","port":51820,"public_key":"` + testWGPublic + `","reserved":[1,null,3]},
+		{"address":"c.example","port":51820,"public_key":"` + testWGPublic + `","reserved":"AQID"}]}`
+	d := mustParseDocument(t, body)
+	if len(d.Profiles) != 1 || d.Profiles[0].Server != "c.example" ||
+		!reflect.DeepEqual(d.Profiles[0].WireGuard.Reserved, []int{1, 2, 3}) ||
+		d.SkippedCount != 3 || strings.Contains(d.Skipped[0].Reason, "secret") {
+		t.Fatalf("profiles %q, skipped %+v", names(d.Profiles), d.Skipped)
+	}
+}
+
 func TestWireGuardInterfacesKeepTheirOwnKeysAndAddresses(t *testing.T) {
 	config := "[Interface]\nPrivateKey = " + testWGPrivate + "\nAddress = 10.1.0.2/32\n" +
 		"[Peer]\nPublicKey = " + testWGPublic + "\nEndpoint = first.example:51820\n" +

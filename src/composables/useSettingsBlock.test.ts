@@ -111,6 +111,11 @@ describe('the blocks of a settings page', () => {
     // A change clears the reason; Discard brings back what is saved.
     lines.value = 60
     expect(block.problem).toBe('')
+    const pending = block.apply()
+    lines.value = 800
+    expect(await pending).toBe(false)
+    expect(block.problem).toBe('')
+    expect(lines.value).toBe(800)
     block.discard()
     expect(block.dirty).toBe(false)
     expect(url.value).toBe(saved.latencyUrl)
@@ -157,6 +162,14 @@ describe('the blocks of a settings page', () => {
     expect(await page.apply()).toBe(true)
     expect(core.settings!.logLines).toBe(900)
     expect(page.dirty).toBe(false)
+
+    // Applying a later card must not authorize navigation past a newer edit in an earlier card.
+    tun.setting('tunIpv4').value = '172.20.2.1/24'
+    const applying = page.apply()
+    lines.setting('logLines').value = 950
+    expect(await applying).toBe(false)
+    expect(core.settings!.logLines).toBe(900)
+    expect(page.dirty).toBe(true)
 
     // A page that is gone leaves its blocks behind.
     wrapper.unmount()

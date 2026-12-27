@@ -3,12 +3,10 @@
 package network
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -181,24 +179,24 @@ func (g *macGuardServer) hold(c *net.UnixConn) {
 func (g *macGuardServer) session(c *net.UnixConn) {
 	defer g.link.Unlock()
 	defer c.Close()
-	var endpoint netip.AddrPort
-	if json.NewDecoder(io.LimitReader(c, 128)).Decode(&endpoint) != nil || !validEndpoint(endpoint) {
+	endpoints, err := readPFEndpoints(c)
+	if err != nil {
 		return
 	}
 	// The separate acknowledgment prevents a decoder from consuming the TUN request.
 	if _, err := c.Write([]byte{'Y'}); err != nil {
 		return
 	}
-	err := serveSession(c, func(name string, u *rollback) error {
+	err = serveSession(c, func(name string, u *rollback) error {
 		u.add(func() error {
-			err := g.filter.apply("", netip.AddrPort{})
+			err := g.filter.apply("", nil)
 			if err != nil {
 				g.shutdown()
 			}
 			return err
 		})
-		return g.filter.apply(name, endpoint)
-	})
+		return g.filter.apply(name, endpoints)
+	}, nil)
 	if err == nil {
 		c.Write([]byte{4})
 	}

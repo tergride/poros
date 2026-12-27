@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,19 @@ import (
 
 	"gopkg.in/yaml.v2"
 )
+
+// Match a mapping key, including quoted keys and flow mappings. A link's fragment or a provider's
+// comment can contain "proxies:" without making the subscription a Clash config.
+var clashDocumentKey = regexp.MustCompile(`(?m)^[ \t]*(?:(?:---|-)[ \t]+)?(?:\{(?:.*,)?[ \t]*)?` +
+	`["']?(?:proxies|proxy-providers)["']?[ \t]*:(?:[\s\[{]|$)`)
+
+func isClashConfig(text []byte) bool {
+	if !bytes.Contains(text, []byte("proxies")) && !bytes.Contains(text, []byte("proxy-providers")) {
+		return false
+	}
+	return clashDocumentKey.Match(text) || bytes.ContainsAny(text, "\r\x00\u0085\u2028\u2029\uFEFF") &&
+		clashDocumentKey.MatchString(clashBreaks.Replace(string(text)))
+}
 
 // parseClashDocument reads the proxies list of a Clash or mihomo config. A proxy that cannot be read is skipped on
 // its own; the error is for a body that cannot be read at all.

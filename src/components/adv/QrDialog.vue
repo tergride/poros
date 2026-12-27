@@ -22,17 +22,24 @@ const { t } = useI18n()
 const rows = ref<string[]>([])
 const tooLong = ref(false)
 const copied = ref(false)
+let serial = 0
 
 watch(
   () => [open.value, props.link] as const,
-  async ([now, link]) => {
+  async ([now, link], _, onCleanup) => {
+    const mine = serial
+    onCleanup(() => {
+      serial++
+    })
     rows.value = []
     tooLong.value = false
     copied.value = false
     if (!now || !link) return
     try {
-      rows.value = (await core.core().call(MethodQREncode, { text: link })).rows
+      const qr = await core.core().call(MethodQREncode, { text: link })
+      if (mine === serial) rows.value = qr.rows
     } catch (error) {
+      if (mine !== serial) return
       if (reasonOf(error) === ReasonQRTooLong) tooLong.value = true
       else await attempt(() => Promise.reject(error))
     }
@@ -46,8 +53,9 @@ const path = computed(() => qrPath(rows.value))
 
 async function copy(): Promise<void> {
   await attempt(async () => {
+    const mine = serial
     await appControls.copy(props.link)
-    copied.value = true
+    if (mine === serial) copied.value = true
   })
 }
 </script>

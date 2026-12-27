@@ -1,12 +1,23 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import { CodeElevationCancelled, type CoreError } from '@/platform'
-import { ConnectionIdle, KillSwitchConnected, KillSwitchOff, MethodSubscriptionsAdd, ReasonTunUnavailable } from '@/platform/core-types'
+import {
+  ConnectionIdle,
+  ConnectionStarting,
+  KillSwitchConnected,
+  KillSwitchOff,
+  MethodConnectionStart,
+  MethodSubscriptionsAdd,
+  ReasonNeedsElevation,
+  ReasonTunUnavailable,
+} from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
 import { useConnect } from './useConnect'
+import { useResetConnection } from './useResetConnection'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -136,6 +147,34 @@ describe('desktop capabilities', () => {
     expect(core.status.elevated).toBe(false)
   })
 
+  it('respects Stop while waiting for the network helper', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
+    const connect = useConnect()
+    await connect.chooseModes(true, false)
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
+    try {
+      const confirming = connect.confirmTun()
+      await connect.stop()
+      await confirming
+      expect(core.settings).toMatchObject({ tun: false, systemProxy: true })
+      expect(call).not.toHaveBeenCalledWith(MethodConnectionStart)
+    } finally {
+      call.mockRestore()
+    }
+  })
+
+  it('drops the previous rights warning when the next connection fails for another reason', async () => {
+    const core = await prepare({ tun: true })
+    const connect = useConnect()
+    core.connection = { ...core.connection, error: ReasonNeedsElevation }
+    await nextTick()
+    expect(connect.tunFailed).toBe(true)
+    core.connection = { ...core.connection, error: ReasonTunUnavailable }
+    await nextTick()
+    expect(connect.tunFailed).toBe(false)
+  })
+
   it('keeps the core unprivileged and prevents unsupported mode changes', async () => {
     const core = await prepare({ runAsAdmin: true, systemProxy: false, autoConnect: false })
     core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }
@@ -192,6 +231,37 @@ describe('restoring the last session', () => {
     expect(core.connection.state).toBe(ConnectionIdle)
   })
 
+  it('does not override a manual Stop while the remaining startup requests finish', async () => {
+    const core = await prepare({ runAsAdmin: true })
+    core.info!.resumeServer = core.settings!.server
+    const connect = useConnect()
+    await connect.stop()
+    await settle()
+    await connect.autoStart()
+    expect(core.status.elevated).toBe(false)
+    expect(core.connection.state).toBe(ConnectionIdle)
+  })
+
+  it('restarts an unfinished connection for a different server, preset or TUN mode', async () => {
+    const core = await prepare({})
+    const connect = useConnect()
+    const other = core.servers.find((s) => s.id !== core.settings!.server)!
+    const preset = core.presets.find((p) => p.id !== core.settings!.preset)!
+    core.connection = { ...core.connection, state: ConnectionStarting, preset: core.settings!.preset }
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      await connect.chooseServer(other.id)
+      expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(1)
+      await connect.choosePreset(preset.id)
+      expect(core.connection.preset).toBe(preset.id)
+      await connect.setTun(true)
+      expect(connect.adminOpen).toBe(true)
+    } finally {
+      call.mockRestore()
+      await connect.stop()
+    }
+  })
+
   it('restores the same running server even for a local-only connection', async () => {
     const core = await prepare({ systemProxy: false })
     core.info!.resumeServer = core.settings!.server
@@ -199,6 +269,26 @@ describe('restoring the last session', () => {
     await settle()
     expect(core.connection.serverId).toBe(core.settings!.server)
     expect(core.connection.state).not.toBe(ConnectionIdle)
+  })
+
+  it('resets a local-only connection once without asking for the modes again', async () => {
+    const core = await prepare({ systemProxy: false })
+    const connect = useConnect()
+    await connect.connect()
+    await settle()
+    expect(core.running).toBe(true)
+    const restart = vi.spyOn(core, 'restartCore')
+    const { reset, resetting } = useResetConnection()
+    try {
+      await Promise.all([reset(), reset()])
+      await settle()
+      expect(restart).toHaveBeenCalledOnce()
+      expect(resetting.value).toBe(false)
+      expect(connect.modesOpen).toBe(false)
+      expect(core.running).toBe(true)
+    } finally {
+      restart.mockRestore()
+    }
   })
 
   it('respects disabled restoration and skips a different selected server', async () => {

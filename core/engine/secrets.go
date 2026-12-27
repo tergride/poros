@@ -136,13 +136,15 @@ func stillLost(p profile.Profile, lost []string) []string {
 	for _, s := range p.Secrets() {
 		values[s.Name] = *s.Value
 	}
-	values[customSecret] = customText(p)
+	if p.Custom != nil {
+		values[customSecret] = customText(p)
+	}
 	var kept []string
 	for _, name := range lost {
 		if name == "openconnect.password" && p.OpenConnect != nil && p.OpenConnect.SAML {
 			continue
 		}
-		if values[name] == "" && !slices.Contains(kept, name) {
+		if value, applies := values[name]; applies && value == "" && !slices.Contains(kept, name) {
 			kept = append(kept, name)
 		}
 	}

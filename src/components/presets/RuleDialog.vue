@@ -51,10 +51,13 @@ const open = computed({
 })
 // The rule as it opened, to tell whether closing loses anything.
 let opened = ''
+let serial = 0
 
 const first = (kind: string) => (kind === CondNetwork ? 'udp' : kind === CondIPVersion ? '4' : '')
 
 watch(ruleOpen, (i) => {
+  serial++
+  checkSoon.cancel()
   if (i === null || !draft.value) return
   const rule = i >= 0 ? draft.value.rules[i] : undefined
   name.value = rule?.name ?? ''
@@ -93,7 +96,8 @@ function built(): PresetRule {
     name: name.value.trim(),
     conditions: conditions.value.map((c) => ({
       kind: c.kind,
-      values: c.kind === CondPrivate ? [] : c.text.split('\n').map((v) => v.trim()).filter(Boolean),
+      // The core skips blank values but counts their lines when reporting a problem.
+      values: c.kind === CondPrivate ? [] : c.text.split('\n').map((v) => v.trim()),
     })),
     invert: invert.value,
     off: ruleOpen.value !== null && ruleOpen.value >= 0 ? (draft.value?.rules[ruleOpen.value]?.off ?? false) : false,
@@ -103,29 +107,44 @@ function built(): PresetRule {
 
 // What the core says about the rules, the rule's own problem named by its condition and line.
 async function check(rules: PresetRule[]): Promise<PresetRule[] | null> {
+  const mine = ++serial
+  const copy = draft.value
+  const current = () => mine === serial && open.value && draft.value === copy
   try {
     const result = await core.core().call(MethodPresetsCheck, { advanced: true, endpoint, rules })
+    if (!current()) return null
     problem.value = ''
     return result.rules
   } catch (error) {
+    if (!current()) return null
     problem.value = isCoreError(error) && typeof error.data?.rule === 'number' ? problemText(error.data, t) : failure(error)
     return null
   }
 }
 
 const checkSoon = useDebounceFn(() => (open.value && conditions.value.length > 0 ? check([built()]) : null), 250)
-watch([conditions, name], () => void checkSoon(), { deep: true })
+watch(
+  [conditions, name, invert, target],
+  () => {
+    serial++
+    problem.value = ''
+    if (open.value) void checkSoon()
+  },
+  { deep: true },
+)
 
 async function done(): Promise<void> {
   const i = ruleOpen.value
   if (!draft.value || i === null || busy.value) return
+  checkSoon.cancel()
   busy.value = true
   try {
-    const rules = [...draft.value.rules]
+    const previous = draft.value.rules
+    const rules = [...previous]
     if (i >= 0) rules[i] = built()
     else rules.push(built())
     const result = await check(rules)
-    if (!result || !draft.value) return
+    if (!result || draft.value?.rules !== previous || ruleOpen.value !== i) return
     draft.value.rules = result
     ruleOpen.value = null
   } finally {

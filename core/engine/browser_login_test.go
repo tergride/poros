@@ -131,12 +131,55 @@ func TestF5Login(t *testing.T) {
 	}
 }
 
+func TestCloseWithNetworkCheckWaitingForBrowserLogin(t *testing.T) {
+	e, states := openConnectionTest(t)
+	useServer(t, e, profile.PorosLink(profile.Profile{Type: profile.TypeOpenConnect, Name: "F5", Server: "127.0.0.1", ServerPort: 443,
+		OpenConnect: &profile.OpenConnect{Flavor: "f5", SAML: true}}))
+	if _, err := e.StartConnection(); err != nil {
+		t.Fatal(err)
+	}
+	login := waitBrowserLogin(t, states)
+	if _, err := e.CheckNetwork(); err != nil {
+		t.Fatal(err)
+	}
+	// No request should reach an external service, even as the lifecycle unlocks.
+	e.clearNetworkCheck()
+	done := make(chan error, 1)
+	go func() { done <- e.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		_, _ = e.finishBrowserLogin(browserResult{ID: login.ID, Status: "cancelled"})
+		t.Fatal("close waited on the pending browser login")
+	}
+	if _, err := e.StartConnection(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("start after shutdown: %v", err)
+	}
+	if _, err := e.CheckNetwork(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("network check after shutdown: %v", err)
+	}
+}
+
 func TestBrowserLoginCancellation(t *testing.T) {
 	e, states := openConnectionTest(t)
 	useServer(t, e, profile.PorosLink(profile.Profile{Type: profile.TypeOpenConnect, Name: "F5", Server: "127.0.0.1", ServerPort: 443,
 		OpenConnect: &profile.OpenConnect{Flavor: "f5", SAML: true}}))
 	_, _ = e.StartConnection()
 	first := waitBrowserLogin(t, states)
+	settings, err := e.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.forgetResults(map[string]bool{settings.Server: true}, true)
+	e.conn.mu.Lock()
+	stale := e.latency.changedSerial == e.conn.serial
+	e.conn.mu.Unlock()
+	if !stale {
+		t.Fatal("an edit did not invalidate the profile read before login")
+	}
 	_, _ = e.StartConnection()
 	second := waitBrowserLogin(t, states)
 	if first.ID == second.ID {

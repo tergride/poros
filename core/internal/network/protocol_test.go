@@ -56,6 +56,29 @@ func TestRoutePartition(t *testing.T) {
 	}
 }
 
+func TestDarwinTunnelKeepsBoundDefaultRoute(t *testing.T) {
+	for _, privateBypass := range []bool{false, true} {
+		r := validRequest()
+		if privateBypass {
+			r.Bypass = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fc00::/7")}
+		}
+		paths, err := darwinRoutes(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for ip, want := range map[string]bool{
+			"0.0.0.0": false, "::": false, "127.0.0.1": false, "172.19.1.1": false,
+			"1.0.0.0": true, "8.8.8.8": true, "203.0.113.1": true, "2001:db8::1": true,
+			"10.1.0.1": !privateBypass, "fd01::2": !privateBypass,
+		} {
+			address := netip.MustParseAddr(ip)
+			if slices.ContainsFunc(paths, func(p netip.Prefix) bool { return p.Contains(address) }) != want {
+				t.Errorf("private bypass %v: unexpected tunnel route for %s", privateBypass, ip)
+			}
+		}
+	}
+}
+
 func TestUndoContinuesOnFailure(t *testing.T) {
 	var u rollback
 	var order []int

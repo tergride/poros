@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionResponse, cookie::Cookie};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use crate::core_process::{Core, CoreError};
+use crate::core_process::{CODE_TIMEOUT, Core, CoreError};
 
 struct Approval {
     id: String,
@@ -20,6 +20,8 @@ struct Approval {
 
 pub struct Logins {
     current: Mutex<Option<Approval>>,
+    // A second approval must see the first claim's result before it can request a window.
+    claim: tokio::sync::Mutex<()>,
     // Two InPrivate windows in the same WebView2 profile could share a session.
     window: Mutex<()>,
     #[cfg(windows)]
@@ -30,6 +32,7 @@ impl Logins {
     pub fn new(_data_dir: &Path) -> Self {
         Self {
             current: Mutex::new(None),
+            claim: tokio::sync::Mutex::new(()),
             window: Mutex::new(()),
             #[cfg(windows)]
             directory: _data_dir.join("webview-f5"),
@@ -42,6 +45,20 @@ impl Logins {
             .unwrap()
             .as_ref()
             .is_some_and(|p| p.id == id)
+    }
+
+    fn gateway_for_approval(&self, id: &str) -> Option<String> {
+        self.current
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|p| p.id == id && !p.opened)
+            .map(|p| p.gateway.clone())
+    }
+
+    fn failed_claim(&self, id: &str, error: &CoreError) -> Option<Value> {
+        (error.code == CODE_TIMEOUT && self.pending(id))
+            .then(|| json!({"id": id, "status": "failed"}))
     }
 }
 
@@ -62,23 +79,27 @@ pub fn sync(app: &AppHandle, state: &Value) {
         }),
         _ => None,
     };
-    let show = approval.as_ref().is_some_and(|p| !p.opened);
+    let show = approval
+        .as_ref()
+        .filter(|p| !p.opened)
+        .map(|p| p.id.clone());
     *logins.current.lock().unwrap() = approval;
-    if show {
+    if let Some(id) = show {
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || crate::show_window(&handle));
+        let _ = app.run_on_main_thread(move || {
+            if handle.state::<Logins>().gateway_for_approval(&id).is_some() {
+                crate::show_window(&handle);
+            }
+        });
     }
 }
 
 #[tauri::command]
 pub async fn app_browser_login(app: AppHandle, id: String, allow: bool) -> Result<(), CoreError> {
-    let gateway = {
-        let logins = app.state::<Logins>();
-        let current = logins.current.lock().unwrap();
-        let Some(p) = current.as_ref().filter(|p| p.id == id && !p.opened) else {
-            return Ok(());
-        };
-        p.gateway.clone()
+    let logins = app.state::<Logins>();
+    let claim = logins.claim.lock().await;
+    let Some(gateway) = logins.gateway_for_approval(&id) else {
+        return Ok(());
     };
     let core = app.state::<Core>().inner().clone();
     if !allow {
@@ -89,7 +110,17 @@ pub async fn app_browser_login(app: AppHandle, id: String, allow: bool) -> Resul
         .await?;
         return Ok(());
     }
-    let request = core.call("vpn.browserLogin", json!({"id": id})).await?;
+    let request = match core.call("vpn.browserLogin", json!({"id": id})).await {
+        Ok(request) => request,
+        Err(error) => {
+            // The core can mark the login opened before its reply times out.
+            if let Some(reply) = logins.failed_claim(&id, &error) {
+                let _ = core.call("vpn.browserResult", reply).await;
+            }
+            return Err(error);
+        }
+    };
+    drop(claim);
     // WebView2 must not be created or queried synchronously on the event loop.
     tauri::async_runtime::spawn(async move {
         let token = id.clone();
@@ -263,6 +294,27 @@ fn run(app: &AppHandle, id: &str, gateway: &str, request: &Value) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_timeout_for_the_current_login_can_fail_its_claim() {
+        let logins = Logins::new(Path::new("."));
+        *logins.current.lock().unwrap() = Some(Approval {
+            id: "active".into(),
+            gateway: "vpn.example.org:443".into(),
+            opened: true,
+        });
+        assert!(logins.gateway_for_approval("active").is_none());
+        let timeout = CoreError::local(CODE_TIMEOUT, "timeout");
+        assert_eq!(
+            logins.failed_claim("active", &timeout),
+            Some(json!({"id": "active", "status": "failed"}))
+        );
+        assert!(logins.failed_claim("older", &timeout).is_none());
+        let rejected = CoreError::local(1, "already opened");
+        assert!(logins.failed_claim("active", &rejected).is_none());
+        *logins.current.lock().unwrap() = None;
+        assert!(logins.failed_claim("active", &timeout).is_none());
+    }
 
     #[test]
     fn only_the_approved_gateway_starts_a_private_session() {

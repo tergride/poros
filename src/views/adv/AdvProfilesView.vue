@@ -236,18 +236,20 @@ function startMove(ids: string[]): void {
 async function move(): Promise<void> {
   const ids = moving.value
   moving.value = []
-  let target = moveTarget.value
-  if (target === newChoice) {
-    const name = moveNewName.value.trim() || t('profiles.myServers')
-    await actions.newGroup(name)
-    target = core.groups.find((g) => g.kind === GroupManual && g.name === name)?.id ?? ''
-    if (!target) return
-  }
+  const target = moveTarget.value === newChoice
+    ? { groupId: '', newGroup: moveNewName.value.trim() || t('profiles.myServers') }
+    : { groupId: moveTarget.value, newGroup: '' }
   await actions.moveTo(ids, target)
 }
 
 async function fromClipboard(): Promise<void> {
-  const text = await navigator.clipboard.readText().catch(() => '')
+  let text: string
+  try {
+    text = await navigator.clipboard.readText()
+  } catch {
+    ui.notice = { tone: 'warn', text: t('common.pasteFailed') }
+    return
+  }
   if (!text.trim()) {
     ui.notice = { tone: 'warn', text: t('profiles.clipboardEmpty') }
     return
@@ -272,9 +274,12 @@ async function fromScreen(): Promise<void> {
 // A profile's link as a QR code: the same link as «Copy links».
 const qr = ref<{ title: string; link: string; chip: string } | null>(null)
 const qrOpen = computed({ get: () => qr.value !== null, set: (v: boolean) => !v && (qr.value = null) })
+let qrRequest = 0
 async function showQr(server: Server): Promise<void> {
+  const mine = ++qrRequest
   await attempt(async () => {
     const [link] = (await core.core().call(MethodServersLinks, { ids: [server.id] })).links
+    if (mine !== qrRequest || one.value?.id !== server.id) return
     qr.value = { title: serverTitle(server.name, server.country), link: link ?? '', chip: protocolName(server.protocol, t) }
   })
 }
@@ -369,7 +374,7 @@ async function importEntered(): Promise<void> {
                 <MenuItem v-if="lost" @select="ui.linkAgain = group!.id"><KeyRound />{{ t('list.linkAgain') }}</MenuItem>
                 <MenuItem v-else-if="!manual" :disabled="updating" @select="updateGroup(group)"><RefreshCw />{{ t('profiles.update') }}</MenuItem>
                 <MenuItem @select="attempt(() => core.testServers(group!.id))"><Gauge />{{ t('list.test') }}</MenuItem>
-                <MenuItem v-if="!manual && !lost" @select="attempt(() => actions.copyText(group!.url))"><Copy />{{ t('list.copyLink') }}</MenuItem>
+                <MenuItem v-if="!manual && !lost" @select="actions.copyText(group!.url)"><Copy />{{ t('list.copyLink') }}</MenuItem>
                 <MenuItem @select="editing = group"><SquarePen />{{ t('profiles.editGroupMenu') }}</MenuItem>
                 <template v-if="webPage || support">
                   <MenuSeparator />
@@ -487,7 +492,8 @@ async function importEntered(): Promise<void> {
                       </span>
                     </td>
                     <td :class="['px-2.5 py-2 whitespace-nowrap', toneClass[latencyTone(s.latency)]]">
-                      <div v-tooltip.cut="result(s)" class="max-w-[190px] truncate">{{ result(s) || '—' }}</div>
+                      <div v-if="s.latency" v-tooltip="result(s) + '\n' + t('ping.hint')" class="max-w-[190px] truncate">{{ result(s) }}</div>
+                      <div v-else v-tooltip.cut="result(s)" class="max-w-[190px] truncate">{{ result(s) || '—' }}</div>
                     </td>
                     <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap text-t2">
                       {{ s.upload + s.download > 0 ? bytes(s.upload + s.download) : '—' }}
