@@ -9,6 +9,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -68,6 +70,9 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         resumed?.send(JSObject())
     }
 
+    private fun View.hasWebView(): Boolean = this is WebView ||
+        (this is ViewGroup && (0 until childCount).any { getChildAt(it).hasWebView() })
+
     // A replacement Activity can register a new plugin before the old one is destroyed.
     private fun attach(owner: AppCompatActivity) {
         if (owner === current) return
@@ -87,8 +92,30 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         current = owner
         client = session
         owner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            // Tauri may still own the previous window when the new Activity resumes.
+            // Retry only while this Activity is visible and has no attached WebView.
+            private var attempts = 0
+            private val restore = object : Runnable {
+                override fun run() {
+                    if (owner !== current || owner.isFinishing || owner.window.decorView.hasWebView()) return
+                    android.util.Log.i("PorosActivity", "Restoring missing WebView")
+                    resumed?.send(JSObject())
+                    if (++attempts < 3) main.postDelayed(this, 1000)
+                }
+            }
+
+            override fun onResume(owner: LifecycleOwner) {
+                attempts = 0
+                main.postDelayed(restore, 750)
+            }
+
+            override fun onPause(owner: LifecycleOwner) {
+                main.removeCallbacks(restore)
+            }
+
             override fun onDestroy(owner: LifecycleOwner) {
                 android.util.Log.i("PorosVPN", "Activity destroyed")
+                main.removeCallbacks(restore)
                 session.close()
                 if (owner === current) {
                     document?.first?.reject("closed")
