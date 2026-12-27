@@ -160,10 +160,7 @@ func (e *Engine) changeServersLocked(change func(*serverStore) error) error {
 		}
 		after = before
 		after.Server = store.nextChoice(before.Server, preferred)
-		if after.Server != before.Server {
-			return storeServerChoice(tx, after.Server)
-		}
-		return nil
+		return storeSelection(tx, before, after)
 	})
 	if err != nil || len(changed) == 0 {
 		return err

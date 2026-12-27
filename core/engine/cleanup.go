@@ -63,8 +63,10 @@ func (e *Engine) turnOffStart() error {
 	if err != nil || !settings.Autostart {
 		return err
 	}
-	settings.Autostart = false
-	_, err = e.setSettings(settings)
+	_, err = e.editSettingsLocked(func(record *Settings) error {
+		record.Autostart = false
+		return nil
+	})
 	return err
 }
 

@@ -332,31 +332,40 @@ func (e *Engine) storeCopy(record copyRecord) (Preset, error) {
 // RemovePreset deletes a user's preset; a connection that used it goes back to its base, or to the standard
 // preset.
 func (e *Engine) RemovePreset(id string) error {
-	// The choice moves on under the same writeMu: outside it, settings read before a server went would fail their
-	// check, and the preset that is gone would stay chosen.
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	var record copyRecord
-	var found bool
+	var before, after Settings
 	err := e.db.Update(func(tx *bbolt.Tx) error {
+		var record copyRecord
+		if found, err := getJSON(tx, bucketPresets, []byte(id), &record); err != nil {
+			return err
+		} else if !found {
+			return jsonrpc.Failed(ReasonNotFound, "there is no preset %q", id)
+		}
 		var err error
-		if found, err = getJSON(tx, bucketPresets, []byte(id), &record); err != nil || !found {
+		if before, err = readSettings(tx); err != nil {
 			return err
 		}
-		return tx.Bucket(bucketPresets).Delete([]byte(id))
+		if err := tx.Bucket(bucketPresets).Delete([]byte(id)); err != nil {
+			return err
+		}
+		after = before
+		if before.Preset != id {
+			return nil
+		}
+		after.Preset = cmp.Or(record.BasedOn, standardPreset)
+		if err := e.validateSettingsTx(tx, after); err != nil {
+			return err
+		}
+		return storeSelection(tx, before, after)
 	})
 	if err != nil {
 		return err
 	}
-	if !found {
-		return jsonrpc.Failed(ReasonNotFound, "there is no preset %q", id)
-	}
 	e.presetEdited(id)
 	e.announcePresets()
-	if settings, err := e.Settings(); err == nil && settings.Preset == id {
-		settings.Preset = cmp.Or(record.BasedOn, standardPreset)
-		_, err = e.setSettings(settings)
-		return err
+	if after.Preset != before.Preset {
+		e.settingsChanged(before, after)
 	}
 	return nil
 }

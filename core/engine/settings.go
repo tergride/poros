@@ -81,17 +81,48 @@ func readSettings(tx *bbolt.Tx) (Settings, error) {
 func (e *Engine) SetSettings(settings Settings) (Settings, error) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	return e.setSettings(settings)
+	return e.editSettingsLocked(func(record *Settings) error {
+		*record = settings
+		return nil
+	})
 }
 
-// setSettings is SetSettings for a caller that holds writeMu. The check holds it too: a server or preset removed
-// between the check and the write would stay chosen.
-func (e *Engine) setSettings(settings Settings) (Settings, error) {
-	var previous Settings
+func (e *Engine) patchSettings(_ context.Context, raw json.RawMessage) (any, error) {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	return settingsReply(e.editSettingsLocked(func(record *Settings) error {
+		return jsonrpc.DecodeParams(raw, record)
+	}))
+}
+
+// Apply assignments to the stored values so an omitted secret survives even
+// when this computer cannot open it. An explicit empty string still clears it.
+// The caller holds writeMu until the committed view has been published.
+func (e *Engine) editSettingsLocked(edit func(*Settings) error) (Settings, error) {
+	var previous, settings Settings
 	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		var err error
-		if previous, err = readSettings(tx); err != nil {
+		stored := DefaultSettings()
+		if _, err := decodeStoredJSON(tx, bucketSettings, keySettings, &stored); err != nil {
 			return err
+		}
+		previous = stored
+		if box := boxOf(tx); box != nil {
+			openValue(box, &previous)
+		}
+		record := stored
+		if err := edit(&record); err != nil {
+			return err
+		}
+		record.OnboardingDone = previous.OnboardingDone || record.OnboardingDone
+		settings = record
+		if record.ProxyPassword == stored.ProxyPassword {
+			settings.ProxyPassword = previous.ProxyPassword
+		}
+		if record.WARPWireGuard.PrivateKey == stored.WARPWireGuard.PrivateKey {
+			settings.WARPWireGuard.PrivateKey = previous.WARPWireGuard.PrivateKey
+		}
+		if record.WARPMASQUE.PrivateKey == stored.WARPMASQUE.PrivateKey {
+			settings.WARPMASQUE.PrivateKey = previous.WARPMASQUE.PrivateKey
 		}
 		if e.helperGuard() && settings.KillSwitch != previous.KillSwitch {
 			if state := e.ConnectionState(); state.Tun || state.State == ConnectionStarting && settings.Tun {
@@ -101,26 +132,15 @@ func (e *Engine) setSettings(settings Settings) (Settings, error) {
 		if !windowsTun && !e.helperGuard() && settings.Tun && settings.KillSwitch != KillSwitchOff && settings.KillSwitch != previous.KillSwitch {
 			return jsonrpc.Failed(ReasonTunUnavailable, "system kill switch unavailable with TUN")
 		}
-		settings.OnboardingDone = previous.OnboardingDone || settings.OnboardingDone
-		return e.writeSettings(tx, settings)
+		if err := e.validateSettingsTx(tx, settings); err != nil {
+			return err
+		}
+		return putJSON(tx, bucketSettings, keySettings, record)
 	}); err != nil {
 		return Settings{}, err
 	}
 	e.settingsChanged(previous, settings)
 	return settings, nil
-}
-
-func (e *Engine) patchSettings(_ context.Context, raw json.RawMessage) (any, error) {
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-	settings, err := e.Settings()
-	if err != nil {
-		return nil, err
-	}
-	if err = jsonrpc.DecodeParams(raw, &settings); err != nil {
-		return nil, err
-	}
-	return settingsReply(e.setSettings(settings))
 }
 
 func (e *Engine) writeSettings(tx *bbolt.Tx, settings Settings) error {

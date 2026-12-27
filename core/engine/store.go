@@ -32,15 +32,23 @@ func createBuckets(db *bbolt.DB) error {
 // getJSON decodes the value over v, so fields missing in the stored value keep what v had. The secrets of servers,
 // subscriptions, endpoints, codes of OTP and the settings come out open.
 func getJSON(tx *bbolt.Tx, bucket, key []byte, v any) (bool, error) {
+	found, err := decodeStoredJSON(tx, bucket, key, v)
+	if !found || err != nil {
+		return found, err
+	}
+	if box := boxOf(tx); box != nil {
+		openValue(box, v)
+	}
+	return true, nil
+}
+
+func decodeStoredJSON(tx *bbolt.Tx, bucket, key []byte, v any) (bool, error) {
 	data := tx.Bucket(bucket).Get(key)
 	if data == nil {
 		return false, nil
 	}
 	if err := json.Unmarshal(data, v); err != nil {
 		return true, fmt.Errorf("decode %s/%s: %w", bucket, key, err)
-	}
-	if box := boxOf(tx); box != nil {
-		openValue(box, v)
 	}
 	return true, nil
 }
@@ -60,20 +68,26 @@ func putJSON(tx *bbolt.Tx, bucket, key []byte, v any) error {
 	return tx.Bucket(bucket).Put(key, data)
 }
 
-// A catalog edit changes only the server ID. Preserve sealed fields verbatim,
+// Selection changes must preserve unknown fields and sealed credentials,
 // including credentials that cannot be opened on this computer.
-func storeServerChoice(tx *bbolt.Tx, id string) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(tx.Bucket(bucketSettings).Get(keySettings), &fields); err != nil {
-		return fmt.Errorf("read settings for selection: %w", err)
+func storeSelection(tx *bbolt.Tx, before, after Settings) error {
+	if before.Server == after.Server && before.Preset == after.Preset {
+		return nil
 	}
-	if fields == nil {
-		return fmt.Errorf("missing settings for selection")
+	fields := make(map[string]json.RawMessage)
+	if data := tx.Bucket(bucketSettings).Get(keySettings); data != nil {
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return fmt.Errorf("read settings for selection: %w", err)
+		}
+		if fields == nil {
+			return fmt.Errorf("missing settings for selection")
+		}
 	}
-	value, err := json.Marshal(id)
-	if err != nil {
-		return err
+	if before.Server != after.Server {
+		fields["server"], _ = json.Marshal(after.Server)
 	}
-	fields["server"] = value
+	if before.Preset != after.Preset {
+		fields["preset"], _ = json.Marshal(after.Preset)
+	}
 	return putJSON(tx, bucketSettings, keySettings, fields)
 }

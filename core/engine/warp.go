@@ -97,14 +97,13 @@ func (e *Engine) RegisterWARP(ctx context.Context, r WARPRegister) (Settings, er
 	if err := ctx.Err(); err != nil {
 		return Settings{}, err
 	}
-	if settings, err = e.Settings(); err != nil {
-		return Settings{}, err
-	}
-	if r.Mode == WARPModeWireGuard {
-		settings.WARPWireGuard = device
-	} else {
-		device.ServerName, device.HTTP = settings.WARPMASQUE.ServerName, settings.WARPMASQUE.HTTP
-		settings.WARPMASQUE = device
-	}
-	return e.setSettings(settings)
+	return e.editSettingsLocked(func(record *Settings) error {
+		if r.Mode == WARPModeWireGuard {
+			record.WARPWireGuard = device
+		} else {
+			device.ServerName, device.HTTP = record.WARPMASQUE.ServerName, record.WARPMASQUE.HTTP
+			record.WARPMASQUE = device
+		}
+		return nil
+	})
 }

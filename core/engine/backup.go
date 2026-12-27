@@ -351,8 +351,7 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 		return BackupInfo{}, err
 	}
 
-	// The settings follow under the same writeMu: a server or preset removed in between would fail their check and
-	// leave chosen what the restore took away.
+	// Commit the restored data and any repaired selection before notifying readers.
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	var previous, settings Settings
@@ -403,7 +402,9 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 				}
 			}
 		}
-		if _, found, err := e.presetTx(tx, settings.Preset); err != nil || !found {
+		if _, found, err := e.presetTx(tx, settings.Preset); err != nil {
+			return err
+		} else if !found {
 			settings.Preset = standardPreset
 		}
 		if settings.Server != "" {
@@ -413,7 +414,12 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 				settings.Server = ""
 			}
 		}
-		if err := e.writeSettings(tx, settings); err != nil {
+		if has(BackupSettings) {
+			err = e.writeSettings(tx, settings)
+		} else if err = e.validateSettingsTx(tx, settings); err == nil {
+			err = storeSelection(tx, previous, settings)
+		}
+		if err != nil {
 			return fmt.Errorf("the settings after the restore: %w", err)
 		}
 		return nil
