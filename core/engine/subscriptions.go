@@ -238,19 +238,23 @@ func (e *Engine) updateSubscription(ctx context.Context, id string, scheduled bo
 		}
 	}
 	doc, info, failure := e.download(ctx, rec)
-	// Poros is closing: that is no failure of the provider's.
-	if err = ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return SubscriptionUpdate{}, err
 	}
+	return e.commitSubscription(ctx, rec, doc, info, failure)
+}
 
+// An edit made during the download can invalidate its result. A new display
+// name is independent of the download and belongs to the current record.
+func (e *Engine) commitSubscription(ctx context.Context, requested groupRecord, doc profile.Document, info subfetch.Info, failure *updateFailure) (SubscriptionUpdate, error) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	if err = ctx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	// The subscription may have been removed or renamed while it downloaded.
-	requested := rec
-	if rec, err = e.subscription(id); err != nil {
+	id := requested.ID
+	rec, err := e.subscription(id)
+	if err != nil {
 		return SubscriptionUpdate{}, err
 	}
 	if rec.URL != requested.URL || rec.Settings != requested.Settings || !slices.Equal(rec.Lost, requested.Lost) {
@@ -258,24 +262,30 @@ func (e *Engine) updateSubscription(ctx context.Context, id string, scheduled bo
 	}
 	now := e.now().UnixMilli()
 	if failure != nil {
-		log.Printf("subscription %s: the update failed (%s): %s", rec.ID, failure.reason, failure.text)
 		rec.CheckedAt, rec.Error, rec.ErrorText = now, failure.reason, failure.text
 		if err = e.storeGroup(rec, nil); err != nil {
 			return SubscriptionUpdate{}, err
 		}
+		log.Printf("subscription %s: the update failed (%s)", rec.ID, failure.reason)
 		e.announce()
 		return SubscriptionUpdate{}, failure.rpc()
 	}
-	old, err := e.serverRecords(id)
-	if err != nil {
+
+	var servers []serverRecord
+	var update SubscriptionUpdate
+	if err := e.changeServersLocked(func(store *serverStore) error {
+		g := store.groupIndex(id)
+		if g < 0 {
+			return groupNotFound(id)
+		}
+		old := store.servers[id]
+		servers, update = e.applySubscription(&store.groups[g], doc, info, old, now)
+		store.servers[id], store.changed[id] = servers, true
+		store.edited = changedServerIDs(old, servers)
+		return ctx.Err()
+	}); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	servers, update := e.applySubscription(&rec, doc, info, old, now)
-	if err = e.storeGroup(rec, servers); err != nil {
-		return SubscriptionUpdate{}, err
-	}
-	e.announceServerEdits(nil, []string{id}, changedServerIDs(old, servers))
-	e.keepServerChosen(id)
 	if rec.Settings.Test {
 		// The test runs on its own: it reports through servers.tested, and what it decides lands when it ends.
 		if _, err := e.testServers(ServersQuery{GroupID: id}, func(ctx context.Context, results map[string]int) {

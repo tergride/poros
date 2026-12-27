@@ -116,7 +116,7 @@ func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 		if err != nil {
 			return err
 		}
-		g := slices.IndexFunc(store.groups, func(r groupRecord) bool { return r.ID == req.ID })
+		g := store.groupIndex(req.ID)
 		if g < 0 {
 			return groupNotFound(req.ID)
 		}

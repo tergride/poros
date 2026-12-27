@@ -170,6 +170,7 @@ func (r *groupRecord) rename(name string) error {
 // RenameGroup gives a group the user's name; an empty one takes a subscription back to the provider's title.
 func (e *Engine) RenameGroup(req RenameGroup) (Group, error) {
 	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	var rec groupRecord
 	var found bool
 	err := e.db.Update(func(tx *bbolt.Tx) error {
@@ -182,7 +183,6 @@ func (e *Engine) RenameGroup(req RenameGroup) (Group, error) {
 		}
 		return putJSON(tx, bucketGroups, []byte(req.ID), rec)
 	})
-	e.writeMu.Unlock()
 	if err != nil {
 		return Group{}, err
 	}
@@ -193,65 +193,9 @@ func (e *Engine) RenameGroup(req RenameGroup) (Group, error) {
 	return rec.view(), nil
 }
 
-// RemoveGroup removes a group with its servers.
+// RemoveGroup removes the group, its servers and any obsolete choice together.
 func (e *Engine) RemoveGroup(id string) error {
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-	found := false
-	var old []serverRecord
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		bucket := tx.Bucket(bucketGroups)
-		if bucket.Get([]byte(id)) == nil {
-			return nil
-		}
-		found = true
-		if _, err := getJSON(tx, bucketServers, []byte(id), &old); err != nil {
-			return err
-		}
-		if err := tx.Bucket(bucketServers).Delete([]byte(id)); err != nil {
-			return err
-		}
-		return bucket.Delete([]byte(id))
-	}); err != nil {
-		return err
-	}
-	if !found {
-		return groupNotFound(id)
-	}
-	e.announceServerEdits(nil, []string{id}, changedServerIDs(old, nil))
-	e.keepServerChosen("")
-	return nil
-}
-
-// keepServerChosen moves the choice on when the chosen server went away with its group, an update or a removal: to
-// the first server left in groupID, else to the first of all, else to none. It runs under writeMu.
-func (e *Engine) keepServerChosen(groupID string) {
-	settings, err := e.Settings()
-	if err != nil || settings.Server == "" {
-		return
-	}
-	if _, found, err := e.serverProfile(settings.Server); err != nil || found {
-		return
-	}
-	list, err := e.groups()
-	if err != nil {
-		return
-	}
-	slices.SortStableFunc(list, func(a, b groupRecord) int {
-		return cmp.Compare(boolRank(a.ID != groupID), boolRank(b.ID != groupID))
-	})
-	previous := settings
-	settings.Server = ""
-	for _, rec := range list {
-		if servers, err := e.serverRecords(rec.ID); err == nil && len(servers) > 0 {
-			settings.Server = servers[0].ID
-			break
-		}
-	}
-	if err = e.db.Update(func(tx *bbolt.Tx) error { return putJSON(tx, bucketSettings, keySettings, settings) }); err != nil {
-		return
-	}
-	e.settingsChanged(previous, settings)
+	return e.changeServers(func(store *serverStore) error { return store.removeGroup(id) })
 }
 
 func boolRank(b bool) int {

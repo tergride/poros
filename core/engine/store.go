@@ -59,3 +59,21 @@ func putJSON(tx *bbolt.Tx, bucket, key []byte, v any) error {
 	}
 	return tx.Bucket(bucket).Put(key, data)
 }
+
+// A catalog edit changes only the server ID. Preserve sealed fields verbatim,
+// including credentials that cannot be opened on this computer.
+func storeServerChoice(tx *bbolt.Tx, id string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(tx.Bucket(bucketSettings).Get(keySettings), &fields); err != nil {
+		return fmt.Errorf("read settings for selection: %w", err)
+	}
+	if fields == nil {
+		return fmt.Errorf("missing settings for selection")
+	}
+	value, err := json.Marshal(id)
+	if err != nil {
+		return err
+	}
+	fields["server"] = value
+	return putJSON(tx, bucketSettings, keySettings, fields)
+}
