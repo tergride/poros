@@ -10,21 +10,22 @@
 //! A ready core is asked every few seconds whether it answers: one that stops answering is said to, and after a few
 //! checks it is killed and started again, so that the interface never waits on a core that hangs.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::core_launch::{self, Arguments, ElevationError, Process};
+pub(crate) use crate::core_rpc::CODE_TIMEOUT;
+pub use crate::core_rpc::CoreError;
+use crate::core_rpc::{CODE_NOT_RUNNING, Link, Rpc};
 
-const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A core that replaces another first waits up to 20 seconds for it to exit.
 const HANDOVER_TIMEOUT: Duration = Duration::from_secs(45);
@@ -38,7 +39,6 @@ const EXIT_GRACE: Duration = Duration::from_secs(20);
 const TAIL_LINES: usize = 20;
 const TAIL_BYTES: u64 = 64 * 1024;
 const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
-const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
 /// A core that misses this many checks in a row hangs: it is killed and started again.
 const HEARTBEAT_MISSES: u32 = 3;
 /// The exit code of a core that cannot read its data file (core/main.go): starting it again changes nothing.
@@ -70,18 +70,6 @@ pub struct CoreStatus {
     pub reason: Option<&'static str>,
 }
 
-/// The error object of a JSON-RPC response, or one made here when the core cannot answer.
-#[derive(Serialize, Clone, Debug)]
-pub struct CoreError {
-    pub code: i64,
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Value>,
-}
-
-/// Local errors below the JSON-RPC range. A timeout does not imply the request was never sent.
-const CODE_NOT_RUNNING: i64 = -33000;
-pub(crate) const CODE_TIMEOUT: i64 = -33001;
 /// The user declined the UAC prompt; the running core stays.
 #[cfg(windows)]
 pub const CODE_ELEVATION_CANCELLED: i64 = -33002;
@@ -89,16 +77,6 @@ pub const CODE_ELEVATION_CANCELLED: i64 = -33002;
 pub const CODE_START_FAILED: i64 = -33003;
 /// The updater could not be started; Poros runs on.
 pub const CODE_UPDATE_FAILED: i64 = -33004;
-
-impl CoreError {
-    pub fn local(code: i64, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            data: None,
-        }
-    }
-}
 
 /// Where the core's events and state changes go: the window in the app, a channel in tests.
 pub trait Sink: Send + Sync + 'static {
@@ -111,39 +89,6 @@ pub struct CoreConfig {
     pub data_dir: PathBuf,
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, CoreError>>>>>;
-type Outgoing = mpsc::UnboundedSender<(u64, String)>;
-
-struct PendingCall {
-    pending: Pending,
-    id: u64,
-    reply: oneshot::Receiver<Result<Value, CoreError>>,
-}
-
-impl PendingCall {
-    fn new(pending: &Pending, id: u64) -> Self {
-        let (sender, reply) = oneshot::channel();
-        pending.lock().unwrap().insert(id, sender);
-        Self {
-            pending: pending.clone(),
-            id,
-            reply,
-        }
-    }
-}
-
-// Dropping the calling future can cancel it before either a reply or the timeout.
-impl Drop for PendingCall {
-    fn drop(&mut self) {
-        self.pending.lock().unwrap().remove(&self.id);
-    }
-}
-
-struct Link {
-    tx: Outgoing,
-    pending: Pending,
-}
-
 /// A request to replace the core: with rights for TUN, or without them.
 struct Request {
     elevated: bool,
@@ -151,9 +96,8 @@ struct Request {
 }
 
 struct Shared {
-    link: Mutex<Option<Link>>,
+    rpc: Rpc,
     status: Mutex<CoreStatus>,
-    next_id: AtomicU64,
     sink: Box<dyn Sink>,
     stop: watch::Sender<bool>,
     requests: mpsc::UnboundedSender<Request>,
@@ -216,14 +160,13 @@ impl Core {
     pub fn start(config: CoreConfig, sink: impl Sink) -> Self {
         let (requests, received) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
-            link: Mutex::new(None),
+            rpc: Rpc::new(),
             status: Mutex::new(CoreStatus {
                 state: CoreState::Starting,
                 elevated: false,
                 error: None,
                 reason: None,
             }),
-            next_id: AtomicU64::new(1),
             sink: Box::new(sink),
             stop: watch::channel(false).0,
             requests,
@@ -296,34 +239,7 @@ impl Core {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CoreError> {
-        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, mut call) = {
-            let link = self.shared.link.lock().unwrap();
-            let link = link
-                .as_ref()
-                .ok_or_else(|| CoreError::local(CODE_NOT_RUNNING, "the core is not running"))?;
-            // Register before shutdown can detach the link and drain its waiters.
-            (link.tx.clone(), PendingCall::new(&link.pending, id))
-        };
-        let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-        if tx.send((id, message.to_string())).is_err() {
-            return Err(CoreError::local(
-                CODE_NOT_RUNNING,
-                "the core is not running",
-            ));
-        }
-        let timeout = call_timeout(method);
-        match tokio::time::timeout(timeout, &mut call.reply).await {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(_)) => Err(CoreError::local(
-                CODE_NOT_RUNNING,
-                "the core stopped before answering",
-            )),
-            Err(_) => Err(CoreError::local(
-                CODE_TIMEOUT,
-                format!("{method}: no answer in {timeout:?}"),
-            )),
-        }
+        self.shared.rpc.call(method, params).await
     }
 }
 
@@ -335,16 +251,6 @@ fn move_damaged_data(file: &Path, aside: &Path) -> std::io::Result<()> {
         return Err(err);
     }
     Ok(())
-}
-
-fn call_timeout(method: &str) -> Duration {
-    // Allow time for the bounded operation in the core, including OS authorization.
-    match method {
-        "network.helper" => Duration::from_secs(135),
-        "warp.register" => Duration::from_secs(75),
-        "servers.resolve" => Duration::from_secs(210),
-        _ => CALL_TIMEOUT,
-    }
 }
 
 type Tail = Arc<Mutex<VecDeque<String>>>;
@@ -662,34 +568,14 @@ async fn run_once(
         );
     }
 
-    let pending: Pending = Arc::default();
-    let (tx, rx) = mpsc::unbounded_channel();
-    let (reader, writer) = tokio::io::split(stream);
-    let mut writer_task = tauri::async_runtime::spawn(write_lines(writer, rx, pending.clone()));
-    let mut reader_task =
-        tauri::async_runtime::spawn(read_lines(reader, pending.clone(), shared.clone()));
-
-    let hello_id = 0;
-    let (hello_tx, hello_rx) = oneshot::channel();
-    pending.lock().unwrap().insert(hello_id, hello_tx);
-    let hello = json!({ "jsonrpc": "2.0", "id": hello_id, "method": "hello", "params": { "token": token } });
-    let _ = tx.send((hello_id, hello.to_string()));
+    let events = shared.clone();
+    let (link, mut reader_task, mut writer_task) = Link::open(stream, move |method, params| {
+        events.sink.event(method, params)
+    });
 
     // A core that cannot read its data exits before it answers the handshake.
-    let handshake = async {
-        match tokio::time::timeout(CALL_TIMEOUT, hello_rx).await {
-            // The core knows its actual token, including rights inherited from an elevated shell.
-            Ok(Ok(Ok(_))) => Ok(ask(&tx, &pending, shared, "app.info")
-                .await
-                .and_then(|info| info["elevated"].as_bool())),
-            Ok(Ok(Err(err))) => {
-                Err(format!("the core refused the handshake: {}", err.message).into())
-            }
-            _ => Err("the core did not answer the handshake".to_string().into()),
-        }
-    };
     let handshake: Result<Option<bool>, Outcome> = tokio::select! {
-        reply = handshake => reply,
+        reply = shared.rpc.handshake(&link, &token) => reply.map_err(Outcome::from),
         exit = process.wait() => Err(exited(exit, &stderr, &config.data_dir)),
         _ = stopped(stop) => Err("stopped".to_string().into()),
     };
@@ -699,10 +585,7 @@ async fn run_once(
         Err(outcome) => (outcome, Duration::ZERO),
         Ok(elevated) => {
             let elevated = elevated.unwrap_or_else(|| process.via_uac());
-            *shared.link.lock().unwrap() = Some(Link {
-                tx: tx.clone(),
-                pending: pending.clone(),
-            });
+            shared.rpc.publish(&link);
             shared.set_status(CoreState::Ready, elevated, None);
             let ready = Instant::now();
             let mut heartbeat = tokio::time::interval(HEARTBEAT_EVERY);
@@ -722,9 +605,9 @@ async fn run_once(
                             Ok(next) => {
                                 // The old core leaves the system proxy and what the kill switch holds to the new
                                 // one: nothing goes out directly in between.
-                                let _ = ask(&tx, &pending, shared, "app.handOver").await;
+                                let _ = shared.rpc.ask(&link, "app.handOver").await;
                                 // Calls wait for the new core from here on; the status says so before the reply.
-                                shared.link.lock().unwrap().take();
+                                shared.rpc.detach();
                                 shared.set_status(CoreState::Starting, next.process.via_uac(), None);
                                 let _ = request.reply.send(Ok(()));
                                 break Outcome { reason: "replaced".to_string(), kind: None, next: Some(next) };
@@ -736,7 +619,7 @@ async fn run_once(
                     }
                     _ = heartbeat.tick() => {
                         let answered = tokio::select! {
-                            answer = ask(&tx, &pending, shared, "app.info") => answer.is_some(),
+                            answer = shared.rpc.ask(&link, "app.info") => answer.is_some(),
                             _ = stopped(stop) => break "stopped".to_string().into(),
                         };
                         if answered {
@@ -769,10 +652,7 @@ async fn run_once(
         }
     };
 
-    shared.link.lock().unwrap().take();
-    for (_, waiter) in pending.lock().unwrap().drain() {
-        let _ = waiter.send(Err(CoreError::local(CODE_NOT_RUNNING, "the core stopped")));
-    }
+    shared.rpc.disconnect(&link);
     // Closing both halves closes the channel, and a core that sees it closed stops its connection, saves its data
     // and exits. Killing it with a TUN up would leave the adapter and its routes behind for a while.
     writer_task.abort();
@@ -786,18 +666,6 @@ async fn run_once(
         process.kill().await;
     }
     outcome
-}
-
-/// A bounded request from the supervisor, including before the link is published.
-async fn ask(tx: &Outgoing, pending: &Pending, shared: &Shared, method: &str) -> Option<Value> {
-    let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
-    let mut call = PendingCall::new(pending, id);
-    let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": null });
-    tx.send((id, message.to_string())).ok()?;
-    match tokio::time::timeout(HEARTBEAT_TIMEOUT, &mut call.reply).await {
-        Ok(Ok(Ok(value))) => Some(value),
-        _ => None,
-    }
 }
 
 fn collect_stderr(process: &mut Process) -> Tail {
@@ -856,55 +724,6 @@ fn log_tail(data_dir: &Path) -> Vec<String> {
         .collect();
     lines.reverse();
     lines
-}
-
-async fn write_lines(
-    mut writer: impl AsyncWrite + Unpin,
-    mut rx: mpsc::UnboundedReceiver<(u64, String)>,
-    pending: Pending,
-) {
-    while let Some((id, mut line)) = rx.recv().await {
-        // A stalled pipe can outlive a queued request. Never interrupt a line already in progress.
-        if !pending.lock().unwrap().contains_key(&id) {
-            continue;
-        }
-        line.push('\n');
-        if writer.write_all(line.as_bytes()).await.is_err() {
-            return;
-        }
-    }
-}
-
-async fn read_lines(reader: impl AsyncRead + Unpin, pending: Pending, shared: Arc<Shared>) {
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if let Some(id) = message.get("id").and_then(Value::as_u64) {
-            let Some(waiter) = pending.lock().unwrap().remove(&id) else {
-                continue;
-            };
-            let reply = match message.get("error") {
-                Some(error) => Err(CoreError {
-                    code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                    message: error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    data: error.get("data").cloned(),
-                }),
-                None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
-            };
-            let _ = waiter.send(reply);
-        } else if let Some(method) = message.get("method").and_then(Value::as_str) {
-            shared.sink.event(
-                method,
-                message.get("params").cloned().unwrap_or(Value::Null),
-            );
-        }
-    }
 }
 
 fn random_hex(bytes: usize) -> Result<String, getrandom::Error> {
@@ -982,6 +801,7 @@ mod channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core_rpc::CALL_TIMEOUT;
 
     struct Channel(mpsc::UnboundedSender<(String, Value)>);
 
@@ -999,14 +819,6 @@ mod tests {
             restart_delay(&mut restarts, STABLE_RUN),
             Some(Duration::from_secs(2))
         );
-    }
-
-    #[test]
-    fn slow_mutations_have_time_to_report_their_result() {
-        assert!(call_timeout("network.helper") > Duration::from_secs(120));
-        assert!(call_timeout("servers.resolve") > Duration::from_secs(180));
-        assert!(call_timeout("warp.register") > Duration::from_secs(60));
-        assert_eq!(call_timeout("app.info"), CALL_TIMEOUT);
     }
 
     #[test]
@@ -1028,14 +840,13 @@ mod tests {
         let (requests, _) = mpsc::unbounded_channel();
         Core {
             shared: Arc::new(Shared {
-                link: Mutex::new(None),
+                rpc: Rpc::new(),
                 status: Mutex::new(CoreStatus {
                     state: CoreState::Starting,
                     elevated: false,
                     error: None,
                     reason: None,
                 }),
-                next_id: AtomicU64::new(1),
                 sink: Box::new(Channel(events)),
                 stop: watch::channel(false).0,
                 requests,
@@ -1050,34 +861,6 @@ mod tests {
         let core = idle_core();
         core.shutdown().await;
         assert!(*core.shared.stop.subscribe().borrow());
-    }
-
-    #[tokio::test]
-    async fn a_cancelled_call_leaves_no_waiter_or_queued_write() {
-        let core = idle_core();
-        let (tx, rx) = mpsc::unbounded_channel();
-        let pending = Pending::default();
-        *core.shared.link.lock().unwrap() = Some(Link {
-            tx: tx.clone(),
-            pending: pending.clone(),
-        });
-        tokio::select! {
-            biased;
-            _ = core.call("settings.set", Value::Null) => panic!("unexpected reply"),
-            () = std::future::ready(()) => {}
-        }
-        assert!(pending.lock().unwrap().is_empty());
-        let mut next = PendingCall::new(&pending, 2);
-        tx.send((2, "next".into())).unwrap();
-        drop(tx);
-        core.shared.link.lock().unwrap().take();
-        let mut sent = Vec::new();
-        write_lines(&mut sent, rx, pending.clone()).await;
-        assert_eq!(sent, b"next\n");
-
-        let replies = b"{\"id\":1,\"result\":false}\n{\"id\":2,\"result\":true}\n";
-        read_lines(replies.as_slice(), pending, core.shared).await;
-        assert_eq!(next.reply.try_recv().unwrap().unwrap(), Value::Bool(true));
     }
 
     #[test]
