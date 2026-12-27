@@ -13,17 +13,12 @@ import (
 	"PorosCore/internal/network"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/adapter/inbound"
 	C "github.com/sagernet/sing-box/constant"
-	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	tunin "github.com/sagernet/sing-box/protocol/tun"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/json/badoption"
-	"github.com/sagernet/sing/service"
 )
 
-// Scope the descriptor to this inbound. The rest of the box must keep its native network monitor.
 type externalTun struct {
 	adapter.PlatformInterface
 	fd   int
@@ -52,15 +47,6 @@ func (p *externalTun) OpenInterface(options *tun.Options, _ option.TunPlatformOp
 		}
 	}
 	return device, err
-}
-
-func registerTunnel(ctx context.Context, p *externalTun) {
-	registry := service.FromContext[adapter.InboundRegistry](ctx).(*inbound.Registry)
-	inbound.Register[option.TunInboundOptions](registry, C.TypeTun, func(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TunInboundOptions) (adapter.Inbound, error) {
-		local := service.ContextWith[adapter.PlatformInterface](service.ExtendContext(ctx), p)
-		return tunin.NewInbound(local, router, logger, tag, options)
-	})
-
 }
 
 func CreateNetwork(parent context.Context, content []byte, guarded bool, created func(*boxbox.Box)) (*boxbox.Box, context.CancelFunc, *network.Session, error) {
@@ -148,7 +134,7 @@ func startNetwork(parent, ctx context.Context, session *network.Session, spec *o
 		return nil, nil, errors.New("tunnel is not up")
 	}
 	p := &externalTun{name: name, fd: session.FD}
-	registerTunnel(ctx, p)
+	RegisterTunnel(ctx, p)
 	spec.InterfaceName = name
 	spec.AutoRoute = false
 	spec.StrictRoute = false
