@@ -52,13 +52,15 @@ void vpn_release(JNIEnv *env, jobject service) {
 }
 
 JNIEXPORT jboolean JNICALL
-Java_dev_tergride_poros_mobile_NativeCore_startVpn(JNIEnv *env, jobject self, jobject service, jboolean remote, jstring fixture) {
+Java_dev_tergride_poros_mobile_NativeCore_startVpn(JNIEnv *env, jobject self, jobject service, jboolean remote, jstring fixture, jstring approvedServer) {
     JavaVM *vm;
-    if (!service || !fixture || (*env)->GetJavaVM(env, &vm) != JNI_OK) return JNI_FALSE;
+    if (!service || !fixture || !approvedServer || (*env)->GetJavaVM(env, &vm) != JNI_OK) return JNI_FALSE;
     const char *data = (*env)->GetStringUTFChars(env, fixture, NULL);
     if (!data) return JNI_FALSE;
-    jobject ref = (*env)->NewGlobalRef(env, service);
-    jboolean ok = ref && poros_start_vpn(vm, ref, remote, (char *)data);
+    const char *approved = (*env)->GetStringUTFChars(env, approvedServer, NULL);
+    jobject ref = approved ? (*env)->NewGlobalRef(env, service) : NULL;
+    jboolean ok = ref && poros_start_vpn(vm, ref, remote, (char *)data, (char *)approved);
+    if (approved) (*env)->ReleaseStringUTFChars(env, approvedServer, approved);
     (*env)->ReleaseStringUTFChars(env, fixture, data);
     if (!ok && ref) vpn_release(env, ref);
     return ok;

@@ -7,14 +7,18 @@ internal class VpnSession {
 
     var phase = Phase.OFF
         private set
+    var approvedServer = ""
+        private set
     private var since: Long? = null
     private var retryDelay = 1000L
 
     private val active: Boolean
         get() = phase == Phase.ON || phase == Phase.STARTING || phase == Phase.RETRYING || phase == Phase.OFFLINE
 
-    fun request(): Boolean {
+    fun request(approval: String = ""): Boolean {
         if (phase != Phase.OFF && phase != Phase.DENIED && phase != Phase.FAILED) return false
+        if (approval.isNotEmpty() && !approval.matches(Regex("[0-9a-f]{16}"))) return false
+        approvedServer = approval
         phase = Phase.PERMISSION
         since = null
         retryDelay = 1000L
@@ -23,6 +27,7 @@ internal class VpnSession {
 
     fun authorize(granted: Boolean): Boolean {
         if (phase != Phase.PERMISSION) return false
+        if (!granted) approvedServer = ""
         phase = if (granted) Phase.STARTING else Phase.DENIED
         return granted
     }
@@ -66,11 +71,13 @@ internal class VpnSession {
 
     fun stop(): Boolean {
         if (!active) return false
+        approvedServer = ""
         phase = Phase.STOPPING
         return true
     }
 
     fun finish(failed: Boolean) {
+        approvedServer = ""
         phase = if (failed) Phase.FAILED else Phase.OFF
     }
 }

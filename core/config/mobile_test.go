@@ -82,12 +82,28 @@ func TestMobileProtocols(t *testing.T) {
 	}
 	links["trojan verified"] = "trojan://pw@proxy.example:443?sni=cert.example"
 	links["ss plaintext"] = "ss://none:pw@proxy.example:443"
+	links["vless plaintext"] = "vless://" + testUUID + "@proxy.example:443?security=none"
+	links["http plaintext"] = "http://user:pw@proxy.example:8080"
+	trojan := mustParse(t, links["trojan verified"])
+	trojan.Trojan.TLS = profile.TLS{}
+	links["trojan plaintext"] = profile.PorosLink(trojan)
+	links["socks4"] = "socks4://proxy.example:1080"
+	for _, cipher := range []string{"none", "zero", "auto"} {
+		links["vmess "+cipher] = vmessLink(`"add":"vm.example.com","port":"443","aid":"0","scy":"` + cipher + `","net":"tcp"`)
+	}
+	open := map[string]bool{
+		"ss plaintext": true, "vless plaintext": true, "socks": true, "http plaintext": true,
+		"vmess none": true, "vmess zero": true, "trojan plaintext": true, "vless raw http header": true,
+	}
 	ready := map[string]bool{
 		"vless reality vision": true, "vless reality grpc": true, "vless ws tls": true, "vless grpc tls": true,
 		"vless httpupgrade": true, "vless h2": true, "vless quic": false,
 		"vmess ws tls": true, "vmess grpc": true, "trojan verified": true, "trojan grpc": true, "anytls": true,
 		"ss aead": true, "ss 2022 uot": true, "tuic": false, "hysteria2 single": false, "hysteria v1 single": false,
-		"wireguard": false,
+		"wireguard": false, "http": true, "vmess auto": true,
+	}
+	for name := range open {
+		ready[name] = true
 	}
 	address := netip.MustParseAddr("192.0.2.7")
 	for name, link := range links {
@@ -110,6 +126,9 @@ func TestMobileProtocols(t *testing.T) {
 			if MobileTCP(server) != tcp {
 				t.Fatal("incorrect latency capability")
 			}
+			if MobileUnencrypted(server) != open[name] {
+				t.Fatal("incorrect first hop protection")
+			}
 			if server.Type == profile.TypeWireGuard {
 				wg := opts.Endpoints[0].Options.(*option.WireGuardEndpointOptions)
 				if opts.Route.Final.Tag != opts.Endpoints[0].Tag || wg.System || len(wg.Peers) != 1 ||
@@ -123,7 +142,11 @@ func TestMobileProtocols(t *testing.T) {
 				}
 				if tls, ok := out.(option.OutboundTLSOptionsWrapper); ok {
 					settings := tls.TakeOutboundTLSOptions()
-					if settings == nil || settings.Insecure || settings.ServerName == "" ||
+					if open[name] || name == "vmess auto" {
+						if settings != nil && settings.Enabled {
+							t.Fatal("unexpected TLS layer")
+						}
+					} else if settings == nil || settings.Insecure || settings.ServerName == "" ||
 						(name == "trojan verified" && settings.ServerName != "cert.example") {
 						t.Fatal("lost server identity")
 					}

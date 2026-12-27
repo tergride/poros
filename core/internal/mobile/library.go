@@ -124,13 +124,13 @@ func (h *Host) call(ctx context.Context, r request) (any, error) {
 
 // Resolve the first hop before Android installs the tunnel. All later dials
 // remain subject to VpnService.protect, with the original TLS identity.
-func (h *Host) VPN() (option.Options, error) {
+func (h *Host) VPN(approvedServer string) (option.Options, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.core == nil {
 		return option.Options{}, errors.New("closed")
 	}
-	server, preset, err := h.core.MobileConnection()
+	server, preset, err := h.core.MobileConnection(approvedServer)
 	if err != nil {
 		return option.Options{}, err
 	}

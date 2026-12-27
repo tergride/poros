@@ -149,7 +149,7 @@ func TestMobileDesktopBackup(t *testing.T) {
 func TestMobileImportAndChoice(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	line := vless("first.example", "First")
-	input := strings.Join([]string{line, line, "trojan://pw@other.example:443#Other", "socks5://other.example:1080#Unsupported"}, "\n")
+	input := strings.Join([]string{line, line, "trojan://pw@other.example:443#Other", "trojan://pw@other.example:1080?allowInsecure=1#Unsupported"}, "\n")
 	p, err := e.PreviewMobile(t.Context(), "text", input, "Test", "", "")
 	if err != nil || p.Duplicates != 1 || p.Unsupported != 1 {
 		t.Fatal("missing summary", err)
@@ -170,7 +170,7 @@ func TestMobileImportAndChoice(t *testing.T) {
 	if err = e.ChooseMobile(lib.Servers[2].ID, "hardened"); err != nil {
 		t.Fatal(err)
 	}
-	selected, preset, err := e.MobileConnection()
+	selected, preset, err := e.MobileConnection("")
 	if err != nil || selected.Name != "Other" || !preset.Hardened {
 		t.Fatal("selection not applied")
 	}

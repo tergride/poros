@@ -36,6 +36,11 @@ internal class MobileRequest {
 }
 
 @InvokeArg
+internal class VpnRequest {
+    var approvedServer: String = ""
+}
+
+@InvokeArg
 internal class ActivityWatch {
     lateinit var resumed: Channel
 }
@@ -170,10 +175,12 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
 
     @Command
     fun vpnStart(invoke: Invoke) {
+        val request = invoke.parseArgs(VpnRequest::class.java)
         main.post {
             val activity = current as? AppCompatActivity
             if (activity == null || !activity.hasWindowFocus() || pending.get() ||
-                (PorosVpnService.checkMode(app) && !PorosVpnService.profile(app).isFile) || !vpn.request()) {
+                (PorosVpnService.checkMode(app) && !PorosVpnService.profile(app).isFile) ||
+                !vpn.request(request.approvedServer)) {
                 invoke.reject("unavailable")
                 return@post
             }

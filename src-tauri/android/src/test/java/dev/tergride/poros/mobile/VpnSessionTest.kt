@@ -5,6 +5,30 @@ import org.junit.Test
 
 class VpnSessionTest {
     @Test
+    fun approvalOnlySurvivesChangesWithinTheSameSession() {
+        val session = VpnSession()
+        val id = "0123456789abcdef"
+        assertFalse(session.request("not-an-id"))
+        assertTrue(session.request(id))
+        assertFalse(session.authorize(false))
+        assertEquals("", session.approvedServer)
+        assertTrue(session.request(id))
+        assertTrue(session.authorize(true))
+        assertTrue(session.connected(1000))
+        assertTrue(session.reconfigure())
+        assertEquals(id, session.approvedServer)
+        assertTrue(session.stop())
+        assertEquals("", session.approvedServer)
+        session.finish(false)
+        assertTrue(session.restore(true, true, true))
+        assertEquals("", session.approvedServer)
+        session.finish(false)
+        assertTrue(session.request(id))
+        session.finish(true)
+        assertEquals("", session.approvedServer)
+    }
+
+    @Test
     fun retryKeepsOneSessionAndStopsOnLossOrCancellation() {
         val session = VpnSession()
         session.request()

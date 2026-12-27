@@ -17,7 +17,7 @@ for (const language of ['ru', 'en']) {
         const sample = 'Helsinki'.repeat(18)
         const library = {
           groups: [{ id: 'group', name: sample, kind: 'subscription', total: 102400, used: 51200, expire: 0 }],
-          servers: [{ id: 'test', name: sample, group: 'group', protocol: 'vless', supported: true, tcpLatency: true, country: 'FI' }],
+          servers: [{ id: 'test', name: sample, group: 'group', protocol: 'socks', supported: true, tcpLatency: true, unencrypted: true, country: 'FI' }],
           presets: ['all', 'hardened'].map(id => ({ id, name: id, builtin: true })),
           server: 'test', preset: 'all',
         }
@@ -73,6 +73,16 @@ for (const language of ['ru', 'en']) {
         await expect(done).toBeInViewport()
         await done.click()
         await expect(dialog).toHaveCount(0)
+        await page.getByRole('navigation').getByRole('button', { name: t.home }).click()
+        await page.locator('.home .primary').click()
+        await expect(dialog.getByText(t.unencrypted)).toBeVisible()
+        const connect = dialog.getByRole('button', { name: t.continue })
+        await expect(connect).toBeDisabled()
+        await dialog.getByRole('checkbox').check()
+        await expect(connect).toBeEnabled()
+        await connect.scrollIntoViewIfNeeded()
+        await expect(connect).toBeInViewport()
+        await fits()
       }
       expect(problems).toEqual([])
     })

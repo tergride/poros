@@ -100,6 +100,7 @@ class PorosVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             policyError = false
+            val approvedServer = session.approvedServer
             val core = CoreRuntime.shared.Client(File(noBackupFilesDir, "profile"))
             client = core
             core.info { info ->
@@ -120,7 +121,7 @@ class PorosVpnService : VpnService() {
                             throw e
                         }
                     }
-                    started = NativeCore.startVpn(this, remote, data)
+                    started = NativeCore.startVpn(this, remote, data, approvedServer)
                     check(started && !closing)
                     effective = building
                     true
@@ -171,6 +172,7 @@ class PorosVpnService : VpnService() {
         val core = client
         val previous = effective
         if (core == null || previous == null || closing || !session.reconfigure()) return reply("busy")
+        val approvedServer = session.approvedServer
         monitor?.close()
         monitor = null
         refreshNotification()
@@ -183,7 +185,7 @@ class PorosVpnService : VpnService() {
                 effective = null
                 check(!closing)
                 building = apps.checked(policy)
-                started = NativeCore.startVpn(this, true, "")
+                started = NativeCore.startVpn(this, true, "", approvedServer)
                 check(started && !closing)
                 effective = policy
             }

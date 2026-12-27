@@ -71,6 +71,8 @@
     "choose": "Choose a server",
     "connect": "VPN permission",
     "consent": "Android may ask for VPN permission. If another VPN is running, Android will stop it.",
+    "unencrypted": "This profile does not encrypt the connection to the first server. The network operator may see unencrypted data and the proxy password. This profile cannot start automatically.",
+    "confirmUnencrypted": "I understand the risk and allow this connection.",
     "scope": "The VPN covers all apps on this phone. The selected preset controls routing.",
     "change": "Reconnect?",
     "restart": "Poros will disconnect and reconnect. Traffic may go directly during the switch.",

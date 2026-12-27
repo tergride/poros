@@ -59,7 +59,7 @@ func (s *vpnSession) establish(v4, v6 netip.Prefix, mtu uint32) int {
 }
 
 //export poros_start_vpn
-func poros_start_vpn(vm *C.JavaVM, service C.jobject, remote C.jboolean, data *C.char) C.jboolean {
+func poros_start_vpn(vm *C.JavaVM, service C.jobject, remote C.jboolean, data, approvedServer *C.char) C.jboolean {
 	if activeVPN != nil {
 		return 0
 	}
@@ -67,7 +67,7 @@ func poros_start_vpn(vm *C.JavaVM, service C.jobject, remote C.jboolean, data *C
 	var opts option.Options
 	var err error
 	if fixture == "" {
-		opts, err = host.VPN()
+		opts, err = host.VPN(C.GoString(approvedServer))
 	} else {
 		opts, err = config.MobileFixture(fixture, remote != 0)
 	}

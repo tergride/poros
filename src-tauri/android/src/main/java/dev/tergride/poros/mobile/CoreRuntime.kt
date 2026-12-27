@@ -7,7 +7,7 @@ import java.util.concurrent.Executors
 internal object NativeCore {
     external fun info(dir: String, keys: ProfileKeys): ByteArray
     external fun call(request: ByteArray): ByteArray
-    external fun startVpn(service: PorosVpnService, remote: Boolean, fixture: String): Boolean
+    external fun startVpn(service: PorosVpnService, remote: Boolean, fixture: String, approvedServer: String): Boolean
     external fun networkChanged(name: String, mtu: Int)
     external fun stopVpn()
     external fun close(): Boolean

@@ -18,6 +18,7 @@ export interface MobileServer {
   country: string
   supported: boolean
   tcpLatency: boolean
+  unencrypted: boolean
 }
 export interface Library {
   groups: MobileGroup[]
@@ -72,7 +73,11 @@ export function mobile<T = void>(params: Request): Promise<T> {
   return invoke<T>('core_call', { method: 'mobile.call', params })
 }
 
-export function native<T = void>(method: 'vpn.start' | 'vpn.stop' | 'vpn.state' | 'app.info' | 'vpn.diagnose') {
+export function startVpn(approvedServer?: string) {
+  return invoke<void>('core_call', { method: 'vpn.start', params: approvedServer ? { approvedServer } : null })
+}
+
+export function native<T = void>(method: 'vpn.stop' | 'vpn.state' | 'app.info' | 'vpn.diagnose') {
   return invoke<T>('core_call', { method, params: null })
 }
 

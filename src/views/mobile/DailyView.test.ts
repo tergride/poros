@@ -18,7 +18,7 @@ afterEach(() => {
 const library: Library = {
   groups: [{ id: 'group', name: 'North', kind: 'subscription', total: 0, used: 0, expire: 0 }],
   servers: ['Amber', 'Blue'].map(id => ({
-    id, name: id, group: 'group', country: '', protocol: 'vless', supported: true, tcpLatency: true,
+    id, name: id, group: 'group', country: '', protocol: 'vless', supported: true, tcpLatency: true, unencrypted: false,
   })),
   server: 'Amber', preset: 'all', presets: [],
 }
@@ -62,11 +62,34 @@ it.each(['en', 'ru'])('cannot start the VPN until consent in %s', async language
   } finally { view.unmount() }
 })
 
-it('switches servers only after confirmation and stopping the active tunnel', async () => {
-  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+it('clears consent to an unencrypted first hop when the sheet is dismissed', async () => {
+  const servers = library.servers.map(s => ({ ...s, unencrypted: true }))
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'STARTING' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.primary').trigger('click')
+    expect(view.get('.sheet').text()).toContain(ru.daily.unencrypted)
+    expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    await view.get('.sheet input').setValue(true)
+    await view.get('.sheet .plain').trigger('click')
+    await view.get('.primary').trigger('click')
+    expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    expect(request).toHaveBeenCalledTimes(3)
+    await view.get('.sheet input').setValue(true)
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(4, 'core_call', { method: 'vpn.start', params: { approvedServer: 'Amber' } })
+  } finally { view.unmount() }
+})
+
+it.each([false, true])('confirms the destination before switching servers (unencrypted=%s)', async unencrypted => {
+  const servers = library.servers.map(s => s.id === 'Blue' ? { ...s, unencrypted } : s)
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
     .mockResolvedValueOnce({ phase: 'ON' })
     .mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'OFF' })
-    .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, server: 'Blue' })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers, server: 'Blue' })
     .mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'STARTING' })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
@@ -74,6 +97,12 @@ it('switches servers only after confirmation and stopping the active tunnel', as
     await view.get('.choice').trigger('click')
     await view.get('.item:not(.chosen) .row').trigger('click')
     expect(view.get('.sheet').text()).toContain(ru.daily.restart)
+    expect(view.get('.sheet').text()).toContain('Blue')
+    expect(view.find('.sheet input').exists()).toBe(unencrypted)
+    if (unencrypted) {
+      expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+      await view.get('.sheet input').setValue(true)
+    }
     expect(request).toHaveBeenCalledTimes(3)
     await view.get('.sheet .primary').trigger('click')
     await flushPromises()
@@ -81,7 +110,7 @@ it('switches servers only after confirmation and stopping the active tunnel', as
       { method: 'vpn.stop', params: null }, { method: 'vpn.state', params: null },
       { method: 'mobile.call', params: { action: 'select', id: 'Blue' } },
       { method: 'mobile.call', params: { action: 'library' } },
-      { method: 'vpn.start', params: null }, { method: 'vpn.state', params: null },
+      { method: 'vpn.start', params: unencrypted ? { approvedServer: 'Blue' } : null }, { method: 'vpn.state', params: null },
     ])
     expect(view.get('.choice').text()).toContain('Blue')
   } finally { view.unmount() }

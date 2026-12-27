@@ -21,19 +21,27 @@ func MobileSupported(server profile.Profile) bool {
 	switch server.Type {
 	case profile.TypeWireGuard:
 		return true
+	case profile.TypeSOCKS:
+		return server.SOCKS.Version == "" || server.SOCKS.Version == "5"
+	case profile.TypeHTTP:
+		return !server.HTTP.TLS.Insecure
 	case profile.TypeVLESS:
-		tls = server.VLESS.TLS
+		return !server.VLESS.TLS.Insecure
 	case profile.TypeVMess:
-		tls = server.VMess.TLS
+		switch server.VMess.Security {
+		case "", "auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero":
+			return !server.VMess.TLS.Insecure
+		}
+		return false
 	case profile.TypeTrojan:
-		tls = server.Trojan.TLS
+		return !server.Trojan.TLS.Insecure
 	case profile.TypeShadowsocks:
 		ss := server.Shadowsocks
 		if ss.Plugin != "" || ss.ShadowTLS.Version != 0 {
 			return false
 		}
 		switch ss.Method {
-		case "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
+		case "none", "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
 			"2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
 			return true
 		}
@@ -58,6 +66,26 @@ func MobileSupported(server profile.Profile) bool {
 	return tls.Enabled && !tls.Insecure
 }
 
+// MobileUnencrypted applies to the first hop of a supported profile.
+func MobileUnencrypted(server profile.Profile) bool {
+	switch server.Type {
+	case profile.TypeSOCKS:
+		return true
+	case profile.TypeHTTP:
+		return !server.HTTP.TLS.Enabled
+	case profile.TypeVLESS:
+		return !server.VLESS.TLS.Enabled
+	case profile.TypeTrojan:
+		return !server.Trojan.TLS.Enabled
+	case profile.TypeVMess:
+		v := server.VMess
+		return !v.TLS.Enabled && (v.Security == "none" || v.Security == "zero")
+	case profile.TypeShadowsocks:
+		return server.Shadowsocks.Method == "none"
+	}
+	return false
+}
+
 // QUIC servers need not listen for TCP connections on the same port.
 func MobileTCP(server profile.Profile) bool {
 	switch server.Type {
@@ -67,7 +95,7 @@ func MobileTCP(server profile.Profile) bool {
 		return server.VMess != nil && server.VMess.Transport.Type != profile.TransportQUIC
 	case profile.TypeTrojan:
 		return server.Trojan != nil && server.Trojan.Transport.Type != profile.TransportQUIC
-	case profile.TypeShadowsocks, profile.TypeAnyTLS:
+	case profile.TypeShadowsocks, profile.TypeAnyTLS, profile.TypeSOCKS, profile.TypeHTTP:
 		return true
 	}
 	return false
@@ -160,7 +188,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		return option.Options{}, invalid
 	}
 	server, err := profile.ParseLink(test.Link)
-	if err != nil || server.Type != profile.TypeVLESS || !MobileSupported(server) {
+	if err != nil || server.Type != profile.TypeVLESS || !MobileSupported(server) || MobileUnencrypted(server) {
 		return option.Options{}, invalid
 	}
 	return mobileTunnel(server, ip)

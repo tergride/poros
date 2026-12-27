@@ -303,13 +303,14 @@ type MobileGroup struct {
 	Expire int64  `json:"expire"`
 }
 type MobileServer struct {
-	ID         string `json:"id"`
-	Group      string `json:"group"`
-	Name       string `json:"name"`
-	Protocol   string `json:"protocol"`
-	Country    string `json:"country"`
-	Supported  bool   `json:"supported"`
-	TCPLatency bool   `json:"tcpLatency"`
+	ID          string `json:"id"`
+	Group       string `json:"group"`
+	Name        string `json:"name"`
+	Protocol    string `json:"protocol"`
+	Country     string `json:"country"`
+	Supported   bool   `json:"supported"`
+	TCPLatency  bool   `json:"tcpLatency"`
+	Unencrypted bool   `json:"unencrypted"`
 }
 type MobileLibrary struct {
 	Groups  []MobileGroup  `json:"groups"`
@@ -346,6 +347,7 @@ func (e *Engine) MobileLibrary() (MobileLibrary, error) {
 			lib.Servers = append(lib.Servers, MobileServer{
 				ID: s.ID, Group: g.ID, Name: s.Name, Protocol: s.Protocol, Country: s.Country,
 				Supported: supported, TCPLatency: supported && config.MobileTCP(r.Profile),
+				Unencrypted: supported && config.MobileUnencrypted(r.Profile),
 			})
 		}
 	}
@@ -385,7 +387,7 @@ func (e *Engine) MobileProfile(id string) (profile.Profile, error) {
 	return server.Profile, nil
 }
 
-func (e *Engine) MobileConnection() (profile.Profile, config.Preset, error) {
+func (e *Engine) MobileConnection(approvedServer string) (profile.Profile, config.Preset, error) {
 	s, err := e.Settings()
 	if err != nil {
 		return profile.Profile{}, config.Preset{}, err
@@ -395,5 +397,8 @@ func (e *Engine) MobileConnection() (profile.Profile, config.Preset, error) {
 		return profile.Profile{}, config.Preset{}, errors.New("missing preset")
 	}
 	server, err := e.MobileProfile(s.Server)
+	if err == nil && config.MobileUnencrypted(server) && (approvedServer == "" || approvedServer != s.Server) {
+		return profile.Profile{}, config.Preset{}, errors.New("unencrypted connection requires confirmation")
+	}
 	return server, preset, err
 }

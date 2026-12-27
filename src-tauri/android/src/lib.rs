@@ -16,12 +16,24 @@ async fn core_call(
         ("app.info", None) => "appInfo",
         ("vpn.state", None) => "vpnState",
         ("vpn.start", None) => "vpnStart",
+        ("vpn.start", Some(Value::Object(args)))
+            if args.len() == 1
+                && args
+                    .get("approvedServer")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| {
+                        id.len() == 16 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+                    }) =>
+        {
+            "vpnStart"
+        }
         ("vpn.stop", None) => "vpnStop",
         ("vpn.diagnose", None) => "vpnDiagnose",
         ("mobile.call", Some(Value::Object(_))) => "mobileCall",
         _ => return Err(json!({"code": -32600, "message": "Unsupported mobile call"})),
     };
     let (args, timeout) = match params {
+        Some(payload) if method == "vpn.start" => (payload, 15),
         Some(payload) => (json!({ "payload": payload.to_string() }), 180),
         None => (json!({}), 15),
     };

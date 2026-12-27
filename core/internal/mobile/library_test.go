@@ -53,11 +53,11 @@ func TestMobileWireGuardPeers(t *testing.T) {
 		if !row.Supported || row.TCPLatency || e.ChooseMobile(row.ID, "") != nil {
 			t.Fatal("invalid WireGuard selection")
 		}
-		selected, _, err := e.MobileConnection()
+		selected, _, err := e.MobileConnection("")
 		if err != nil || selected.WireGuard == nil || selected.WireGuard.PrivateKey != private {
 			t.Fatal("lost WireGuard credentials")
 		}
-		opts, err := host.VPN()
+		opts, err := host.VPN("")
 		if err != nil || len(opts.Endpoints) != 1 || opts.Endpoints[0].Type != "wireguard" {
 			t.Fatal("missing selected WireGuard endpoint")
 		}
@@ -65,6 +65,40 @@ func TestMobileWireGuardPeers(t *testing.T) {
 	}
 	if !hosts["192.0.2.14"] || !hosts["192.0.2.15"] {
 		t.Fatal("peer selection was not independent")
+	}
+}
+
+func TestMobileUnencryptedRequiresCurrentSelection(t *testing.T) {
+	var host Host
+	defer host.Close()
+	if _, err := host.Info(t.TempDir(), new(testKeys)); err != nil {
+		t.Fatal(err)
+	}
+	e := host.core
+	text := "socks5://user:pw@127.0.0.1:19080#One\nhttp://127.0.0.1:18080#Two"
+	preview, err := e.PreviewMobile(t.Context(), "text", text, "VPN", "", "")
+	if err != nil || preview.Unsupported != 0 || preview.Confirm(preview.Token, false) != nil {
+		t.Fatal("cannot import proxies")
+	}
+	lib, err := e.MobileLibrary()
+	if err != nil || len(lib.Servers) != 2 {
+		t.Fatal("proxies missing from library")
+	}
+	for i, row := range lib.Servers {
+		if !row.Supported || !row.Unencrypted || !row.TCPLatency || e.ChooseMobile(row.ID, "") != nil {
+			t.Fatal("incorrect proxy selection or capability")
+		}
+		for _, id := range []string{"", lib.Servers[1-i].ID} {
+			if _, err := host.VPN(id); err == nil {
+				t.Fatal("started without consent to this first hop")
+			}
+		}
+		if _, err := host.VPN(row.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.VPN(""); err == nil {
+			t.Fatal("previous consent reused")
+		}
 	}
 }
 
@@ -96,7 +130,7 @@ func TestMobileQUICSelectionWithoutTCPProbe(t *testing.T) {
 	if string(send(request{Action: "latency", ID: lib.Server})) != `{"error":"incompatible"}` {
 		t.Fatal("TCP probe was not rejected by the core")
 	}
-	opts, err := host.VPN()
+	opts, err := host.VPN("")
 	if err != nil || len(opts.Outbounds) == 0 || opts.Outbounds[0].Type != "hysteria2" {
 		t.Fatal("could not build VPN from the selected profile")
 	}
