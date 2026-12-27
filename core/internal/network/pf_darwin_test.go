@@ -692,7 +692,7 @@ func testPFPolicy(t *testing.T) {
 	original := pfEnabled()
 	root := pfCommand(t, "", "-sr")
 	for _, endpoints := range []PFEndpoints{nil, testPFEndpoints()} {
-		rules, err := macRules(uint32(uid), l.name, endpoints)
+		rules, err := macSessionRules(uint32(uid), l.name, endpoints, sessionGroupBase)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -732,7 +732,33 @@ func testPFPolicy(t *testing.T) {
 	p := pfProbe{0, "udp", 42041}
 	l.probe(t, p, false, guardAnchor)
 	before := l.count(p)
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range pair {
+		unix.CloseOnExec(fd)
+	}
+	requests := os.NewFile(uintptr(pair[0]), "requests")
+	replies := os.NewFile(uintptr(pair[1]), "replies")
+	defer requests.Close()
+	defer replies.Close()
+	supplier := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPFProbeProcess$")
+	supplier.Env = append(os.Environ(), "POROS_PF_PROBE=sockets")
+	supplier.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: sessionGroupBase}}
+	supplier.ExtraFiles = []*os.File{requests}
+	supplier.Stderr = os.Stderr
+	if err := supplier.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = supplier.Process.Kill()
+		_ = supplier.Wait()
+	}()
+	requests.Close()
 	client := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPFProbeProcess$")
+	client.ExtraFiles = []*os.File{replies}
+	client.Stderr = os.Stderr
 	client.Env = append(os.Environ(), "POROS_PF_PROBE=core")
 	client.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: 20}}
 	ctrl, err := client.StdoutPipe()
@@ -755,6 +781,14 @@ func testPFPolicy(t *testing.T) {
 	if l.count(p) <= before || l.count(pfProbe{0, "udp", 42042}) != 0 ||
 		l.count(pfProbe{1, "udp", 42046}) == 0 || l.count(pfProbe{1, "udp", 42041}) != 0 {
 		t.Error("wrong UID, protocol or destination exception")
+	}
+	for family := range 2 {
+		if got := l.count(pfProbe{family, "udp", 42047}); got != 1 {
+			t.Errorf("family %d: expected only the direct socket to pass, got %d packets", family, got)
+		}
+	}
+	if l.count(pfProbe{0, "tcp", 42048}) == 0 {
+		t.Error("no direct TCP SYN")
 	}
 	l.probe(t, p, false, guardAnchor)
 	t.Log("block survived core termination")
@@ -883,13 +917,13 @@ func TestPFProbeProcess(t *testing.T) {
 		if err = f.supervise(watcher); err != nil {
 			t.Fatal(err)
 		}
-		rules, err := macRules(uint32(uid), "", testPFEndpoints())
+		rules, err := macSessionRules(uint32(uid), name, testPFEndpoints(), sessionGroupBase)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var scoped strings.Builder
 		for line := range strings.Lines(rules) {
-			if strings.Contains(line, " on lo0 ") {
+			if strings.Contains(line, " on lo0 ") || strings.Contains(line, " on "+name+" ") {
 				continue
 			}
 			if !strings.Contains(line, " out quick ") {
@@ -903,11 +937,36 @@ func TestPFProbeProcess(t *testing.T) {
 		if !f.healthy() {
 			t.Fatal("unhealthy policy")
 		}
+	case "sockets":
+		if err := serveSockets(); err != nil {
+			os.Exit(1)
+		}
+		return
 	case "core":
 		if os.Geteuid() == 0 {
 			t.Fatal("expected an unprivileged user")
 		}
-		for _, target := range []string{"192.0.2.2:42041", "192.0.2.2:42042", "[2001:db8:1::2]:42046", "[2001:db8:1::2]:42041"} {
+		file := os.NewFile(3, "direct")
+		channel, err := net.FileConn(file)
+		file.Close()
+		if err != nil || expect(channel, 'Y') != nil {
+			t.Fatal("direct socket supplier unavailable")
+		}
+		s := &Session{direct: channel.(*net.UnixConn)}
+		defer channel.Close()
+		d := net.Dialer{Control: s.DirectSocket, Timeout: 300 * time.Millisecond}
+		for _, target := range []string{"192.0.2.2:42047", "[2001:db8:1::2]:42047"} {
+			c, err := d.Dial("udp", target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pfSend(t, c, 1)
+			c.Close()
+		}
+		if c, _ := d.Dial("tcp", "192.0.2.2:42048"); c != nil {
+			c.Close()
+		}
+		for _, target := range []string{"192.0.2.2:42041", "192.0.2.2:42042", "[2001:db8:1::2]:42046", "[2001:db8:1::2]:42041", "192.0.2.2:42047", "[2001:db8:1::2]:42047"} {
 			c, err := net.DialTimeout("udp", target, time.Second)
 			if err != nil {
 				t.Fatal(err)

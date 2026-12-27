@@ -269,6 +269,11 @@ func serve(opts options, conn net.Conn) {
 		}
 	}
 	peer := jsonrpc.NewConn(conn)
+	// Unix packages supply a version for the logs only. Keep the Windows updater
+	// and its versioned subscription user agent disabled on other platforms.
+	if runtime.GOOS != "windows" {
+		opts.version = ""
+	}
 	eng, err := engine.Open(engine.Config{
 		DataDir: opts.dataDir, Version: opts.version, Notify: peer.Notify, ForeignUser: foreignUser,
 		Guard:  engine.NewGuard(opts.hostPID, opts.hostUser, opts.dataDir),

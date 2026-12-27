@@ -46,6 +46,22 @@ func TestPFTransportPolicy(t *testing.T) {
 	}
 }
 
+func TestPFDirectSession(t *testing.T) {
+	for _, endpoints := range []PFEndpoints{nil, testPFEndpoints()} {
+		rules, err := macSessionRules(501, "utun10", endpoints, sessionGroupBase)
+		if err != nil || !strings.Contains(rules, "to any user 501 group 536870912 no state\n") ||
+			strings.Contains(rules, "to any user 501 no state") || !strings.HasSuffix(rules, "block drop out quick all\n") {
+			t.Fatalf("direct traffic not isolated: %s (%v)", rules, err)
+		}
+	}
+	if _, err := macSessionRules(501, "", nil, sessionGroupBase); err == nil {
+		t.Fatal("idle guard accepted a direct exception")
+	}
+	if _, err := macSessionRules(501, "utun1", nil, 20); err == nil {
+		t.Fatal("accepted a regular user group")
+	}
+}
+
 func TestPFTransportBoundary(t *testing.T) {
 	var peers PFEndpoints
 	ip := netip.MustParseAddr("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff")

@@ -9,6 +9,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "direct-sockets" && os.Geteuid() != 0 {
+		if network.Maintain(os.Args[1]) == nil {
+			return
+		}
+		os.Exit(1)
+	}
 	if os.Geteuid() == 0 {
 		if len(os.Args) == 2 && os.Args[1] == "guard" && network.ServeGuard() == nil {
 			return

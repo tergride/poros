@@ -91,6 +91,9 @@ func CreateNetwork(parent context.Context, content []byte, guarded bool, created
 		RuleAction:     option.RuleAction{Action: C.RuleActionTypeHijackDNS},
 	}}
 	opts.Route.Rules = append([]option.Rule{dns}, opts.Route.Rules...)
+	if guarded && opts.DNS != nil {
+		prepareGuardDNS(opts.DNS.Servers, spec.Address)
+	}
 	// The macOS helper authorizes pinned transport destinations through PF.
 	if guarded && runtime.GOOS != "darwin" {
 		path := network.ProtectPath()
@@ -112,10 +115,20 @@ func CreateNetwork(parent context.Context, content []byte, guarded bool, created
 		for _, endpoint := range opts.Endpoints {
 			protect(endpoint.Options)
 		}
+		if opts.DNS != nil {
+			for _, server := range opts.DNS.Servers {
+				if directResolver(server.Tag) {
+					protect(server.Options)
+				}
+			}
+		}
 	}
 	session, err := network.Open(parent, network.Request{Guarded: guarded, MTU: spec.MTU, V4: spec.Address[0], V6: spec.Address[1], Bypass: spec.RouteExcludeAddress})
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if guarded {
+		registerDirect(ctx, session)
 	}
 	box, cancel, err := startNetwork(parent, ctx, session, spec, opts, created)
 	if err != nil {

@@ -10,8 +10,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -28,16 +26,11 @@ func macProcess(pid int, uid uint32, name string) (*unix.KinfoProc, error) {
 }
 
 type macGuardServer struct {
-	window     int
-	uid        uint32
-	core       atomic.Int32
-	link       sync.Mutex
-	stop, done chan struct{}
-	once       sync.Once
-	filter     *macFilter
+	window int
+	uid    uint32
 }
 
-func (g *macGuardServer) shutdown() { g.once.Do(func() { close(g.stop) }) }
+var errRevokeSession = errors.New("could not revoke PF session")
 
 func (g *macGuardServer) clientPID(c *net.UnixConn) int32 {
 	if peer(c, g.uid) != nil {
@@ -68,16 +61,30 @@ func ServeGuard() error {
 	if err != nil {
 		return err
 	}
+	binary, err := os.Stat(installed)
+	if err != nil {
+		return err
+	}
 	lock, err := os.Open(directory)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	acquire := func() error { return unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) }
+	release := func() { unix.Flock(int(lock.Fd()), unix.LOCK_UN) }
+	if err = acquire(); err != nil {
 		return err
 	}
 	path := guardPath(window)
 	if st, err := os.Lstat(path); err == nil && st.Mode()&os.ModeSocket != 0 {
+		conn, dialErr := net.DialTimeout("unix", path, time.Second)
+		if dialErr == nil {
+			conn.Close()
+			return errors.New("network helper already running")
+		}
+		if !errors.Is(dialErr, unix.ECONNREFUSED) {
+			return dialErr
+		}
 		if err = os.Remove(path); err != nil {
 			return err
 		}
@@ -90,114 +97,200 @@ func ServeGuard() error {
 	if os.Chmod(path, 0600) != nil || os.Chown(path, int(uid), -1) != nil {
 		return errors.New("cannot protect guard socket")
 	}
-	g := &macGuardServer{window: window, uid: uid, stop: make(chan struct{}), done: make(chan struct{})}
-	defer close(g.done)
-	// No firewall changes until the authorizing core contacts us.
-	listener.SetDeadline(time.Now().Add(10 * time.Second))
-	c, err := listener.AcceptUnix()
-	if err != nil {
-		return err
+	release()
+	g := &macGuardServer{window: window, uid: uid}
+	alive := func() bool {
+		p, err := macProcess(window, uid, "Poros")
+		return err == nil && p.Proc.P_starttime == owner.Proc.P_starttime
 	}
-	c.SetDeadline(time.Now().Add(5 * time.Second))
-	pid := g.clientPID(c)
-	if pid == 0 || expect(c, 'A') != nil {
-		c.Close()
-		return errors.New("missing activation request")
-	}
-	g.filter, err = armPF(uid)
-	if err != nil {
-		c.Close()
-		return err
-	}
-	defer g.filter.close()
-	listener.SetDeadline(time.Time{})
-	g.core.Store(pid)
-	go g.hold(c)
+	accepted := make(chan *net.UnixConn)
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
+		defer close(accepted)
 		for {
 			c, err := listener.AcceptUnix()
 			if err != nil {
-				g.shutdown()
 				return
 			}
-			c.SetDeadline(time.Now().Add(4 * time.Second))
-			pid := g.clientPID(c)
-			var op [1]byte
-			if pid == 0 {
+			select {
+			case accepted <- c:
+			case <-done:
 				c.Close()
-				continue
-			}
-			if _, err = io.ReadFull(c, op[:]); err != nil {
-				c.Close()
-				continue
-			}
-			switch {
-			case op[0] == 'J' && g.core.CompareAndSwap(0, pid):
-				go g.hold(c)
-			case op[0] == 'T' && g.core.Load() == pid && g.link.TryLock():
-				go g.session(c)
-			default:
-				c.Close()
+				return
 			}
 		}
 	}()
+
+	// The event loop owns the filter and both connections. A lost core
+	// relinquishes its session but leaves the block for its replacement.
+	var filter *macFilter
+	var hold, session *net.UnixConn
+	var core int32
+	var recovery <-chan struct{}
+	var detached chan bool
+	var finished chan error
+	stopSession := func() error {
+		if session != nil {
+			session.Close()
+			err := <-finished
+			session, finished = nil, nil
+			if errors.Is(err, errRevokeSession) {
+				return err
+			}
+		}
+		return nil
+	}
+	defer func() {
+		stopSession()
+		if filter != nil {
+			filter.close()
+		}
+		if hold != nil {
+			hold.Close()
+		}
+	}()
+	first := time.After(15 * time.Second)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
 		select {
-		case <-g.stop:
-			return nil
-		case <-g.filter.exited:
+		case <-first:
+			return errors.New("missing activation request")
+		case <-recovery:
 			return errors.New("PF recovery process stopped")
 		case <-tick.C:
-			current, err := macProcess(window, uid, "Poros")
-			if err != nil || owner.Proc.P_starttime != current.Proc.P_starttime {
+			if !alive() {
 				return nil
 			}
-			if !g.filter.healthy() {
-				return errors.New("PF protection changed")
+			if filter != nil {
+				if !filter.healthy() {
+					return errors.New("PF protection changed")
+				}
+			} else if session == nil {
+				st, err := os.Stat(installed)
+				if err != nil || !os.SameFile(binary, st) {
+					return nil
+				}
+			}
+		case disarm := <-detached:
+			if err := stopSession(); err != nil {
+				return err
+			}
+			if disarm {
+				err = filter.close()
+				filter, recovery = nil, nil
+				if err != nil {
+					return err
+				}
+				release()
+				hold.Write([]byte{'D'})
+			}
+			hold.Close()
+			hold, detached, core = nil, nil, 0
+		case err := <-finished:
+			if filter == nil {
+				release()
+			}
+			if err == nil {
+				session.Write([]byte{4})
+			}
+			session.Close()
+			session, finished = nil, nil
+			if errors.Is(err, errRevokeSession) {
+				return err
+			}
+		case c, ok := <-accepted:
+			if !ok {
+				return errors.New("network listener closed")
+			}
+			c.SetDeadline(time.Now().Add(4 * time.Second))
+			pid := g.clientPID(c)
+			var op [1]byte
+			if pid == 0 || !alive() {
+				c.Close()
+				continue
+			}
+			if _, err := io.ReadFull(c, op[:]); err != nil {
+				c.Close()
+				continue
+			}
+			if filter == nil && session == nil {
+				st, err := os.Stat(installed)
+				if err != nil || !os.SameFile(binary, st) {
+					c.Close()
+					return errors.New("network helper replaced")
+				}
+			}
+			switch {
+			case (op[0] == 'A' || op[0] == 'J') && hold == nil && session == nil:
+				arming := filter == nil
+				if arming {
+					if op[0] == 'J' || acquire() != nil {
+						c.Close()
+						continue
+					}
+					filter, err = armPF(uid)
+					if err != nil {
+						release()
+						c.Close()
+						continue
+					}
+					recovery = filter.exited
+				}
+				c.SetDeadline(time.Now().Add(3 * time.Second))
+				if _, err = c.Write([]byte{'Y'}); err != nil {
+					c.Close()
+					if arming {
+						return err
+					}
+					continue
+				}
+				c.SetDeadline(time.Time{})
+				first = nil
+				hold, core, detached = c, pid, make(chan bool, 1)
+				go func(ch chan bool) { ch <- expect(c, 'D') == nil }(detached)
+			case op[0] == 'U' && filter == nil && session == nil && acquire() == nil,
+				(op[0] == 'T' || op[0] == 'R') && filter != nil && core == pid && session == nil:
+				first = nil
+				session, finished = c, make(chan error, 1)
+				go func(f *macFilter, ch chan error) {
+					ch <- g.session(c, f, op[0])
+				}(filter, finished)
+			default:
+				c.Close()
 			}
 		}
 	}
 }
 
-func (g *macGuardServer) hold(c *net.UnixConn) {
-	defer c.Close()
-	defer g.core.Store(0)
-	c.SetDeadline(time.Now().Add(3 * time.Second))
-	if _, err := c.Write([]byte{'Y'}); err != nil {
-		g.shutdown()
-		return
-	}
-	c.SetDeadline(time.Time{})
-	if expect(c, 'D') == nil {
-		g.shutdown()
-		<-g.done
-	}
-}
-
-func (g *macGuardServer) session(c *net.UnixConn) {
-	defer g.link.Unlock()
-	defer c.Close()
-	endpoints, err := readPFEndpoints(c)
-	if err != nil {
-		return
-	}
-	// The separate acknowledgment prevents a decoder from consuming the TUN request.
-	if _, err := c.Write([]byte{'Y'}); err != nil {
-		return
-	}
-	err = serveSession(c, func(name string, u *rollback) error {
-		u.add(func() error {
-			err := g.filter.apply("", nil)
-			if err != nil {
-				g.shutdown()
-			}
+func (g *macGuardServer) session(c *net.UnixConn, filter *macFilter, op byte) error {
+	var endpoints PFEndpoints
+	var err error
+	if op == 'T' {
+		endpoints, err = readPFEndpoints(c)
+		if err != nil {
 			return err
-		})
-		return g.filter.apply(name, endpoints)
-	}, nil)
-	if err == nil {
-		c.Write([]byte{4})
+		}
 	}
+	// The acknowledgment separates the endpoint list from the TUN request.
+	if _, err = c.Write([]byte{'Y'}); err != nil {
+		return err
+	}
+	if filter == nil {
+		return serveSession(c, nil, nil)
+	}
+	return serveSession(c, func(name string, u *rollback) error {
+		group, err := startSockets(c, g.uid, u)
+		if err != nil {
+			return err
+		}
+		u.add(func() error {
+			if err := filter.apply("", nil); err != nil {
+				return errors.Join(errRevokeSession, err)
+			}
+			return nil
+		})
+		return filter.applySession(name, endpoints, group)
+	}, nil)
 }

@@ -13,6 +13,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -90,9 +92,11 @@ func Manage(ctx context.Context, action string) error {
 
 type Session struct {
 	conn    *net.UnixConn
+	direct  *net.UnixConn
+	sockets sync.Mutex
 	done    chan error
 	lost    chan struct{}
-	guarded bool
+	shared  bool
 	FD      int
 }
 
@@ -103,7 +107,7 @@ func Open(ctx context.Context, r Request) (*Session, error) {
 	if Status() != "ready" {
 		return nil, errors.New("network helper missing or outdated")
 	}
-	if c, err := guardedSocket(); err != nil {
+	if c, err := guardedSocket(ctx, r.Guarded); err != nil {
 		return nil, err
 	} else if c != nil {
 		return openSession(c, nil, r)
@@ -150,6 +154,9 @@ func openSession(conn *net.UnixConn, done chan error, r Request) (*Session, erro
 	}
 	conn.SetDeadline(time.Now().Add(20 * time.Second))
 	err := json.NewEncoder(conn).Encode(r)
+	if err == nil && r.Guarded && runtime.GOOS == "darwin" {
+		s.direct, err = receiveChannel(conn)
+	}
 	if err == nil {
 		s.FD, err = receive(conn)
 	}
@@ -158,6 +165,25 @@ func openSession(conn *net.UnixConn, done chan error, r Request) (*Session, erro
 		return nil, errors.New("network helper could not create the interface")
 	}
 	return s, nil
+}
+
+func receiveChannel(conn *net.UnixConn) (*net.UnixConn, error) {
+	fd, err := receive(conn)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), "direct")
+	defer file.Close()
+	channel, err := net.FileConn(file)
+	if err != nil {
+		return nil, err
+	}
+	unixConn, ok := channel.(*net.UnixConn)
+	if !ok {
+		channel.Close()
+		return nil, errors.New("invalid socket channel")
+	}
+	return unixConn, nil
 }
 
 func receive(conn *net.UnixConn) (int, error) {
@@ -192,11 +218,11 @@ func (s *Session) Activate() error {
 	s.conn.SetDeadline(time.Time{})
 	if s.done == nil {
 		s.done = make(chan error, 1)
-		s.guarded = true
+		s.shared = true
 	}
 	go func() {
 		err := expect(s.conn, 4)
-		if s.guarded {
+		if s.shared {
 			s.done <- err
 		}
 		close(s.lost)
@@ -205,6 +231,9 @@ func (s *Session) Activate() error {
 }
 func (s *Session) Lost() <-chan struct{} { return s.lost }
 func (s *Session) Close() error {
+	if s.direct != nil {
+		s.direct.Close()
+	}
 	if s.FD >= 0 {
 		unix.Close(s.FD)
 		s.FD = -1
@@ -212,7 +241,7 @@ func (s *Session) Close() error {
 	if s.done == nil {
 		return s.conn.Close()
 	}
-	if s.guarded {
+	if s.shared {
 		defer s.conn.Close()
 		s.conn.CloseWrite()
 	} else {

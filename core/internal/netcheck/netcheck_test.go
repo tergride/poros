@@ -2,9 +2,11 @@ package netcheck
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +27,50 @@ const (
 		`{"ip":"192.0.2.54","country":"us","country_name":"United States","asn":"AS64510 Example DNS","type":"dns"},` +
 		`{"ip":"","type":"conclusion"}]`
 )
+
+type testTransport func(*http.Request) (*http.Response, error)
+
+func (f testTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestLeakFallback(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	probe := regexp.MustCompile(ProbePattern)
+	resolve := func(_ context.Context, host string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if !probe.MatchString(host) || seen[host] {
+			t.Errorf("unexpected probe %q", host)
+		}
+		seen[host] = true
+		return errors.New("negative answer")
+	}
+	detection := `{"ip":{"203.0.113.10":4,"2001:db8::53":1}}`
+	client := &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "ipleak.net" || r.URL.Scheme != "https" {
+			t.Errorf("unexpected destination %v", r.URL)
+		}
+		body := ipLeakAnswer
+		if r.URL.Path == "/dnsdetection/" {
+			if len(seen) != 4 || !seen[r.Host] {
+				t.Error("session did not match system queries")
+			}
+			body = detection
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	got, err := LeakFallback(t.Context(), client, resolve)
+	if err != nil || len(got) != 2 || got[0].IP != "2001:db8::53" || got[0].ISP != "" || got[1].ASN != 64500 {
+		t.Fatalf("fallback: %+v, %v", got, err)
+	}
+	for _, invalid := range []string{`{"ip":[]}`, `{"ip":{"127.0.0.1":1}}`, `{"ip":{"bad":1}}`} {
+		clear(seen)
+		detection = invalid
+		if _, err := LeakFallback(t.Context(), client, resolve); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+}
 
 func TestParsers(t *testing.T) {
 	cases := []struct {
@@ -131,5 +177,13 @@ func TestLeakProbesUnderTheTestID(t *testing.T) {
 	failing := serve(t, map[string]string{"/id": "abc", "/dnsleak/test/abc": `[{"type":"error","text":"No DNS servers found."}]`})
 	if _, err = Leak(context.Background(), failing.Client(), failing.URL, resolve); err == nil {
 		t.Error("an error record must fail the test")
+	}
+	unanswered := func(context.Context, string) error { return context.DeadlineExceeded }
+	if _, err = Leak(t.Context(), failing.Client(), failing.URL, unanswered); err == nil || !strings.Contains(err.Error(), "10/10 failed (10 timed out)") {
+		t.Errorf("missing probe diagnostics: %v", err)
+	}
+	negative := func(context.Context, string) error { return errors.New("no such host") }
+	if servers, err = Leak(t.Context(), server.Client(), server.URL, negative); err != nil || len(servers) != 2 {
+		t.Errorf("the service saw the queries despite negative answers: %v, %v", servers, err)
 	}
 }

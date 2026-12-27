@@ -13,8 +13,10 @@ import (
 	"sync"
 	"time"
 
+	mDNS "github.com/miekg/dns"
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
+	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
@@ -188,6 +190,7 @@ func (e *Engine) runNetworkCheck(ctx context.Context) NetworkState {
 			return checked(outboundClient(running.box, config.TagProxy, config.TagDNSRemote, family))
 		}
 		leakClient, closeLeak := checked(outboundClient(running.box, config.TagProxy, "", 0))
+		leakClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		defer closeLeak()
 		var direct, proxy IPInfo
 		var home netcheck.Info
@@ -200,10 +203,20 @@ func (e *Engine) runNetworkCheck(ctx context.Context) NetworkState {
 		wg.Go(func() {
 			// Names resolve the way programs resolve them: with TUN the system's queries go into the tunnel,
 			// with System alone they go to the provider, which is the leak the user should see.
-			servers, leakErr = netcheck.Leak(ctx, leakClient, netcheck.LeakService, func(ctx context.Context, host string) error {
+			resolve := func(ctx context.Context, host string) error {
 				_, err := net.DefaultResolver.LookupHost(ctx, host)
 				return err
-			})
+			}
+			servers, leakErr = netcheck.Leak(ctx, leakClient, netcheck.LeakService, resolve)
+			if leakErr != nil && ctx.Err() == nil {
+				var fallbackErr error
+				servers, fallbackErr = netcheck.LeakFallback(ctx, leakClient, resolve)
+				if fallbackErr == nil {
+					leakErr = nil
+				} else {
+					leakErr = fmt.Errorf("bash.ws: %w; ipleak.net: %w", leakErr, fallbackErr)
+				}
+			}
 		})
 		wg.Wait()
 		for _, part := range []struct {
@@ -218,6 +231,9 @@ func (e *Engine) runNetworkCheck(ctx context.Context) NetworkState {
 		if leakErr == nil {
 			state.DNS, state.Leak = dnsServers(servers, home)
 		}
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return NetworkState{}
 	}
 	state.CheckedAt = e.now().UnixMilli()
 	if len(errs) > 0 {
@@ -364,15 +380,21 @@ func lookupFamily(ctx context.Context, box *boxbox.Box, dnsTag, host string, fam
 	if !found {
 		return netip.Addr{}, fmt.Errorf("the connection has no DNS server %s", dnsTag)
 	}
-	strategy := C.DomainStrategyIPv4Only
+	// A service with no records of this family is an ordinary fallback. An
+	// explicit exchange preserves that distinction instead of logging a failed lookup.
+	kind, strategy := uint16(mDNS.TypeA), C.DomainStrategyIPv4Only
 	if family == 6 {
-		strategy = C.DomainStrategyIPv6Only
+		kind, strategy = mDNS.TypeAAAA, C.DomainStrategyIPv6Only
 	}
-	addrs, err := router.Lookup(ctx, host, adapter.DNSQueryOptions{Transport: transport, Strategy: strategy})
+	query := new(mDNS.Msg).SetQuestion(mDNS.Fqdn(host), kind)
+	response, err := router.Exchange(ctx, query, adapter.DNSQueryOptions{Transport: transport, Strategy: strategy, DisableReverseMapping: true})
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	for _, addr := range addrs {
+	if response.Rcode != mDNS.RcodeSuccess {
+		return netip.Addr{}, dns.RcodeError(response.Rcode)
+	}
+	for _, addr := range adapter.DNSResponseAddresses(response) {
 		if addr = addr.Unmap(); addr.Is6() == (family == 6) {
 			return addr, nil
 		}

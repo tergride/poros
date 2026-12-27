@@ -473,6 +473,11 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		NTP:           ntpOf(settings),
 	}
 	pfGuarded := runtime.GOOS == "darwin" && guarded && settings.Tun
+	if guarded && settings.Tun && !windowsTun {
+		// Subnets routed around the TUN lose Poros's socket credentials.
+		// Let the preset route them through its direct outbound instead.
+		in.TunOptions.Routing = false
+	}
 	if onXray {
 		if in.Bridge, err = newBridge(); err != nil {
 			return ConnectionState{}, err
@@ -542,16 +547,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		return ConnectionState{}, ctx.Err()
 	}
 	if pfGuarded {
-		filter, ok := e.guard.(interface {
-			permitServers(GuardLink, config.Input) (func(), error)
-		})
-		if !ok {
-			return ConnectionState{}, failure(ReasonKillSwitchFailed, "PF guard unavailable")
-		}
-		e.ks.mu.Lock()
-		link := e.ks.link
-		e.ks.mu.Unlock()
-		clearPending, err := filter.permitServers(link, in)
+		clearPending, err := e.permitServers(in)
 		if err != nil {
 			return ConnectionState{}, err
 		}
@@ -997,4 +993,17 @@ func resolveHosts(ctx context.Context, resolver *net.Resolver, hosts []string, i
 		resolved[host] = addr
 	}
 	return resolved, nil
+}
+
+func (e *Engine) permitServers(in config.Input) (func(), error) {
+	filter, ok := e.guard.(interface {
+		permitServers(GuardLink, config.Input) (func(), error)
+	})
+	if !ok {
+		return nil, failure(ReasonKillSwitchFailed, "PF guard unavailable")
+	}
+	e.ks.mu.Lock()
+	link := e.ks.link
+	e.ks.mu.Unlock()
+	return filter.permitServers(link, in)
 }

@@ -23,9 +23,13 @@ func (macGuard) permitServers(link GuardLink, in config.Input) (func(), error) {
 	if !ok {
 		return nil, failure(ReasonKillSwitchFailed, "PF guard unavailable")
 	}
-	endpoints, err := pfEndpoints(in)
-	if err != nil {
-		return nil, failure(ReasonStartFailed, "%v", err)
+	var endpoints network.PFEndpoints
+	if !in.Refuse {
+		var err error
+		endpoints, err = pfEndpoints(in)
+		if err != nil {
+			return nil, failure(ReasonStartFailed, "%v", err)
+		}
 	}
 	clearPending, err := filter.PermitServers(endpoints)
 	if err != nil {

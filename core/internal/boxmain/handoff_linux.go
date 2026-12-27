@@ -3,10 +3,15 @@
 package boxmain
 
 import (
+	"context"
 	"errors"
+
+	"PorosCore/internal/network"
 
 	"golang.org/x/sys/unix"
 )
+
+func registerDirect(context.Context, *network.Session) {}
 
 func handedOffName(fd int) (string, error) {
 	req, err := unix.NewIfreq("")

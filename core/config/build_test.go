@@ -399,7 +399,7 @@ func TestPresetRules(t *testing.T) {
 		t.Errorf("a range a rule sends to the server must reach the TUN, the rest stays out: %v", excluded)
 	}
 	dns := configs.SingBox.DNS.Rules
-	if len(dns) != 2 || dns[0].DefaultOptions.RouteOptions.Server != TagDNSDirect || dns[0].DefaultOptions.DomainSuffix[1] != ".xn--p1ai" ||
+	if len(dns) != 3 || dns[0].DefaultOptions.RouteOptions.Server != TagDNSDirect || dns[0].DefaultOptions.DomainSuffix[1] != ".xn--p1ai" ||
 		!slices.Equal(dns[1].DefaultOptions.ProcessName, program.names) || !slices.Equal(dns[1].DefaultOptions.ProcessPathRegex, program.patterns) {
 		t.Errorf("direct names and programs resolve with the system DNS, in rule order: %+v", dns)
 	}
@@ -628,7 +628,7 @@ func TestAdvancedRules(t *testing.T) {
 	}
 	dns := configs.SingBox.DNS.Rules
 	// Before each direct one, the answer of no IPv6 addresses for a network without IPv6.
-	if len(dns) != 5 || dns[0].LogicalOptions.Action != C.RuleActionTypePredefined || dns[3].LogicalOptions.Action != C.RuleActionTypePredefined ||
+	if len(dns) != 6 || dns[0].LogicalOptions.Action != C.RuleActionTypePredefined || dns[3].LogicalOptions.Action != C.RuleActionTypePredefined ||
 		dns[1].Type != C.RuleTypeLogical || !dns[2].DefaultOptions.Invert || dns[2].DefaultOptions.RouteOptions.Server != TagDNSRemote ||
 		dns[4].DefaultOptions.ProcessPathRegex[0] != `(?i)\\games\\` {
 		t.Errorf("names follow the rules on names and programs only: %+v", dns)
@@ -734,7 +734,7 @@ func TestEndpoints(t *testing.T) {
 	if ovpn := dns.Servers[2].Options.(*option.OpenVPNDNSServerOptions); ovpn.Endpoint != "endpoint-1" || !ovpn.AcceptDefaultResolvers {
 		t.Errorf("the DNS the OpenVPN server gave: %+v", ovpn)
 	}
-	if len(dns.Rules) != 3 || dns.Rules[0].DefaultOptions.PreferredBy[0] != "dns-endpoint-1" || dns.Rules[1].DefaultOptions.PreferredBy[0] != "dns-endpoint-2" ||
+	if len(dns.Rules) != 4 || dns.Rules[0].DefaultOptions.PreferredBy[0] != "dns-endpoint-1" || dns.Rules[1].DefaultOptions.PreferredBy[0] != "dns-endpoint-2" ||
 		dns.Rules[2].DefaultOptions.RouteOptions.Server != "dns-endpoint-2" {
 		t.Errorf("the domains of an endpoint, then the names a rule sends it, go to its DNS: %+v", dns.Rules)
 	}
@@ -812,8 +812,8 @@ func TestDNSSettings(t *testing.T) {
 	dns := options.DNS
 	// Two answers of two families, the hosts file, FakeIP, then the two rules of the preset's one: for a network without
 	// IPv6 and for the rest.
-	if len(dns.Rules) != 8 || dns.Rules[0].DefaultOptions.Action != C.RuleActionTypePredefined || dns.Rules[0].DefaultOptions.Domain[0] != "nas.home" ||
-		dns.Rules[4].DefaultOptions.RouteOptions.Server != tagDNSHosts || dns.Rules[5].DefaultOptions.RouteOptions.Server != tagDNSFake ||
+	if len(dns.Rules) != 9 || dns.Rules[0].DefaultOptions.Action != C.RuleActionTypePredefined || dns.Rules[0].DefaultOptions.Domain[0] != "nas.home" ||
+		dns.Rules[4].DefaultOptions.RouteOptions.Server != tagDNSHosts || dns.Rules[5].LogicalOptions.RouteOptions.Server != tagDNSFake ||
 		dns.Rules[6].LogicalOptions.Action != C.RuleActionTypePredefined || dns.Rules[7].DefaultOptions.RouteOptions.Server != TagDNSDirect {
 		t.Fatalf("answers, hosts and FakeIP come before the rules: %+v", dns.Rules)
 	}
@@ -854,7 +854,7 @@ func TestDNSSettings(t *testing.T) {
 	// a refusal resolves as the traffic goes.
 	in.DNS = DNS{Routing: RoutingProxy}
 	options = build(in)
-	if len(options.DNS.Rules) != 0 || options.DNS.Final != TagDNSRemote {
+	if len(options.DNS.Rules) != 1 || options.DNS.Final != TagDNSRemote {
 		t.Errorf("all through the server: %+v", options.DNS)
 	}
 	if direct := options.Outbounds[len(options.Outbounds)-1].Options.(*option.DirectOutboundOptions); direct.DomainResolver == nil ||
@@ -862,12 +862,12 @@ func TestDNSSettings(t *testing.T) {
 		t.Errorf("direct names through the server: %+v", direct)
 	}
 	in.DNS.Routing = RoutingDirect
-	if options = build(in); len(options.DNS.Rules) != 0 || options.DNS.Final != TagDNSDirect {
+	if options = build(in); len(options.DNS.Rules) != 1 || options.DNS.Final != TagDNSDirect {
 		t.Errorf("all past the server: %+v", options.DNS)
 	}
 	refusal := in
 	refusal.Refuse, refusal.Server, refusal.DNS.Routing = true, profile.Profile{}, RoutingProxy
-	if options = build(refusal); len(options.DNS.Rules) != 1 {
+	if options = build(refusal); len(options.DNS.Rules) != 2 {
 		t.Errorf("a refusal resolves as the traffic goes: %+v", options.DNS.Rules)
 	}
 

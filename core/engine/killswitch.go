@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -532,6 +533,7 @@ func (e *Engine) startRefusal(settings Settings) {
 			e.setGuarding(false, false)
 			return
 		}
+		tun = true
 	}
 	if settings.Tun && windowsTun {
 		// The block holds while the TUN comes up, and alone if it cannot. The TUN of another Poros on the computer
@@ -553,7 +555,7 @@ func (e *Engine) startRefusal(settings Settings) {
 		e.refusalFailed(settings, err)
 		return
 	}
-	configs, err := config.Build(config.Input{
+	in := config.Input{
 		Refuse:      true,
 		Preset:      withDefaultDNS(preset, settings),
 		DNS:         dnsOf(settings),
@@ -565,7 +567,11 @@ func (e *Engine) startRefusal(settings Settings) {
 		DisableIPv6: !settings.IPv6,
 		MixedPort:   port,
 		LogLevel:    singBoxLogLevel(settings.DebugLog),
-	})
+	}
+	if tun && !windowsTun {
+		in.TunOptions.Routing = false
+	}
+	configs, err := config.Build(in)
 	var singBox []byte
 	if err == nil {
 		singBox, err = configs.SingBoxJSON()
@@ -575,7 +581,20 @@ func (e *Engine) startRefusal(settings Settings) {
 		running.marks, err = holdMarks(port, tun)
 	}
 	if err == nil {
-		if running.box, running.cancel, err = boxmain.Create(singBox, nil); err != nil {
+		if tun && !windowsTun {
+			if runtime.GOOS == "darwin" {
+				var clearPending func()
+				if clearPending, err = e.permitServers(in); err == nil {
+					defer clearPending()
+				}
+			}
+			if err == nil {
+				err = running.openTunnel(context.Background(), singBox, true, nil)
+			}
+		} else {
+			running.box, running.cancel, err = boxmain.Create(singBox, nil)
+		}
+		if err != nil {
 			running.marks.release()
 		}
 	}
@@ -585,6 +604,9 @@ func (e *Engine) startRefusal(settings Settings) {
 	}
 	running.stopTraffic = func() {}
 	e.conn.running = running
+	if running.network != nil {
+		go e.watchNetwork(running)
+	}
 	if tun {
 		e.noteTun()
 	}

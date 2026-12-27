@@ -23,6 +23,7 @@ mkdir -p "$out/release"
 target=$(rustc --print host-tuple)
 version=$(cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --no-deps --locked | node -p "JSON.parse(require('node:fs').readFileSync(0)).packages[0].version")
 package="$out/release/Poros-$version-$platform"
+export POROS_VERSION="$version"
 export VITE_POROS_UNIX_VERSION="$version"
 export VITE_POROS_UNIX_PLATFORM="$platform"
 (

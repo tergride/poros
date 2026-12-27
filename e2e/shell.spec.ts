@@ -230,6 +230,23 @@ test('the first Start asks what to turn on, and TUN asks for rights', async ({ p
   await page.getByTestId('portal-ip').click()
   await expect(page.getByTestId('leak-verdict')).toContainText('Утечки DNS нет')
   await shot(page, 'main-ip')
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.network = {
+      ...core.network,
+      direct: { ...core.network.direct, ip: '', ipv6: '' },
+      dns: [],
+      leak: '',
+      errorText: 'without the VPN: dial tcp: i/o timeout',
+    }
+  })
+  await expect(page.getByRole('dialog')).toContainText('Не удалось узнать адрес')
+  await expect(page.getByTestId('ip-address').first()).toBeVisible()
+  await expect(page.getByTestId('leak-verdict')).toContainText('Проверка не определила серверы DNS')
+  await expect(page.getByRole('dialog')).not.toContainText('dial tcp')
+  await shot(page, 'main-ip-partial')
   await page.keyboard.press('Escape')
 
   await page.getByTestId('tun').click()

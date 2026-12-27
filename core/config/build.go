@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"PorosCore/internal/netcheck"
 	"PorosCore/profile"
 
 	C "github.com/sagernet/sing-box/constant"
@@ -692,9 +693,12 @@ func buildDNS(in Input, preset Preset, endpoints []profile.Profile) (*option.DNS
 			fake.Inet6Range = (*badoption.Prefix)(&fakeIPRange6)
 		}
 		servers = append(servers, option.DNSServerOptions{Type: C.DNSTypeFakeIP, Tag: tagDNSFake, Options: fake})
-		rules = append(rules, option.DNSRule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultDNSRule{
-			RawDefaultDNSRule: option.RawDefaultDNSRule{QueryType: addresses},
-			DNSRuleAction:     route(tagDNSFake),
+		rules = append(rules, option.DNSRule{Type: C.RuleTypeLogical, LogicalOptions: option.LogicalDNSRule{
+			RawLogicalDNSRule: option.RawLogicalDNSRule{Mode: C.LogicalTypeAnd, Rules: []option.DNSRule{
+				{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultDNSRule{RawDefaultDNSRule: option.RawDefaultDNSRule{QueryType: addresses}}},
+				{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultDNSRule{RawDefaultDNSRule: option.RawDefaultDNSRule{DomainRegex: []string{netcheck.ProbePattern}, Invert: true}}},
+			}},
+			DNSRuleAction: route(tagDNSFake),
 		}})
 	}
 	final, byRules := TagDNSRemote, false
@@ -743,6 +747,18 @@ func buildDNS(in Input, preset Preset, endpoints []profile.Profile) (*option.DNS
 	}
 	if withhold && preset.DefaultOutbound == OutboundDirect {
 		rules = append(rules, withoutIPv6(noAddresses()))
+	}
+	// Private reverse zones (including DNS-SD) have no public answers.
+	// Keep explicit preset, endpoint and private resolver rules ahead of this fallback.
+	if in.Tun && (final == TagDNSRemote || preset.DirectDNS == "" || preset.DirectDNS == SystemDNS) {
+		zones := []string{"10.in-addr.arpa", "168.192.in-addr.arpa", "254.169.in-addr.arpa", "c.f.ip6.arpa", "d.f.ip6.arpa"}
+		for i := 16; i <= 31; i++ {
+			zones = append(zones, fmt.Sprintf("%d.172.in-addr.arpa", i))
+		}
+		rules = append(rules, option.DNSRule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultDNSRule{
+			RawDefaultDNSRule: option.RawDefaultDNSRule{QueryType: []option.DNSQueryType{12}, DomainSuffix: zones},
+			DNSRuleAction:     noAddresses(),
+		}})
 	}
 	options := &option.DNSOptions{RawDNSOptions: option.RawDNSOptions{Servers: servers, Rules: rules, Final: final}}
 	client := &options.DNSClientOptions

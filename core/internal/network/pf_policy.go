@@ -17,8 +17,10 @@ import (
 
 var validUtun = regexp.MustCompile("^utun[0-9]+$")
 
-// A PF exception applies to every process of the caller's UID.
+// A VPN endpoint exception applies to every process of the caller's UID.
 const maxPFEndpoints = 32
+
+const sessionGroupBase uint32 = 1 << 29
 
 type PFEndpoint struct {
 	Address  netip.AddrPort
@@ -80,13 +82,25 @@ func readPFEndpoints(r io.Reader) (PFEndpoints, error) {
 // Exceptions never keep state. Removing an exception must also stop
 // previously established connections without a second system-wide reset.
 func macRules(uid uint32, tun string, endpoints PFEndpoints) (string, error) {
+	return macSessionRules(uid, tun, endpoints, 0)
+}
+
+func macSessionRules(uid uint32, tun string, endpoints PFEndpoints, group uint32) (string, error) {
 	if uid == 0 || (tun != "" && !validUtun.MatchString(tun)) || (len(endpoints) > 0 && !endpoints.valid()) {
 		return "", errors.New("invalid PF policy")
+	}
+	if group != 0 && (tun == "" || group < sessionGroupBase || group >= 2*sessionGroupBase) {
+		return "", errors.New("invalid session group")
 	}
 	var r strings.Builder
 	r.WriteString("pass out quick on lo0 all no state\n")
 	if tun != "" {
 		fmt.Fprintf(&r, "pass out quick on %s all no state\n", tun)
+	}
+	if group != 0 {
+		// PF checks the credentials of the socket creator. Only the
+		// unprivileged socket supplier for this session has both IDs.
+		fmt.Fprintf(&r, "pass out quick proto { tcp udp } from any to any user %d group %d no state\n", uid, group)
 	}
 	for _, endpoint := range endpoints {
 		fmt.Fprintf(&r, "pass out quick proto %s from any to %s port %d user %d no state\n", endpoint.Protocol, endpoint.Address.Addr(), endpoint.Address.Port(), uid)

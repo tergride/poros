@@ -137,7 +137,11 @@ func (f *macFilter) close() error {
 }
 
 func (f *macFilter) apply(tun string, endpoints PFEndpoints) error {
-	rules, err := macRules(f.uid, tun, endpoints)
+	return f.applySession(tun, endpoints, 0)
+}
+
+func (f *macFilter) applySession(tun string, endpoints PFEndpoints, group uint32) error {
+	rules, err := macSessionRules(f.uid, tun, endpoints, group)
 	if err != nil {
 		return err
 	}

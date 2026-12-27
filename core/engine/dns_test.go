@@ -138,7 +138,7 @@ func TestFakeIPExceptionSettings(t *testing.T) {
 
 // Run the actual DNS router without the TUN. Every upstream, including the fallback of the preset, is on loopback.
 func TestFakeIPExceptionResolvers(t *testing.T) {
-	var unexpected, secondary atomic.Int32
+	var unexpected, secondary, probes atomic.Int32
 	listen := func(index int) uint16 {
 		port := freePort(t)
 		socket, err := net.ListenPacket("udp", fmt.Sprintf("127.0.0.1:%d", port))
@@ -161,7 +161,11 @@ func TestFakeIPExceptionResolvers(t *testing.T) {
 				reply := new(mDNS.Msg).SetReply(&msg)
 				switch index {
 				case 0:
-					unexpected.Add(1)
+					if q.Name == "1.abc123.bash.ws." || q.Name == "0123456789abcdef0123456789abcdef01234567-1.ipleak.net." {
+						probes.Add(1)
+					} else {
+						unexpected.Add(1)
+					}
 				case 1:
 					switch q.Name {
 					case "timeout.example.org.":
@@ -210,6 +214,9 @@ func TestFakeIPExceptionResolvers(t *testing.T) {
 	configs.SingBox.Route.AutoDetectInterface = false
 	var count int
 	for _, server := range configs.SingBox.DNS.Servers {
+		if server.Tag == config.TagDNSRemote {
+			server.Options.(*option.RemoteDNSServerOptions).Detour = option.OutboundReference{}
+		}
 		if !strings.HasPrefix(server.Tag, "dns-exception-") {
 			continue
 		}
@@ -249,6 +256,10 @@ func TestFakeIPExceptionResolvers(t *testing.T) {
 		{"fail.example.org.", mDNS.TypeA, mDNS.RcodeServerFailure, ""},
 		{"blocked.example.org.", mDNS.TypeA, mDNS.RcodeSuccess, "fake"},
 		{"notexample.org.", mDNS.TypeA, mDNS.RcodeSuccess, "fake"},
+		{"1.abc123.bash.ws.", mDNS.TypeA, mDNS.RcodeSuccess, ""},
+		{"0123456789abcdef0123456789abcdef01234567-1.ipleak.net.", mDNS.TypeA, mDNS.RcodeSuccess, ""},
+		{"db._dns-sd._udp.1.1.19.172.in-addr.arpa.", mDNS.TypePTR, mDNS.RcodeSuccess, ""},
+		{"100.0.168.192.in-addr.arpa.", mDNS.TypePTR, mDNS.RcodeSuccess, ""},
 	} {
 		ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
 		reply, err := router.Exchange(ctx, new(mDNS.Msg).SetQuestion(c.name, c.kind), adapter.DNSQueryOptions{})
@@ -273,6 +284,9 @@ func TestFakeIPExceptionResolvers(t *testing.T) {
 				t.Errorf("%s: %s, want %s", c.name, ip, c.ip)
 			}
 		}
+	}
+	if probes.Load() != 2 {
+		t.Errorf("expected both checks to reach the resolver, got %d queries", probes.Load())
 	}
 	if unexpected.Load() != 0 || secondary.Load() != 4 {
 		t.Errorf("queries to regular DNS: %d, to secondary: %d", unexpected.Load(), secondary.Load())

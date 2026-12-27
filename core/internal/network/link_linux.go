@@ -123,7 +123,7 @@ func (g *GuardLink) Disarm() error {
 	}
 }
 
-func guardedSocket() (*net.UnixConn, error) {
+func guardedSocket(context.Context, bool) (*net.UnixConn, error) {
 	if g := activeGuard.Load(); g != nil {
 		return dialGuard(g.path, 'T')
 	}

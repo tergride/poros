@@ -119,7 +119,10 @@ async function copy(): Promise<void> {
           <Check class="size-4 flex-none text-ok" />
           <span><b class="font-medium">{{ t('ip.noLeak') }}</b> {{ t('ip.noLeakText') }}</span>
         </template>
-        <template v-else><Info class="size-4 flex-none text-t3" />{{ core.network.errorText || t('ip.unknownLeak') }}</template>
+        <template v-else>
+          <Info class="size-4 flex-none text-t3" />
+          {{ t(core.network.dns.length ? 'ip.unknownLeak' : 'ip.noResolvers') }}
+        </template>
       </div>
       <p class="text-xs text-t3">
         {{ t('ip.note') }}

@@ -6,6 +6,8 @@ package netcheck
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +49,10 @@ var Services = []Service{
 
 // LeakService is bash.ws: it hands out a test ID, sees which DNS servers ask for names under it, and lists them.
 var LeakService = "https://bash.ws"
+
+// ProbePattern identifies only the synthetic names used by the two DNS checks.
+// FakeIP must leave these to the same resolver rules as a real lookup.
+const ProbePattern = `(?i)^(?:(?:[1-9]|10)\.[a-z0-9]{1,63}\.bash\.ws|[0-9a-f]{40}-[1-4]\.ipleak\.net)\.?$`
 
 const (
 	requestTimeout = 8 * time.Second
@@ -90,7 +97,8 @@ func address(text string) netip.Addr {
 	return addr.Unmap()
 }
 
-// Resolver resolves a name the way the user's programs do; its answer does not matter, only who is asked.
+// Resolver resolves a name the way the user's programs do. Even a negative
+// answer can reach the test service, so only its observations prove a leak.
 type Resolver func(ctx context.Context, host string) error
 
 var testID = regexp.MustCompile(`^[0-9a-zA-Z]{1,63}$`)
@@ -111,33 +119,126 @@ func Leak(ctx context.Context, client *http.Client, base string, resolve Resolve
 		return nil, errors.New("the leak test service gave no test ID")
 	}
 	host := u.Hostname()
+	var results [probes]error
 	var wg sync.WaitGroup
 	for i := 1; i <= probes; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 			defer cancel()
-			_ = resolve(probeCtx, fmt.Sprintf("%d.%s.%s", i, id, host))
-		}()
+			results[i-1] = resolve(probeCtx, fmt.Sprintf("%d.%s.%s", i, id, host))
+		})
 	}
 	wg.Wait()
-	if body, err = get(ctx, client, base+"/dnsleak/test/"+id+"?json=2"); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return parseLeak(body)
+	var servers []Info
+	if body, err = get(ctx, client, base+"/dnsleak/test/"+id+"?json=2"); err == nil {
+		servers, err = parseLeak(body)
+	}
+	if err == nil {
+		return servers, nil
+	}
+	// Resolver errors can contain the test ID and the user's DNS addresses.
+	var failed, timedOut int
+	for _, result := range results {
+		if result != nil {
+			failed++
+			if errors.Is(result, context.DeadlineExceeded) {
+				timedOut++
+			}
+		}
+	}
+	return nil, fmt.Errorf("DNS probes: %d/%d failed (%d timed out): %w", failed, probes, timedOut, err)
+}
+
+// LeakFallback uses a fresh IPLeak session. Only the system resolver should
+// see the random names. Fetch the accumulated result through the VPN with
+// the session's HTTP Host, so the proxy never resolves a probe itself.
+func LeakFallback(ctx context.Context, client *http.Client, resolve Resolver) ([]Info, error) {
+	var key [20]byte
+	rand.Read(key[:])
+	session := hex.EncodeToString(key[:])
+	var wg sync.WaitGroup
+	var last string
+	for i := 1; i <= 4; i++ {
+		host := fmt.Sprintf("%s-%d.ipleak.net", session, i)
+		last = host
+		wg.Go(func() {
+			probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+			defer cancel()
+			_ = resolve(probeCtx, host)
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ipleak.net/dnsdetection/", nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Host = last
+	body, err := fetch(client, request)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		IP map[string]json.RawMessage `json:"ip"`
+	}
+	if json.Unmarshal(body, &result) != nil || len(result.IP) == 0 || len(result.IP) > 64 {
+		return nil, errors.New("ipleak.net did not report a valid DNS server list")
+	}
+	var ips []string
+	for name := range result.IP {
+		ip := address(name)
+		if !ip.IsValid() || ip.IsPrivate() {
+			return nil, errNoAddress
+		}
+		ips = append(ips, ip.String())
+	}
+	slices.Sort(ips)
+	ips = slices.Compact(ips)
+	servers := make([]Info, len(ips))
+	for i, ip := range ips {
+		servers[i].IP = ip
+		// Metadata is optional. Bound the number of secondary requests even
+		// when many resolvers were observed.
+		if i < 8 {
+			wg.Go(func() {
+				body, err := get(ctx, client, "https://ipleak.net/json/"+ip)
+				if err != nil {
+					return
+				}
+				if info, err := parseIPLeak(body); err == nil && address(info.IP).String() == ip {
+					info.IP = ip
+					servers[i] = info
+				}
+			})
+		}
+	}
+	wg.Wait()
+	return servers, nil
 }
 
 func get(ctx context.Context, client *http.Client, url string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
-	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
+	return fetch(client, request)
+}
+
+func fetch(client *http.Client, request *http.Request) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(request.Context(), requestTimeout)
+	defer cancel()
 	request.Header.Set("Accept", "application/json")
-	response, err := client.Do(request)
+	response, err := client.Do(request.WithContext(ctx))
 	if err != nil {
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			return nil, requestErr.Err
+		}
 		return nil, err
 	}
 	defer response.Body.Close()
@@ -232,7 +333,6 @@ func splitAS(text string) (int, string) {
 func parseLeak(body []byte) ([]Info, error) {
 	var records []struct {
 		Type    string `json:"type"`
-		Text    string `json:"text"`
 		IP      string `json:"ip"`
 		Country string `json:"country"`
 		City    string `json:"city_name"`
@@ -245,7 +345,7 @@ func parseLeak(body []byte) ([]Info, error) {
 	for _, record := range records {
 		switch record.Type {
 		case "error":
-			return nil, fmt.Errorf("the leak test service: %s", record.Text)
+			return nil, errors.New("the leak test service could not identify DNS servers")
 		case "dns":
 			addr := address(record.IP)
 			if !addr.IsValid() {

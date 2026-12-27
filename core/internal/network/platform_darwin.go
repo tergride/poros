@@ -47,19 +47,14 @@ func authorize(ctx context.Context, action, token string) (*exec.Cmd, error) {
 /bin/mv -f "$tmp" ./PorosNetwork`
 	case "remove":
 		script += "/bin/rm -f ./PorosNetwork"
-	case "session", "guard":
-		if action == "guard" {
-			window, err := strconv.Atoi(token)
-			if err != nil || window <= 1 || window != os.Getppid() {
-				return nil, errors.New("invalid guard window")
-			}
-			script += "export POROS_GUARD_WINDOW=" + strconv.Itoa(window) + "\n"
-			token = ""
-		} else if !tokenPattern.MatchString(token) {
-			return nil, errors.New("invalid session")
+	case "guard":
+		window, err := strconv.Atoi(token)
+		if err != nil || window <= 1 || window != os.Getppid() {
+			return nil, errors.New("invalid guard window")
 		}
+		script += "export POROS_GUARD_WINDOW=" + strconv.Itoa(window) + "\n"
 		script += `[ ! -L ./PorosNetwork ] && [ "$(/usr/bin/shasum -a 256 ./PorosNetwork | /usr/bin/cut -d ' ' -f1)" = "` + Digest + `" ] || exit 1
-exec ./PorosNetwork ` + action + " " + token
+exec ./PorosNetwork guard`
 	default:
 		return nil, errors.New("invalid action")
 	}
@@ -67,6 +62,9 @@ exec ./PorosNetwork ` + action + " " + token
 }
 
 func Maintain(action string) error {
+	if action == "direct-sockets" && os.Geteuid() != 0 {
+		return serveSockets()
+	}
 	if action == "pf-recovery" && os.Geteuid() == 0 {
 		return recoverPF(os.Stdin, os.Stdout)
 	}
