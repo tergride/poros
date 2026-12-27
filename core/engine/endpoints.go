@@ -241,6 +241,9 @@ func (e *Engine) SaveEndpoint(entry EndpointEntry) (Endpoint, error) {
 		}
 		return putJSON(tx, bucketEndpoints, keyEndpoints, records)
 	})
+	if err == nil {
+		e.endpointEdited(record.ID, record.On)
+	}
 	e.writeMu.Unlock()
 	if err != nil {
 		return Endpoint{}, err
@@ -277,6 +280,9 @@ func (e *Engine) changeEndpoints(id string, change func([]endpointRecord, int) [
 		}
 		return putJSON(tx, bucketEndpoints, keyEndpoints, change(records, i))
 	})
+	if err == nil {
+		e.endpointEdited(id, false)
+	}
 	e.writeMu.Unlock()
 	if err == nil {
 		e.announceEndpoints()

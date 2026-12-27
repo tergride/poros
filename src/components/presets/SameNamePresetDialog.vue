@@ -71,10 +71,7 @@ async function answer(replace: boolean): Promise<void> {
     const preset = replace
       ? await core.core().call(MethodPresetsReplace, { id: old.id, link })
       : await core.core().call(MethodPresetsImport, { link })
-    if (replace) {
-      ui.replacedPreset = { id: preset.id }
-      restart.presetSaved(preset.id)
-    }
+    if (replace) ui.replacedPreset = { id: preset.id }
     emit('done', preset, replace)
   } catch (error) {
     failure.value = failed(error)

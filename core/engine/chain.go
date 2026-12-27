@@ -22,17 +22,36 @@ func lostSecrets(name string) error {
 	return failure(ReasonSecretsLost, "%s was saved on another computer, and its secrets cannot be read here", name)
 }
 
-// serverWithLinks reads what a server connects with, as resolveServer gives it, in one transaction.
-func (e *Engine) serverWithLinks(id string) (p profile.Profile, links []profile.Profile, found bool, err error) {
+type serverRoute struct {
+	server profile.Profile
+	links  []profile.Profile
+	ids    []string
+}
+
+// Keep the IDs from the same catalog as the profiles. The chain can change while a login is pending.
+func (e *Engine) serverWithLinks(id string) (route serverRoute, found bool, err error) {
 	err = e.db.View(func(tx *bbolt.Tx) error {
 		store, err := loadServers(tx)
 		if err != nil {
 			return err
 		}
-		p, links, found, err = resolveServer(store, id)
+		route.server, route.links, found, err = resolveServer(store, id)
+		if err == nil && found {
+			g, i := store.locate(id)
+			group := store.groups[g]
+			route.ids = []string{id}
+			if chain := store.servers[group.ID][i].Profile.Chain; chain != nil {
+				route.ids = append(route.ids, chain.Servers...)
+			}
+			for _, proxy := range []string{group.Settings.FrontProxy, group.Settings.LandingProxy} {
+				if proxy != "" {
+					route.ids = append(route.ids, proxy)
+				}
+			}
+		}
 		return err
 	})
-	return p, links, found, err
+	return route, found, err
 }
 
 // checkChain refuses a chain through a server that is gone, through itself, or through a server that is no server

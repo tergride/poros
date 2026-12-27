@@ -150,6 +150,7 @@ func (e *Engine) changeServers(change func(s *serverStore) error) error {
 // Invalidate only after the transaction commits, before the interface asks for the new server views.
 func (e *Engine) announceServerEdits(store *serverStore, groups []string, edited map[string]bool) {
 	if len(edited) != 0 {
+		e.serversEdited(edited)
 		if store == nil {
 			_ = e.db.View(func(tx *bbolt.Tx) error {
 				var err error

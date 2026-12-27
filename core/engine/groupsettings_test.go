@@ -80,7 +80,8 @@ func TestConfigureGroup(t *testing.T) {
 	}
 
 	// The server goes through the front proxy at the CDN address, keeping its name, and leaves by the landing proxy.
-	p0, links, found, err := e.serverWithLinks(subServers[0].ID)
+	route, found, err := e.serverWithLinks(subServers[0].ID)
+	p0, links := route.server, route.links
 	if err != nil || !found || p0.Type != profile.TypeChain || len(links) != 3 {
 		t.Fatalf("a server of the group: %+v, %d links, %v", p0, len(links), err)
 	}
@@ -94,9 +95,31 @@ func TestConfigureGroup(t *testing.T) {
 	if err = e.RemoveServers(ServerIDs{IDs: []string{landing}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err = e.serverWithLinks(subServers[0].ID); err == nil {
+	if _, _, err = e.serverWithLinks(subServers[0].ID); err == nil {
 		t.Error("a landing proxy gone must fail the server, not let it go around")
 	}
+}
+
+func TestRestartRequiredGroupRoute(t *testing.T) {
+	e, states, servers := openRestartTest(t)
+	proxies, err := e.AddServers(AddServers{NewGroup: "Proxies", Text: trojanLink("127.0.0.1", "Front")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := startForRestartTest(t, e, states)
+	setProxy := func(group, proxy string) {
+		t.Helper()
+		if _, err := e.ConfigureGroup(ConfigureGroup{ID: group, Settings: GroupSettings{FrontProxy: proxy}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setProxy(servers.Group.ID, proxies.IDs[0])
+	check(true)
+	check = startForRestartTest(t, e, states)
+	setProxy(proxies.Group.ID, servers.IDs[1])
+	check(false)
+	changeServerPort(t, e, proxies.IDs[0])
+	check(true)
 }
 
 func TestConfigureGroupSavesNameAndSettingsTogether(t *testing.T) {

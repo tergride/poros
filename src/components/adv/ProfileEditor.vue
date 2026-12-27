@@ -8,7 +8,6 @@ import { Banner, Button, Dialog, LoadingState, Select, Tabs, TabsContent, TabsLi
 import { useProfileActions } from '@/composables/useProfileActions'
 import { useProfileForms } from '@/composables/useProfileForms'
 import { useReason } from '@/composables/useReason'
-import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import { protocolName } from '@/lib/format'
 import { cleanProfile, fieldState, getAt, holds, isSet, jsonErrorLine, sameProfile, securityOf } from '@/lib/profileForm'
 import { profileProblemText } from '@/lib/profileProblem'
@@ -23,7 +22,6 @@ import { useUiStore } from '@/stores/ui'
 // profile as it is typed, tells which of its cores would run it and gives its link.
 const ui = useUiStore()
 const core = useCoreStore()
-const restart = useRestartNeeded()
 const actions = useProfileActions()
 const reason = useReason()
 const { forms, load, formOf } = useProfileForms()
@@ -209,7 +207,6 @@ async function save(): Promise<void> {
       edit.target.groupId = group.id
     }
     await core.core().call(MethodServersSave, { id: edit.id, groupId: edit.target.groupId, profile })
-    if (edit.id) restart.serverSaved(edit.id)
     ui.profileEdit = null
   } catch (error) {
     failure.value = reason(error)

@@ -324,6 +324,7 @@ func (e *Engine) storeCopy(record copyRecord) (Preset, error) {
 	}); err != nil {
 		return Preset{}, err
 	}
+	e.presetEdited(record.ID)
 	e.announcePresets()
 	return record.view(), nil
 }
@@ -350,6 +351,7 @@ func (e *Engine) RemovePreset(id string) error {
 	if !found {
 		return jsonrpc.Failed(ReasonNotFound, "there is no preset %q", id)
 	}
+	e.presetEdited(id)
 	e.announcePresets()
 	if settings, err := e.Settings(); err == nil && settings.Preset == id {
 		settings.Preset = cmp.Or(record.BasedOn, standardPreset)

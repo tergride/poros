@@ -764,6 +764,10 @@ export interface ConnectionState {
    */
   preset?: string;
   /**
+   * RestartRequired means saved settings or routes have not been applied to this running connection.
+   */
+  restartRequired?: boolean;
+  /**
    * Login requests approval in the main window. The URL and the reply stay on the native channel.
    */
   login?: BrowserLogin;

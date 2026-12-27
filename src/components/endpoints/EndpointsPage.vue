@@ -16,7 +16,6 @@ import { Banner, Button, Dialog, Input, Menu, MenuItem, MenuSeparator, Switch, T
 import { useAttempt } from '@/composables/useAttempt'
 import { provideEndpointDraft } from '@/composables/useEndpointDraft'
 import { useProfileForms } from '@/composables/useProfileForms'
-import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import { protocolName } from '@/lib/format'
 import type { Endpoint, PresetRule } from '@/platform/core-types'
 import { MethodEndpointsMove, MethodEndpointsRemove, MethodServersGet } from '@/platform/core-types'
@@ -31,7 +30,6 @@ const core = useCoreStore()
 const ui = useUiStore()
 const route = useRoute()
 const router = useRouter()
-const restart = useRestartNeeded()
 const attempt = useAttempt()
 const { forms, load: loadForms } = useProfileForms()
 const { t } = useI18n()
@@ -114,7 +112,6 @@ async function save(): Promise<boolean> {
   try {
     const saved = await editor.save()
     if (!saved) return false
-    restart.endpointChanged(saved.id, saved.on)
     if (making.value) {
       making.value = false
       await router.push(`/adv/routing/endpoints/${saved.id}`)
@@ -128,10 +125,7 @@ async function save(): Promise<boolean> {
 async function move(offset: number): Promise<void> {
   const id = entry.value?.id
   if (!id) return
-  await attempt(async () => {
-    await core.core().call(MethodEndpointsMove, { id, offset })
-    restart.endpointChanged(id, false)
-  })
+  await attempt(() => core.core().call(MethodEndpointsMove, { id, offset }))
 }
 
 async function remove(): Promise<void> {
@@ -140,7 +134,6 @@ async function remove(): Promise<void> {
   if (!id) return
   await attempt(async () => {
     await core.core().call(MethodEndpointsRemove, { id })
-    restart.endpointChanged(id, false)
     entry.value = null
     await router.push('/adv/routing/endpoints')
   })

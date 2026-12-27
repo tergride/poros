@@ -825,11 +825,48 @@ export function createStubCore(): CoreClient {
     status = next
     statusHandlers.forEach((handler) => handler({ ...status }))
   }
+  // Only the settings exercised by the UI tests. The engine owns the full comparison.
+  const startInputs = () => {
+    const { server, preset, tun, tunMtu, allowLan, debugLog } = settings
+    const groupId = chosenGroup()
+    const group = groups.find((g) => g.id === groupId)?.settings
+    return {
+      active: {
+        serverId: server,
+        preset,
+        tun,
+        servers: [server, ...(profiles.get(server)?.chain?.servers ?? []), group?.frontProxy ?? '', group?.landingProxy ?? ''].filter(Boolean),
+        endpoints: endpoints.on().map((e) => e.id),
+      },
+      tunMtu,
+      allowLan,
+      debugLog,
+      edited: false,
+    }
+  }
+  let applied = startInputs()
+  const runningState = (state: ConnectionState): ConnectionState => {
+    const { active, tunMtu, allowLan, debugLog, edited } = applied
+    const required =
+      edited || active.preset !== settings.preset || active.tun !== settings.tun ||
+      tunMtu !== settings.tunMtu || allowLan !== settings.allowLan || debugLog !== settings.debugLog
+    return { ...state, restartRequired: required || undefined, systemProxy: settings.systemProxy }
+  }
+  const refreshConnection = (edited = false) => {
+    if (connection.state !== ConnectionStarting && connection.state !== ConnectionRunning) return
+    applied.edited ||= edited
+    if (connection.state !== ConnectionRunning) return
+    const next = runningState(connection)
+    if (connection.restartRequired === next.restartRequired && connection.systemProxy === next.systemProxy) return
+    connection = next
+    emit(EventConnectionChanged, { ...connection })
+  }
   // Like the engine, a start or stop answers at once and settles a moment later; the latest request wins.
   let serial = 0
   const setConnection = (next: ConnectionState) => {
     if (!next.login) afterLogin = undefined
-    connection = next
+    if (next.state === ConnectionIdle) serial++
+    connection = next.state === ConnectionRunning ? runningState(next) : next
     emit(EventConnectionChanged, { ...connection })
     clearInterval(traffic)
     traffic = undefined
@@ -971,6 +1008,7 @@ export function createStubCore(): CoreClient {
     }
     copies = draft.id ? copies.map((c) => (c.id === draft.id ? copy : c)) : [...copies, copy]
     emit(EventPresetsChanged, presetList())
+    refreshConnection(copy.id === applied.active.preset)
     return presetList().find((p) => p.id === copy.id)!
   }
   const copyOf = (id: string): PresetCopy => {
@@ -1036,9 +1074,7 @@ export function createStubCore(): CoreClient {
       const previous = settings.killSwitch
       settings = { ...next }
       emit(EventSettingsChanged, { ...settings })
-      if (connection.state === ConnectionRunning && connection.systemProxy !== settings.systemProxy) {
-        setConnection({ ...connection, systemProxy: settings.systemProxy })
-      }
+      refreshConnection()
       if (settings.killSwitch !== previous) setTimeout(syncBlock, 0)
       return { ...settings }
     },
@@ -1079,6 +1115,10 @@ export function createStubCore(): CoreClient {
       if (name !== undefined) configured.name = name.trim() || (configured.url ? subscriptionHost(configured.url) : group.name)
       groups = groups.map((g) => (g.id === id ? configured : g))
       changed(id)
+      const before = group.settings
+      if (settings.serverAddress !== before.serverAddress || settings.frontProxy !== before.frontProxy || settings.landingProxy !== before.landingProxy) {
+        refreshConnection(servers.some((s) => s.groupId === id && applied.active.servers.includes(s.id)))
+      }
       return groupList().find((g) => g.id === id)!
     },
     [MethodGroupsRemove]: ({ id }) => {
@@ -1170,6 +1210,7 @@ export function createStubCore(): CoreClient {
         servers = servers.map((s) => (s.id === id ? saved : s))
       } else saved = addServer(profile, manual(groupId).id)
       changed(saved.groupId)
+      refreshConnection(applied.active.servers.includes(saved.id))
       keepServerChosen(before)
       return { ...saved }
     },
@@ -1286,6 +1327,7 @@ export function createStubCore(): CoreClient {
       if (settings.preset === id) {
         settings = { ...settings, preset: copy.basedOn || standardPreset }
         emit(EventSettingsChanged, { ...settings })
+        refreshConnection()
       }
       return null
     },
@@ -1387,9 +1429,21 @@ export function createStubCore(): CoreClient {
     },
     [MethodEndpointsList]: () => endpoints.list(),
     [MethodEndpointsGet]: ({ id }) => endpoints.get(id),
-    [MethodEndpointsSave]: (entry) => endpoints.save(entry),
-    [MethodEndpointsRemove]: ({ id }) => endpoints.remove(id),
-    [MethodEndpointsMove]: (move) => endpoints.move(move),
+    [MethodEndpointsSave]: (entry) => {
+      const saved = endpoints.save(entry)
+      refreshConnection(saved.on || applied.active.endpoints.includes(saved.id))
+      return saved
+    },
+    [MethodEndpointsRemove]: ({ id }) => {
+      endpoints.remove(id)
+      refreshConnection(applied.active.endpoints.includes(id))
+      return null
+    },
+    [MethodEndpointsMove]: (move) => {
+      endpoints.move(move)
+      refreshConnection(applied.active.endpoints.includes(move.id))
+      return null
+    },
     [MethodEndpointsExport]: (p) => endpoints.exportFile(p),
     [MethodEndpointsImport]: (p) => endpoints.importFile(p),
     [MethodBackupRestore]: ({ text, parts, password }) => {
@@ -1424,14 +1478,15 @@ export function createStubCore(): CoreClient {
       return backupInfo(file)
     },
     [MethodConnectionStart]: () => {
-      // As in the core: a start tells the preset it reads and comes up with that one.
-      const { preset } = settings
+      applied = startInputs()
+      const { active } = applied
+      const { serverId, preset, tun } = active
       setConnection({ ...idle, state: ConnectionStarting, preset })
       settle(() => {
-        const chosen = servers.find((s) => s.id === settings.server)
+        const chosen = servers.find((s) => s.id === serverId)
         if (!chosen) return { ...idle, error: ReasonNoServer, errorText: 'no server is chosen' }
         if (chosen.need?.length) return { ...idle, error: ReasonSecretsLost, errorText: lostSecrets(chosen).message }
-        if (settings.tun && !status.elevated) {
+        if (tun && !status.elevated) {
           return { ...idle, error: ReasonNeedsElevation, errorText: 'TUN needs administrator rights' }
         }
         // The core asks only where a server takes the forged handshake; every stub server does.
@@ -1440,26 +1495,18 @@ export function createStubCore(): CoreClient {
         }
         const running: ConnectionState = {
           ...idle,
+          ...active,
           state: ConnectionRunning,
-          serverId: settings.server,
-          servers: [
-            settings.server,
-            ...(profiles.get(settings.server)?.chain?.servers ?? []),
-          ],
-          endpoints: endpoints.on().map((e) => e.id),
-          preset,
-          tun: settings.tun,
-          systemProxy: settings.systemProxy,
           since: Date.now(),
         }
-        const profile = profiles.get(settings.server)
+        const profile = profiles.get(serverId)
         if (profile?.openconnect?.saml) {
-          if (settings.tun && block.on) {
+          if (tun && block.on) {
             return { ...idle, error: ReasonLoginBlocked }
           }
           afterLogin = running
           const host = profile.server.includes(':') ? `[${profile.server}]` : profile.server
-          const beforeBlock = settings.tun && settings.killSwitch === KillSwitchConnected
+          const beforeBlock = tun && settings.killSwitch === KillSwitchConnected
           const login = { id: String(serial), gateway: `${host}:${profile.server_port}`, opened: false, beforeBlock }
           return { ...idle, state: ConnectionStarting, preset, login }
         }
@@ -1469,7 +1516,7 @@ export function createStubCore(): CoreClient {
       return { ...connection }
     },
     [MethodConnectionStop]: () => {
-      if (connection.state !== ConnectionIdle) setConnection({ ...connection, state: ConnectionStopping, login: undefined })
+      if (connection.state !== ConnectionIdle) setConnection({ ...connection, state: ConnectionStopping, login: undefined, restartRequired: undefined })
       settle(() => {
         disarm()
         return { ...idle }

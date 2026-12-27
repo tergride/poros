@@ -526,6 +526,8 @@ type ConnectionState struct {
 	// Preset is the ID of the preset the connection is built of, told as a start reads it; the settings may choose
 	// another by now. What is saved of it from then on waits for a restart.
 	Preset string `json:"preset,omitempty"`
+	// RestartRequired means saved settings or routes have not been applied to this running connection.
+	RestartRequired bool `json:"restartRequired,omitempty"`
 	// Login requests approval in the main window. The URL and the reply stay on the native channel.
 	Login *BrowserLogin `json:"login,omitempty"`
 	// Since is when the connection came up, Unix milliseconds.

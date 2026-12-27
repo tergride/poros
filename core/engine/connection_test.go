@@ -210,8 +210,8 @@ func TestConnectionTellsItsPreset(t *testing.T) {
 	if _, err = e.SetSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if state := e.ConnectionState(); state.Preset != "through" {
-		t.Errorf("another preset chosen became the connection's: %+v", state)
+	if state := waitState(t, states); state.Preset != "through" || !state.RestartRequired {
+		t.Errorf("choosing another preset did not leave the original in use: %+v", state)
 	}
 	e.StopConnection()
 	if state := waitState(t, states); state.State != ConnectionIdle || state.Preset != "" {

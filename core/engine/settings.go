@@ -132,6 +132,9 @@ func (e *Engine) writeSettings(tx *bbolt.Tx, settings Settings) error {
 
 func (e *Engine) settingsChanged(previous, settings Settings) {
 	e.notify(EventSettingsChanged, settings)
+	e.updateApplied(func(a *appliedConnection) {
+		a.changed = connectionSettingsChanged(a.settings, settings)
+	})
 	// A browser can wait for minutes while the start owns the lifecycle. Let a
 	// new protection policy take effect without waiting for the old approval.
 	if settings.KillSwitch != previous.KillSwitch || settings.Tun != previous.Tun || settings.SystemProxy != previous.SystemProxy ||

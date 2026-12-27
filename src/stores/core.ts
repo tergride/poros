@@ -277,7 +277,10 @@ export const useCoreStore = defineStore('core', () => {
   }
 
   function setConnection(next: ConnectionState): void {
+    const sameSession = running.value && next.state === ConnectionRunning && connection.value.since === next.since
     connection.value = next
+    // Replacing the network snapshot on a status change would discard a pending network.state reply.
+    if (sameSession) return
     if (next.state !== ConnectionRunning) {
       traffic.value = null
       speedHistory.value = []

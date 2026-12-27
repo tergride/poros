@@ -310,7 +310,8 @@ func (e *Engine) forgetResults(ids map[string]bool, edited bool) {
 		}
 	}
 	e.conn.mu.Lock()
-	active := all || ids[e.conn.state.ServerID] || e.conn.state.State == ConnectionStarting && ids[e.conn.startingServer]
+	a := e.conn.applied
+	active := all || ids[e.conn.state.ServerID] || a != nil && len(a.servers) != 0 && ids[a.settings.Server]
 	if active && edited {
 		e.latency.changedSerial = e.conn.serial
 	}

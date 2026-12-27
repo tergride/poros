@@ -66,7 +66,7 @@ func (e *Engine) ExportServer(req ByID) (ServerConfig, error) {
 	if err != nil {
 		return ServerConfig{}, err
 	}
-	p, links, found, err := e.serverWithLinks(req.ID)
+	route, found, err := e.serverWithLinks(req.ID)
 	var missing missingLink
 	var lost connError
 	switch {
@@ -79,7 +79,7 @@ func (e *Engine) ExportServer(req ByID) (ServerConfig, error) {
 	case !found:
 		return ServerConfig{}, serverNotFound(req.ID)
 	}
-	onXray, data, err := config.Export(p, links, settings.RealityOnXray)
+	onXray, data, err := config.Export(route.server, route.links, settings.RealityOnXray)
 	switch {
 	case errors.Is(err, profile.ErrUnsupported):
 		return ServerConfig{}, jsonrpc.Failed(ReasonServerUnsupported, "%s", err.Error())

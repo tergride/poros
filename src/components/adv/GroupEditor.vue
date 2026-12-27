@@ -7,7 +7,6 @@ import NoteText from '@/components/settings/NoteText.vue'
 import { Banner, Button, Checkbox, Dialog, Input, Select, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui'
 import { useProfileActions } from '@/composables/useProfileActions'
 import { useReason } from '@/composables/useReason'
-import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import type { Group, GroupSettings } from '@/platform/core-types'
 import { GroupManual, MethodGroupsConfigure } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -19,7 +18,6 @@ const emit = defineEmits<{ close: [] }>()
 const core = useCoreStore()
 const actions = useProfileActions()
 const reason = useReason()
-const restart = useRestartNeeded()
 const { t } = useI18n()
 
 const fixedHours = [1, 6, 24]
@@ -113,11 +111,6 @@ async function save(): Promise<void> {
       url: manual.value ? '' : url.value.trim(),
       settings: sent,
     })
-    // The address and the proxies of a group are part of a connection through its servers.
-    const before = group.settings
-    if (next.serverAddress !== before.serverAddress || next.frontProxy !== before.frontProxy || next.landingProxy !== before.landingProxy) {
-      groupIds.value.forEach((id) => restart.serverSaved(id))
-    }
     emit('close')
   } catch (error) {
     failure.value = reason(error)

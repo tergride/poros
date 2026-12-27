@@ -102,30 +102,3 @@ func serverProblem(err error) *profile.Problem {
 	}
 	return profile.ProblemOf(err)
 }
-
-// serversThrough are the servers a connection to id goes through: id itself, the links of its chain and the
-// proxies of its group.
-func (e *Engine) serversThrough(id string) []string {
-	ids := []string{id}
-	_ = e.db.View(func(tx *bbolt.Tx) error {
-		store, err := loadServers(tx)
-		if err != nil {
-			return err
-		}
-		g, i := store.locate(id)
-		if g < 0 {
-			return nil
-		}
-		group := store.groups[g]
-		if chain := store.servers[group.ID][i].Profile.Chain; chain != nil {
-			ids = append(ids, chain.Servers...)
-		}
-		for _, proxy := range []string{group.Settings.FrontProxy, group.Settings.LandingProxy} {
-			if proxy != "" {
-				ids = append(ids, proxy)
-			}
-		}
-		return nil
-	})
-	return ids
-}

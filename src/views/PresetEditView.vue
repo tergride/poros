@@ -8,13 +8,11 @@ import PresetEditor from '@/components/presets/PresetEditor.vue'
 import { Banner, Button, Dialog, Input } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { providePresetDraft } from '@/composables/usePresetDraft'
-import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import { useCoreStore } from '@/stores/core'
 
 // The editor of a preset in the simple mode, a page of its own. It works on a draft: leaving with changes, «Cancel»
 // too, asks first, and the next visit starts from what the core holds. Saving applies the preset too.
 const core = useCoreStore()
-const restart = useRestartNeeded()
 const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
@@ -39,9 +37,7 @@ async function store(): Promise<boolean> {
   saving.value = true
   try {
     const saved = await editor.save()
-    if (!saved) return false
-    restart.presetSaved(saved.id)
-    if (editor.dirty.value) return false
+    if (!saved || editor.dirty.value) return false
     // The preset in use changes; a running connection takes it when the user restarts it from the chip.
     await core.updateSettings({ preset: saved.id })
     return !editor.dirty.value

@@ -9,6 +9,8 @@ import {
   EventConnectionTraffic,
   EventNetworkChanged,
   EventServersTested,
+  MethodConnectionState,
+  MethodNetworkState,
   MethodOTPList,
   MethodServersList,
   MethodServersTest,
@@ -73,6 +75,32 @@ describe('the core store over a new core', () => {
     expect(core.testing).toBe(false)
     expect(core.servers.every((server, i) => server.latency === (i === 0 ? 0 : 40 + i))).toBe(true)
     expect(core.network.direct.ip).toBe('192.0.2.1')
+  })
+
+  it('keeps a pending network snapshot when the same session requests a restart', async () => {
+    const client = await platform.useCore()
+    const events = vi.spyOn(client, 'on')
+    const call = client.call.bind(client)
+    const core = useCoreStore()
+    const running = { ...core.connection, state: ConnectionRunning, since: 2 }
+    let release!: (network: NetworkState) => void
+    const pending = new Promise<NetworkState>((resolve) => (release = resolve))
+    vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      if (method === MethodConnectionState) return running
+      if (method === MethodNetworkState) return pending
+      return call(method, ...params)
+    })
+    const starting = core.start()
+    await vi.waitFor(() => expect(core.homeReady).toBe(true))
+    const change = events.mock.calls.find(([event]) => event === EventConnectionChanged)![1] as (value: ConnectionState) => void
+    change({ ...running, restartRequired: true })
+    release({ ...core.network, checkedAt: 3, proxy: { ...core.network.proxy, ip: '198.51.100.1' } })
+    await starting
+    expect(core.connection.restartRequired).toBe(true)
+    expect(core.network.proxy.ip).toBe('198.51.100.1')
+
+    change({ ...running, since: 4 })
+    expect(core.network.proxy.ip).toBe('')
   })
 
   it('discards stale exit measurements and ends unfinished work when the core goes down', async () => {

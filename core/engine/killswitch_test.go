@@ -366,6 +366,9 @@ func TestReconnectReportsBothServerAndProtectionFailures(t *testing.T) {
 		s.Server = ""
 		s.ProxyPort = busy.Addr().(*net.TCPAddr).Port
 	})
+	if state := waitState(t, k.states); state.State != ConnectionRunning || !state.RestartRequired || !k.KillSwitchState().On {
+		t.Fatalf("the new port must wait for the protected reconnect: %+v", state)
+	}
 	k.StartConnection()
 	if state := waitState(t, k.states); state.State != ConnectionIdle || state.Error != ReasonNoServer {
 		t.Fatalf("lost the original connection error: %+v", state)

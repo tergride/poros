@@ -55,17 +55,17 @@ func singBoxLogLevel(debug bool) string {
 }
 
 type connection struct {
-	// mu guards state, serial and cancelStart. A newer start or a stop raises serial and cancels the start that
+	// mu guards state, applied, serial and cancelStart. A newer start or a stop raises serial and cancels the start that
 	// runs, and a request that is no longer the last one leaves the state to the one that is.
-	mu             sync.Mutex
-	state          ConnectionState
-	serial         uint64
-	resumeServer   string
-	startingServer string
-	installing     bool
-	closing        bool
-	cancelStart    context.CancelFunc
-	login          *pendingLogin
+	mu           sync.Mutex
+	state        ConnectionState
+	serial       uint64
+	resumeServer string
+	applied      *appliedConnection
+	installing   bool
+	closing      bool
+	cancelStart  context.CancelFunc
+	login        *pendingLogin
 	// lifecycle runs one start or stop at a time and guards running.
 	lifecycle sync.Mutex
 	running   *runningConnection
@@ -174,6 +174,10 @@ func (e *Engine) ConnectionState() ConnectionState {
 
 // setState announces a state; the caller holds conn.mu, so that events leave in the order of the changes.
 func (e *Engine) setState(state ConnectionState) {
+	if state.State == ConnectionIdle {
+		e.conn.applied = nil
+	}
+	state.RestartRequired = state.State == ConnectionRunning && e.conn.applied.needsRestart()
 	e.conn.state = state
 	e.notify(EventConnectionChanged, state)
 }
@@ -204,7 +208,7 @@ func (e *Engine) startConnectionLocked() (ConnectionState, error) {
 func (e *Engine) nextRequest() uint64 {
 	e.conn.serial++
 	e.conn.resumeServer = ""
-	e.conn.startingServer = ""
+	e.conn.applied = nil
 	if e.conn.cancelStart != nil {
 		e.conn.cancelStart()
 		e.conn.cancelStart = nil
@@ -327,7 +331,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	e.writeMu.Lock()
 	settings, err := e.Settings()
 	if err == nil && settings.Server != "" {
-		e.tellPreset(ctx, settings.Preset)
+		e.beginApplied(ctx, settings)
 	}
 	e.writeMu.Unlock()
 	if err != nil {
@@ -355,36 +359,11 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	if err := e.checkSecrets(settings); err != nil {
 		return ConnectionState{}, err
 	}
-	// A profile can change while a browser login is pending. Order its snapshot
-	// with edits before the running state has a ServerID to invalidate.
-	e.writeMu.Lock()
-	server, links, found, err := e.serverWithLinks(settings.Server)
-	e.conn.mu.Lock()
-	if ctx.Err() == nil && err == nil && found {
-		e.conn.startingServer = settings.Server
-	}
-	e.conn.mu.Unlock()
-	e.writeMu.Unlock()
-	if ctx.Err() != nil {
-		return ConnectionState{}, ctx.Err()
-	}
-	var missing missingLink
-	if errors.As(err, &missing) {
-		return ConnectionState{}, failure(ReasonNoServer, "%v", err)
-	}
+	route, preset, endpointsOn, err := e.startRoute(ctx, settings)
 	if err != nil {
 		return ConnectionState{}, err
 	}
-	if !found {
-		return ConnectionState{}, failure(ReasonNoServer, "the chosen server is no longer in its subscription")
-	}
-	preset, endpointsOn, found, err := e.connectionPreset(settings.Preset)
-	if err != nil {
-		return ConnectionState{}, err
-	}
-	if !found {
-		return ConnectionState{}, failure(ReasonStartFailed, "the preset %q is gone", settings.Preset)
-	}
+	server, links := route.server, route.links
 	endpoints := make([]profile.Profile, len(endpointsOn))
 	for i, endpoint := range endpointsOn {
 		endpoints[i] = endpoint.Profile
@@ -666,7 +645,7 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 		_ = e.stopRunning(true)
 		return ConnectionState{}, ctx.Err()
 	}
-	state := ConnectionState{State: ConnectionRunning, ServerID: settings.Server, Tun: settings.Tun, Servers: e.serversThrough(settings.Server),
+	state := ConnectionState{State: ConnectionRunning, ServerID: settings.Server, Tun: settings.Tun, Servers: route.ids,
 		Endpoints: preset.Endpoints, Preset: settings.Preset}
 	if err = e.syncProxyOf(settings); err != nil {
 		if settings.SystemProxy && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
@@ -680,19 +659,6 @@ func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
 	state.Since = e.now().UnixMilli()
 	go e.pingConnection(trafficCtx, running.box, settings.Server)
 	return state, nil
-}
-
-// tellPreset adds the preset to the state of a start. A newer request cancels ctx under conn.mu, so a start that is
-// out of date tells nothing.
-func (e *Engine) tellPreset(ctx context.Context, id string) {
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	if ctx.Err() != nil {
-		return
-	}
-	state := e.conn.state
-	state.Preset = id
-	e.setState(state)
 }
 
 // syncProxyOf points the system proxy at Poros when the settings ask for it and gives it back otherwise. Apply may

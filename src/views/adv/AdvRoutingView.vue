@@ -15,7 +15,6 @@ import SharePresetDialog from '@/components/presets/SharePresetDialog.vue'
 import { Banner, Button, Dialog, Input, Menu, MenuItem, MenuSeparator, Tabs, TabsList, TabsTrigger } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { providePresetDraft } from '@/composables/usePresetDraft'
-import { useRestartNeeded } from '@/composables/useRestartNeeded'
 import type { Preset } from '@/platform/core-types'
 import { MethodPresetsRemove } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -27,7 +26,6 @@ import { useUiStore } from '@/stores/ui'
 // and the preset in use.
 const core = useCoreStore()
 const ui = useUiStore()
-const restart = useRestartNeeded()
 const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
@@ -72,8 +70,6 @@ async function save(): Promise<boolean> {
   saving.value = true
   try {
     const saved = await editor.save()
-    // A saved preset of the running connection waits for a restart by the chip.
-    if (saved) restart.presetSaved(saved.id)
     return saved !== null && !dirty.value
   } finally {
     saving.value = false
