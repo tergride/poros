@@ -151,10 +151,10 @@ func TestIPTestReportsPartialResultsOnlyForCurrentRun(t *testing.T) {
 	defer endOld()
 	current, endCurrent := e.tests.start(testIP, 0)
 	defer endCurrent()
-	e.finishIPTest(old, []ServerIP{{ServerID: "superseded"}})
+	e.finishIPTest(old, nil, []ServerIP{{ServerID: "superseded"}})
 	<-current.Done()
 	got := ServerIP{ServerID: "done", IP: "192.0.2.1"}
-	e.finishIPTest(current, []ServerIP{got})
+	e.finishIPTest(current, nil, []ServerIP{got})
 	if len(*events) != 1 || (*events)[0].method != EventServersIPTested {
 		t.Fatal("only the current run should report completion")
 	}

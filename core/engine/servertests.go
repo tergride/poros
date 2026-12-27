@@ -2,10 +2,7 @@ package engine
 
 import (
 	"context"
-	"maps"
 	"net/netip"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/sagernet/bbolt"
@@ -21,25 +18,6 @@ const (
 	speedTimeout = 15 * time.Second
 	ipBudget     = 3 * time.Minute
 )
-
-// serverResults holds the speed and IP tests of the servers, by ID, until they are cleared or Poros closes.
-type serverResults struct {
-	mu    sync.Mutex
-	speed map[string]ServerSpeed
-	ip    map[string]ServerIP
-}
-
-func (r *serverResults) speedOf(id string) ServerSpeed {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.speed[id]
-}
-
-func (r *serverResults) ipOf(id string) ServerIP {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.ip[id]
-}
 
 // errorText is the words of an error, "" for none.
 func errorText(err error) string {
@@ -68,36 +46,22 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 	}
 	go func() {
 		defer done()
-		report := func(results []ServerSpeed, last bool) {
-			e.tests.publish(testSpeed, ctx, func(ignored map[string]bool) {
-				results = slices.DeleteFunc(results, func(r ServerSpeed) bool { return ignored == nil || ignored[r.ServerID] })
-				if len(results) == 0 && !last {
-					return
-				}
-				e.results.mu.Lock()
-				for _, result := range results {
-					e.results.speed[result.ServerID] = result
-				}
-				e.results.mu.Unlock()
-				e.notify(EventServersSpeedTested, ServersSpeedTested{Results: results, Done: last})
-			})
-		}
 		mode := settings.SpeedTestMode
 		download := mode == SpeedTestFull || mode == SpeedTestDownload
 		upload := mode == SpeedTestFull || mode == SpeedTestUpload
 		servers, live := e.takeLive(servers)
 		// measure tests the outbound tag of box and tells it as the server id.
-		measure := func(ctx context.Context, box probe.Box, tag, id string) {
-			results := probe.BatchSpeedTest(ctx, box, []string{tag}, download, upload, mode == SpeedTestSimple,
+		measure := func(probeCtx context.Context, box probe.Box, tag, id string) {
+			results := probe.BatchSpeedTest(probeCtx, box, []string{tag}, download, upload, mode == SpeedTestSimple,
 				settings.SpeedTestURL, speedTimeout, mode == SpeedTestCountry, 1)
 			for _, result := range results {
 				if live != nil && id == live.id && !e.stillLive(live) {
 					return
 				}
-				if result.Error == nil && ctx.Err() != nil {
+				if result.Error == nil && probeCtx.Err() != nil {
 					continue
 				}
-				report([]ServerSpeed{{
+				e.reportSpeed(ctx, live, []ServerSpeed{{
 					ServerID: id, Download: result.DlSpeed, Upload: result.UlSpeed, Country: result.ServerCountry,
 					Error: errorText(result.Error),
 				}}, false)
@@ -108,7 +72,7 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 			measure(probe.LiveInstance(ctx), live.box, config.TagProxy, live.id)
 		}
 		if len(servers) == 0 || ctx.Err() != nil {
-			report([]ServerSpeed{}, true)
+			e.reportSpeed(ctx, live, []ServerSpeed{}, true)
 			return
 		}
 		in := e.testInput(ctx, servers, settings)
@@ -124,10 +88,10 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 			}
 		}
 		if len(failed) > 0 {
-			report(failed, false)
+			e.reportSpeed(ctx, live, failed, false)
 		}
 		if err != nil || t.box == nil {
-			report([]ServerSpeed{}, true)
+			e.reportSpeed(ctx, live, []ServerSpeed{}, true)
 			return
 		}
 		for _, tag := range t.tags {
@@ -136,7 +100,7 @@ func (e *Engine) SpeedTestServers(query ServersQuery) (any, error) {
 			}
 			measure(ctx, t.box, tag, tag)
 		}
-		report([]ServerSpeed{}, true)
+		e.reportSpeed(ctx, live, []ServerSpeed{}, true)
 	}()
 	return nil, nil
 }
@@ -173,7 +137,7 @@ func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
 			}
 		}
 		if len(servers) == 0 || ctx.Err() != nil {
-			e.finishIPTest(ctx, results)
+			e.finishIPTest(ctx, live, results)
 			return
 		}
 		in := e.testInput(ctx, servers, settings)
@@ -194,21 +158,9 @@ func (e *Engine) IPTestServers(query ServersQuery) (any, error) {
 				})
 			}
 		}
-		e.finishIPTest(ctx, results)
+		e.finishIPTest(ctx, live, results)
 	}()
 	return nil, nil
-}
-
-func (e *Engine) finishIPTest(ctx context.Context, results []ServerIP) {
-	e.tests.publish(testIP, ctx, func(ignored map[string]bool) {
-		results = slices.DeleteFunc(results, func(r ServerIP) bool { return ignored == nil || ignored[r.ServerID] })
-		e.results.mu.Lock()
-		for _, result := range results {
-			e.results.ip[result.ServerID] = result
-		}
-		e.results.mu.Unlock()
-		e.notify(EventServersIPTested, ServersIPTested{Results: results, Done: true})
-	})
 }
 
 // ResolveServers replaces the host names of servers by the addresses they resolve to now, looked up past any TUN.
@@ -292,47 +244,6 @@ func (e *Engine) ClearResults(query ServersQuery) error {
 		e.notify(EventServersChanged, ServersChanged{GroupID: groupID})
 	}
 	return nil
-}
-
-// Drop late measurements of the same profiles as well. A restore replaces all profiles (nil ids).
-func (e *Engine) forgetResults(ids map[string]bool, edited bool) {
-	all := ids == nil
-	if !all && len(ids) == 0 {
-		return
-	}
-	e.tests.mu.Lock()
-	defer e.tests.mu.Unlock()
-	for kind, ignored := range e.tests.ignored {
-		if all {
-			e.tests.ignored[kind] = nil
-		} else if ignored != nil {
-			maps.Copy(ignored, ids)
-		}
-	}
-	e.conn.mu.Lock()
-	a := e.conn.applied
-	active := all || ids[e.conn.state.ServerID] || a != nil && len(a.servers) != 0 && ids[a.settings.Server]
-	if active && edited {
-		e.latency.changedSerial = e.conn.serial
-	}
-	e.conn.mu.Unlock()
-	e.latency.mu.Lock()
-	e.results.mu.Lock()
-	if active {
-		e.latency.pingEpoch++
-	}
-	if all {
-		clear(e.latency.results)
-		clear(e.results.speed)
-		clear(e.results.ip)
-	}
-	for id := range ids {
-		delete(e.latency.results, id)
-		delete(e.results.speed, id)
-		delete(e.results.ip, id)
-	}
-	e.results.mu.Unlock()
-	e.latency.mu.Unlock()
 }
 
 // queryGroups lists the servers a query names by their groups.

@@ -15,6 +15,15 @@ import (
 	"PorosCore/profile"
 )
 
+func TestCanceledMeasurementSkipsPendingLookups(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// Literal addresses resolve immediately, even with a canceled lookup context.
+	if got := resolveEach(ctx, nil, []string{"192.0.2.1", "2001:db8::1"}, false); len(got) != 0 {
+		t.Fatal("canceled batch started new lookups")
+	}
+}
+
 func TestStoppingMeasurementsWaitsOnlyForTheCanceledBatch(t *testing.T) {
 	var e Engine
 	old, finish := e.tests.start(testIP, time.Minute)

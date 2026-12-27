@@ -69,7 +69,7 @@ func TestServerEditsDiscardOnlyObsoleteResults(t *testing.T) {
 	if err != nil || got.Latency != 0 || got.SpeedDown != "" || got.ExitIP != "" || got.Upload != 10 || got.Download != 20 {
 		t.Fatalf("edited server: %+v, %v", got, err)
 	}
-	e.finishIPTest(ctx, []ServerIP{{ServerID: id, IP: "192.0.2.1"}, {ServerID: other, IP: "192.0.2.2"}})
+	e.finishIPTest(ctx, nil, []ServerIP{{ServerID: id, IP: "192.0.2.1"}, {ServerID: other, IP: "192.0.2.2"}})
 	if e.results.ipOf(id).IP != "" || e.results.ipOf(other).IP != "192.0.2.2" || e.latencyOf(other) != 42 {
 		t.Fatal("a late report should only apply to unedited servers")
 	}
@@ -79,7 +79,7 @@ func TestServerEditsDiscardOnlyObsoleteResults(t *testing.T) {
 	if err := e.ClearResults(ServersQuery{IDs: []string{other}}); err != nil {
 		t.Fatal(err)
 	}
-	e.finishIPTest(ctx, []ServerIP{{ServerID: other, IP: "192.0.2.2"}})
+	e.finishIPTest(ctx, nil, []ServerIP{{ServerID: other, IP: "192.0.2.2"}})
 	if e.results.ipOf(other).IP != "" {
 		t.Fatal("a late report undid a manual reset")
 	}
