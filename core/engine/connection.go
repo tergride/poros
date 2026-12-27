@@ -86,9 +86,9 @@ type runningConnection struct {
 	// A recovery file may already exist after a partial or unconfirmed proxy change.
 	systemProxy bool
 	// refusing is the refusal of the kill switch, which has no server.
-	refusing bool
-	// stopTraffic ends the speed and delay reports.
-	stopTraffic context.CancelFunc
+	refusing      bool
+	cancelReports context.CancelFunc
+	reports       sync.WaitGroup
 	// marks tell another Poros on the computer that the port of the local proxy, and the TUN, are taken.
 	marks marks
 	// port is that of the local proxy, systemPort that of the system proxy while the local one asks for a
@@ -402,7 +402,7 @@ func (e *Engine) stopRunning(keepProxy bool) error {
 	if running == nil {
 		return errors.Join(errs...)
 	}
-	e.conn.running = nil
+	e.replaceRunning(nil)
 	e.conn.box.Store(nil)
 	e.conn.tracker.Store(nil)
 	running.stopTraffic()

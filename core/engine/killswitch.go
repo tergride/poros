@@ -602,8 +602,7 @@ func (e *Engine) startRefusal(settings Settings) {
 		e.refusalFailed(settings, fmt.Errorf("sing-box: %w", err))
 		return
 	}
-	running.stopTraffic = func() {}
-	e.conn.running = running
+	e.replaceRunning(running)
 	if running.network != nil {
 		go e.watchNetwork(running)
 	}

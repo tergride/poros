@@ -5,12 +5,55 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sagernet/bbolt"
 
 	"PorosCore/internal/boxmain"
 )
+
+func TestStopWaitsForHistoryFlush(t *testing.T) {
+	e := &Engine{dataDir: tempDir(t)}
+	if _, err := e.historyDB(); err != nil {
+		t.Fatal(err)
+	}
+	defer e.closeHistory()
+	now := time.Now()
+	synctest.Test(t, func(t *testing.T) {
+		taken, resume := make(chan struct{}), make(chan struct{})
+		e.now = func() time.Time {
+			close(taken)
+			<-resume
+			return now
+		}
+		h := newHistoryTracker("a")
+		h.pair(h.profiles, "a").download.Store(42)
+		r := &runningConnection{}
+		e.publishConnection(r, false, connectionTrackers{history: h})
+		synctest.Wait()
+		time.Sleep(historyFlush)
+		<-taken
+		stopped := make(chan struct{})
+		go func() {
+			r.stopTraffic()
+			close(stopped)
+		}()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Error("stop returned while the periodic writer still held the counters")
+		default:
+		}
+		close(resume)
+		<-stopped
+	})
+	e.now = func() time.Time { return now }
+	history, err := e.TrafficHistory(TrafficQuery{Hours: 1})
+	if err != nil || len(history.Profiles) != 1 || history.Profiles[0].Download != 42 {
+		t.Fatalf("the final flush lost or duplicated traffic: %+v, %v", history, err)
+	}
+}
 
 // The history counts the traffic of a connection by profile and by program, keeps it over a stop, and lets go of
 // hours older than it keeps.

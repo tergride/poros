@@ -70,11 +70,33 @@ func (e *Engine) requestNetworkCheck() {
 func (e *Engine) clearNetworkCheck() {
 	e.net.mu.Lock()
 	defer e.net.mu.Unlock()
+	e.cancelNetworkCheckLocked()
+	e.setNetworkState(NetworkState{})
+}
+
+func (e *Engine) cancelNetworkCheckLocked() {
 	if e.net.cancel != nil {
 		e.net.cancel()
+		e.net.cancel = nil
 	}
 	e.net.serial++
-	e.setNetworkState(NetworkState{})
+}
+
+// The caller holds conn.lifecycle. Invalidate the check under its publication
+// lock before the old outbounds disappear, including on loss of the helper.
+func (e *Engine) replaceRunning(next *runningConnection) {
+	if e.conn.running == next {
+		return
+	}
+	e.net.mu.Lock()
+	defer e.net.mu.Unlock()
+	e.conn.running = next
+	e.cancelNetworkCheckLocked()
+	s := e.net.state
+	if !e.net.closed && (s.Checking || s.CheckedAt != 0 || s.Error != "" || s.ErrorText != "" ||
+		s.Direct != (IPInfo{}) || s.Proxy != (IPInfo{}) || len(s.DNS) != 0 || s.Leak != LeakUnknown) {
+		e.setNetworkState(NetworkState{})
+	}
 }
 
 // setNetworkState announces a state; the caller holds net.mu.
@@ -103,12 +125,9 @@ func (e *Engine) startNetworkCheck(automatic bool) (NetworkState, error) {
 	if !settings.CheckIP {
 		return NetworkState{}, jsonrpc.Failed(ReasonCheckOff, "the IP and DNS check is turned off")
 	}
-	if e.net.cancel != nil {
-		e.net.cancel()
-	}
+	e.cancelNetworkCheckLocked()
 	ctx, cancel := context.WithTimeout(context.Background(), networkCheckTimeout)
 	e.net.cancel = cancel
-	e.net.serial++
 	serial := e.net.serial
 	state := e.net.state
 	state.Checking = true
@@ -131,11 +150,8 @@ func (e *Engine) closeNetworkChecks() {
 	e.net.mu.Lock()
 	e.net.enabled = false
 	e.net.closed = true
-	e.net.serial++
+	e.cancelNetworkCheckLocked()
 	e.net.state.Checking = false
-	if e.net.cancel != nil {
-		e.net.cancel()
-	}
 	e.net.mu.Unlock()
 	e.net.running.Wait()
 }

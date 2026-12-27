@@ -51,7 +51,7 @@ func (e *Engine) launchConnection(ctx context.Context, plan *connectionPlan, bui
 	}
 	state.SystemProxy = running.systemProxy
 	state.Since = e.now().UnixMilli()
-	go e.pingConnection(trafficCtx, running.box, settings.Server)
+	running.reports.Go(func() { e.pingConnection(trafficCtx, running.box, settings.Server) })
 	return state, nil
 }
 
@@ -134,7 +134,7 @@ func (t *connectionTrackers) attach(settings Settings) func(*boxbox.Box) {
 }
 
 func (e *Engine) publishConnection(r *runningConnection, guarded bool, trackers connectionTrackers) context.Context {
-	e.conn.running = r
+	e.replaceRunning(r)
 	if r.network != nil {
 		go e.watchNetwork(r)
 	}
@@ -148,26 +148,27 @@ func (e *Engine) publishConnection(r *runningConnection, guarded bool, trackers 
 	if r.tun {
 		e.setGuarding(guarded, true)
 	}
-	trafficCtx, stopTraffic := context.WithCancel(context.Background())
-	r.stopTraffic = stopTraffic
+	trafficCtx, cancel := context.WithCancel(context.Background())
+	r.cancelReports = cancel
 	if trackers.counter != nil {
 		e.traffic.mu.Lock()
 		e.traffic.active = trackers.counter
 		e.traffic.mu.Unlock()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			e.reportTraffic(trafficCtx, trackers.counter)
-		}()
-		r.stopTraffic = func() {
-			stopTraffic()
-			<-done
-		}
+		r.reports.Go(func() { e.reportTraffic(trafficCtx, trackers.counter) })
 	}
 	if trackers.history != nil {
-		go e.keepHistory(trafficCtx, trackers.history)
+		r.reports.Go(func() { e.keepHistory(trafficCtx, trackers.history) })
 	}
 	return trafficCtx
+}
+
+// A history flush may already have taken the counters. Wait for it before
+// the final snapshot and before closing the session or its database.
+func (r *runningConnection) stopTraffic() {
+	if r.cancelReports != nil {
+		r.cancelReports()
+	}
+	r.reports.Wait()
 }
 
 // OpenVPN and OpenConnect refuse connections until their handshake is done.
