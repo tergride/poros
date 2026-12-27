@@ -30,20 +30,40 @@ class ServiceStartTest {
                 runner.runOnMainSync { current = session.phase }
                 if (phase == current) return
                 check(current != VpnSession.Phase.FAILED)
+                if (phase == VpnSession.Phase.RETRYING) check(current != VpnSession.Phase.ON)
                 SystemClock.sleep(200)
             } while (SystemClock.elapsedRealtime() < end)
             fail("VPN phase timeout")
         }
-        assertTrue(marker.createNewFile())
-        try {
-            assertNull(VpnService.prepare(context))
+        fun start() {
             runner.runOnMainSync {
                 assertTrue(session.restore(true, true, true))
                 context.startForegroundService(Intent(context, PorosVpnService::class.java))
             }
-            await(VpnSession.Phase.ON)
+        }
+        fun stop() {
+            runner.runOnMainSync { PorosVpnService.stop() }
+            await(VpnSession.Phase.OFF)
+        }
+        assertTrue(marker.createNewFile())
+        try {
+            assertNull(VpnService.prepare(context))
             val input = JSONObject(fixture.readText())
             val tcpOnly = input.optBoolean("tcpOnly")
+            // The very same peer must fail without its ephemeral trust anchor.
+            if (input.has("testCA")) {
+                fixture.writeText(JSONObject(input.toString()).apply { remove("testCA") }.toString())
+                start()
+                await(VpnSession.Phase.RETRYING)
+                assertTrue(runCatching { TunnelCheck.verify(context, false, tcpOnly) { false } }.isFailure)
+                runner.runOnMainSync {
+                    check(session.journal().none { it.phase == VpnSession.Phase.ON })
+                }
+                stop()
+                fixture.writeText(input.toString())
+            }
+            start()
+            await(VpnSession.Phase.ON)
             TunnelCheck.verify(context, false, tcpOnly) { false }
             val link = input.optString("local")
             if (link.isNotEmpty()) {
@@ -64,11 +84,13 @@ class ServiceStartTest {
                 }
             }
         } finally {
-            runner.runOnMainSync { PorosVpnService.stop() }
-            await(VpnSession.Phase.OFF)
-            marker.delete()
-            handover.delete()
-            fixture.delete()
+            try {
+                stop()
+            } finally {
+                marker.delete()
+                handover.delete()
+                fixture.delete()
+            }
         }
     }
 }

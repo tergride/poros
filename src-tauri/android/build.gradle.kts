@@ -69,7 +69,7 @@ for (abi in abis) {
         environment("CGO_LDFLAGS", "-Wl,-z,max-page-size=16384")
         commandLine(
             "go", "build", "-mod=readonly", "-buildmode=c-shared", "-trimpath",
-            "-tags", "with_quic,with_wireguard,with_utls,with_dhcp,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0",
+            "-tags", "with_quic,with_wireguard,with_utls,with_dhcp,with_openvpn,with_openconnect,with_naive_outbound,badlinkname,tfogo_checklinkname0",
             "-ldflags", "-s -w -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=$singBox",
             "-o", library, "./cmd/poros-mobile",
         )

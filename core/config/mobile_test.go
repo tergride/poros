@@ -158,6 +158,7 @@ func TestMobileProtocols(t *testing.T) {
 		"vmess none": true, "vmess zero": true, "trojan plaintext": true, "vless raw http header": true,
 	}
 	ready := map[string]bool{
+		"naive": true, "naive quic": false,
 		"ssh pinned":        true,
 		"ss over shadowtls": true, "shadowtls uot": true, "shadowtls mux": true,
 		"vless reality vision": true, "vless reality grpc": true, "vless ws tls": true, "vless grpc tls": true,
@@ -190,7 +191,7 @@ func TestMobileProtocols(t *testing.T) {
 			if MobileTCP(server) != tcp {
 				t.Fatal("incorrect latency capability")
 			}
-			if MobileTCPOnly(server) != (name == "ssh pinned" || name == "ss over shadowtls") {
+			if MobileTCPOnly(server) != (name == "ssh pinned" || name == "ss over shadowtls" || name == "naive") {
 				t.Fatal("incorrect packet capability")
 			}
 			if MobileUnencrypted(server) != open[name] {
@@ -238,6 +239,15 @@ func TestMobileProtocols(t *testing.T) {
 }
 
 func TestMobileLocalFixture(t *testing.T) {
+	for _, field := range []map[string]string{
+		{"local": "naive+https://user:pw@10.0.2.2:8443?sni=peer.poros.test&uot=1", "testCA": "not a certificate"},
+		{"local": "trojan://pw@10.0.2.2:8443?sni=peer.poros.test", "testCA": "not a certificate"},
+	} {
+		data, _ := json.Marshal(field)
+		if _, err := MobileFixture(string(data), false); err == nil {
+			t.Fatal("invalid custom root was accepted")
+		}
+	}
 	link := strings.Replace(sampleLinks(t)["wireguard"], "wg.example.com", "10.0.2.2", 1)
 	fixture, _ := json.Marshal(map[string]string{"local": link})
 	opts, err := MobileFixture(string(fixture), false)

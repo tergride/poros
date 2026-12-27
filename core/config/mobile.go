@@ -1,7 +1,9 @@
 package config
 
 import (
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/netip"
 
@@ -22,6 +24,8 @@ func MobileSupported(server profile.Profile) bool {
 	switch server.Type {
 	case profile.TypeWireGuard, profile.TypeSnell:
 		return true
+	case profile.TypeNaive:
+		return server.Naive.TLS.Enabled && !server.Naive.TLS.Insecure
 	case profile.TypeSSH:
 		s := server.SSH
 		if len(s.HostKey) == 0 || (s.Password == "" && s.PrivateKey == "") {
@@ -102,6 +106,8 @@ func MobileUnencrypted(server profile.Profile) bool {
 
 func MobileTCPOnly(server profile.Profile) bool {
 	switch server.Type {
+	case profile.TypeNaive:
+		return server.Naive != nil && !server.Naive.UDPOverTCP
 	case profile.TypeSSH:
 		return true
 	case profile.TypeShadowsocks:
@@ -122,6 +128,8 @@ func MobileUDPDNS(preset Preset) bool {
 // QUIC servers need not listen for TCP connections on the same port.
 func MobileTCP(server profile.Profile) bool {
 	switch server.Type {
+	case profile.TypeNaive:
+		return server.Naive != nil && !server.Naive.QUIC
 	case profile.TypeVLESS:
 		return server.VLESS != nil && server.VLESS.Transport.Type != profile.TransportQUIC
 	case profile.TypeVMess:
@@ -212,6 +220,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		Local   string
 		Address string
 		TCPOnly bool
+		TestCA  string
 	}
 	invalid := errors.New("invalid VPN test input")
 	if len(data) > 65536 || json.Unmarshal([]byte(data), &test) != nil {
@@ -227,9 +236,30 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 				!MobileSupported(p) || test.TCPOnly != MobileTCPOnly(p) {
 				return option.Options{}, invalid
 			}
-			return mobileTunnel(p, netip.MustParseAddr("10.0.2.2"))
+			opts, err := mobileTunnel(p, netip.MustParseAddr("10.0.2.2"))
+			if err != nil || test.TestCA == "" {
+				return opts, err
+			}
+			// A temporary root is scoped to the local test client. No system trust store is modified.
+			if p.Type != profile.TypeNaive || p.Naive.TLS.ServerName != "peer.poros.test" || len(test.TestCA) > 8192 {
+				return option.Options{}, invalid
+			}
+			block, rest := pem.Decode([]byte(test.TestCA))
+			if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 {
+				return option.Options{}, invalid
+			}
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err != nil || !cert.IsCA || cert.CheckSignatureFrom(cert) != nil {
+				return option.Options{}, invalid
+			}
+			naive, ok := opts.Outbounds[0].Options.(*option.NaiveOutboundOptions)
+			if !ok || naive.TLS == nil {
+				return option.Options{}, invalid
+			}
+			naive.TLS.Certificate = []string{string(pem.EncodeToMemory(block))}
+			return opts, nil
 		}
-		if test.TCPOnly {
+		if test.TCPOnly || test.TestCA != "" {
 			return option.Options{}, invalid
 		}
 		return MobileCheck(test.Port, test.ID)
@@ -239,7 +269,8 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		return option.Options{}, invalid
 	}
 	server, err := profile.ParseLink(test.Link)
-	if err != nil || server.Type != profile.TypeVLESS || test.TCPOnly || !MobileSupported(server) || MobileUnencrypted(server) {
+	if err != nil || server.Type != profile.TypeVLESS || test.TCPOnly || test.TestCA != "" ||
+		!MobileSupported(server) || MobileUnencrypted(server) {
 		return option.Options{}, invalid
 	}
 	return mobileTunnel(server, ip)
