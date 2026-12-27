@@ -167,6 +167,7 @@ func (e *Engine) ConnectionState() ConnectionState {
 
 // setState announces a state; the caller holds conn.mu, so that events leave in the order of the changes.
 func (e *Engine) setState(state ConnectionState) {
+	state.RequestID = e.conn.serial
 	if state.State == ConnectionIdle {
 		e.conn.applied = nil
 	}
@@ -218,6 +219,7 @@ func (e *Engine) StopConnection() (ConnectionState, error) {
 	}
 	serial := e.nextRequest()
 	active := e.conn.state.State != ConnectionIdle
+	e.conn.state.RequestID = serial
 	if active {
 		state := e.conn.state
 		state.State = ConnectionStopping

@@ -14,6 +14,7 @@ import {
   MethodConnectionStop,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
+  ReasonLoginCancelled,
   ReasonNeedsElevation,
   ReasonTunUnavailable,
   type Settings,
@@ -169,6 +170,29 @@ describe('desktop capabilities', () => {
     }
   })
 
+  it('ignores a late helper installation after TUN was turned off', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: false }
+    const connect = useConnect()
+    await connect.chooseModes(true, false)
+    expect(connect.pendingTun).not.toBeNull()
+    const ready = { ...core.info, networkHelper: 'ready' }
+    let installed!: (info: typeof ready) => void
+    const pending = new Promise<typeof ready>((resolve) => (installed = resolve))
+    const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(pending)
+    try {
+      const confirming = connect.confirmTun()
+      await connect.setTun(false)
+      installed(ready)
+      await confirming
+      expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })
+      expect(core.connection.state).toBe(ConnectionIdle)
+    } finally {
+      call.mockRestore()
+      await connect.stop()
+    }
+  })
+
   it('drops the previous rights warning when the next connection fails for another reason', async () => {
     const core = await prepare({ tun: true })
     const connect = useConnect()
@@ -223,6 +247,69 @@ describe('TLS spoofing', () => {
     expect(core.status.elevated).toBe(true)
     expect(core.connection.state).not.toBe(ConnectionIdle)
     expect(connect.spoofFailed).toBe(false)
+  })
+})
+
+describe('changing an active connection', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it.each(['server', 'preset', 'TUN', 'Stop'])('honors %s when F5 reports idle before the settings reply', async (action) => {
+    const core = await prepare({})
+    const connect = useConnect()
+    const idle = core.connection
+    const server = core.servers.find((s) => s.id !== core.settings!.server)!
+    const preset = core.presets.find((p) => p.id !== core.settings!.preset)!
+    const login = { id: 'login', gateway: 'vpn.example.org', opened: true }
+    core.connection = { ...idle, state: ConnectionStarting, preset: core.settings!.preset, login }
+    const update = core.updateSettings
+    const save = vi.spyOn(core, 'updateSettings').mockImplementationOnce(async (patch) => {
+      const saved = await update(patch)
+      core.connection = { ...idle, error: ReasonLoginCancelled }
+      if (action === 'Stop') await connect.stop()
+      return saved
+    })
+    try {
+      if (action === 'TUN') await connect.setTun(true)
+      else if (action === 'preset') await connect.choosePreset(preset.id)
+      else await connect.chooseServer(server.id)
+
+      if (action === 'Stop') {
+        expect(core.settings?.server).toBe(server.id)
+        expect(core.connection.state).toBe(ConnectionIdle)
+      } else if (action === 'TUN') {
+        expect(connect.adminOpen).toBe(true)
+      } else {
+        await vi.waitFor(() => expect(core.running).toBe(true))
+        if (action === 'preset') expect(core.connection.preset).toBe(preset.id)
+        else expect(core.connection.serverId).toBe(server.id)
+      }
+    } finally {
+      save.mockRestore()
+      await connect.stop()
+    }
+  })
+
+  it('keeps the original preset when it is reselected before the first write finishes', async () => {
+    const core = await prepare({})
+    const connect = useConnect()
+    await connect.connect()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    const original = core.settings!.preset
+    const other = core.presets.find((p) => p.id !== original)!
+    const since = core.connection.since
+    const update = core.updateSettings
+    const save = vi.spyOn(core, 'updateSettings').mockImplementationOnce(async (patch) => {
+      await nextTick()
+      return update(patch)
+    })
+    try {
+      await Promise.all([connect.choosePreset(other.id), connect.choosePreset(original)])
+      expect(core.settings?.preset).toBe(original)
+      expect(core.connection).toMatchObject({ state: ConnectionRunning, preset: original, since })
+    } finally {
+      save.mockRestore()
+      await connect.stop()
+    }
   })
 })
 

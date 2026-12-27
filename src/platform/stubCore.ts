@@ -827,7 +827,7 @@ export function createStubCore(): CoreClient {
   }
   // Only the settings exercised by the UI tests. The engine owns the full comparison.
   const startInputs = () => {
-    const { server, preset, tun, tunMtu, allowLan, debugLog } = settings
+    const { server, preset, tun, systemProxy, killSwitch, tunMtu, allowLan, debugLog } = settings
     const groupId = chosenGroup()
     const group = groups.find((g) => g.id === groupId)?.settings
     return {
@@ -838,6 +838,8 @@ export function createStubCore(): CoreClient {
         servers: [server, ...(profiles.get(server)?.chain?.servers ?? []), group?.frontProxy ?? '', group?.landingProxy ?? ''].filter(Boolean),
         endpoints: endpoints.on().map((e) => e.id),
       },
+      systemProxy,
+      killSwitch,
       tunMtu,
       allowLan,
       debugLog,
@@ -845,6 +847,10 @@ export function createStubCore(): CoreClient {
     }
   }
   let applied = startInputs()
+  const sameSelection = () => {
+    const { serverId, preset, tun } = applied.active
+    return serverId === settings.server && preset === settings.preset && tun === settings.tun
+  }
   const runningState = (state: ConnectionState): ConnectionState => {
     const { active, tunMtu, allowLan, debugLog, edited } = applied
     const required =
@@ -852,22 +858,14 @@ export function createStubCore(): CoreClient {
       tunMtu !== settings.tunMtu || allowLan !== settings.allowLan || debugLog !== settings.debugLog
     return { ...state, restartRequired: required || undefined, systemProxy: settings.systemProxy }
   }
-  const refreshConnection = (edited = false) => {
-    if (connection.state !== ConnectionStarting && connection.state !== ConnectionRunning) return
-    applied.edited ||= edited
-    if (connection.state !== ConnectionRunning) return
-    const next = runningState(connection)
-    if (connection.restartRequired === next.restartRequired && connection.systemProxy === next.systemProxy) return
-    connection = next
-    emit(EventConnectionChanged, { ...connection })
-  }
-  // Like the engine, a start or stop answers at once and settles a moment later; the latest request wins.
+  // Canceling a login invalidates pending callbacks without consuming a Start or Stop request ID.
+  let requestId = 0
+  let lastStart: number | undefined
   let serial = 0
-  const setConnection = (next: ConnectionState) => {
+  const setConnection = (next: ConnectionState, announce = true) => {
+    const mine = ++serial
     if (!next.login) afterLogin = undefined
-    if (next.state === ConnectionIdle) serial++
-    connection = next.state === ConnectionRunning ? runningState(next) : next
-    emit(EventConnectionChanged, { ...connection })
+    connection = { ...(next.state === ConnectionRunning ? runningState(next) : next), requestId: requestId || undefined }
     clearInterval(traffic)
     traffic = undefined
     if (next.state === ConnectionRunning) {
@@ -879,6 +877,23 @@ export function createStubCore(): CoreClient {
         emit(EventConnectionTraffic, { upload: Math.round(download / 11), download, totalUpload: total / 10, totalDownload: total })
       }, 1000)
     }
+    if (announce) emit(EventConnectionChanged, { ...connection })
+    return mine
+  }
+  const refreshConnection = (edited = false) => {
+    if (connection.state !== ConnectionStarting && connection.state !== ConnectionRunning) return
+    applied.edited ||= edited
+    if (connection.state === ConnectionStarting) {
+      const login = connection.login || profiles.get(applied.active.serverId)?.openconnect?.saml
+      if (login && (!sameSelection() || applied.systemProxy !== settings.systemProxy || applied.killSwitch !== settings.killSwitch)) {
+        setConnection({ ...idle, error: ReasonLoginCancelled })
+      }
+      return
+    }
+    const next = runningState(connection)
+    if (connection.restartRequired === next.restartRequired && connection.systemProxy === next.systemProxy) return
+    connection = next
+    emit(EventConnectionChanged, { ...connection })
   }
   // Like the engine: a check after each start and stop while the user keeps it on.
   const checkNetwork = (): NetworkState => {
@@ -943,13 +958,19 @@ export function createStubCore(): CoreClient {
     updates = next
     emit(EventUpdatesChanged, { ...updates })
   }
-  const settle = (next: () => ConnectionState) => {
-    const mine = ++serial
+  // Like the engine, a start or stop answers at once and settles a moment later; the latest request wins.
+  const requestConnection = (initial: ConnectionState, next: () => ConnectionState) => {
+    requestId++
+    if (initial.state === ConnectionStarting) lastStart = requestId
+    const mine = setConnection(initial, initial.state !== ConnectionIdle)
     setTimeout(() => {
       if (mine !== serial) return
-      setConnection(next())
+      const state = next()
+      if (mine !== serial) return
+      setConnection(state)
       if (settings.checkIp) checkNetwork()
     }, 0)
+    return { ...connection }
   }
   const noChanges = (group: Group): SubscriptionUpdate => ({
     group: groupList().find((g) => g.id === group.id) ?? { ...group },
@@ -977,6 +998,7 @@ export function createStubCore(): CoreClient {
     const next = servers.find((s) => s.groupId === groupId) ?? [...servers].sort((a, b) => order.indexOf(a.groupId) - order.indexOf(b.groupId))[0]
     settings = { ...settings, server: next?.id ?? '' }
     emit(EventSettingsChanged, { ...settings })
+    refreshConnection()
   }
   const checkCopy = (draft: PresetCopy) => {
     if (draft.builtin) throw failed(ReasonInvalidValue, 'a built-in preset does not change')
@@ -1422,7 +1444,8 @@ export function createStubCore(): CoreClient {
         settings = { ...settings, autostart: false }
         emit(EventSettingsChanged, { ...settings })
       }
-      if (connection.state !== ConnectionIdle) setConnection({ ...idle })
+      requestId++
+      setConnection(idle)
       disarm()
       traces = traces.filter((trace) => trace.rights && !status.elevated)
       return { items: traces.map((trace) => ({ ...trace })) }
@@ -1450,7 +1473,10 @@ export function createStubCore(): CoreClient {
       const file = readBackup(text, password)
       const chosen = parts.length ? parts : file.parts
       if (chosen.some((part) => !file.parts.includes(part))) throw failed(ReasonInvalidBackup, 'the backup has no such part')
-      if (connection.state !== ConnectionIdle) setConnection({ ...idle })
+      if (connection.state !== ConnectionIdle) {
+        requestId++
+        setConnection(idle)
+      }
       if (chosen.includes('profiles')) {
         groups = file.groups ?? []
         servers = (file.servers ?? []).map((x) => x.server)
@@ -1477,12 +1503,17 @@ export function createStubCore(): CoreClient {
       emit(EventServersChanged, { groupId: '' })
       return backupInfo(file)
     },
-    [MethodConnectionStart]: () => {
+    [MethodConnectionStart]: (params) => {
+      const target = params?.target
+      if (target) {
+        if (target.requestId !== requestId || lastStart !== requestId) return { ...connection }
+        if (target.server !== settings.server || target.preset !== settings.preset || target.tun !== settings.tun) return { ...connection }
+        if ((connection.state === ConnectionStarting || connection.state === ConnectionRunning) && sameSelection()) return { ...connection }
+      }
       applied = startInputs()
       const { active } = applied
       const { serverId, preset, tun } = active
-      setConnection({ ...idle, state: ConnectionStarting, preset })
-      settle(() => {
+      return requestConnection({ ...idle, state: ConnectionStarting, preset }, () => {
         const chosen = servers.find((s) => s.id === serverId)
         if (!chosen) return { ...idle, error: ReasonNoServer, errorText: 'no server is chosen' }
         if (chosen.need?.length) return { ...idle, error: ReasonSecretsLost, errorText: lostSecrets(chosen).message }
@@ -1513,15 +1544,15 @@ export function createStubCore(): CoreClient {
         if (settings.killSwitch !== KillSwitchOff) arm()
         return running
       })
-      return { ...connection }
     },
     [MethodConnectionStop]: () => {
-      if (connection.state !== ConnectionIdle) setConnection({ ...connection, state: ConnectionStopping, login: undefined, restartRequired: undefined })
-      settle(() => {
+      const initial = connection.state === ConnectionIdle
+        ? connection
+        : { ...connection, state: ConnectionStopping, login: undefined, restartRequired: undefined }
+      return requestConnection(initial, () => {
         disarm()
-        return { ...idle }
+        return idle
       })
-      return { ...connection }
     },
     [MethodConnectionState]: () => ({ ...connection }),
     // Sample connections, their bytes growing with the time since the start.
@@ -1609,7 +1640,9 @@ export function createStubCore(): CoreClient {
     // A new core comes up without a connection, as the real one does.
     async elevate() {
       setStatus({ state: 'starting', elevated: true })
-      setConnection({ ...idle })
+      requestId = 0
+      lastStart = 0
+      setConnection(idle)
       // As in the core, the block is settled before the new core answers.
       setTimeout(() => {
         syncBlock()
@@ -1619,7 +1652,9 @@ export function createStubCore(): CoreClient {
     async restart() {
       latencyRun++
       setStatus({ state: 'starting', elevated: false })
-      setConnection({ ...idle })
+      requestId = 0
+      lastStart = 0
+      setConnection(idle)
       // As in the core, the block is settled before the new core answers.
       setTimeout(() => {
         syncBlock()

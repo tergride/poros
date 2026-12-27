@@ -332,6 +332,19 @@ ${vless('se.example.com', 'Sweden')}` })
     expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ state: ConnectionIdle, error: '' }))
   })
 
+  it('only continues the last active start when a selection changes', async () => {
+    const core = createStubCore()
+    const { server, preset, tun } = await core.call(MethodSettingsGet)
+    const resume = (requestId: number) => core.call(MethodConnectionStart, { target: { requestId, server, preset, tun } })
+    expect((await resume(0)).state).toBe(ConnectionIdle)
+    const start = await core.call(MethodConnectionStart)
+    expect(await resume(start.requestId!)).toEqual(start)
+    const stop = await core.call(MethodConnectionStop)
+    expect(stop.requestId).not.toBe(start.requestId)
+    expect(await resume(start.requestId!)).toEqual(stop)
+    expect(await resume(stop.requestId!)).toEqual(stop)
+  })
+
   it('checks the addresses only while the user keeps the check on', async () => {
     const core = createStubCore()
     const checks = vi.fn()

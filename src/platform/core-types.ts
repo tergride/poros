@@ -735,6 +735,22 @@ export const ConnectionRunning = "running";
  */
 export const ConnectionStopping = "stopping";
 /**
+ * ConnectionStart without a target is an explicit Start or Restart.
+ */
+export interface ConnectionStart {
+  target?: ConnectionTarget;
+}
+/**
+ * ConnectionTarget applies an already saved selection to a specific attempt.
+ * A newer Start, Stop or a different saved selection makes this request a no-op.
+ */
+export interface ConnectionTarget {
+  requestId: number /* uint64 */;
+  server: string;
+  preset: string;
+  tun: boolean;
+}
+/**
  * ConnectionState is the connection as it is.
  */
 export interface ConnectionState {
@@ -742,6 +758,10 @@ export interface ConnectionState {
    * State is idle, starting, running or stopping.
    */
   state: string;
+  /**
+   * RequestID identifies the latest Start or Stop within this core process.
+   */
+  requestId?: number /* uint64 */;
   /**
    * ServerID, Tun and SystemProxy are what the connection runs with; the settings may already say otherwise.
    */
@@ -2151,8 +2171,8 @@ export const MethodServersCheck = "servers.check";
  */
 export const MethodPresetsList = "presets.list";
 /**
- * MethodConnectionStart connects with the settings, or reconnects with them: it answers at once with the
- * starting state, and connection.changed tells how it went.
+ * MethodConnectionStart accepts an optional ConnectionStart and returns the state immediately.
+ * The result of an accepted start arrives in connection.changed.
  */
 export const MethodConnectionStart = "connection.start";
 /**

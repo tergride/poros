@@ -509,10 +509,26 @@ const (
 	ConnectionStopping = "stopping"
 )
 
+// ConnectionStart without a target is an explicit Start or Restart.
+type ConnectionStart struct {
+	Target *ConnectionTarget `json:"target,omitempty"`
+}
+
+// ConnectionTarget applies an already saved selection to a specific attempt.
+// A newer Start, Stop or a different saved selection makes this request a no-op.
+type ConnectionTarget struct {
+	RequestID uint64 `json:"requestId"`
+	Server    string `json:"server"`
+	Preset    string `json:"preset"`
+	Tun       bool   `json:"tun"`
+}
+
 // ConnectionState is the connection as it is.
 type ConnectionState struct {
 	// State is idle, starting, running or stopping.
 	State string `json:"state"`
+	// RequestID identifies the latest Start or Stop within this core process.
+	RequestID uint64 `json:"requestId,omitempty"`
 	// ServerID, Tun and SystemProxy are what the connection runs with; the settings may already say otherwise.
 	ServerID    string `json:"serverId"`
 	Tun         bool   `json:"tun"`
@@ -1438,8 +1454,8 @@ const (
 	// share link; it takes servers.save's parameters.
 	MethodServersCheck = "servers.check"
 	MethodPresetsList  = "presets.list"
-	// MethodConnectionStart connects with the settings, or reconnects with them: it answers at once with the
-	// starting state, and connection.changed tells how it went.
+	// MethodConnectionStart accepts an optional ConnectionStart and returns the state immediately.
+	// The result of an accepted start arrives in connection.changed.
 	MethodConnectionStart = "connection.start"
 	MethodConnectionStop  = "connection.stop"
 	// Native shell only. The interface approves the ID, never the URL or session values.

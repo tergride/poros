@@ -210,7 +210,7 @@ func (e *Engine) routingHandlers() map[string]jsonrpc.Handler {
 
 func (e *Engine) connectionHandlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
-		MethodConnectionStart: noParams(e.StartConnection),
+		MethodConnectionStart: withParams(e.requestConnection),
 		MethodConnectionStop:  noParams(e.StopConnection),
 		MethodConnectionState: noParams(func() (ConnectionState, error) { return e.ConnectionState(), nil }),
 		MethodNetworkCheck:    noParams(e.CheckNetwork),

@@ -452,6 +452,7 @@ export const useCoreStore = defineStore('core', () => {
 
   return {
     client,
+    generation,
     status,
     info,
     settings,

@@ -19,6 +19,7 @@ import type {
   StatsNow,
   TrafficHistory,
   TrafficQuery,
+  ConnectionStart,
   ConnectionState,
   DNSObject,
   NetworkAction,
@@ -237,7 +238,7 @@ export interface CoreMethods {
   [MethodPresetsReadLists]: { params: PresetListsInput; result: PresetListsRead }
   [MethodProgramsRunning]: { params: undefined; result: RunningProgram[] }
   [MethodLinksParse]: { params: OutsideLink; result: LinkInfo }
-  [MethodConnectionStart]: { params: undefined; result: ConnectionState }
+  [MethodConnectionStart]: { params: ConnectionStart | undefined; result: ConnectionState }
   [MethodConnectionStop]: { params: undefined; result: ConnectionState }
   [MethodConnectionsList]: { params: undefined; result: ConnectionList }
   [MethodConnectionsClose]: { params: ByID; result: null }
@@ -328,7 +329,11 @@ export const localProxyPort = 2090
 export const CodeElevationCancelled = -33002
 export const CodeStartFailed = -33003
 
-type ParamsArg<M extends CoreMethod> = CoreMethods[M]['params'] extends undefined ? [] : [CoreMethods[M]['params']]
+type ParamsArg<M extends CoreMethod> = CoreMethods[M]['params'] extends undefined
+  ? []
+  : [M] extends [typeof MethodConnectionStart]
+    ? [params?: CoreMethods[M]['params']]
+    : [CoreMethods[M]['params']]
 
 export interface CoreClient {
   call<M extends CoreMethod>(method: M, ...params: ParamsArg<M>): Promise<CoreMethods[M]['result']>

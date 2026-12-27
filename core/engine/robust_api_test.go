@@ -348,7 +348,7 @@ func contractMethods() map[string]contractMethod {
 			return CleanServers{GroupID: f.pickID(f.pool.storeGroups), Unavailable: f.chance(0.5), Duplicates: f.chance(0.5), Insecure: f.chance(0.3)}
 		}},
 		MethodLogsGet:          {params: LogsQuery{}, base: func(f *contractFuzz) any { return LogsQuery{After: int64(f.r.IntN(1 << 20))} }},
-		MethodConnectionStart:  net,
+		MethodConnectionStart:  {params: ConnectionStart{}, onNet: true},
 		MethodConnectionStop:   net,
 		MethodBrowserLogin:     {params: ByID{}, onNet: true},
 		MethodBrowserResult:    {params: browserResult{}, onNet: true},
