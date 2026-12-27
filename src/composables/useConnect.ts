@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { CodeElevationCancelled, isCoreError } from '@/platform'
 import {
@@ -49,7 +49,8 @@ export const useConnect = defineStore('connect', () => {
   const core = useCoreStore()
   const modesOpen = ref(false)
   const pendingTun = ref<{ start: boolean; systemProxy?: boolean } | null>(null)
-  const helperBusy = ref(false)
+  const helperGeneration = ref<number>()
+  const helperBusy = computed(() => helperGeneration.value === core.generation)
   // The home screen can take commands before the remaining startup reads and automatic restore finish.
   let command = 0
   let switching: number | undefined
@@ -66,19 +67,25 @@ export const useConnect = defineStore('connect', () => {
 
   async function manageHelper(action: 'install' | 'remove' | 'check' | 'allowPFReset' | 'denyPFReset'): Promise<boolean> {
     if (helperBusy.value) return false
-    helperBusy.value = true
+    const generation = core.generation
+    helperGeneration.value = generation
     const ui = useUiStore()
     const previous = ui.notice
     try {
-      core.info = await core.core().call(MethodNetworkHelper, { action })
-      if (action === 'allowPFReset' || action === 'denyPFReset') return core.info.pfReset === (action === 'allowPFReset' ? 'allowed' : 'required')
-      if (core.info.networkHelper === 'ready' && previous?.reason === ReasonTunUnavailable && ui.notice === previous) {
+      const info = await core.core().call(MethodNetworkHelper, { action })
+      if (generation !== core.generation) return false
+      core.info = info
+      if (action === 'allowPFReset' || action === 'denyPFReset') return info.pfReset === (action === 'allowPFReset' ? 'allowed' : 'required')
+      if (info.networkHelper === 'ready' && previous?.reason === ReasonTunUnavailable && ui.notice === previous) {
         ui.notice = null
       }
       if (action === 'remove' && core.settings?.tun) await core.updateSettings({ tun: false })
-      return core.info.networkHelper === 'ready'
+      return generation === core.generation && info.networkHelper === 'ready'
+    } catch (error) {
+      if (generation !== core.generation) return false
+      throw error
     } finally {
-      helperBusy.value = false
+      if (helperGeneration.value === generation) helperGeneration.value = undefined
     }
   }
 

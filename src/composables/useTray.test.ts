@@ -21,8 +21,10 @@ function mountTray() {
   vi.useFakeTimers()
   setActivePinia(createPinia())
   vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())
-  vi.spyOn(platform.hotkeys, 'onAction').mockResolvedValue()
-  const menu = vi.spyOn(platform, 'onTrayMenu').mockResolvedValue()
+  const stopHotkeys = vi.fn()
+  const stopMenu = vi.fn()
+  vi.spyOn(platform.hotkeys, 'onAction').mockReturnValue(stopHotkeys)
+  const menu = vi.spyOn(platform, 'onTrayMenu').mockReturnValue(stopMenu)
   const popup = vi.spyOn(platform, 'popupMenu').mockResolvedValue()
   const tooltip = vi.spyOn(platform, 'setTrayTooltip').mockResolvedValue()
   const exit = vi.spyOn(platform.appControls, 'exit').mockResolvedValue()
@@ -34,8 +36,19 @@ function mountTray() {
       return () => h('div')
     },
   }), { global: { plugins: [router, createAppI18n(['en'])] } })
-  return { wrapper, core, open: menu.mock.calls[0]![0], popup, tooltip, exit }
+  return { wrapper, core, open: menu.mock.calls[0]![0], popup, tooltip, exit, stopHotkeys, stopMenu }
 }
+
+it('removes both listeners and cancels the pending tooltip on unmount', async () => {
+  const { wrapper, stopHotkeys, stopMenu, tooltip } = mountTray()
+  expect(stopHotkeys).not.toHaveBeenCalled()
+  expect(stopMenu).not.toHaveBeenCalled()
+  wrapper.unmount()
+  await vi.advanceTimersByTimeAsync(200)
+  expect(stopHotkeys).toHaveBeenCalledOnce()
+  expect(stopMenu).toHaveBeenCalledOnce()
+  expect(tooltip).not.toHaveBeenCalled()
+})
 
 it.each(['missing', 'ready'])('shows a hidden window for a helper prompt or a failed check, helper = %s', async (networkHelper) => {
   const { wrapper, core, open, popup } = mountTray()

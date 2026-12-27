@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -10,23 +10,19 @@ import LinkAgainDialog from '@/components/main/LinkAgainDialog.vue'
 import LinkPresetDialog from '@/components/main/LinkPresetDialog.vue'
 import ModesDialog from '@/components/main/ModesDialog.vue'
 import ProxyDialog from '@/components/main/ProxyDialog.vue'
+import ConnectionDialogs from '@/components/shell/ConnectionDialogs.vue'
 import LogsDialog from '@/components/shell/LogsDialog.vue'
 import ModeDialog from '@/components/shell/ModeDialog.vue'
 import RestartDialog from '@/components/shell/RestartDialog.vue'
 import UpdateDialog from '@/components/shell/UpdateDialog.vue'
 import TitleBar from '@/components/shell/TitleBar.vue'
 import { Button, Dialog, TooltipHost } from '@/components/ui'
+import { useAppLifecycle } from '@/composables/useAppLifecycle'
 import { useAttempt } from '@/composables/useAttempt'
-import { useConnect } from '@/composables/useConnect'
-import { useLinks } from '@/composables/useLinks'
-import { refuseStrayDrops } from '@/composables/usePresetImport'
 import { useRestartNeeded } from '@/composables/useRestartNeeded'
-import { useTray } from '@/composables/useTray'
 import { useUiMode } from '@/composables/useUiMode'
 import { useUpdates } from '@/composables/useUpdates'
-import { resolveLocale } from '@/i18n/locale'
-import { appControls } from '@/platform'
-import { ConnectionIdle, MethodAppAcknowledgeKillSwitch } from '@/platform/core-types'
+import { ConnectionIdle } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -38,84 +34,8 @@ const killSwitchBlocking = computed(() => core.killSwitch.on && core.connection.
 const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
-const { locale, t } = useI18n()
-const conflict = ref<Awaited<ReturnType<typeof appControls.dataConflict>>>(null)
-const answering = ref(false)
-const acknowledging = ref(false)
-
-async function acknowledgeKillSwitch() {
-  if (acknowledging.value || !core.info?.killSwitchMigrated) return
-  acknowledging.value = true
-  try {
-    await attempt(async () => {
-      await core.core().call(MethodAppAcknowledgeKillSwitch)
-      if (core.info) core.info.killSwitchMigrated = false
-    })
-  } finally {
-    acknowledging.value = false
-  }
-}
-
-async function browserLogin(allow: boolean) {
-  const login = core.connection.login
-  if (!login || login.opened || answering.value) return
-  answering.value = true
-  try {
-    await attempt(() => core.core().browserLogin(login.id, allow))
-  } finally {
-    answering.value = false
-  }
-}
-
-onMounted(() => {
-  refuseStrayDrops()
-  void core.start().catch(() => undefined)
-  void attempt(async () => {
-    conflict.value = await appControls.dataConflict()
-  })
-})
-useTray()
-useLinks()
-
-// A notice belongs to the screen it came from.
-watch(
-  () => route.path,
-  () => (ui.notice = null),
-)
-
-watch(
-  () => core.testIssue,
-  (issue) => {
-    if (issue) ui.notice = { tone: 'warn', text: t(`reason.${issue.reason}`) }
-  },
-)
-
-// Once per launch: a core restarted later for rights must not connect on its own.
-const connect = useConnect()
-const stopAutoStart = watch(
-  () => core.loaded,
-  (loaded) => {
-    if (!loaded) return
-    stopAutoStart()
-    void attempt(() => connect.autoStart())
-  },
-)
-
-// The language of the settings, or the system's while none is chosen.
-watch(
-  () => core.settings?.language,
-  (language) => {
-    locale.value = language || resolveLocale(navigator.languages)
-    document.documentElement.lang = locale.value
-  },
-  { immediate: true },
-)
-
-watch(
-  () => core.settings?.textSize,
-  (size) => document.documentElement.classList.toggle('text-large', size === 'large'),
-  { immediate: true },
-)
+const { t } = useI18n()
+const { conflict } = useAppLifecycle()
 
 const withMenu = computed(() => ['/main', '/settings', '/preset', '/adv'].some((prefix) => route.path.startsWith(prefix)))
 const uiMode = useUiMode()
@@ -179,50 +99,7 @@ async function addSubscription(): Promise<void> {
     <RestartDialog />
     <ModeDialog />
     <UpdateDialog />
-    <Dialog
-      v-if="core.loaded && core.info?.killSwitchMigrated"
-      :open="true"
-      :title="t('killSwitch.migratedTitle')"
-      @update:open="acknowledgeKillSwitch"
-    >
-      <p class="text-t2" data-testid="kill-switch-migration">{{ t('killSwitch.migratedText') }}</p>
-      <template #footer>
-        <Button variant="primary" data-testid="kill-switch-ack" :disabled="acknowledging" @click="acknowledgeKillSwitch">
-          {{ t('killSwitch.acknowledge') }}
-        </Button>
-      </template>
-    </Dialog>
-    <Dialog
-      v-if="core.connection.login && !core.connection.login.opened"
-      :key="core.connection.login.id"
-      :open="true"
-      :title="t('browserLogin.title')"
-      @update:open="browserLogin(false)"
-    >
-      <div class="grid gap-2 text-t2">
-        <p>{{ t('browserLogin.gateway') }}</p>
-        <code dir="ltr" class="select-text break-all text-t1">{{ core.connection.login.gateway }}</code>
-        <p>{{ t('browserLogin.hint') }}</p>
-        <p v-if="core.connection.login.beforeBlock" class="text-warn" data-testid="browser-login-warning">{{ t('browserLogin.beforeBlock') }}</p>
-        <p v-else-if="core.pendingProtection === 'system'" class="text-warn" data-testid="system-unconfirmed">{{ t('modes.systemUnconfirmed') }}</p>
-      </div>
-      <template #footer>
-        <Button variant="ghost" class="sp" :disabled="answering" @click="browserLogin(false)">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" data-testid="browser-login-allow" :disabled="answering" @click="browserLogin(true)">
-          {{ t('browserLogin.allow') }}
-        </Button>
-      </template>
-    </Dialog>
-    <Dialog v-if="connect.pendingTun" :open="true" :title="t('helper.title')" @update:open="connect.pendingTun = null">
-      <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(core.info?.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint') }}</p>
-      <p class="text-warn">{{ t(core.info?.pfReset === 'required' ? 'helper.pfPending' : core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>
-      <template #footer>
-        <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" data-testid="confirm-network-helper" @click="attempt(() => connect.confirmTun())">
-          {{ t(core.info?.helperGuard ? 'helper.installTun' : core.info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow') }}
-        </Button>
-      </template>
-    </Dialog>
+    <ConnectionDialogs />
     <Dialog v-if="conflict" :open="true" :title="t('dataConflict.title')" @update:open="conflict = null">
       <div class="grid gap-2 text-t2">
         <p>{{ t('dataConflict.current') }}</p>

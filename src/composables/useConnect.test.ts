@@ -205,6 +205,38 @@ describe('desktop capabilities', () => {
     }
   })
 
+  it.each(['install', 'remove', 'failure'])('ignores a late helper %s after core replacement', async (outcome) => {
+    const removing = outcome === 'remove'
+    const core = await prepare({ tun: removing })
+    core.info = { ...core.info!, canElevate: false, networkHelper: removing ? 'ready' : 'missing' }
+    const connect = useConnect()
+    if (!removing) await connect.chooseModes(true, false)
+    const ui = useUiStore()
+    ui.notice = { tone: 'warn', text: 'Unavailable', reason: ReasonTunUnavailable }
+    const reply = { ...core.info, networkHelper: removing ? 'missing' : 'ready' }
+    let finish!: () => void
+    const pending = new Promise<typeof reply>((resolve, reject) => {
+      finish = () => outcome === 'failure' ? reject(new Error('old helper failed')) : resolve(reply)
+    })
+    const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(pending)
+    try {
+      const request = removing ? connect.manageHelper('remove') : connect.confirmTun()
+      expect(connect.helperBusy).toBe(true)
+      await core.restartCore(false)
+      const current = core.info
+      expect(connect.helperBusy).toBe(false)
+      finish()
+      await request
+      expect(core.info).toBe(current)
+      expect(ui.notice?.reason).toBe(ReasonTunUnavailable)
+      expect(core.settings?.tun).toBe(removing)
+      expect(call).not.toHaveBeenCalledWith(MethodSettingsSet, expect.anything())
+      expect(call).not.toHaveBeenCalledWith(MethodConnectionStart)
+    } finally {
+      call.mockRestore()
+    }
+  })
+
   it('drops the previous rights warning when the next connection fails for another reason', async () => {
     const core = await prepare({ tun: true })
     const connect = useConnect()

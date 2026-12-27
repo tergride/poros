@@ -112,16 +112,38 @@ export const appControls = {
   },
 }
 
-/** The shortcuts of Windows: their actions as they are pressed, and the ones another program holds. */
-export const hotkeys = {
-  /** The shell shows the window itself; the other actions come here. Outside Tauri a `poros-hotkey` event stands in. */
-  onAction: async (handler: (action: string) => void): Promise<void> => {
-    if (!inTauri) {
-      window.addEventListener('poros-hotkey', (event) => handler((event as CustomEvent<string>).detail))
+// The window can go away while Tauri is still registering the listener.
+function onShellEvent<T>(name: string, handler: (value: T) => void, ready?: () => void): () => void {
+  let closed = false
+  let remove: (() => void) | undefined
+  void listen<T>(name, ({ payload }) => {
+    if (!closed) handler(payload)
+  }).then((stop) => {
+    if (closed) {
+      stop()
       return
     }
-    await listen<string>('hotkey', ({ payload }) => handler(payload))
-  },
+    remove = stop
+    ready?.()
+  }).catch(() => appControls.log(`could not listen for ${name}`))
+  return () => {
+    closed = true
+    remove?.()
+    remove = undefined
+  }
+}
+
+function onBrowserEvent<T>(name: string, handler: (value: T) => void): () => void {
+  const receive = (event: Event) => handler((event as CustomEvent<T>).detail)
+  window.addEventListener(name, receive)
+  return () => window.removeEventListener(name, receive)
+}
+
+/** The shortcuts of Windows: their actions as they are pressed, and the ones another program holds. */
+export const hotkeys = {
+  /** The shell shows the window itself; the other actions come here. */
+  onAction: (handler: (action: string) => void): (() => void) =>
+    inTauri ? onShellEvent('hotkey', handler) : onBrowserEvent('poros-hotkey', handler),
   failed: (): Promise<string[]> => (inTauri ? invoke<string[]>('hotkeys_failed') : Promise.resolve([])),
   onFailed: async (handler: (actions: string[]) => void): Promise<() => void> =>
     inTauri ? await listen<string[]>('hotkeys-failed', ({ payload }) => handler(payload)) : () => undefined,
@@ -134,8 +156,8 @@ export async function popupMenu(items: TrayItem[]): Promise<void> {
   await popupTrayMenu(items)
 }
 
-export async function onTrayMenu(handler: () => void): Promise<void> {
-  if (inTauri) await listen('tray-menu', handler)
+export function onTrayMenu(handler: () => void): () => void {
+  return inTauri ? onShellEvent('tray-menu', handler) : () => undefined
 }
 
 export async function setTrayTooltip(tooltip: string): Promise<void> {
@@ -147,16 +169,18 @@ export async function setTrayTooltip(tooltip: string): Promise<void> {
 /**
  * Calls `handler` with the `poros://` links of the command line and of every later start.
  */
-export async function onLinks(handler: (links: string[]) => void): Promise<void> {
-  if (!inTauri) {
-    // Playwright stands in for a second start with a `poros-links` event.
-    window.addEventListener('poros-links', (event) => handler((event as CustomEvent<string[]>).detail))
-    return
+export function onLinks(handler: (links: string[]) => void): () => void {
+  if (!inTauri) return onBrowserEvent('poros-links', handler)
+
+  let closed = false
+  const take = () => {
+    void invoke<string[]>('take_links').then((links) => {
+      if (!closed && links.length) handler(links)
+    }).catch(() => appControls.log('could not read incoming links'))
   }
-  const take = async () => {
-    const links = await invoke<string[]>('take_links')
-    if (links.length) handler(links)
+  const stop = onShellEvent('app-links', take, take)
+  return () => {
+    closed = true
+    stop()
   }
-  await listen('app-links', () => void take())
-  await take()
 }

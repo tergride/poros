@@ -1,5 +1,4 @@
-import { watchDebounced } from '@vueuse/core'
-import { watch } from 'vue'
+import { onScopeDispose, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
@@ -97,7 +96,7 @@ export function useTray(): void {
         }
       : null
 
-  void hotkeys.onAction((action) => {
+  onScopeDispose(hotkeys.onAction((action) => {
     const state = trayState()
     if (!state || state.coreDown) return
     const { settings, connection } = state
@@ -119,20 +118,23 @@ export function useTray(): void {
         break
       }
     }
-  })
+  }))
 
-  void onTrayMenu(() => {
+  onScopeDispose(onTrayMenu(() => {
     const state = trayState()
     const items = state ? trayMenu(state, actions, words) : trayFallback(core.status.state === 'down', actions, words)
     void popupMenu(items).catch(() => undefined)
-  })
+  }))
 
-  watchDebounced(
+  watch(
     () => {
       const state = trayState()
       return state ? `Poros · ${statusText(state, words)}` : 'Poros'
     },
-    (tooltip) => void setTrayTooltip(tooltip).catch(() => undefined),
-    { debounce: 150, immediate: true },
+    (tooltip, _, onCleanup) => {
+      const timer = setTimeout(() => void setTrayTooltip(tooltip).catch(() => undefined), 150)
+      onCleanup(() => clearTimeout(timer))
+    },
+    { immediate: true },
   )
 }

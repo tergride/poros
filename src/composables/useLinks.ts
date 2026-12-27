@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 
@@ -19,16 +19,19 @@ export function useLinks(): void {
   const route = useRoute()
   const { t } = useI18n()
   const queue = ref<string[]>([])
-  // A link is being read by the core, its dialog not open yet: the queue must not hand out another meanwhile.
-  const opening = ref(false)
-
-  void onLinks((links) => queue.value.push(...links))
+  // A pending read blocks the queue only for the core that started it.
+  const opening = ref<number>()
 
   async function open(link: string): Promise<void> {
+    const generation = core.generation
+    opening.value = generation
+    const current = () => opening.value === generation && core.generation === generation && core.ready
     try {
       const info = await core.core().call(MethodLinksParse, { link })
+      if (!current()) return
       if (info.kind === LinkPreset && info.preset) {
-        ui.linkPreset = { ...(await core.core().call(MethodPresetsRead, { link })), link }
+        const preset = await core.core().call(MethodPresetsRead, { link })
+        if (current()) ui.linkPreset = { ...preset, link }
         return
       }
       // The advanced mode offers to add the server; the simple mode adds none by hand: the add dialog tries the link
@@ -50,6 +53,7 @@ export function useLinks(): void {
       ui.addPrefill = { url: info.url, name: info.name, check: false }
       ui.addSubscription = true
     } catch (error) {
+      if (!current()) return
       // A poros:// link Poros cannot read is no subscription to try; any other link the add dialog tries and says
       // what is wrong with it, a link to one server included.
       if (/^(poros|throne):/i.test(link) && reasonOf(error) === ReasonInvalidLink) {
@@ -59,20 +63,27 @@ export function useLinks(): void {
       ui.addPrefill = { url: link, name: '', check: true }
       ui.addSubscription = true
     } finally {
-      opening.value = false
+      if (opening.value === generation) opening.value = undefined
     }
   }
 
   watch(
-    () =>
-      [queue.value.length, core.loaded, route.path, ui.addSubscription, ui.linkPreset, ui.linkServer, ui.knownSubscription, opening.value] as const,
+    () => [
+      queue.value.length, core.loaded && core.ready, route.path, ui.addSubscription,
+      ui.linkPreset, ui.linkServer, ui.knownSubscription, opening.value === core.generation,
+    ] as const,
     ([waiting, loaded, path, adding, preset, server, known, busyOpening]) => {
       const busy = !loaded || path === '/' || adding || preset || server || known || busyOpening
       if (!waiting || busy) return
       const link = queue.value.shift()
       if (!link) return
-      opening.value = true
       void open(link)
     },
   )
+
+  const stop = onLinks((links) => queue.value.push(...links))
+  onScopeDispose(() => {
+    opening.value = undefined
+    stop()
+  })
 }

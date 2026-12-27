@@ -101,10 +101,16 @@ export function usePresetImport() {
 }
 
 /** Keeps a file dropped outside every drop zone from opening in the window in place of Poros. */
-export function refuseStrayDrops(): void {
-  window.addEventListener('dragover', (event) => {
+export function refuseStrayDrops(): () => void {
+  const drag = (event: DragEvent) => {
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'none'
-  })
-  window.addEventListener('drop', (event) => event.preventDefault())
+  }
+  const drop = (event: DragEvent) => event.preventDefault()
+  window.addEventListener('dragover', drag)
+  window.addEventListener('drop', drop)
+  return () => {
+    window.removeEventListener('dragover', drag)
+    window.removeEventListener('drop', drop)
+  }
 }
