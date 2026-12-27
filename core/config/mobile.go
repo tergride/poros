@@ -19,7 +19,7 @@ func MobileSupported(server profile.Profile) bool {
 	}
 	var tls profile.TLS
 	switch server.Type {
-	case profile.TypeWireGuard:
+	case profile.TypeWireGuard, profile.TypeSnell:
 		return true
 	case profile.TypeSOCKS:
 		return server.SOCKS.Version == "" || server.SOCKS.Version == "5"
@@ -69,6 +69,8 @@ func MobileSupported(server profile.Profile) bool {
 // MobileUnencrypted applies to the first hop of a supported profile.
 func MobileUnencrypted(server profile.Profile) bool {
 	switch server.Type {
+	case profile.TypeSnell:
+		return server.Snell.Mode == "unsafe-raw"
 	case profile.TypeSOCKS:
 		return true
 	case profile.TypeHTTP:
@@ -95,7 +97,7 @@ func MobileTCP(server profile.Profile) bool {
 		return server.VMess != nil && server.VMess.Transport.Type != profile.TransportQUIC
 	case profile.TypeTrojan:
 		return server.Trojan != nil && server.Trojan.Transport.Type != profile.TransportQUIC
-	case profile.TypeShadowsocks, profile.TypeAnyTLS, profile.TypeSOCKS, profile.TypeHTTP:
+	case profile.TypeShadowsocks, profile.TypeAnyTLS, profile.TypeSOCKS, profile.TypeHTTP, profile.TypeSnell:
 		return true
 	}
 	return false

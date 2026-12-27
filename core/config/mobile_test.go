@@ -82,6 +82,7 @@ func TestMobileProtocols(t *testing.T) {
 	}
 	links["trojan verified"] = "trojan://pw@proxy.example:443?sni=cert.example"
 	links["ss plaintext"] = "ss://none:pw@proxy.example:443"
+	links["snell raw"] = strings.Replace(links["snell v6"], "mode=unshaped", "mode=unsafe-raw", 1)
 	links["vless plaintext"] = "vless://" + testUUID + "@proxy.example:443?security=none"
 	links["http plaintext"] = "http://user:pw@proxy.example:8080"
 	trojan := mustParse(t, links["trojan verified"])
@@ -92,6 +93,7 @@ func TestMobileProtocols(t *testing.T) {
 		links["vmess "+cipher] = vmessLink(`"add":"vm.example.com","port":"443","aid":"0","scy":"` + cipher + `","net":"tcp"`)
 	}
 	open := map[string]bool{
+		"snell raw":    true,
 		"ss plaintext": true, "vless plaintext": true, "socks": true, "http plaintext": true,
 		"vmess none": true, "vmess zero": true, "trojan plaintext": true, "vless raw http header": true,
 	}
@@ -100,7 +102,7 @@ func TestMobileProtocols(t *testing.T) {
 		"vless httpupgrade": true, "vless h2": true, "vless quic": false,
 		"vmess ws tls": true, "vmess grpc": true, "trojan verified": true, "trojan grpc": true, "anytls": true,
 		"ss aead": true, "ss 2022 uot": true, "tuic": false, "hysteria2 single": false, "hysteria v1 single": false,
-		"wireguard": false, "http": true, "vmess auto": true,
+		"wireguard": false, "http": true, "vmess auto": true, "snell v4": true, "snell v6": true,
 	}
 	for name := range open {
 		ready[name] = true
