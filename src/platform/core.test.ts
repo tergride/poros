@@ -24,6 +24,9 @@ import {
   LinkServer,
   LinkSubscription,
   MethodBackupCreate,
+  MethodBackupInspect,
+  MethodConnectionsClose,
+  ReasonInvalidBackup,
   MethodBackupSensitiveParts,
   MethodConnectionStart,
   MethodConnectionState,
@@ -112,6 +115,17 @@ async function reasonOf(promise: Promise<unknown>): Promise<string | undefined> 
 }
 
 describe('the stub core', () => {
+  it('keeps closed connections local to each client', async () => {
+    const first = createStubCore()
+    const second = createStubCore()
+    await first.call(MethodConnectionsClose, { id: 'c1' })
+    await expect(second.call(MethodConnectionsClose, { id: 'c1' })).resolves.toBeNull()
+  })
+
+  it('rejects a missing backup manifest without exposing a script error', async () => {
+    await expect(createStubCore().call(MethodBackupInspect, { text: 'null' })).rejects.toMatchObject({ data: { reason: ReasonInvalidBackup } })
+  })
+
   it('starts with TUN and System off, as the engine does', async () => {
     const settings = await createStubCore().call(MethodSettingsGet)
     expect(settings.tun).toBe(false)

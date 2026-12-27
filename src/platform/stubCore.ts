@@ -1,35 +1,21 @@
 import type {
-  LinkInfo,
   ConnectionState,
   Group,
-  GroupSettings,
-  InheritedRule,
   KillSwitchState,
   NetworkState,
   Preset,
   PresetCopy,
-  PresetRule,
   Server,
-  ServerCheck,
-  ServerForms,
-  Settings,
   SkipReason,
   SubscriptionUpdate,
   UpdateState,
-  BackupInfo,
   CleanupItem,
-  EndpointEntry,
-  OTPEntry,
 } from './core-types'
 import {
   ActionBlock,
   CleanupNetworks,
   CleanupShortcuts,
   CleanupSystemProxy,
-  ReasonBackupPassword,
-  ReasonBackupChanged,
-  ReasonBackupPasswordWrong,
-  ReasonInvalidBackup,
   ActionDirect,
   ActionProxy,
   ConnectionIdle,
@@ -39,16 +25,12 @@ import {
   ConnectionStarting,
   ConnectionStopping,
   CoreSingBox,
-  CoreXray,
   EventConnectionChanged,
   EventConnectionTraffic,
   EventKillSwitchChanged,
   EventNetworkChanged,
   EventPresetsChanged,
   EventServersChanged,
-  EventServersIPTested,
-  EventServersSpeedTested,
-  EventServersTested,
   EventGroupsChanged,
   EventSettingsChanged,
   EventUpdatesChanged,
@@ -57,15 +39,10 @@ import {
   GroupManual,
   GroupSubscription,
   LeakNone,
-  LinkServer,
   MethodAppDebugInfo,
   MethodAppInfo,
   MethodAppAcknowledgeKillSwitch,
   MethodNetworkHelper,
-  MethodBackupCreate,
-  MethodBackupSensitiveParts,
-  MethodBackupInspect,
-  MethodBackupRestore,
   MethodCleanupRun,
   MethodCleanupScan,
   MethodEndpointsExport,
@@ -78,17 +55,12 @@ import {
   MethodConnectionStart,
   MethodConnectionState,
   MethodConnectionStop,
-  MethodConnectionsClose,
-  MethodConnectionsList,
-  MethodStatsNow,
-  MethodStatsTraffic,
   MethodGroupsAdd,
   MethodGroupsConfigure,
   MethodGroupsList,
   MethodGroupsRemove,
   MethodGroupsRename,
   MethodKillSwitchState,
-  MethodLogsGet,
   MethodNetworkCheck,
   MethodNetworkState,
   MethodOTPCode,
@@ -132,13 +104,7 @@ import {
   MethodServersRemove,
   MethodServersSave,
   MethodServersClean,
-  MethodServersClearResults,
-  MethodServersIPTest,
   MethodServersResetTraffic,
-  MethodServersResolve,
-  MethodServersSpeedTest,
-  MethodServersStopTests,
-  MethodServersTest,
   MethodSettingsGet,
   MethodSettingsReveal,
   SecretMASQUE,
@@ -152,9 +118,7 @@ import {
   MethodUpdatesState,
   ReasonCheckOff,
   ReasonDuplicate,
-  LinkPreset,
   LinkSubscription,
-  ReasonInvalidLink,
   ReasonInvalidURL,
   ReasonInvalidValue,
   KillSwitchConnected,
@@ -164,7 +128,6 @@ import {
   ReasonLoginCancelled,
   ReasonNeedsElevation,
   ReasonSpoofNeedsElevation,
-  ReasonTestNetworkChanged,
   ReasonNoServer,
   ReasonNoServers,
   ReasonNotFound,
@@ -185,59 +148,23 @@ import {
   UpdateIdle,
   UpdateReady,
 } from './core-types'
-import type { CoreClient, CoreError, CoreEvent, CoreEvents, CoreMethod, CoreMethods, CoreStatus } from './core'
+import type { CoreClient, CoreMethods, CoreStatus } from './core'
 import type { Profile } from './profile-types'
-import { ProblemChainShort, ProblemF5SAML, ProblemMissing, ProblemUnknownType, ProblemXrayMuxEmpty } from './profile-types'
-import stubForms from './stubForms.json'
+import { createStubBackup, type StoredGroup, type StubBackup } from './stubBackup'
 import { checkDnsObject, checkDnsSettings } from './stubDns'
 import { createStubEndpoints, partKey, readOpenVPN } from './stubEndpoints'
+import { builtins, foundation, noGroupSettings, standardPreset, stubServers } from './stubExamples'
+import { createStubMeasurements } from './stubMeasurements'
 import { createStubOtp } from './stubOtp'
-import { stubQrEncode, stubQrRead, stubQrScan } from './stubQr'
 import { checkRules, readLists, stubRunningPrograms, writeLists } from './stubPresets'
+import {
+  checkProfile, decodeLink, encodeBase64, encodeLink, forms, lostSecrets, parseOutsideLink,
+  presetJSON, readShareLink, serverOf, stillLost, writeShareLink,
+} from './stubProfiles'
+import { stubQrEncode, stubQrRead, stubQrScan } from './stubQr'
+import { failed, type StubEmit, type StubMethods } from './stubRpc'
 import { debugSettings, defaultSettings, noWarpDevice, patchSettings, settingsView } from './stubSettings'
-
-/** The settings of a new group: nothing changed, as in core/engine. */
-const noGroupSettings: GroupSettings = {
-  serverAddress: '',
-  frontProxy: '',
-  landingProxy: '',
-  userAgent: '',
-  tls: '',
-  http: '',
-  deviceInfo: '',
-  deviceId: '',
-  os: '',
-  osVersion: '',
-  deviceModel: '',
-  update: '',
-  updateHours: 0,
-  keepWorking: false,
-  removeDuplicates: false,
-  removeInsecure: false,
-  test: false,
-  removeUnavailable: false,
-  sortByLatency: false,
-}
-
-/** The servers every subscription of the stub core holds, with the delay a test gives them. */
-const stubServers: (Omit<Server, 'id' | 'groupId' | 'latency'> & { measured: number })[] = [
-  { name: '🇩🇪 Germany', protocol: 'vless', host: 'de.example.com', port: 443, country: 'DE', security: '', upload: 0, download: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '', measured: 42 },
-  { name: '🇳🇱 Netherlands', protocol: 'vless', host: 'nl.example.com', port: 443, country: 'NL', security: '', upload: 0, download: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '', measured: 48 },
-  { name: '🇫🇮 Finland', protocol: 'trojan', host: 'fi.example.com', port: 443, country: 'FI', security: '', upload: 0, download: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '', measured: -1 },
-]
-
-const builtinRules: InheritedRule[] = [
-  { name: 'Route DNS', action: 'dns', first: true },
-  { name: 'Local networks', action: ActionDirect, first: false },
-]
-const builtins: (Preset & { inherited: InheritedRule[] })[] = [
-  { id: 'all', name: 'All traffic', builtin: true, basedOn: '', advanced: false, rules: 2, inherited: builtinRules },
-  { id: 'hardened', name: 'Hardened bypass', builtin: true, basedOn: '', advanced: false, rules: 2, inherited: builtinRules },
-]
-
-/** The standard rules of a preset made from scratch, as in core/engine/presets.go. */
-const standardPreset = 'all'
-const foundation = (basedOn: string) => builtins.find((b) => b.id === (basedOn || standardPreset))
+import { createStubStats } from './stubStats'
 
 const idle: ConnectionState = {
   state: ConnectionIdle,
@@ -279,358 +206,6 @@ const noCheck: NetworkState = {
   errorText: '',
 }
 
-const stubLog = [
-  '2026/11/07 14:02:11 sing-box 1.15.0, Xray 26.10.21',
-  '2026/11/07 14:02:13 connection: running',
-  '2026/11/07 14:05:47 WARN outbound/vless[proxy]: stream reset, reconnecting',
-]
-
-const stubConnection = {
-  network: 'tcp',
-  protocol: 'tls',
-  processPath: '',
-  source: '127.0.0.1:52144',
-  inbound: 'tun-in',
-  outbound: 'proxy',
-  rule: '',
-}
-const stubConnections = [
-  { ...stubConnection, id: 'c1', start: 0, process: 'chrome.exe', destination: 'www.example.com:443', upload: 120_000, download: 2_100_000 },
-  { ...stubConnection, id: 'c2', start: 400, process: 'chrome.exe', destination: 'cdn.example.net:443', network: 'udp', protocol: 'quic', source: '127.0.0.1:52160', upload: 9_000, download: 310_000 },
-  { ...stubConnection, id: 'c3', start: 800, process: 'telegram.exe', destination: '149.154.167.51:443', protocol: '', source: '127.0.0.1:52190', upload: 6_000, download: 48_000 },
-  { ...stubConnection, id: 'c4', start: 1200, process: 'steam.exe', destination: 'cache1.example.com:443', outbound: 'direct', source: '127.0.0.1:53012', upload: 30_000, download: 9_600_000 },
-  { ...stubConnection, id: 'c5', start: 1600, process: '', destination: '1.1.1.1:53', network: 'udp', protocol: 'dns', outbound: 'direct', source: '172.19.0.1:61000', upload: 200, download: 1_000 },
-].map((c) => ({ ...c, processPath: c.process ? `C:\\Program Files\\${c.process}` : '' }))
-const closedConnections = new Set<string>()
-const startedAt = Date.now()
-
-const presetLinkPrefix = 'poros://route/'
-
-const backupParts = ['profiles', 'routing', 'settings', 'otp']
-
-type StoredGroup = Omit<Group, 'host'> & { url: string }
-
-/** A backup as the stub writes it: as the core's, but servers with their profiles side by side. */
-interface StubBackup {
-  kind: string
-  v: number
-  version: string
-  created: number
-  parts: string[]
-  groups?: StoredGroup[]
-  servers?: { server: Server; profile: Profile }[]
-  presets?: PresetCopy[]
-  endpoints?: EndpointEntry[]
-  settings?: Settings
-  otp?: OTPEntry[]
-}
-
-/** A backup sealed with a password, as the stub writes it: the file and its password side by side, unlike the core. */
-interface StubSealed {
-  kind: string
-  v: number
-  sealed: { password: string; data: string }
-}
-
-function readBackup(text: string, password?: string): StubBackup {
-  let file: StubBackup
-  try {
-    file = JSON.parse(text) as StubBackup
-    const sealed = (file as Partial<StubSealed>).sealed
-    if (sealed) {
-      if (!password) throw failed(ReasonBackupPassword, 'the backup is sealed with a password')
-      if (password !== sealed.password) throw failed(ReasonBackupPasswordWrong, 'the password does not open the backup')
-      file = JSON.parse(sealed.data) as StubBackup
-    }
-  } catch (error) {
-    if (error instanceof SyntaxError) throw failed(ReasonInvalidBackup, 'the file is no JSON of a backup')
-    throw error
-  }
-  if (file?.kind !== 'poros-backup' || file.v !== 1) throw failed(ReasonInvalidBackup, 'the file is no backup of Poros')
-  return file
-}
-
-function backupInfo(file: StubBackup): BackupInfo {
-  return {
-    created: file.created,
-    version: file.version,
-    parts: file.parts,
-    groups: file.groups?.length ?? 0,
-    servers: file.servers?.length ?? 0,
-    presets: file.presets?.length ?? 0,
-    endpoints: file.endpoints?.length ?? 0,
-    codes: file.otp?.length ?? 0,
-  }
-}
-
-function failed(reason: string, message: string): CoreError {
-  return { code: 1, message, data: { reason } }
-}
-
-/** What a link or a file of a preset holds, as the engine writes it: what is unset left out, as undefined. */
-function presetJSON(copy: PresetCopy) {
-  return {
-    kind: 'poros-preset',
-    v: 1,
-    based_on: copy.basedOn || undefined,
-    name: copy.name,
-    advanced: copy.advanced || undefined,
-    rules: copy.rules.map((rule) => ({ name: rule.name || undefined, conditions: rule.conditions, invert: rule.invert || undefined, off: rule.off || undefined, action: rule.action })),
-    dns: copy.dns || undefined,
-    direct_dns: copy.directDns || undefined,
-    default: copy.default || undefined,
-  }
-}
-
-/**
- * The link not compressed, unlike the engine's: the compression streams of a browser are asynchronous, and a link of
- * plain JSON reads in the engine too.
- */
-function encodeLink(copy: PresetCopy): string {
-  return presetLinkPrefix + encodeBase64(JSON.stringify(presetJSON(copy)))
-}
-
-function encodeBase64(data: string): string {
-  const base64 = btoa(String.fromCharCode(...new TextEncoder().encode(data)))
-  return base64.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-}
-
-/** A link, or the text of a preset file, which is its JSON. */
-function decodeLink(link: string): PresetCopy {
-  const text = link.trim()
-  const file = text.startsWith('{')
-  if (!file && !text.toLowerCase().startsWith(presetLinkPrefix)) {
-    throw failed(ReasonInvalidLink, `a preset link starts with ${presetLinkPrefix}`)
-  }
-  try {
-    const base64 = text.slice(presetLinkPrefix.length).replaceAll('-', '+').replaceAll('_', '/')
-    const json = file ? text : new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)))
-    const data = JSON.parse(json) as Record<string, unknown>
-    const known = ['kind', 'v', 'based_on', 'name', 'advanced', 'rules', 'dns', 'direct_dns', 'default']
-    if (data.kind !== 'poros-preset' || data.v !== 1 || Object.keys(data).some((key) => !known.includes(key))) throw new Error()
-    return {
-      id: '',
-      builtin: false,
-      basedOn: String(data.based_on ?? ''),
-      name: String(data.name ?? ''),
-      advanced: data.advanced === true,
-      rules: ((data.rules as Partial<PresetRule>[] | undefined) ?? []).map((rule) => ({ name: '', invert: false, off: false, ...rule }) as PresetRule),
-      dns: String(data.dns ?? ''),
-      directDns: String(data.direct_dns ?? ''),
-      default: String(data.default ?? ''),
-      inherited: [],
-    }
-  } catch {
-    throw failed(ReasonInvalidLink, 'the link holds no Poros preset')
-  }
-}
-
-function decodeBase64(data: string): string {
-  const bytes = Uint8Array.from(atob(data.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0))
-  return new TextDecoder().decode(bytes)
-}
-
-/** A poros://add/ link holds the profile as JSON in base64url; null for anything else. */
-function readPorosLink(data: string): Profile | null {
-  try {
-    const profile = JSON.parse(decodeBase64(data.trim())) as Profile
-    return validProfile(profile) ? profile : null
-  } catch {
-    return null
-  }
-}
-
-// The profiles Poros makes up have no address of their own.
-const compoundTypes = ['chain', 'custom', 'direct']
-
-/** Enough of profile.Validate for the screens: a type with its part, an address and a port. */
-function validProfile(p: Profile): boolean {
-  const part = (p as unknown as Record<string, unknown>)[partKey(p.type)]
-  if (typeof part !== 'object' || part === null) return false
-  return compoundTypes.includes(p.type) || (!!p.server?.trim() && p.server_port >= 1 && p.server_port <= 65535)
-}
-
-/** The forms of core/profile/fields.go, which TestStubForms in core/engine keeps the same. */
-const forms = stubForms as ServerForms
-
-/** The rules of servers.check as far as screens need them. */
-function checkProfile(p: Profile): ServerCheck {
-  const vless = p.vless
-  const verification = vless?.tls?.use_system_ca || vless?.tls?.reality?.mldsa65_verify || vless?.tls?.verify_peer_cert_by_name?.length
-  const mux = vless?.xray_multiplex
-  const xray = mux?.enabled || vless?.flow === 'xtls-rprx-vision-udp443' || verification || vless?.encryption || vless?.transport?.type === 'xhttp'
-  const core = xray ? CoreXray : CoreSingBox
-  if (!forms.forms.some((f) => f.type === p.type)) {
-    return { core, problem: { reason: ProblemUnknownType, value: p.type, text: `unknown server type "${p.type}"` }, link: '' }
-  }
-  if (!validProfile(p)) return { core, problem: { reason: ProblemMissing, field: 'server', text: 'the server address is missing' }, link: '' }
-  if (mux?.enabled && !mux.max_inner_conns && !mux.xudp_max_inner_conns) {
-    return { core, problem: { reason: ProblemXrayMuxEmpty, field: 'xrayMux.enabled', text: 'enable at least one TCP or XUDP pool' }, link: '' }
-  }
-  if (p.openconnect?.saml && (p.openconnect.flavor !== 'f5' || p.openconnect.insecure)) {
-    return { core, problem: { reason: ProblemF5SAML, field: 'openconnect.saml', text: 'SAML needs F5 with certificate verification' }, link: '' }
-  }
-  if (p.type === 'chain' && (p.chain?.servers?.length ?? 0) < 2) {
-    return { core, problem: { reason: ProblemChainShort, field: 'chain.servers', text: 'a chain needs at least two servers' }, link: '' }
-  }
-  const shared = Object.values(shareSchemes).includes(p.type)
-  return { core, link: p.type === 'chain' ? '' : shared ? writeShareLink(p) : 'poros://add/' + encodeBase64(JSON.stringify(p)) }
-}
-
-const shareSchemes: Record<string, string> = {
-  vless: 'vless',
-  vmess: 'vmess',
-  trojan: 'trojan',
-  ss: 'shadowsocks',
-  hysteria2: 'hysteria2',
-  hy2: 'hysteria2',
-  tuic: 'tuic',
-  socks: 'socks',
-  anytls: 'anytls',
-  wireguard: 'wireguard',
-  wg: 'wireguard',
-  hysteria: 'hysteria',
-  'naive+https': 'naive',
-  'naive+quic': 'naive',
-  ssh: 'ssh',
-  snell: 'snell',
-}
-
-/** A throne://add/ link holds a sing-box outbound with the name as its tag. */
-function readThroneLink(data: string): Profile | null {
-  try {
-    const { tag, type, server, server_port: port, ...rest } = JSON.parse(decodeBase64(data.trim())) as Record<string, unknown>
-    if (!Object.values(shareSchemes).includes(type as string)) return null
-    const profile = { type, name: tag ?? '', server, server_port: port, [type as string]: rest } as unknown as Profile
-    return validProfile(profile) ? profile : null
-  } catch {
-    return null
-  }
-}
-
-/** A share link the stub reads back: the scheme, the address and the name, as readShareLink needs. */
-function writeShareLink(p: Profile): string {
-  const scheme = Object.keys(shareSchemes).find((key) => shareSchemes[key] === p.type)!
-  const host = p.server.includes(':') ? `[${p.server}]` : p.server
-  const tls = p.vless?.tls
-  if (tls?.use_system_ca || p.vless?.xray_multiplex) return 'poros://add/' + encodeBase64(JSON.stringify(p))
-  if (p.vless && tls && (p.vless.flow || tls.verify_peer_cert_by_name?.length || tls.reality?.mldsa65_verify)) {
-    const url = new URL(`vless://${host}:${p.server_port}`)
-    url.username = p.vless.uuid
-    url.hash = p.name ?? ''
-    url.searchParams.set('security', tls.reality?.enabled ? 'reality' : 'tls')
-    if (p.vless.flow) url.searchParams.set('flow', p.vless.flow)
-    if (tls.server_name) url.searchParams.set('sni', tls.server_name)
-    if (tls.reality?.public_key) url.searchParams.set('pbk', tls.reality.public_key)
-    if (tls.reality?.mldsa65_verify) url.searchParams.set('pqv', tls.reality.mldsa65_verify)
-    if (tls.verify_peer_cert_by_name?.length) url.searchParams.set('vcn', tls.verify_peer_cert_by_name.join(','))
-    return url.href
-  }
-  return `${scheme}://${host}:${p.server_port}` + (p.name ? '#' + encodeURIComponent(p.name) : '')
-}
-
-/** A share link read as far as the stub needs: the scheme gives the protocol, the fragment the name. */
-function readShareLink(line: string): Profile | null {
-  if (line.toLowerCase().startsWith('poros://add/')) return readPorosLink(line.slice('poros://add/'.length))
-  if (line.toLowerCase().startsWith('throne://add/')) return readThroneLink(line.slice('throne://add/'.length))
-  try {
-    const url = new URL(line)
-    const type = shareSchemes[url.protocol.slice(0, -1).toLowerCase()]
-    if (!type || !url.hostname || !url.port) return null
-    const name = decodeURIComponent(url.hash.slice(1))
-    const q = url.searchParams
-    if (type === 'vless' && (q.get('pqv') || q.get('vcn') || q.get('flow'))) {
-      const reality = q.get('security') === 'reality'
-      return {
-        type, name, server: url.hostname, server_port: Number(url.port),
-        vless: {
-          uuid: url.username,
-          flow: q.get('flow') || undefined,
-          tls: {
-            enabled: true,
-            server_name: q.get('sni') || undefined,
-            verify_peer_cert_by_name: q.get('vcn')?.split(',').map((s) => s.trim()).filter(Boolean),
-            reality: reality ? { enabled: true, public_key: q.get('pbk') || '', mldsa65_verify: q.get('pqv') || '' } : undefined,
-          },
-        },
-      }
-    }
-    return { type, name, server: url.hostname, server_port: Number(url.port), [type]: {} }
-  } catch {
-    return null
-  }
-}
-
-const regional = (c: string | undefined) => c !== undefined && c.codePointAt(0)! >= 0x1f1e6 && c.codePointAt(0)! <= 0x1f1ff
-
-const noMeasures = { security: '', upload: 0, download: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '' }
-
-/** The view of a server, as serverRecord.view in core/engine/servers.go; the stub knows only SOCKS as insecure. */
-function serverOf(p: Profile, id: string, groupId: string): Server {
-  const name = p.name?.trim() || (compoundTypes.includes(p.type) ? p.type : p.server + ':' + p.server_port)
-  const flag = [...name].slice(0, 2)
-  const country = regional(flag[0]) && regional(flag[1]) ? flag.map((c) => String.fromCharCode(c.codePointAt(0)! - 0x1f1e6 + 65)).join('') : ''
-  const security = p.type === 'socks' ? 'none' : ''
-  return { id, groupId, name, protocol: p.type, host: p.server, port: p.server_port, country, latency: 0, ...noMeasures, security }
-}
-
-// As core/engine/secrets.go: a secret saved on another computer stays lost while its field is empty.
-function stillLost(need: string[] | undefined, p: Profile): string[] | undefined {
-  const kept = (need ?? []).filter((name) => {
-    let value: unknown = p
-    for (const key of name.split('.')) value = (value as Record<string, unknown> | null | undefined)?.[key]
-    return value === undefined || value === null || value === ''
-  })
-  return kept.length > 0 ? kept : undefined
-}
-
-function lostSecrets(server: Server): CoreError {
-  return failed(ReasonSecretsLost, `${server.name} was saved on another computer, and its secrets cannot be read here`)
-}
-
-/** The rules of core/engine/links.go: nothing is added, the link is only read. */
-function parseOutsideLink(link: string): LinkInfo {
-  const match = /^(poros|throne):\/\/([^/]*)\/?(.*)$/i.exec(link.trim())
-  if (!match) throw failed(ReasonInvalidLink, 'not a poros:// link')
-  const [, scheme = '', command = '', data = ''] = match
-  switch (command.toLowerCase()) {
-    case 'addsub': {
-      let text = data.trim()
-      if (!/^https?:\/\//i.test(text)) {
-        try {
-          text = decodeBase64(text).trim()
-        } catch {
-          throw failed(ReasonInvalidLink, 'the subscription link is damaged')
-        }
-      }
-      const cut = text.indexOf('#')
-      const url = cut < 0 ? text : text.slice(0, cut)
-      let name = cut < 0 ? '' : text.slice(cut + 1)
-      try {
-        name = decodeURIComponent(name)
-      } catch {
-        // A name that is not escaped stays as it is.
-      }
-      if (!/^https?:\/\/[^/\s]/i.test(url)) {
-        if (/^[a-z][a-z0-9+.-]*:\/\/\S/i.test(url)) {
-          throw failed(ReasonSingleServer, 'this is a link to one server, not a subscription')
-        }
-        throw failed(ReasonInvalidURL, 'a subscription link starts with http:// or https://')
-      }
-      return { kind: LinkSubscription, url, name: name.trim() }
-    }
-    case 'add': {
-      const profile = scheme.toLowerCase() === 'poros' ? readPorosLink(data) : readThroneLink(data)
-      if (!profile) throw failed(ReasonInvalidLink, `the ${scheme.toLowerCase()}://add/ link is damaged`)
-      return { kind: LinkServer, url: '', name: '', server: serverOf(profile, '', ''), profile }
-    }
-    case 'route':
-      if (scheme.toLowerCase() !== 'poros') throw failed(ReasonInvalidLink, 'Throne routing profiles are not Poros presets')
-      return { kind: LinkPreset, url: '', name: '', preset: decodeLink(presetLinkPrefix + data) }
-  }
-  throw failed(ReasonInvalidLink, 'unknown poros:// link')
-}
-
 /**
  * A core in memory for the interface alone: Vite in a browser, Vitest and Playwright.
  * It follows the rules of the Go engine closely enough for screens and tests, not for real traffic.
@@ -655,32 +230,13 @@ export function createStubCore(): CoreClient {
   ]
   let status: CoreStatus = { state: 'ready', elevated: false }
   let traffic: ReturnType<typeof setInterval> | undefined
-  let latencyRun = 0
   let nextId = 1
   const handlers = new Map<string, Set<(params: never) => void>>()
   const statusHandlers = new Set<(status: CoreStatus) => void>()
-  const emit = <E extends CoreEvent>(event: E, params: CoreEvents[E]) =>
+  const emit: StubEmit = (event, params) =>
     handlers.get(event)?.forEach((handler) => handler(params as never))
   const otp = createStubOtp((codes) => emit(EventOTPChanged, codes), () => String(nextId++))
   const endpoints = createStubEndpoints((list) => emit(EventEndpointsChanged, list), () => String(nextId++))
-  const sensitiveParts = () => {
-    const parts: string[] = []
-    if (servers.length || groups.some((group) => group.url)) parts.push('profiles')
-    if (endpoints.all().length) parts.push('routing')
-    const credentials = [settings.latencyUrl, settings.speedTestUrl].some((link) => {
-      try {
-        const url = new URL(link)
-        return !!(url.username || url.password)
-      } catch {
-        return false
-      }
-    })
-    if (credentials || settings.dnsObject || settings.proxyPassword || settings.warpWireGuard.privateKey || settings.warpMasque.privateKey) {
-      parts.push('settings')
-    }
-    if (otp.all().length) parts.push('otp')
-    return parts
-  }
   // As core/engine/groups.go: subscriptions first, each kind in the order it was added; each counts its servers.
   const groupView = ({ url, ...group }: StoredGroup): Group => ({
     ...group,
@@ -695,6 +251,8 @@ export function createStubCore(): CoreClient {
     emit(EventGroupsChanged, groupList())
     for (const groupId of ids) emit(EventServersChanged, { groupId })
   }
+  const measurements = createStubMeasurements(() => servers, changed, emit)
+  const stats = createStubStats(() => connection, () => settings.stats, () => servers)
   const find = (id: string) => {
     const group = groups.find((g) => g.id === id)
     if (!group) throw failed(ReasonNotFound, `there is no group "${id}"`)
@@ -1001,7 +559,41 @@ export function createStubCore(): CoreClient {
     return group
   }
 
-  const methods: { [M in CoreMethod]: (params: CoreMethods[M]['params']) => CoreMethods[M]['result'] } = {
+  function restore(file: StubBackup, chosen: string[]): void {
+    if (connection.state !== ConnectionIdle) {
+      requestId++
+      setConnection(idle)
+    }
+    if (chosen.includes('profiles')) {
+      groups = file.groups ?? []
+      servers = (file.servers ?? []).map((x) => x.server)
+      profiles.clear()
+      for (const x of file.servers ?? []) profiles.set(x.server.id, x.profile)
+    }
+    if (chosen.includes('routing')) {
+      copies = file.presets ?? []
+      emit(EventPresetsChanged, presetList())
+      endpoints.replace(file.endpoints ?? [])
+    }
+    if (chosen.includes('otp')) otp.replace(file.otp ?? [])
+    const next = chosen.includes('settings') && file.settings ? { ...defaultSettings, ...file.settings } : { ...settings }
+    next.onboardingDone ||= settings.onboardingDone
+    if (next.killSwitch === 'always') {
+      killSwitchMigrated = true
+      next.killSwitch = KillSwitchConnected
+    }
+    if (!presetList().some((p) => p.id === next.preset)) next.preset = 'all'
+    if (next.server && !servers.some((s) => s.id === next.server)) next.server = ''
+    settings = next
+    emit(EventSettingsChanged, settingsView(settings))
+    emit(EventGroupsChanged, groupList())
+    emit(EventServersChanged, { groupId: '' })
+  }
+
+  const methods: StubMethods = {
+    ...measurements.methods,
+    ...stats,
+    ...createStubBackup(() => ({ groups, servers, profiles, presets: copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
     [MethodAppInfo]: () => ({
       killSwitchMigrated,
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated,
@@ -1121,7 +713,11 @@ export function createStubCore(): CoreClient {
       const sub = { ...group, updatedAt: Date.now() }
       groups = groups.map((g) => (g.id === id ? sub : g))
       // The provider brings its servers whole, their secrets with them.
-      servers = servers.map(({ need, ...s }) => (s.groupId === id ? s : { ...s, ...(need && { need }) }))
+      servers = servers.map((server) => {
+        if (server.groupId !== id) return server
+        const { need: _, ...updated } = server
+        return updated
+      })
       changed(id)
       return noChanges(sub)
     },
@@ -1222,51 +818,12 @@ export function createStubCore(): CoreClient {
       const outbound = { type, tag: 'proxy', server, server_port, ...(part as object) }
       return { core: CoreSingBox, json: JSON.stringify(outbound, null, 2) }
     },
-    [MethodServersTest]: ({ groupId, ids }) => {
-      const tested = servers.filter((s) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId))
-      const run = ++latencyRun
-      setTimeout(() => {
-        if (run !== latencyRun) return
-        const offline = globalThis.navigator?.onLine === false
-        const measurements = new Map(tested.map((s) => [s.id, offline ? 0 : (stubServers.find((item) => item.host === s.host)?.measured ?? -1)]))
-        servers = servers.map((s) => ({ ...s, latency: measurements.get(s.id) ?? s.latency }))
-        const results = [...measurements].map(([serverId, latency]) => ({ serverId, latency }))
-        emit(EventServersTested, { results, done: true, ...(offline && { reason: ReasonTestNetworkChanged }) })
-      }, 0)
-      return null
-    },
-    [MethodServersSpeedTest]: ({ groupId, ids }) => {
-      const tested = servers.filter((s) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId))
-      setTimeout(() => {
-        const results = tested.map((s) => ({ serverId: s.id, download: '84.2 Mbps', upload: '21.7 Mbps', country: s.country, error: '' }))
-        servers = servers.map((s) => (tested.includes(s) ? { ...s, speedDown: '84.2 Mbps', speedUp: '21.7 Mbps' } : s))
-        emit(EventServersSpeedTested, { results, done: true })
-      }, 0)
-      return null
-    },
-    [MethodServersIPTest]: ({ groupId, ids }) => {
-      const tested = servers.filter((s) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId))
-      setTimeout(() => {
-        const results = tested.map((s) => ({ serverId: s.id, ip: '203.0.113.' + (Number(s.id) % 250), country: s.country, error: '' }))
-        servers = servers.map((s) => {
-          const result = results.find((r) => r.serverId === s.id)
-          return result ? { ...s, exitIp: result.ip, exitCountry: result.country } : s
-        })
-        emit(EventServersIPTested, { results, done: true })
-      }, 0)
-      return null
-    },
-    [MethodServersResolve]: () => ({ resolved: 0 }),
-    [MethodServersClearResults]: ({ groupId, ids }) => {
-      const picked = (s: Server) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId)
-      servers = servers.map((s) => (picked(s) ? { ...s, latency: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '' } : s))
-      changed(...new Set(servers.filter(picked).map((s) => s.groupId)))
-      return null
-    },
-    [MethodServersStopTests]: () => null,
     [MethodServersResetTraffic]: ({ groupId, ids }) => {
       const picked = (s: Server) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId)
-      servers = servers.map((s) => (picked(s) ? { ...s, upload: 0, download: 0 } : s))
+      for (const server of servers.filter(picked)) {
+        server.upload = 0
+        server.download = 0
+      }
       changed(...new Set(servers.filter(picked).map((s) => s.groupId)))
       return null
     },
@@ -1362,26 +919,6 @@ export function createStubCore(): CoreClient {
     [MethodQREncode]: ({ text }) => stubQrEncode(text),
     [MethodQRScan]: () => stubQrScan(),
     [MethodQRRead]: ({ image }) => stubQrRead(image),
-    [MethodBackupSensitiveParts]: sensitiveParts,
-    [MethodBackupCreate]: ({ parts, password, requireNoSecrets }) => {
-      if (parts.length === 0) throw failed(ReasonInvalidBackup, 'a backup needs a part')
-      const has = (part: string) => parts.includes(part)
-      if (requireNoSecrets && !password && sensitiveParts().some(has)) throw failed(ReasonBackupChanged, 'the backup now contains secrets')
-      const file: StubBackup = {
-        kind: 'poros-backup',
-        v: 1,
-        version: '0.1.0',
-        created: Date.now(),
-        parts: backupParts.filter(has),
-        ...(has('profiles') ? { groups, servers: servers.map((server) => ({ server, profile: profiles.get(server.id)! })) } : {}),
-        ...(has('routing') ? { presets: copies, endpoints: endpoints.all() } : {}),
-        ...(has('settings') ? { settings } : {}),
-        ...(has('otp') ? { otp: otp.all() } : {}),
-      }
-      const sealed: StubSealed | null = password ? { kind: 'poros-backup', v: 1, sealed: { password, data: JSON.stringify(file) } } : null
-      return { name: `poros-backup-${new Date().toISOString().slice(0, 10)}.json`, text: JSON.stringify(sealed ?? file, null, 2) }
-    },
-    [MethodBackupInspect]: ({ text, password }) => backupInfo(readBackup(text, password)),
     [MethodCleanupScan]: () => ({
       items: [...(connection.state === ConnectionRunning && connection.systemProxy ? [{ kind: CleanupSystemProxy, count: 1 }] : []), ...traces],
     }),
@@ -1416,40 +953,6 @@ export function createStubCore(): CoreClient {
     },
     [MethodEndpointsExport]: (p) => endpoints.exportFile(p),
     [MethodEndpointsImport]: (p) => endpoints.importFile(p),
-    [MethodBackupRestore]: ({ text, parts, password }) => {
-      const file = readBackup(text, password)
-      const chosen = parts.length ? parts : file.parts
-      if (chosen.some((part) => !file.parts.includes(part))) throw failed(ReasonInvalidBackup, 'the backup has no such part')
-      if (connection.state !== ConnectionIdle) {
-        requestId++
-        setConnection(idle)
-      }
-      if (chosen.includes('profiles')) {
-        groups = file.groups ?? []
-        servers = (file.servers ?? []).map((x) => x.server)
-        profiles.clear()
-        for (const x of file.servers ?? []) profiles.set(x.server.id, x.profile)
-      }
-      if (chosen.includes('routing')) {
-        copies = file.presets ?? []
-        emit(EventPresetsChanged, presetList())
-        endpoints.replace(file.endpoints ?? [])
-      }
-      if (chosen.includes('otp')) otp.replace(file.otp ?? [])
-      const next = chosen.includes('settings') && file.settings ? { ...defaultSettings, ...file.settings } : { ...settings }
-      next.onboardingDone ||= settings.onboardingDone
-      if (next.killSwitch === 'always') {
-        killSwitchMigrated = true
-        next.killSwitch = KillSwitchConnected
-      }
-      if (!presetList().some((p) => p.id === next.preset)) next.preset = 'all'
-      if (next.server && !servers.some((s) => s.id === next.server)) next.server = ''
-      settings = next
-      emit(EventSettingsChanged, settingsView(settings))
-      emit(EventGroupsChanged, groupList())
-      emit(EventServersChanged, { groupId: '' })
-      return backupInfo(file)
-    },
     [MethodConnectionStart]: (params) => {
       const target = params?.target
       if (target) {
@@ -1505,58 +1008,11 @@ export function createStubCore(): CoreClient {
       })
     },
     [MethodConnectionState]: () => ({ ...connection }),
-    // Sample connections, their bytes growing with the time since the start.
-    [MethodConnectionsList]: () => {
-      if (connection.state !== ConnectionRunning || !settings.stats) return { connections: [], tracked: false }
-      const seconds = (Date.now() - connection.since) / 1000
-      return {
-        tracked: true,
-        connections: stubConnections
-          .filter((c) => !closedConnections.has(c.id))
-          .map((c) => ({ ...c, start: connection.since + c.start, upload: Math.round(c.upload * (1 + seconds)), download: Math.round(c.download * (1 + seconds)) })),
-      }
-    },
-    [MethodStatsNow]: () => {
-      const running = connection.state === ConnectionRunning
-      const open = running && settings.stats ? stubConnections.filter((c) => !closedConnections.has(c.id)) : []
-      return {
-        core: running ? 'sing-box stub' : '',
-        memory: 88 << 20,
-        uptime: Date.now() - startedAt,
-        databases: 2_200_000,
-        online: true,
-        network: 'Ethernet',
-        throughServer: open.filter((c) => c.outbound === 'proxy').length,
-        direct: open.filter((c) => c.outbound === 'direct').length,
-        other: 0,
-        nextSubscriptionUpdate: startedAt + (3 * 60 + 40) * 60_000,
-      }
-    },
-    // A sample history, its days for the hours asked.
-    [MethodStatsTraffic]: ({ hours }) => {
-      if (!Number.isInteger(hours) || hours < 1 || hours > 2160) throw failed(ReasonInvalidValue, `hours must be from 1 to 2160, not ${hours}`)
-      const days = Math.max(1, hours / 24)
-      const of = (key: string, download: number, upload: number) => ({ key, download: download * days, upload: upload * days })
-      return {
-        profiles: servers.slice(0, 3).map((s, i) => of(s.id, [11_200, 5_100, 1_900][i]! * 2 ** 20, [1_200, 480, 210][i]! * 2 ** 20)),
-        apps: [of('chrome.exe', 9_400 * 2 ** 20, 820 * 2 ** 20), of('steam.exe', 6_700 * 2 ** 20, 90 * 2 ** 20), of('telegram.exe', 1_100 * 2 ** 20, 300 * 2 ** 20)],
-      }
-    },
-    [MethodConnectionsClose]: ({ id }) => {
-      if (id && (!stubConnections.some((c) => c.id === id) || closedConnections.has(id))) throw failed(ReasonNotFound, `there is no connection "${id}"`)
-      for (const c of stubConnections) if (!id || c.id === id) closedConnections.add(c.id)
-      return null
-    },
     [MethodNetworkCheck]: () => {
       if (!settings.checkIp) throw failed(ReasonCheckOff, 'the IP and DNS check is turned off')
       return checkNetwork()
     },
     [MethodNetworkState]: () => ({ ...network }),
-    // The stub's byte of the log is the number of its lines.
-    [MethodLogsGet]: ({ after }) => {
-      const reset = after > stubLog.length
-      return { lines: stubLog.slice(reset || after === 0 ? 0 : after), next: stubLog.length, reset }
-    },
     [MethodKillSwitchState]: () => ({ ...block }),
     [MethodUpdatesState]: () => ({ ...updates }),
     [MethodUpdatesCheck]: () => {
@@ -1589,6 +1045,7 @@ export function createStubCore(): CoreClient {
     },
     // A new core comes up without a connection, as the real one does.
     async elevate() {
+      measurements.stop()
       setStatus({ state: 'starting', elevated: true })
       requestId = 0
       lastStart = 0
@@ -1600,7 +1057,7 @@ export function createStubCore(): CoreClient {
       }, 0)
     },
     async restart() {
-      latencyRun++
+      measurements.stop()
       setStatus({ state: 'starting', elevated: false })
       requestId = 0
       lastStart = 0

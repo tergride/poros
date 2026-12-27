@@ -1,6 +1,5 @@
 import { endpointTypes } from '@/lib/profileForm'
 
-import type { CoreError } from './core'
 import type { Endpoint, EndpointEntry, EndpointExport, EndpointFile, EndpointMove, EndpointText } from './core-types'
 import {
   ReasonEndpointNameTaken,
@@ -21,16 +20,13 @@ import {
 } from './core-types'
 import type { Profile } from './profile-types'
 import { checkRules } from './stubPresets'
+import { failed } from './stubRpc'
 
 // The endpoints of the stub core as core/engine/endpoints.go keeps them: the list in the user's order, the data for
 // signing in a file leaves out, and the files themselves.
 
 const signInOrder = [SignInUsername, SignInPassword, SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInWrapKey, SignInOTP, SignInPrivateKey, SignInPreSharedKey]
 const btlsSuites = ['DHE-BIGN-WITH-BELT-DWP-HBELT', 'DHT-BIGN-WITH-BELT-DWP-HBELT', 'DHE-BIGN-WITH-BELT-CTR-MAC-HBELT', 'DHT-BIGN-WITH-BELT-CTR-MAC-HBELT']
-
-function failed(reason: string, message: string): CoreError {
-  return { code: 1, message, data: { reason } }
-}
 
 type Part = Record<string, unknown> & { control_wrap?: { type?: string; key?: string } }
 
