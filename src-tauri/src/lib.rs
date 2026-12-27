@@ -347,15 +347,20 @@ async fn core_call(
             "already installing an update",
         ));
     }
+    check_window_method(&method)?;
+    core.call(&method, params.unwrap_or(Value::Null)).await
+}
+
+fn check_window_method(method: &str) -> Result<(), CoreError> {
     if method.starts_with("vpn.browser")
         || matches!(
-            method.as_str(),
+            method,
             "updates.install" | "updates.cancelInstall" | "app.handOver"
         )
     {
         return Err(CoreError::local(-32601, "unknown method"));
     }
-    core.call(&method, params.unwrap_or(Value::Null)).await
+    Ok(())
 }
 
 #[tauri::command]
@@ -837,6 +842,25 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_cannot_call_shell_only_methods() {
+        for method in [
+            "app.handOver",
+            "vpn.browserLogin",
+            "vpn.browserResult",
+            "vpn.browserFuture",
+            "updates.install",
+            "updates.cancelInstall",
+        ] {
+            let error = check_window_method(method).expect_err(method);
+            assert_eq!(error.code, -32601, "{method}");
+            assert!(error.data.is_none());
+        }
+        for method in ["app.info", "connection.state", "killSwitch.state"] {
+            check_window_method(method).expect(method);
+        }
+    }
 
     #[test]
     fn late_state_replies_cannot_undo_newer_events() {

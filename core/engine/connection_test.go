@@ -17,6 +17,7 @@ import (
 	"PorosCore/internal/boxmain"
 	"PorosCore/internal/marker"
 	"PorosCore/internal/xray"
+	"PorosCore/profile"
 )
 
 // The connection tests run real cores on loopback: a server, Poros's mixed inbound on a free port, and a web
@@ -315,6 +316,75 @@ func TestStopCancelsAStart(t *testing.T) {
 	e.conn.lifecycle.Unlock()
 	if running != nil {
 		t.Error("a cancelled start left a connection")
+	}
+}
+
+func TestStopCancelsProtectedServerSwitch(t *testing.T) {
+	g := &fakeGuard{}
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	settings, err := k.Settings()
+	if err != nil || settings.Tun || settings.SystemProxy || settings.AllowLAN {
+		t.Fatalf("expected a local proxy only: %v", err)
+	}
+	if _, err := k.StartConnection(); err != nil {
+		t.Fatal(err)
+	}
+	if a := waitState(t, k.states); a.State != ConnectionRunning || a.ServerID != settings.Server || a.Error != "" {
+		t.Fatalf("first server: %+v", a)
+	}
+	if state := k.KillSwitchState(); state != (KillSwitchState{On: true}) {
+		t.Fatalf("first server is not protected: %+v", state)
+	}
+
+	// Explicit F5 sign-in pauses the switch before the second server is contacted.
+	link := profile.PorosLink(profile.Profile{Type: profile.TypeOpenConnect, Name: "B", Server: "127.0.0.1", ServerPort: 443,
+		OpenConnect: &profile.OpenConnect{Flavor: "f5", SAML: true}})
+	added, err := k.AddServers(AddServers{NewGroup: "Mine", Text: link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Server = added.IDs[0]
+	if _, err := k.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.StartConnection(); err != nil {
+		t.Fatal(err)
+	}
+	login := waitBrowserLogin(t, k.states)
+	if _, err := k.claimBrowserLogin(ByID{ID: login.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if state := k.KillSwitchState(); state != (KillSwitchState{On: true}) || len(k.blocks) != 1 {
+		t.Fatalf("protection changed during the switch: %+v", state)
+	}
+	if _, err := k.StopConnection(); err != nil {
+		t.Fatal(err)
+	}
+	late := browserResult{ID: login.ID, Status: "ok", MRHSession: "test-session", F5ST: "test-token"}
+	if _, err := k.finishBrowserLogin(late); reason(err) != ReasonInvalidValue {
+		t.Fatalf("late sign-in after Stop: %v", err)
+	}
+	for _, want := range []string{ConnectionStarting, ConnectionStopping, ConnectionIdle} {
+		select {
+		case state := <-k.states:
+			if state.State != want || state.Error != "" || state.ServerID != "" || (state.Login != nil) != (want == ConnectionStarting) {
+				t.Fatalf("want %s, got %+v", want, state)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("missing %s event", want)
+		}
+	}
+	if state := k.ConnectionState(); state.State != ConnectionIdle || len(k.states) != 0 {
+		t.Fatalf("connection changed after Stop: %+v", state)
+	}
+	if saved, err := k.Settings(); err != nil || saved.Server != settings.Server || saved.KillSwitch != KillSwitchConnected {
+		t.Fatalf("Stop changed the server or protection mode: %q, %q, %v", saved.Server, saved.KillSwitch, err)
+	}
+	if state := k.KillSwitchState(); state != (KillSwitchState{}) || len(k.blocks) != 2 || g.on() || refusing(k.Engine) {
+		t.Fatalf("Stop left protection active: %+v", state)
+	}
+	if !portFree(net.JoinHostPort("127.0.0.1", strconv.Itoa(int(k.mixedPort)))) || marker.Taken(marker.Port(k.mixedPort)) {
+		t.Fatal("Stop did not release the local proxy port")
 	}
 }
 

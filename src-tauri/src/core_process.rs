@@ -1149,6 +1149,34 @@ mod tests {
         (core, events)
     }
 
+    fn assert_idle_connection(state: &Value) {
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["serverId"], "");
+        assert_eq!(state["tun"], Value::Bool(false));
+        assert_eq!(state["systemProxy"], Value::Bool(false));
+        assert_eq!(state["since"].as_u64(), Some(0));
+        assert_eq!(state["error"], "");
+    }
+
+    async fn assert_idle_state(core: &Core) {
+        let connection = core
+            .call("connection.state", Value::Null)
+            .await
+            .expect("connection.state");
+        assert_idle_connection(&connection);
+        let protection = core
+            .call("killSwitch.state", Value::Null)
+            .await
+            .expect("killSwitch.state");
+        assert_eq!(protection["on"], Value::Bool(false));
+        assert_eq!(protection["full"], Value::Bool(false));
+        assert!(matches!(
+            protection.get("activating"),
+            None | Some(Value::Bool(false))
+        ));
+        assert_eq!(protection["error"], "");
+    }
+
     /// Talks to a real core. Set POROS_TEST_CORE to the built PorosCore.exe to run it.
     #[tokio::test(flavor = "multi_thread")]
     async fn calls_the_core_and_receives_its_events() {
@@ -1161,16 +1189,39 @@ mod tests {
 
         let info = core.call("app.info", Value::Null).await.expect("app.info");
         assert_eq!(info["elevated"], Value::Bool(core.status().elevated));
-        assert!(
-            info["singBox"].as_str().is_some_and(|v| !v.is_empty()),
-            "{info}"
-        );
+        assert!(info["dataDir"].as_str().map(Path::new) == Some(data_dir.as_path()));
+        assert!(info["singBox"].as_str().is_some_and(|v| !v.is_empty()));
+        assert!(info["xray"].as_str().is_some_and(|v| !v.is_empty()));
+        assert!(info["tunSupported"].is_boolean());
+        assert!(info["systemProxySupported"].is_boolean());
+        assert!(info["networkHelper"].is_string());
+
+        assert_idle_state(&core).await;
+        let stopped = core
+            .call("connection.stop", Value::Null)
+            .await
+            .expect("connection.stop");
+        assert_idle_connection(&stopped);
+        let (method, params) = tokio::time::timeout(CALL_TIMEOUT, events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(method, "connection.changed");
+        assert_idle_connection(&params);
+        assert_idle_state(&core).await;
 
         let error = core
             .call("no.such.method", Value::Null)
             .await
             .expect_err("unknown method");
         assert_eq!(error.code, -32601);
+
+        let invalid = core
+            .call("network.helper", serde_json::json!({"action": "invalid"}))
+            .await
+            .expect_err("invalid network action");
+        assert_eq!(invalid.code, 1);
+        assert_eq!(invalid.data.unwrap()["reason"], "invalid_value");
 
         let mut settings = core
             .call("settings.get", Value::Null)

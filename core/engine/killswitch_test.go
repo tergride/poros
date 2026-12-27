@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -345,6 +346,32 @@ func TestKillSwitchRefusesTheServerAfterALostConnection(t *testing.T) {
 	}
 	if _, err := fetchThrough(k.Engine, direct); err == nil {
 		t.Error("the local proxy still answers after Stop")
+	}
+}
+
+func TestReconnectReportsBothServerAndProtectionFailures(t *testing.T) {
+	k := openKillSwitchTest(t, &fakeGuard{}, tempDir(t), KillSwitchConnected)
+	k.StartConnection()
+	if state := waitState(t, k.states); state.State != ConnectionRunning || !k.KillSwitchState().On {
+		t.Fatalf("expected a protected connection: %+v", state)
+	}
+
+	// The selected server disappears and another listener owns the new refusal port.
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	setSettings(t, k.Engine, func(s *Settings) {
+		s.Server = ""
+		s.ProxyPort = busy.Addr().(*net.TCPAddr).Port
+	})
+	k.StartConnection()
+	if state := waitState(t, k.states); state.State != ConnectionIdle || state.Error != ReasonNoServer {
+		t.Fatalf("lost the original connection error: %+v", state)
+	}
+	if block := k.KillSwitchState(); block.Error != ReasonKillSwitchFailed || block.On || block.Full || refusing(k.Engine) {
+		t.Fatalf("failed refusal reported as protected or without its own error: %+v", block)
 	}
 }
 

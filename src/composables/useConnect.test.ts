@@ -5,13 +5,18 @@ import { nextTick } from 'vue'
 import { CodeElevationCancelled, type CoreError } from '@/platform'
 import {
   ConnectionIdle,
+  ConnectionRunning,
   ConnectionStarting,
+  ConnectionStopping,
   KillSwitchConnected,
   KillSwitchOff,
   MethodConnectionStart,
+  MethodConnectionStop,
+  MethodSettingsSet,
   MethodSubscriptionsAdd,
   ReasonNeedsElevation,
   ReasonTunUnavailable,
+  type Settings,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -240,6 +245,32 @@ describe('restoring the last session', () => {
     await connect.autoStart()
     expect(core.status.elevated).toBe(false)
     expect(core.connection.state).toBe(ConnectionIdle)
+  })
+
+  it('respects Stop when a server change is saved before the connection event arrives', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const connect = useConnect()
+    core.settings = { ...core.settings!, server: 'a', tun: false, systemProxy: true }
+    core.connection = { ...core.connection, state: ConnectionRunning, serverId: 'a', systemProxy: true }
+    let release!: (settings: Settings) => void
+    const pending = new Promise<Settings>((resolve) => (release = resolve))
+    const call = vi.spyOn(core.core(), 'call')
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ ...core.connection, state: ConnectionStopping })
+    try {
+      const choosing = connect.chooseServer('b')
+      expect(call).toHaveBeenCalledWith(MethodSettingsSet, { server: 'b' })
+      await connect.stop()
+      expect(call).toHaveBeenCalledWith(MethodConnectionStop)
+      release({ ...core.settings, server: 'b' })
+      await choosing
+      expect(core.settings.server).toBe('b')
+      expect(connect.picking).toBe('')
+      expect(call).not.toHaveBeenCalledWith(MethodConnectionStart)
+    } finally {
+      call.mockRestore()
+    }
   })
 
   it('restarts an unfinished connection for a different server, preset or TUN mode', async () => {
