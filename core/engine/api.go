@@ -1339,6 +1339,8 @@ const (
 type BackupParts struct {
 	Parts    []string `json:"parts"`
 	Password string   `json:"password,omitempty"`
+	// Refuse a plaintext export that gained secrets since the last preview.
+	RequireNoSecrets bool `json:"requireNoSecrets,omitempty"`
 }
 
 // BackupFile is a backup to save: its JSON and a name for the file.
@@ -1557,6 +1559,8 @@ const (
 	MethodQREncode = "qr.encode"
 	MethodQRScan   = "qr.scan"
 	MethodQRRead   = "qr.read"
+	// MethodBackupSensitiveParts lists sections that need a plaintext warning, without returning their contents.
+	MethodBackupSensitiveParts = "backup.sensitiveParts"
 	// MethodBackupCreate gives a backup of the parts asked for; MethodBackupInspect tells what a backup holds, and
 	// MethodBackupRestore checks it whole, stops the connection and puts its parts in place, each whole.
 	MethodBackupCreate  = "backup.create"
@@ -1724,6 +1728,8 @@ const (
 	// ReasonInvalidBackup is a file that is no backup of Poros, or one with a part that cannot be taken; the message
 	// says what.
 	ReasonInvalidBackup = "invalid_backup"
+	// ReasonBackupChanged means a plaintext export now needs a warning.
+	ReasonBackupChanged = "backup_changed"
 	// ReasonBackupPassword is a backup sealed with a password, asked for without one; ReasonBackupPasswordWrong one
 	// that the password does not open.
 	ReasonBackupPassword      = "backup_password"

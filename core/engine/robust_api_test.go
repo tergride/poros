@@ -381,15 +381,16 @@ func contractMethods() map[string]contractMethod {
 		MethodOTPMove: {params: OTPMove{}, base: func(f *contractFuzz) any {
 			return OTPMove{ID: f.pickID(f.pool.otp), Offset: []int{-1, 1}[f.r.IntN(2)]}
 		}},
-		MethodOTPCode:       {params: ByID{}, base: byID(codes)},
-		MethodOTPLink:       {params: ByID{}, base: byID(codes)},
-		MethodQREncode:      {params: QRText{}, base: func(f *contractFuzz) any { return QRText{Text: f.pool.deepLink} }},
-		MethodQRScan:        {skip: "it takes a snapshot of the user's screens"},
-		MethodCleanupScan:   {skip: "it looks through Windows outside the data folder"},
-		MethodCleanupRun:    {skip: "it removes what Poros left in Windows, the user's Poros too"},
-		MethodQRRead:        {params: QRImage{}, base: func(*contractFuzz) any { return QRImage{Image: blankPNG()} }},
-		MethodBackupCreate:  {params: BackupParts{}, base: func(f *contractFuzz) any { return BackupParts{Parts: f.parts()} }},
-		MethodBackupInspect: {params: BackupText{}, base: backupText},
+		MethodOTPCode:              {params: ByID{}, base: byID(codes)},
+		MethodOTPLink:              {params: ByID{}, base: byID(codes)},
+		MethodQREncode:             {params: QRText{}, base: func(f *contractFuzz) any { return QRText{Text: f.pool.deepLink} }},
+		MethodQRScan:               {skip: "it takes a snapshot of the user's screens"},
+		MethodCleanupScan:          {skip: "it looks through Windows outside the data folder"},
+		MethodCleanupRun:           {skip: "it removes what Poros left in Windows, the user's Poros too"},
+		MethodQRRead:               {params: QRImage{}, base: func(*contractFuzz) any { return QRImage{Image: blankPNG()} }},
+		MethodBackupSensitiveParts: none,
+		MethodBackupCreate:         {params: BackupParts{}, base: func(f *contractFuzz) any { return BackupParts{Parts: f.parts()} }},
+		MethodBackupInspect:        {params: BackupText{}, base: backupText},
 		MethodBackupRestore: {params: BackupRestore{}, sanitize: sanitizeRestore, base: func(f *contractFuzz) any {
 			return BackupRestore{Text: f.pool.backup, Parts: f.parts()}
 		}},

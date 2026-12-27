@@ -21,6 +21,8 @@ import {
   LinkPreset,
   LinkServer,
   LinkSubscription,
+  MethodBackupCreate,
+  MethodBackupSensitiveParts,
   MethodConnectionStart,
   MethodConnectionState,
   MethodConnectionStop,
@@ -69,6 +71,7 @@ import {
   MethodUpdatesState,
   MethodWARPRegister,
   ReasonAdvancedOnly,
+  ReasonBackupChanged,
   ReasonCheckOff,
   ReasonDuplicate,
   ReasonEndpointNameTaken,
@@ -273,6 +276,21 @@ ${vless('se.example.com', 'Sweden')}` })
     expect((await core.call(MethodUpdatesCheck)).state).toBe(UpdateChecking)
     await new Promise((resolve) => setTimeout(resolve, 80))
     expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ state: UpdateReady, version: '0.1.1' }))
+  })
+
+  it('rejects a stale plaintext backup preview only for parts that now contain secrets', async () => {
+    const core = createStubCore()
+    expect(await core.call(MethodBackupSensitiveParts)).toEqual([])
+    await core.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' })
+    expect(await core.call(MethodBackupSensitiveParts)).toEqual(['profiles'])
+    const create = (parts: string[], password?: string) =>
+      core.call(MethodBackupCreate, { parts, requireNoSecrets: true, ...(password ? { password } : {}) })
+    expect(await reasonOf(create(['profiles']))).toBe(ReasonBackupChanged)
+    await expect(create(['settings'])).resolves.toHaveProperty('text')
+    await expect(create(['profiles'], 'test')).resolves.toHaveProperty('text')
+    await core.call(MethodSettingsSet, { latencyUrl: 'https://test:pw@example.org/' })
+    expect(await core.call(MethodBackupSensitiveParts)).toEqual(['profiles', 'settings'])
+    expect(await reasonOf(create(['settings']))).toBe(ReasonBackupChanged)
   })
 
   it('keeps the kill switch block as the engine does', async () => {

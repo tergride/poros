@@ -9,9 +9,9 @@ import RestoreDialog from '@/components/settings/RestoreDialog.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Banner, Button, Switch } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
+import { useBackupExport } from '@/composables/useBackupExport'
 import { reasonOf, useFailure } from '@/composables/useReason'
 import { useSettingsPage } from '@/composables/useSettingsBlock'
-import { backupHasSecrets } from '@/lib/backup'
 import { appControls } from '@/platform'
 import {
   type BackupInfo,
@@ -19,7 +19,6 @@ import {
   BackupProfiles,
   BackupRouting,
   BackupSettings,
-  MethodBackupCreate,
   MethodBackupInspect,
   ReasonBackupPassword,
 } from '@/platform/core-types'
@@ -39,9 +38,7 @@ const parts = [BackupProfiles, BackupRouting, BackupSettings, BackupOTP]
 const chosen = ref<string[]>([...parts])
 const toggle = (part: string, on: boolean) => (chosen.value = on ? [...chosen.value, part] : chosen.value.filter((p) => p !== part))
 
-const secret = computed(() =>
-  backupHasSecrets(advanced ? chosen.value : parts, { settings: core.settings, groups: core.groups, endpoints: core.endpoints, otp: core.otp }),
-)
+const { secret, create: createBackup } = useBackupExport(() => advanced ? chosen.value : parts)
 const encrypt = ref(false)
 const password = ref('')
 const repeat = ref('')
@@ -50,8 +47,7 @@ const ready = computed(() => !sealed.value || (password.value !== '' && password
 
 async function create(): Promise<void> {
   await attempt(async () => {
-    const chosenParts = advanced ? chosen.value : parts
-    const file = await core.core().call(MethodBackupCreate, sealed.value ? { parts: chosenParts, password: password.value } : { parts: chosenParts })
+    const file = await createBackup(sealed.value ? password.value : undefined)
     const path = await appControls.saveFile(file.name, t('settings.backup.kind'), file.text)
     if (!path) return
     ui.notice = { tone: 'info', text: t('settings.backup.saved', { path }) }

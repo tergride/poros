@@ -250,21 +250,22 @@ func (e *Engine) diagnosticsHandlers() map[string]jsonrpc.Handler {
 
 func (e *Engine) dataHandlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
-		MethodOTPList:       noParams(e.OTPCodes),
-		MethodOTPGet:        withParams(func(p ByID) (OTPEntry, error) { return e.OTPEntry(p.ID) }),
-		MethodOTPParse:      withParams(e.ParseOTP),
-		MethodOTPImport:     withParams(e.ImportOTP),
-		MethodOTPSave:       withParams(e.SaveOTP),
-		MethodOTPRemove:     withParams(func(p ByID) (any, error) { return nil, e.RemoveOTP(p.ID) }),
-		MethodOTPMove:       withParams(func(p OTPMove) (any, error) { return nil, e.MoveOTP(p) }),
-		MethodOTPCode:       withParams(func(p ByID) (OTPCode, error) { return e.OTPCodeNow(p.ID) }),
-		MethodOTPLink:       withParams(func(p ByID) (OTPLink, error) { return e.OTPLink(p.ID) }),
-		MethodQREncode:      withParams(e.EncodeQR),
-		MethodQRScan:        noParams(e.ScanQR),
-		MethodQRRead:        withParams(e.ReadQR),
-		MethodBackupCreate:  withParams(e.CreateBackup),
-		MethodBackupInspect: withParams(e.InspectBackup),
-		MethodBackupRestore: withParams(e.RestoreBackup),
+		MethodOTPList:              noParams(e.OTPCodes),
+		MethodOTPGet:               withParams(func(p ByID) (OTPEntry, error) { return e.OTPEntry(p.ID) }),
+		MethodOTPParse:             withParams(e.ParseOTP),
+		MethodOTPImport:            withParams(e.ImportOTP),
+		MethodOTPSave:              withParams(e.SaveOTP),
+		MethodOTPRemove:            withParams(func(p ByID) (any, error) { return nil, e.RemoveOTP(p.ID) }),
+		MethodOTPMove:              withParams(func(p OTPMove) (any, error) { return nil, e.MoveOTP(p) }),
+		MethodOTPCode:              withParams(func(p ByID) (OTPCode, error) { return e.OTPCodeNow(p.ID) }),
+		MethodOTPLink:              withParams(func(p ByID) (OTPLink, error) { return e.OTPLink(p.ID) }),
+		MethodQREncode:             withParams(e.EncodeQR),
+		MethodQRScan:               noParams(e.ScanQR),
+		MethodQRRead:               withParams(e.ReadQR),
+		MethodBackupSensitiveParts: noParams(e.BackupSensitiveParts),
+		MethodBackupCreate:         withParams(e.CreateBackup),
+		MethodBackupInspect:        withParams(e.InspectBackup),
+		MethodBackupRestore:        withParams(e.RestoreBackup),
 	}
 }
 

@@ -1461,6 +1461,7 @@
     "scan_unsupported": "Poros cannot take a snapshot of the screen on this system yet",
     "scan_failed": "Windows refused a snapshot of the screen",
     "bad_picture": "the picture is no PNG, JPEG or GIF, is damaged or too large",
+    "backup_changed": "the selected data now includes secrets. Review the backup options before saving",
     "invalid_backup": "this is no backup of Poros, or it has an error",
     "backup_password": "the backup is encrypted: enter its password",
     "backup_password_wrong": "the password does not open the backup"

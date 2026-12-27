@@ -117,6 +117,9 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 	if err != nil {
 		return BackupFile{}, err
 	}
+	if p.RequireNoSecrets && p.Password == "" && len(file.sensitiveParts()) != 0 {
+		return BackupFile{}, jsonrpc.Failed(ReasonBackupChanged, "the selected backup parts now contain sensitive data")
+	}
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err == nil && p.Password != "" {
 		data, err = sealBackup(file, p.Password)

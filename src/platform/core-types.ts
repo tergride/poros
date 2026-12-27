@@ -1964,6 +1964,10 @@ export const BackupOTP = "otp";
 export interface BackupParts {
   parts: string[];
   password?: string;
+  /**
+   * Refuse a plaintext export that gained secrets since the last preview.
+   */
+  requireNoSecrets?: boolean;
 }
 /**
  * BackupFile is a backup to save: its JSON and a name for the file.
@@ -2404,6 +2408,10 @@ export const MethodQRScan = "qr.scan";
  */
 export const MethodQRRead = "qr.read";
 /**
+ * MethodBackupSensitiveParts lists sections that need a plaintext warning, without returning their contents.
+ */
+export const MethodBackupSensitiveParts = "backup.sensitiveParts";
+/**
  * MethodBackupCreate gives a backup of the parts asked for; MethodBackupInspect tells what a backup holds, and
  * MethodBackupRestore checks it whole, stops the connection and puts its parts in place, each whole.
  */
@@ -2787,6 +2795,10 @@ export const ReasonBadPicture = "bad_picture";
  * says what.
  */
 export const ReasonInvalidBackup = "invalid_backup";
+/**
+ * ReasonBackupChanged means a plaintext export now needs a warning.
+ */
+export const ReasonBackupChanged = "backup_changed";
 /**
  * ReasonBackupPassword is a backup sealed with a password, asked for without one; ReasonBackupPasswordWrong one
  * that the password does not open.

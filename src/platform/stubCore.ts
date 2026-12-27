@@ -28,6 +28,7 @@ import {
   CleanupShortcuts,
   CleanupSystemProxy,
   ReasonBackupPassword,
+  ReasonBackupChanged,
   ReasonBackupPasswordWrong,
   ReasonInvalidBackup,
   ActionDirect,
@@ -67,6 +68,7 @@ import {
   MethodAppAcknowledgeKillSwitch,
   MethodNetworkHelper,
   MethodBackupCreate,
+  MethodBackupSensitiveParts,
   MethodBackupInspect,
   MethodBackupRestore,
   MethodCleanupRun,
@@ -759,6 +761,24 @@ export function createStubCore(): CoreClient {
     handlers.get(event)?.forEach((handler) => handler(params as never))
   const otp = createStubOtp((codes) => emit(EventOTPChanged, codes), () => String(nextId++))
   const endpoints = createStubEndpoints((list) => emit(EventEndpointsChanged, list), () => String(nextId++))
+  const sensitiveParts = () => {
+    const parts: string[] = []
+    if (servers.length || groups.some((group) => group.url)) parts.push('profiles')
+    if (endpoints.all().length) parts.push('routing')
+    const credentials = [settings.latencyUrl, settings.speedTestUrl].some((link) => {
+      try {
+        const url = new URL(link)
+        return !!(url.username || url.password)
+      } catch {
+        return false
+      }
+    })
+    if (credentials || settings.dnsObject || settings.proxyPassword || settings.warpWireGuard.privateKey || settings.warpMasque.privateKey) {
+      parts.push('settings')
+    }
+    if (otp.all().length) parts.push('otp')
+    return parts
+  }
   // As core/engine/groups.go: subscriptions first, each kind in the order it was added; each counts its servers.
   const groupList = (): Group[] =>
     [...groups]
@@ -1419,9 +1439,11 @@ export function createStubCore(): CoreClient {
     [MethodQREncode]: ({ text }) => stubQrEncode(text),
     [MethodQRScan]: () => stubQrScan(),
     [MethodQRRead]: ({ image }) => stubQrRead(image),
-    [MethodBackupCreate]: ({ parts, password }) => {
+    [MethodBackupSensitiveParts]: sensitiveParts,
+    [MethodBackupCreate]: ({ parts, password, requireNoSecrets }) => {
       if (parts.length === 0) throw failed(ReasonInvalidBackup, 'a backup needs a part')
       const has = (part: string) => parts.includes(part)
+      if (requireNoSecrets && !password && sensitiveParts().some(has)) throw failed(ReasonBackupChanged, 'the backup now contains secrets')
       const file: StubBackup = {
         kind: 'poros-backup',
         v: 1,

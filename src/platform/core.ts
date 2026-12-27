@@ -104,6 +104,7 @@ import {
   MethodAppAcknowledgeKillSwitch,
   MethodNetworkHelper,
   MethodBackupCreate,
+  MethodBackupSensitiveParts,
   MethodBackupInspect,
   MethodBackupRestore,
   MethodCleanupRun,
@@ -264,6 +265,7 @@ export interface CoreMethods {
   [MethodQRScan]: { params: undefined; result: QRScan }
   [MethodQRRead]: { params: QRImage; result: QRScan }
   [MethodBackupCreate]: { params: BackupParts; result: BackupFile }
+  [MethodBackupSensitiveParts]: { params: undefined; result: string[] }
   [MethodBackupInspect]: { params: BackupText; result: BackupInfo }
   [MethodBackupRestore]: { params: BackupRestore; result: BackupInfo }
   [MethodEndpointsList]: { params: undefined; result: Endpoint[] }
