@@ -148,6 +148,8 @@ Use Protection to open Android VPN settings and check always-on VPN and system l
 
 Compatible sing-box profiles can connect over VLESS, VMess, Trojan, AnyTLS, Hysteria, Hysteria 2, and TUIC with TLS verification enabled. VLESS also supports REALITY through sing-box. Both Hysteria versions require a single port. Realm is unavailable. Shadowsocks supports AEAD and 2022 without plugins or ShadowTLS. TCP latency tests skip UDP-only transports. You can keep other profiles for transfer.
 
+WireGuard imports each peer as a separate server. Choose a peer in the server list. Poros uses the selected routing preset and app list. Importing `AllowedIPs` does not change phone routes.
+
 Automated fixtures are restricted to Poros. Poros checks example.com over the VPN when connecting and once a minute while connected. The on-demand IP and DNS check uses ipinfo.io. A successful response does not rule out leaks.
 
 After `npm ci`, set `JAVA_HOME` to JDK 21, `ANDROID_HOME` to an SDK with platform 37.0 and Build Tools 37.0.0, and `NDK_HOME` to NDK 28.2.13676358. Use PowerShell 7 with Go, Cargo, Node.js and the JDK on PATH.

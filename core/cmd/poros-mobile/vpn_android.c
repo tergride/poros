@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <net/if.h>
 #include "_cgo_export.h"
 
 // sing-box can invoke either callback from a Go worker without a JNI frame.
@@ -61,6 +62,14 @@ Java_dev_tergride_poros_mobile_NativeCore_startVpn(JNIEnv *env, jobject self, jo
     (*env)->ReleaseStringUTFChars(env, fixture, data);
     if (!ok && ref) vpn_release(env, ref);
     return ok;
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tergride_poros_mobile_NativeCore_networkChanged(JNIEnv *env, jobject self, jstring name, jint mtu) {
+    const char *value = (*env)->GetStringUTFChars(env, name, NULL);
+    if (!value) return;
+    poros_vpn_network((char *)value, value[0] ? (int)if_nametoindex(value) : 0, mtu);
+    (*env)->ReleaseStringUTFChars(env, name, value);
 }
 
 JNIEXPORT void JNICALL

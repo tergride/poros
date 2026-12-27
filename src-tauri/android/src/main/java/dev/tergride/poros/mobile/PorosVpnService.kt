@@ -159,6 +159,7 @@ class PorosVpnService : VpnService() {
     private fun startMonitor() {
         try {
             monitor = TunnelMonitor(getSystemService(ConnectivityManager::class.java), session, remote,
+                { name, mtu -> client?.run({ NativeCore.networkChanged(name, mtu); "{}" }, {}) },
                 { canceled -> TunnelCheck.verify(this, remote, canceled) }, ::refreshNotification)
             monitor?.start()
         } catch (_: RuntimeException) {

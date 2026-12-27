@@ -2,6 +2,8 @@ package mobile
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -13,6 +15,58 @@ import (
 	"PorosCore/engine"
 	"PorosCore/internal/qr"
 )
+
+func TestMobileWireGuardPeers(t *testing.T) {
+	var host Host
+	defer host.Close()
+	if _, err := host.Info(t.TempDir(), new(testKeys)); err != nil {
+		t.Fatal(err)
+	}
+	e := host.core
+	key := func() *ecdh.PrivateKey {
+		k, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	encode := base64.StdEncoding.EncodeToString
+	private := encode(key().Bytes())
+	text := "[Interface]\nPrivateKey = " + private + "\nAddress = 10.77.0.2/32,fd77::2/128\n"
+	for _, host := range []string{"192.0.2.14", "192.0.2.15"} {
+		text += "[Peer]\nPublicKey = " + encode(key().PublicKey().Bytes()) + "\nEndpoint = " + host + ":51820\nAllowedIPs = 0.0.0.0/0,::/0\n"
+	}
+	preview, err := e.PreviewMobile(t.Context(), "text", text, "VPN", "", "")
+	if err != nil || preview.Count != 2 || preview.Unsupported != 0 || preview.Confirm(preview.Token, false) != nil {
+		t.Fatal("cannot import both WireGuard peers")
+	}
+	lib, err := e.MobileLibrary()
+	if err != nil || len(lib.Servers) != 2 {
+		t.Fatal("missing peer in the library")
+	}
+	raw, _ := json.Marshal(lib)
+	if strings.Contains(string(raw), private) {
+		t.Fatal("private key visible in the library")
+	}
+	hosts := make(map[string]bool)
+	for _, row := range lib.Servers {
+		if !row.Supported || row.TCPLatency || e.ChooseMobile(row.ID, "") != nil {
+			t.Fatal("invalid WireGuard selection")
+		}
+		selected, _, err := e.MobileConnection()
+		if err != nil || selected.WireGuard == nil || selected.WireGuard.PrivateKey != private {
+			t.Fatal("lost WireGuard credentials")
+		}
+		opts, err := host.VPN()
+		if err != nil || len(opts.Endpoints) != 1 || opts.Endpoints[0].Type != "wireguard" {
+			t.Fatal("missing selected WireGuard endpoint")
+		}
+		hosts[selected.Server] = true
+	}
+	if !hosts["192.0.2.14"] || !hosts["192.0.2.15"] {
+		t.Fatal("peer selection was not independent")
+	}
+}
 
 func TestMobileQUICSelectionWithoutTCPProbe(t *testing.T) {
 	var host Host

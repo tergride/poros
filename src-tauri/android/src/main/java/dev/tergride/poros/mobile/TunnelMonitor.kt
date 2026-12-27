@@ -17,10 +17,11 @@ internal class TunnelMonitor(
     private val manager: ConnectivityManager,
     private val session: VpnSession,
     private val remote: Boolean,
+    private val networkChanged: (String, Int) -> Unit,
     private val verify: (() -> Boolean) -> Unit,
     private val refresh: () -> Unit,
 ) : ConnectivityManager.NetworkCallback() {
-    private data class Link(val name: String?, val dns: List<InetAddress>, val addresses: List<InetAddress>)
+    private data class Link(val name: String?, val mtu: Int, val dns: List<InetAddress>, val addresses: List<InetAddress>)
 
     private val links = mutableMapOf<Network, Link>()
     private val handler = Handler(Looper.getMainLooper())
@@ -42,8 +43,11 @@ internal class TunnelMonitor(
 
     override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
         if (!registered) return
-        val link = Link(properties.interfaceName, properties.dnsServers, properties.linkAddresses.map { it.address })
-        if (links.put(network, link) != link) changed()
+        val link = Link(properties.interfaceName, properties.mtu, properties.dnsServers, properties.linkAddresses.map { it.address })
+        if (links[network] == link) return
+        links.remove(network)
+        links[network] = link
+        changed()
     }
 
     override fun onLost(network: Network) {
@@ -52,6 +56,8 @@ internal class TunnelMonitor(
 
     private fun changed() {
         invalidate()
+        val link = links.values.lastOrNull { !it.name.isNullOrEmpty() }
+        networkChanged(link?.name.orEmpty(), link?.mtu ?: 0)
         session.networkChanged(links.isNotEmpty())
         refresh()
         if (links.isNotEmpty()) schedule(300)

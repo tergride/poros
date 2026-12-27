@@ -25,6 +25,7 @@ import (
 var activeVPN *vpnSession
 
 type vpnSession struct {
+	network boxmain.AndroidNetwork
 	mu      sync.RWMutex
 	vm      *C.JavaVM
 	service C.jobject
@@ -74,13 +75,20 @@ func poros_start_vpn(vm *C.JavaVM, service C.jobject, remote C.jboolean, data *C
 		return 0
 	}
 	session := &vpnSession{vm: vm, service: service}
-	session.close, err = boxmain.StartAndroid(opts, session.establish, session.protect)
+	session.close, err = boxmain.StartAndroid(opts, &session.network, session.establish, session.protect)
 	if err != nil {
 		session.invalidate()
 		return 0
 	}
 	activeVPN = session
 	return 1
+}
+
+//export poros_vpn_network
+func poros_vpn_network(name *C.char, index C.int, mtu C.int) {
+	if activeVPN != nil {
+		activeVPN.network.Update(C.GoString(name), int(index), int(mtu))
+	}
 }
 
 //export poros_stop_vpn

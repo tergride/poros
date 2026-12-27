@@ -19,6 +19,8 @@ func MobileSupported(server profile.Profile) bool {
 	}
 	var tls profile.TLS
 	switch server.Type {
+	case profile.TypeWireGuard:
+		return true
 	case profile.TypeVLESS:
 		tls = server.VLESS.TLS
 	case profile.TypeVMess:
@@ -71,7 +73,19 @@ func MobileTCP(server profile.Profile) bool {
 	return false
 }
 
-func pinMobileServer(out option.Outbound, address netip.Addr) error {
+func pinMobileServer(opts option.Options, address netip.Addr) error {
+	if len(opts.Endpoints) == 1 && opts.Endpoints[0].Tag == TagProxy {
+		wg, ok := opts.Endpoints[0].Options.(*option.WireGuardEndpointOptions)
+		if !ok || wg.System || len(wg.Peers) != 1 {
+			return errors.New("unsupported Android endpoint")
+		}
+		wg.Peers[0].Address = address.String()
+		return nil
+	}
+	if len(opts.Outbounds) == 0 {
+		return errors.New("missing Android outbound")
+	}
+	out := opts.Outbounds[0]
 	proxy, ok := out.Options.(option.ServerOptionsWrapper)
 	if !ok || out.Tag != TagProxy {
 		return errors.New("unsupported Android outbound")
@@ -100,7 +114,7 @@ func MobileConnection(server profile.Profile, preset Preset, address netip.Addr)
 		return option.Options{}, err
 	}
 	opts := built.SingBox
-	if err := pinMobileServer(opts.Outbounds[0], address); err != nil {
+	if err := pinMobileServer(opts, address); err != nil {
 		return option.Options{}, err
 	}
 	opts.Log = &option.LogOptions{Disabled: true}
@@ -137,11 +151,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 			if err != nil || test.ID != "" || test.Port != 0 || p.Server != "10.0.2.2" || p.ServerPort < 1024 || !MobileSupported(p) {
 				return option.Options{}, invalid
 			}
-			opts, err := MobileConnection(p, Preset{Name: "Test", DefaultOutbound: OutboundProxy}, netip.MustParseAddr("10.0.2.2"))
-			if err != nil {
-				return option.Options{}, invalid
-			}
-			return isolatedMobileTunnel(opts.Outbounds[0]), nil
+			return mobileTunnel(p, netip.MustParseAddr("10.0.2.2"))
 		}
 		return MobileCheck(test.Port, test.ID)
 	}
@@ -153,14 +163,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 	if err != nil || server.Type != profile.TypeVLESS || !MobileSupported(server) {
 		return option.Options{}, invalid
 	}
-	opts, err := mobileTunnel(server)
-	if err != nil {
-		return option.Options{}, invalid
-	}
-	if err := pinMobileServer(opts.Outbounds[0], ip); err != nil {
-		return option.Options{}, invalid
-	}
-	return opts, nil
+	return mobileTunnel(server, ip)
 }
 
 // MobileCheck deliberately has no mixed listener, direct fallback or external resolver.
@@ -174,25 +177,26 @@ func MobileCheck(port int, id string) (option.Options, error) {
 		Type: profile.TypeVLESS, Server: "10.0.2.2", ServerPort: port,
 		VLESS: &profile.VLESS{UUID: id},
 	}
-	return mobileTunnel(server)
+	return mobileTunnel(server, netip.MustParseAddr(server.Server))
 }
 
-func mobileTunnel(server profile.Profile) (option.Options, error) {
+func mobileTunnel(server profile.Profile, address netip.Addr) (option.Options, error) {
 	if err := validateServer(server, nil); err != nil {
 		return option.Options{}, err
 	}
-	proxy, err := singBoxOutbound(server, TagProxy, Tuning{})
+	proxy, err := singBoxServer(server, TagProxy, Tuning{})
 	if err != nil {
 		return option.Options{}, err
 	}
-	return isolatedMobileTunnel(proxy), nil
-}
-
-func isolatedMobileTunnel(proxy option.Outbound) option.Options {
-	return option.Options{
+	opts := option.Options{
 		Log:       &option.LogOptions{Disabled: true},
 		Inbounds:  mobileInbounds(),
-		Outbounds: []option.Outbound{proxy},
-		Route:     &option.RouteOptions{AutoDetectInterface: true},
+		Outbounds: proxy.outbounds,
+		Endpoints: proxy.endpoints,
+		Route:     &option.RouteOptions{AutoDetectInterface: true, Final: option.OutboundReference{Tag: TagProxy}},
 	}
+	if err := pinMobileServer(opts, address); err != nil {
+		return option.Options{}, errors.New("invalid VPN test input")
+	}
+	return opts, nil
 }

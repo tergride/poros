@@ -87,6 +87,7 @@ func TestMobileProtocols(t *testing.T) {
 		"vless httpupgrade": true, "vless h2": true, "vless quic": false,
 		"vmess ws tls": true, "vmess grpc": true, "trojan verified": true, "trojan grpc": true, "anytls": true,
 		"ss aead": true, "ss 2022 uot": true, "tuic": false, "hysteria2 single": false, "hysteria v1 single": false,
+		"wireguard": false,
 	}
 	address := netip.MustParseAddr("192.0.2.7")
 	for name, link := range links {
@@ -109,15 +110,23 @@ func TestMobileProtocols(t *testing.T) {
 			if MobileTCP(server) != tcp {
 				t.Fatal("incorrect latency capability")
 			}
-			out := opts.Outbounds[0].Options
-			if out.(option.ServerOptionsWrapper).TakeServerOptions().Server != address.String() {
-				t.Fatal("first hop was not pinned")
-			}
-			if tls, ok := out.(option.OutboundTLSOptionsWrapper); ok {
-				settings := tls.TakeOutboundTLSOptions()
-				if settings == nil || settings.Insecure || settings.ServerName == "" ||
-					(name == "trojan verified" && settings.ServerName != "cert.example") {
-					t.Fatal("lost server identity")
+			if server.Type == profile.TypeWireGuard {
+				wg := opts.Endpoints[0].Options.(*option.WireGuardEndpointOptions)
+				if opts.Route.Final.Tag != opts.Endpoints[0].Tag || wg.System || len(wg.Peers) != 1 ||
+					wg.Peers[0].Address != address.String() || wg.Peers[0].Port != 51820 || wg.Peers[0].AllowedIPs != nil {
+					t.Fatal("unexpected WireGuard endpoint or routing")
+				}
+			} else {
+				out := opts.Outbounds[0].Options
+				if out.(option.ServerOptionsWrapper).TakeServerOptions().Server != address.String() {
+					t.Fatal("first hop was not pinned")
+				}
+				if tls, ok := out.(option.OutboundTLSOptionsWrapper); ok {
+					settings := tls.TakeOutboundTLSOptions()
+					if settings == nil || settings.Insecure || settings.ServerName == "" ||
+						(name == "trojan verified" && settings.ServerName != "cert.example") {
+						t.Fatal("lost server identity")
+					}
 				}
 			}
 			data, err := (Configs{SingBox: opts}).SingBoxJSON()
@@ -132,6 +141,12 @@ func TestMobileProtocols(t *testing.T) {
 }
 
 func TestMobileLocalFixture(t *testing.T) {
+	link := strings.Replace(sampleLinks(t)["wireguard"], "wg.example.com", "10.0.2.2", 1)
+	fixture, _ := json.Marshal(map[string]string{"local": link})
+	opts, err := MobileFixture(string(fixture), false)
+	if err != nil || len(opts.Endpoints) != 1 || opts.Route.Final.Tag != TagProxy || len(opts.Outbounds) != 0 || opts.DNS != nil {
+		t.Fatal("WireGuard check must route only to the loopback peer")
+	}
 	for _, test := range []struct {
 		host  string
 		valid bool

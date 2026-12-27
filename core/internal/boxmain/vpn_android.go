@@ -16,6 +16,7 @@ import (
 // monitor. Outbound sockets must be protected before they connect.
 type androidVPN struct {
 	adapter.PlatformInterface
+	network   *AndroidNetwork
 	establish func(netip.Prefix, netip.Prefix, uint32) int
 	protect   func(int) bool
 }
@@ -28,8 +29,8 @@ func (*androidVPN) UsePlatformAutoRedirect() bool                          { ret
 func (*androidVPN) ProcessPlatformOptions(option.TunPlatformOptions) error { return nil }
 func (*androidVPN) UsePlatformAutoDetectInterfaceControl() bool            { return true }
 func (*androidVPN) UsePlatformDefaultInterfaceMonitor() bool               { return true }
-func (*androidVPN) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
-	return nil
+func (p *androidVPN) CreateDefaultInterfaceMonitor(logger.Logger) tun.DefaultInterfaceMonitor {
+	return p.network
 }
 func (*androidVPN) UsePlatformNetworkInterfaces() bool     { return false }
 func (*androidVPN) UsePlatformConnectionOwnerFinder() bool { return false }
@@ -71,8 +72,8 @@ func (p *androidVPN) OpenInterface(opts *tun.Options, _ option.TunPlatformOption
 	return dev, nil
 }
 
-func StartAndroid(opts option.Options, establish func(netip.Prefix, netip.Prefix, uint32) int, protect func(int) bool) (func() error, error) {
-	ctx := service.ContextWith[adapter.PlatformInterface](newBoxContext(), &androidVPN{establish: establish, protect: protect})
+func StartAndroid(opts option.Options, network *AndroidNetwork, establish func(netip.Prefix, netip.Prefix, uint32) int, protect func(int) bool) (func() error, error) {
+	ctx := service.ContextWith[adapter.PlatformInterface](newBoxContext(), &androidVPN{network: network, establish: establish, protect: protect})
 	instance, cancel, err := create(ctx, &opts, nil)
 	if err != nil {
 		return nil, err
