@@ -68,16 +68,8 @@ func (e *Engine) prepareConnection(ctx context.Context) (*connectionPlan, error)
 	if err != nil {
 		return nil, err
 	}
-	if settings.Tun && !windowsTun {
-		if problems := tunPreflight(settings); problems != "" {
-			return nil, failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
-		}
-		if (settings.KillSwitch != KillSwitchOff && !e.helperGuard()) || network.Status() != "ready" || netmon.DefaultInterface() == nil {
-			return nil, failure(ReasonTunUnavailable, "TUN requires a compatible mode, an installed helper and an active network")
-		}
-	}
-	if settings.SystemProxy && !e.sysProxy.Supported() {
-		return nil, failure(ReasonSystemProxyUnavailable, "the system proxy is not available in this session")
+	if err := e.checkPlatform(settings); err != nil {
+		return nil, err
 	}
 	if settings.Tun && settings.KillSwitch == KillSwitchConnected && (elevated() || e.helperGuard()) && !e.mayNeedBrowserLogin() {
 		if err = e.checkStartIntent(ctx); err != nil {
@@ -87,22 +79,40 @@ func (e *Engine) prepareConnection(ctx context.Context) (*connectionPlan, error)
 			return nil, err
 		}
 	}
-	if settings.Server == "" {
-		return nil, failure(ReasonNoServer, "no server is chosen")
-	}
 	plan, err := e.readConnectionPlan(ctx, settings)
 	if err != nil {
 		return nil, err
 	}
-	// Before the rights: they would not help, and the prompt for them would come for nothing. This core's own TUN is
-	// already down: the earlier connection stopped before this start.
-	if settings.Tun && marker.Taken(marker.Tun) {
-		return nil, tunTaken()
-	}
-	if settings.Tun && windowsTun && !elevated() {
-		return nil, failure(ReasonNeedsElevation, "TUN needs administrator rights")
+	if err := checkTunAccess(settings); err != nil {
+		return nil, err
 	}
 	return plan, nil
+}
+
+func (e *Engine) checkPlatform(settings Settings) error {
+	if settings.Tun && !windowsTun {
+		if problems := tunPreflight(settings); problems != "" {
+			return failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
+		}
+		if (settings.KillSwitch != KillSwitchOff && !e.helperGuard()) || network.Status() != "ready" || netmon.DefaultInterface() == nil {
+			return failure(ReasonTunUnavailable, "TUN requires a compatible mode, an installed helper and an active network")
+		}
+	}
+	if settings.SystemProxy && !e.sysProxy.Supported() {
+		return failure(ReasonSystemProxyUnavailable, "the system proxy is not available in this session")
+	}
+	return nil
+}
+
+// Check contention before asking for rights. The current connection must not own a TUN.
+func checkTunAccess(settings Settings) error {
+	if settings.Tun && marker.Taken(marker.Tun) {
+		return tunTaken()
+	}
+	if settings.Tun && windowsTun && !elevated() {
+		return failure(ReasonNeedsElevation, "TUN needs administrator rights")
+	}
+	return nil
 }
 
 // Resolve the route, including the secrets check, from one short read transaction.
@@ -112,6 +122,24 @@ func (e *Engine) readConnectionPlan(ctx context.Context, settings Settings) (*co
 	defer e.writeMu.Unlock()
 	if err := e.checkStartIntent(ctx); err != nil {
 		return nil, err
+	}
+	plan, err := e.loadConnectionPlan(settings)
+	if err != nil {
+		return nil, err
+	}
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if err := e.conn.checkIntent(ctx); err != nil {
+		return nil, err
+	}
+	e.conn.applied.servers = plan.route.ids
+	e.conn.applied.endpoints = plan.preset.Endpoints
+	return plan, nil
+}
+
+func (e *Engine) loadConnectionPlan(settings Settings) (*connectionPlan, error) {
+	if settings.Server == "" {
+		return nil, failure(ReasonNoServer, "no server is chosen")
 	}
 	plan := &connectionPlan{settings: settings}
 	err := e.db.View(func(tx *bbolt.Tx) error {
@@ -148,26 +176,38 @@ func (e *Engine) readConnectionPlan(ctx context.Context, settings Settings) (*co
 		}
 		return nil
 	})
+	return plan, err
+}
+
+// The caller holds writeMu. Do not spend a code, start a login or claim resources
+// until the switch has been accepted. Startup repeats these checks after handoff.
+func (e *Engine) checkTunnelSwitch(settings Settings) error {
+	if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
+		return failure(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
+	}
+	plan, err := e.loadConnectionPlan(settings)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	if err := e.conn.checkIntent(ctx); err != nil {
-		return nil, err
+	if err := checkTunAccess(settings); err != nil {
+		return err
 	}
-	e.conn.applied.servers = plan.route.ids
-	e.conn.applied.endpoints = plan.preset.Endpoints
-	return plan, nil
+	return plan.checkSpoof(config.Entry(plan.route.server, plan.route.links))
+}
+
+func (plan *connectionPlan) checkSpoof(entry profile.Profile) error {
+	if !elevated() && tuningOf(plan.settings).Spoofs(entry, plan.settings.RealityOnXray) {
+		return failure(ReasonSpoofNeedsElevation, "a forged TLS handshake needs administrator rights")
+	}
+	return nil
 }
 
 func (e *Engine) prepareNetwork(ctx context.Context, plan *connectionPlan) (uint16, uint16, error) {
 	settings := plan.settings
-	server, links := plan.route.server, plan.route.links
-	tune := tuningOf(settings)
-	entry := config.Entry(server, links)
-	if !elevated() && tune.Spoofs(entry, settings.RealityOnXray) {
-		return 0, 0, failure(ReasonSpoofNeedsElevation, "a forged TLS handshake needs administrator rights")
+	server := plan.route.server
+	entry := config.Entry(server, plan.route.links)
+	if err := plan.checkSpoof(entry); err != nil {
+		return 0, 0, err
 	}
 	onXray := config.RunsOnXray(entry, settings.RealityOnXray)
 	log.Printf("connection: starting %s on %s, TUN %t, System %t, kill switch %s, IPv6 %t, preset %s, %d endpoints",

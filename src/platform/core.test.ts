@@ -332,6 +332,31 @@ ${vless('se.example.com', 'Sweden')}` })
     expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ state: ConnectionIdle, error: '' }))
   })
 
+  it('refuses TUN without replacing the running proxy or consuming a start', async () => {
+    const core = createStubCore()
+    await core.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' })
+    const [server] = await core.call(MethodServersList, { groupId: '' })
+    await core.call(MethodSettingsSet, { server: server!.id, systemProxy: true })
+    const start = await core.call(MethodConnectionStart)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    try {
+      const { preset, tun } = await core.call(MethodSettingsSet, { tun: true })
+      const proxy = await core.call(MethodConnectionState)
+      expect(proxy).toMatchObject({ state: ConnectionRunning, requestId: start.requestId, tun: false, restartRequired: true })
+      const states = vi.fn()
+      core.on(EventConnectionChanged, states)
+      const target = { requestId: start.requestId!, server: server!.id, preset, tun }
+      expect(await core.call(MethodConnectionStart, { target: { ...target, tun: false } })).toEqual(proxy)
+      expect(await reasonOf(core.call(MethodConnectionStart, { target }))).toBe(ReasonNeedsElevation)
+      expect(await core.call(MethodConnectionState)).toEqual(proxy)
+      expect(states).not.toHaveBeenCalled()
+      await core.call(MethodSettingsSet, { tun: false })
+      expect((await core.call(MethodConnectionState)).restartRequired).toBeFalsy()
+    } finally {
+      await core.call(MethodConnectionStop)
+    }
+  })
+
   it('only continues the last active start when a selection changes', async () => {
     const core = createStubCore()
     const { server, preset, tun } = await core.call(MethodSettingsGet)

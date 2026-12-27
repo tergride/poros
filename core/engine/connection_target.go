@@ -1,5 +1,11 @@
 package engine
 
+import (
+	"errors"
+
+	"PorosCore/internal/jsonrpc"
+)
+
 func (t ConnectionTarget) matches(s Settings) bool {
 	return t.Server == s.Server && t.Preset == s.Preset && t.Tun == s.Tun
 }
@@ -9,30 +15,84 @@ func (t ConnectionTarget) matches(s Settings) bool {
 // the continuation. A Stop advances the ID even if the core is already idle.
 func (e *Engine) requestConnection(req ConnectionStart) (ConnectionState, error) {
 	target := req.Target
-	if target == nil {
-		return e.StartConnection()
+	e.conn.mu.Lock()
+	before := e.conn.state
+	proxy := before.State == ConnectionRunning && !before.Tun
+	if target != nil && (target.RequestID != e.conn.serial || e.conn.cancelStart == nil) {
+		e.conn.mu.Unlock()
+		return before, nil
 	}
+	if target == nil && !proxy {
+		defer e.conn.mu.Unlock()
+		return e.startConnectionLocked()
+	}
+	requestID := e.conn.serial
+	e.conn.mu.Unlock()
+
+	// A proxy that is still starting can reach Running while a targeted switch is checked.
+	checkSwitch := (proxy || before.State == ConnectionStarting) && (target == nil || target.Tun)
+	var checked Settings
+	var refused error
+	if checkSwitch {
+		// Check the OS without holding either lock. A Stop can still cancel the switch.
+		var err error
+		checked, err = e.Settings()
+		if err != nil {
+			return ConnectionState{}, err
+		}
+		if checked.Tun {
+			refused = e.checkPlatform(checked)
+		}
+	}
+
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	settings, err := e.Settings()
 	if err != nil {
 		return ConnectionState{}, err
 	}
+	if checkSwitch {
+		if startIntentChanged(checked, settings) || tunChanged(checked, settings) {
+			return e.ConnectionState(), nil
+		}
+		if settings.Tun && refused == nil && (target == nil || target.matches(settings)) {
+			refused = e.checkTunnelSwitch(settings)
+		}
+	}
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
-	state := e.conn.state
-	if target.RequestID != e.conn.serial || e.conn.cancelStart == nil || !target.matches(settings) {
-		return state, nil
+	if requestID != e.conn.serial || target != nil && !e.conn.accepts(*target, settings) {
+		return e.conn.state, nil
+	}
+	if refused != nil && e.conn.state.State == ConnectionRunning && !e.conn.state.Tun {
+		return e.conn.state, startRefusal(refused)
+	}
+	return e.startConnectionLocked()
+}
+
+func startRefusal(err error) error {
+	var failed connError
+	if errors.As(err, &failed) {
+		return jsonrpc.Failed(failed.reason, "%s", failed.text)
+	}
+	return jsonrpc.Failed(ReasonStartFailed, "could not check the selected connection")
+}
+
+// The caller holds conn.mu.
+func (c *connection) accepts(target ConnectionTarget, settings Settings) bool {
+	state := c.state
+	if target.RequestID != c.serial || c.cancelStart == nil || !target.matches(settings) {
+		return false
 	}
 	switch state.State {
 	case ConnectionRunning:
 		if state.ServerID == target.Server && state.Preset == target.Preset && state.Tun == target.Tun {
-			return state, nil
+			return false
 		}
 	case ConnectionStarting:
-		if a := e.conn.applied; a != nil && !a.intentChanged && target.matches(a.settings) {
-			return state, nil
+		if a := c.applied; a != nil && !a.intentChanged && target.matches(a.settings) {
+			return false
 		}
 	}
-	return e.startConnectionLocked()
+	return true
 }

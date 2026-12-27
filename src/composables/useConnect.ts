@@ -6,6 +6,7 @@ import {
   ConnectionIdle,
   ConnectionRunning,
   ConnectionStarting,
+  type ConnectionTarget,
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
@@ -142,10 +143,27 @@ export const useConnect = defineStore('connect', () => {
     return settings.tun ? 'tun' : null
   }
 
+  async function requestStart(target?: ConnectionTarget): Promise<void> {
+    const before = command
+    const generation = core.generation
+    try {
+      if (target) await core.core().call(MethodConnectionStart, { target })
+      else await core.core().call(MethodConnectionStart)
+    } catch (error) {
+      if (before !== command || generation !== core.generation) return
+      // A refused switch to TUN leaves the proxy running, so no connection event carries the failure.
+      if (core.running && !core.connection.tun && core.settings?.tun) {
+        tunFailed.value = rightsNeeded() === 'tun' && isCoreError(error) && error.data?.reason === ReasonNeedsElevation
+        if (tunFailed.value) return
+      }
+      throw error
+    }
+  }
+
   async function connect(): Promise<void> {
     nextCommand()
     if (core.settings?.tun && needsConsent(true)) return
-    await core.core().call(MethodConnectionStart)
+    await requestStart()
   }
 
   /** The Start button: asks what to turn on the first time, then for rights when TUN needs them. */
@@ -316,7 +334,7 @@ export const useConnect = defineStore('connect', () => {
         return
       }
       const { server, preset, tun } = settings
-      await core.core().call(MethodConnectionStart, { target: { requestId, server, preset, tun } })
+      await requestStart({ requestId, server, preset, tun })
     } finally {
       if (request === command) {
         picking.value = ''

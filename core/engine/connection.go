@@ -178,9 +178,7 @@ func (e *Engine) setState(state ConnectionState) {
 
 // StartConnection connects with the current settings in the background; a running connection is replaced.
 func (e *Engine) StartConnection() (ConnectionState, error) {
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	return e.startConnectionLocked()
+	return e.requestConnection(ConnectionStart{})
 }
 
 func (e *Engine) startConnectionLocked() (ConnectionState, error) {

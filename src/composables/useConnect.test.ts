@@ -16,6 +16,7 @@ import {
   MethodSubscriptionsAdd,
   ReasonLoginCancelled,
   ReasonNeedsElevation,
+  ReasonTunTaken,
   ReasonTunUnavailable,
   type Settings,
 } from '@/platform/core-types'
@@ -263,6 +264,53 @@ describe('TLS spoofing', () => {
 
 describe('changing an active connection', () => {
   beforeEach(() => setActivePinia(createPinia()))
+
+  async function selectTunOverProxy() {
+    const core = await prepare({})
+    const connect = useConnect()
+    await connect.connect()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    await connect.setTun(true)
+    expect(connect.adminOpen).toBe(true)
+    return { core, connect }
+  }
+
+  it('offers rights over the running proxy and passes other TUN failures to the caller', async () => {
+    const { core, connect } = await selectTunOverProxy()
+    const proxy = core.connection
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      await connect.tryWithoutRights()
+      expect(connect.adminOpen).toBe(false)
+      expect(connect.tunFailed).toBe(true)
+      expect(core.connection).toEqual(proxy)
+
+      const taken: CoreError = { code: 1, message: 'TUN in use', data: { reason: ReasonTunTaken } }
+      call.mockRejectedValueOnce(taken)
+      await expect(connect.connect()).rejects.toBe(taken)
+      expect(connect.tunFailed).toBe(false)
+    } finally {
+      call.mockRestore()
+      await connect.stop()
+    }
+  })
+
+  it.each(['Stop', 'core replacement'])('ignores a late TUN refusal after %s', async (action) => {
+    const { core, connect } = await selectTunOverProxy()
+    let refuse!: (error: CoreError) => void
+    const pending = new Promise<never>((_, reject) => (refuse = reject))
+    const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(pending)
+    try {
+      const attempt = connect.tryWithoutRights()
+      if (action === 'Stop') await connect.stop()
+      else await core.restartCore(false)
+      refuse({ code: 1, message: 'no rights', data: { reason: ReasonNeedsElevation } })
+      await attempt
+      expect(connect.tunFailed).toBe(false)
+    } finally {
+      call.mockRestore()
+    }
+  })
 
   it.each(['server', 'preset', 'TUN', 'Stop'])('honors %s when F5 reports idle before the settings reply', async (action) => {
     const core = await prepare({})

@@ -1512,6 +1512,9 @@ export function createStubCore(): CoreClient {
         if (target.server !== settings.server || target.preset !== settings.preset || target.tun !== settings.tun) return { ...connection }
         if ((connection.state === ConnectionStarting || connection.state === ConnectionRunning) && sameSelection()) return { ...connection }
       }
+      if (connection.state === ConnectionRunning && !connection.tun && settings.tun && !status.elevated) {
+        throw failed(ReasonNeedsElevation, 'TUN needs administrator rights')
+      }
       applied = startInputs()
       const { active } = applied
       const { serverId, preset, tun } = active
