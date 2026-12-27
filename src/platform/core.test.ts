@@ -10,6 +10,8 @@ import {
   CoreXray,
   EventConnectionChanged,
   EventKillSwitchChanged,
+  EventSettingsChanged,
+  MethodAppDebugInfo,
   EventNetworkChanged,
   EventServersChanged,
   EventServersSpeedTested,
@@ -65,6 +67,7 @@ import {
   MethodServersSpeedTest,
   MethodServersTest,
   MethodSettingsGet,
+  MethodSettingsReveal,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
   MethodUpdatesCheck,
@@ -133,9 +136,8 @@ describe('the stub core', () => {
 
     expect(await reasonOf(core.call(MethodGroupsRemove, { id: 'nope' }))).toBe(ReasonNotFound)
     // The chosen server goes with its subscription, and a server that is not there cannot be chosen.
-    const settings = await core.call(MethodSettingsGet)
-    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, server: 'nope' }))).toBe(ReasonNotFound)
-    await core.call(MethodSettingsSet, { ...settings, server: servers[0]!.id })
+    expect(await reasonOf(core.call(MethodSettingsSet, { server: 'nope' }))).toBe(ReasonNotFound)
+    await core.call(MethodSettingsSet, { server: servers[0]!.id })
     await core.call(MethodGroupsRemove, { id: sub.id })
     expect((await core.call(MethodSettingsGet)).server).toBe('')
     expect(changes).toHaveBeenCalledTimes(2)
@@ -179,8 +181,7 @@ ${vless('se.example.com', 'Sweden')}` })
     expect(await core.call(MethodServersList, { groupId: sub.id })).toHaveLength(3)
 
     // A removed choice stays in its group.
-    const settings = await core.call(MethodSettingsGet)
-    await core.call(MethodSettingsSet, { ...settings, server: added.ids[0]! })
+    await core.call(MethodSettingsSet, { server: added.ids[0]! })
     await core.call(MethodServersRemove, { ids: [added.ids[0]!] })
     expect((await core.call(MethodSettingsGet)).server).toBe(copy)
   })
@@ -261,11 +262,33 @@ ${vless('se.example.com', 'Sweden')}` })
     const core = createStubCore()
     const handler = vi.fn()
     const off = core.on('settings.changed', handler)
-    const settings = await core.call(MethodSettingsGet)
-    await core.call(MethodSettingsSet, { ...settings, tun: true })
+    await core.call(MethodSettingsSet, { tun: true })
     off()
-    await core.call(MethodSettingsSet, { ...settings, tun: false })
+    await core.call(MethodSettingsSet, { tun: false })
     expect(handler).toHaveBeenCalledOnce()
+  })
+
+  it('only reveals a requested credential and keeps the others across partial updates', async () => {
+    const core = createStubCore()
+    const changed = vi.fn()
+    core.on(EventSettingsChanged, changed)
+    const registered = await core.call(MethodWARPRegister, { mode: 'wireguard' })
+    expect(registered.warpWireGuard.hasPrivateKey).toBe(true)
+    const { value: key } = await core.call(MethodSettingsReveal, { field: 'warpWireGuard' })
+    expect(key).not.toBe('')
+    const saved = await core.call(MethodSettingsSet, { proxyPassword: 'local-example', warpWireGuard: { reserved: '4, 5, 6' } })
+    expect(saved.hasProxyPassword).toBe(true)
+    expect(await core.call(MethodSettingsReveal, { field: 'warpWireGuard' })).toEqual({ value: key })
+    expect(await core.call(MethodSettingsReveal, { field: 'warpMasque' })).toEqual({ value: '' })
+    expect(await core.call(MethodSettingsReveal, { field: 'proxyPassword' })).toEqual({ value: 'local-example' })
+    const actual = await core.call(MethodSettingsGet)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(changed).toHaveBeenLastCalledWith(actual)
+    const messages = JSON.stringify([registered, saved, actual, changed.mock.calls, await core.call(MethodAppDebugInfo)])
+    for (const secret of [key, 'local-example', 'privateKey', 'proxyPassword']) expect(messages).not.toContain(secret)
+    const cleared = await core.call(MethodSettingsSet, { proxyPassword: '', warpWireGuard: { privateKey: '' } })
+    expect(cleared.hasProxyPassword).toBe(false)
+    expect(cleared.warpWireGuard.hasPrivateKey).toBe(false)
   })
 
   it('checks for an update and downloads it in the background, as the engine does', async () => {
@@ -300,12 +323,12 @@ ${vless('se.example.com', 'Sweden')}` })
     const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
     await core.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' })
     const [server] = await core.call(MethodServersList, { groupId: '' })
-    let settings = await core.call(MethodSettingsGet)
+    const settings = await core.call(MethodSettingsGet)
     expect(settings.killSwitch).toBe(KillSwitchConnected)
-    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, killSwitch: 'on' }))).toBe(ReasonInvalidValue)
+    expect(await reasonOf(core.call(MethodSettingsSet, { killSwitch: 'on' }))).toBe(ReasonInvalidValue)
 
     // Connected with System: no rights needed, the kill switch guards the connection, and Stop lets it go.
-    settings = await core.call(MethodSettingsSet, { ...settings, server: server!.id, systemProxy: true, killSwitch: KillSwitchConnected })
+    await core.call(MethodSettingsSet, { server: server!.id, systemProxy: true, killSwitch: KillSwitchConnected })
     await core.call(MethodConnectionStart)
     await settle()
     expect((await core.call(MethodConnectionState)).error).toBe('')
@@ -315,7 +338,7 @@ ${vless('se.example.com', 'Sweden')}` })
     expect(await core.call(MethodKillSwitchState)).toEqual({ on: false, full: false, compatible: false, error: '', errorText: '' })
 
     expect(blocks).toHaveBeenLastCalledWith({ on: false, full: false, compatible: false, error: '', errorText: '' })
-    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, killSwitch: 'always' }))).toBe(ReasonInvalidValue)
+    expect(await reasonOf(core.call(MethodSettingsSet, { killSwitch: 'always' }))).toBe(ReasonInvalidValue)
   })
 
   it('answers a start at once and settles it the way the engine does', async () => {
@@ -330,8 +353,7 @@ ${vless('se.example.com', 'Sweden')}` })
 
     await core.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' })
     const [server] = await core.call(MethodServersList, { groupId: '' })
-    const settings = await core.call(MethodSettingsGet)
-    await core.call(MethodSettingsSet, { ...settings, server: server!.id, tun: true })
+    await core.call(MethodSettingsSet, { server: server!.id, tun: true })
     await core.call(MethodConnectionStart)
     await settle()
     // TUN needs a core with administrator rights.
@@ -392,11 +414,10 @@ ${vless('se.example.com', 'Sweden')}` })
     const core = createStubCore()
     const checks = vi.fn()
     core.on(EventNetworkChanged, checks)
-    const settings = await core.call(MethodSettingsGet)
-    await core.call(MethodSettingsSet, { ...settings, checkIp: false })
+    await core.call(MethodSettingsSet, { checkIp: false })
     expect(await reasonOf(core.call(MethodNetworkCheck))).toBe(ReasonCheckOff)
 
-    await core.call(MethodSettingsSet, { ...settings, checkIp: true })
+    await core.call(MethodSettingsSet, { checkIp: true })
     expect((await core.call(MethodNetworkCheck)).checking).toBe(true)
     await new Promise((resolve) => setTimeout(resolve, 0))
     // Without a connection there is neither an address through the VPN nor a leak test.
@@ -435,8 +456,7 @@ ${vless('se.example.com', 'Sweden')}` })
     const stored = await core.call(MethodPresetsGet, { id: saved.id })
     expect(stored.rules.map((r) => r.conditions[0]!.values[0])).toEqual(['ads.example.org', 'example.org', 'steam.exe'])
 
-    const settings = await core.call(MethodSettingsGet)
-    await core.call(MethodSettingsSet, { ...settings, preset: saved.id })
+    await core.call(MethodSettingsSet, { preset: saved.id })
     const { link } = await core.call(MethodPresetsExport, { id: saved.id })
     const imported = await core.call(MethodPresetsImport, { link })
     // As in the engine, a name is taken once: the imported copy gets a number, a second save is refused.
@@ -467,8 +487,7 @@ ${vless('se.example.com', 'Sweden')}` })
     const core = createStubCore()
     const saved = await core.call(MethodPresetsSave, { ...emptyCopy, name: 'Work' })
     expect(saved).toMatchObject({ builtin: false, basedOn: '' })
-    const settings = await core.call(MethodSettingsGet)
-    await core.call(MethodSettingsSet, { ...settings, preset: saved.id })
+    await core.call(MethodSettingsSet, { preset: saved.id })
     await core.call(MethodPresetsRemove, { id: saved.id })
     expect((await core.call(MethodSettingsGet)).preset).toBe('all')
   })
@@ -566,10 +585,10 @@ ${vless('se.example.com', 'Sweden')}` })
     const core = createStubCore()
     const settings = await core.call(MethodSettingsGet)
     expect(settings).toMatchObject({ warp: false, warpMode: 'wireguard', warpHosts: '' })
-    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, warp: true }))).toBe(ReasonInvalidValue)
+    expect(await reasonOf(core.call(MethodSettingsSet, { warp: true }))).toBe(ReasonInvalidValue)
     const registered = await core.call(MethodWARPRegister, { mode: 'wireguard' })
     expect(registered.warpWireGuard).toMatchObject({ endpoint: '162.159.192.1:2408', reserved: '12, 85, 201' })
-    expect(await core.call(MethodSettingsSet, { ...registered, warp: true })).toMatchObject({ warp: true })
+    expect(await core.call(MethodSettingsSet, { warp: true })).toMatchObject({ warp: true })
 
     const ai = rule('suffix', 'chatgpt.com', 'warp')
     expect(await reasonOf(core.call(MethodPresetsCheck, { advanced: false, rules: [ai] }))).toBe(ReasonAdvancedOnly)
@@ -581,10 +600,10 @@ ${vless('se.example.com', 'Sweden')}` })
     const core = createStubCore()
     const settings = await core.call(MethodSettingsGet)
     expect(settings).toMatchObject({ dnsRouting: 'auto', dnsHosts: true, dnsCache: true, dnsCacheSize: 4096, dnsTimeout: 10, fakeIp: false })
-    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, dnsRemote: 'dns.example' }))).toBe(ReasonInvalidValue)
-    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, dnsAnswers: 'nas.home' }))).toBe(ReasonInvalidValue)
-    expect(await reasonOf(core.call(MethodSettingsSet, { ...settings, dnsIgnoreTtl: true, dnsOptimistic: true }))).toBe(ReasonInvalidValue)
-    const saved = await core.call(MethodSettingsSet, { ...settings, dnsRemote: 'tls://1.1.1.1', dnsAnswers: 'nas.home 192.168.1.20', dnsRouting: 'proxy' })
+    expect(await reasonOf(core.call(MethodSettingsSet, { dnsRemote: 'dns.example' }))).toBe(ReasonInvalidValue)
+    expect(await reasonOf(core.call(MethodSettingsSet, { dnsAnswers: 'nas.home' }))).toBe(ReasonInvalidValue)
+    expect(await reasonOf(core.call(MethodSettingsSet, { dnsIgnoreTtl: true, dnsOptimistic: true }))).toBe(ReasonInvalidValue)
+    const saved = await core.call(MethodSettingsSet, { dnsRemote: 'tls://1.1.1.1', dnsAnswers: 'nas.home 192.168.1.20', dnsRouting: 'proxy' })
     expect(saved).toMatchObject({ dnsRemote: 'tls://1.1.1.1', dnsRouting: 'proxy' })
 
     const object = (detour: string) => JSON.stringify({ servers: [{ type: 'https', tag: 'remote', server: '1.1.1.1', detour }], final: 'remote' })
@@ -596,9 +615,8 @@ ${vless('se.example.com', 'Sweden')}` })
 
   it('validates FakeIP exceptions and requires IP addresses only for custom DNS', async () => {
     const core = createStubCore()
-    const settings = await core.call(MethodSettingsGet)
     const save = (fakeIpExceptions: string, fakeIpCustomDns = false, fakeIpDnsServers = '') =>
-      core.call(MethodSettingsSet, { ...settings, fakeIpExceptions, fakeIpCustomDns, fakeIpDnsServers })
+      core.call(MethodSettingsSet, { fakeIpExceptions, fakeIpCustomDns, fakeIpDnsServers })
     const list = 'only.example\n*.пример.рф'
     for (const bad of ['a.*.example', 'only.example\nONLY.EXAMPLE.', '192.0.2.1', '*.bad..example']) {
       expect(await reasonOf(save(bad))).toBe(ReasonInvalidValue)

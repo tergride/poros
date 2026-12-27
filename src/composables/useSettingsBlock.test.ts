@@ -66,7 +66,7 @@ describe('the blocks of a settings page', () => {
     )
     const auth = block.setting('proxyAuth')
     const username = block.setting('proxyUsername')
-    const password = block.setting('proxyPassword')
+    const password = block.draft('proxyPassword')
 
     auth.value = true
     expect(auth.value).toBe(true)
@@ -80,8 +80,56 @@ describe('the blocks of a settings page', () => {
     username.value = 'me'
     password.value = 'secret'
     expect(await block.apply()).toBe(true)
-    expect(core.settings).toMatchObject({ proxyAuth: true, proxyUsername: 'me', proxyPassword: 'secret' })
+    expect(core.settings).toMatchObject({ proxyAuth: true, proxyUsername: 'me', hasProxyPassword: true })
+    expect(core.settings).not.toHaveProperty('proxyPassword')
+    expect(password.value).toBeUndefined()
     expect(block.dirty).toBe(false)
+
+    password.value = ''
+    expect(await block.apply()).toBe(false)
+    expect(password.value).toBe('')
+    auth.value = false
+    expect(await block.apply()).toBe(true)
+    expect(core.settings?.hasProxyPassword).toBe(false)
+  })
+
+  it('keeps new device edits during Apply and never resends an acknowledged key or a presence flag', async () => {
+    const core = useCoreStore()
+    await core.start()
+    let block!: SettingsBlock
+    const wrapper = mount(defineComponent({
+      setup() {
+        block = useSettingsBlock()
+        return () => h('div')
+      },
+    }), { global: { plugins: [createAppI18n(['en'])] } })
+    const save = vi.spyOn(core, 'updateSettings')
+    try {
+      const wireGuard = block.draft('warpWireGuard')
+      const masque = block.draft('warpMasque')
+      wireGuard.value = { privateKey: 'first' }
+      masque.value = { privateKey: 'second' }
+      const first = block.apply()
+      wireGuard.value = { ...wireGuard.value, endpoint: '192.0.2.1:2408' }
+      masque.value = { privateKey: 'replacement' }
+      expect(await first).toBe(false)
+      expect(wireGuard.value).toEqual({ endpoint: '192.0.2.1:2408' })
+      expect(masque.value).toEqual({ privateKey: 'replacement' })
+      expect(await block.apply()).toBe(true)
+      expect(save).toHaveBeenLastCalledWith({
+        warpWireGuard: { endpoint: '192.0.2.1:2408' },
+        warpMasque: { privateKey: 'replacement' },
+      })
+      expect(masque.value).toBeUndefined()
+      expect(core.settings?.warpWireGuard.hasPrivateKey).toBe(true)
+      masque.value = { privateKey: '' }
+      expect(block.dirty).toBe(true)
+      block.discard()
+      expect(masque.value).toBeUndefined()
+    } finally {
+      save.mockRestore()
+      wrapper.unmount()
+    }
   })
 
   it('keep refused values with the reason until they are fixed or discarded', async () => {

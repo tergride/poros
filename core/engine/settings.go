@@ -15,7 +15,7 @@ import (
 
 // DefaultSettings are what a new data folder starts with. TUN and System are both off: the first Start asks.
 func DefaultSettings() Settings {
-	return Settings{
+	return Settings{SettingsFields: SettingsFields{
 		UIMode:                 "simple",
 		Preset:                 "all",
 		CheckIP:                true,
@@ -52,7 +52,7 @@ func DefaultSettings() Settings {
 		SpeedTestMode:          SpeedTestFull,
 		SpeedTestURL:           defaultSpeedTestURL,
 		MenuKeys:               MenuKeys{Search: "Ctrl+K", Paste: "Ctrl+V"},
-	}
+	}}
 }
 
 // defaultSpeedTestURL is a download of 25 MB that answers fast from everywhere.
@@ -120,7 +120,7 @@ func (e *Engine) patchSettings(_ context.Context, raw json.RawMessage) (any, err
 	if err = jsonrpc.DecodeParams(raw, &settings); err != nil {
 		return nil, err
 	}
-	return e.setSettings(settings)
+	return settingsReply(e.setSettings(settings))
 }
 
 func (e *Engine) writeSettings(tx *bbolt.Tx, settings Settings) error {
@@ -131,7 +131,7 @@ func (e *Engine) writeSettings(tx *bbolt.Tx, settings Settings) error {
 }
 
 func (e *Engine) settingsChanged(previous, settings Settings) {
-	e.notify(EventSettingsChanged, settings)
+	e.notify(EventSettingsChanged, settings.view())
 	e.updateApplied(func(a *appliedConnection) {
 		a.changed = connectionSettingsChanged(a.settings, settings)
 		if e.conn.state.State == ConnectionStarting && startIntentChanged(a.settings, settings) {

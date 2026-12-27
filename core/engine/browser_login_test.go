@@ -265,7 +265,7 @@ func TestF5LoginProtection(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			g := &fakeGuard{rights: mode != "refused"}
 			k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
-			s := Settings{Tun: true, KillSwitch: KillSwitchConnected}
+			s := Settings{SettingsFields: SettingsFields{Tun: true, KillSwitch: KillSwitchConnected}}
 			if mode == "held" {
 				if err := k.armBlock(); err != nil {
 					t.Fatal(err)

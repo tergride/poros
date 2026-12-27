@@ -3,7 +3,7 @@ import { type Ref, computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { speedSeconds } from '@/lib/speedChart'
 import { type CoreClient, type CoreStatus, StatusDataDamaged, StatusKeyUnavailable, useCore } from '@/platform'
-import { localProxyPort } from '@/platform/core'
+import { type SettingsPatch, localProxyPort } from '@/platform/core'
 import type {
   AppInfo,
   ConnectionState,
@@ -14,7 +14,7 @@ import type {
   OTPCode,
   Preset,
   Server,
-  Settings,
+  SettingsView,
   Traffic,
   UpdateState,
 } from '@/platform/core-types'
@@ -101,7 +101,7 @@ export const useCoreStore = defineStore('core', () => {
   const client = shallowRef<CoreClient | null>(null)
   const status = ref<CoreStatus>({ state: 'starting', elevated: false })
   const info = ref<AppInfo | null>(null)
-  const settings = ref<Settings | null>(null)
+  const settings = ref<SettingsView | null>(null)
   const groups = ref<Group[]>([])
   const servers = ref<Server[]>([])
   const byId = computed(() => new Map(servers.value.map((s) => [s.id, s])))
@@ -368,8 +368,8 @@ export const useCoreStore = defineStore('core', () => {
     return started
   }
 
-  /** Changes some settings; the core answers with all of them. */
-  async function updateSettings(patch: Partial<Settings>): Promise<Settings> {
+  /** Applies a patch and returns the updated desktop view. */
+  async function updateSettings(patch: SettingsPatch): Promise<SettingsView> {
     if (!settings.value) throw new Error('the settings are not loaded yet')
     const previous = settings.value
     const epoch = generation.value

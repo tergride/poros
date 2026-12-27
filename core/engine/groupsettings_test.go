@@ -268,7 +268,7 @@ func TestRetainedServersRespectGroupFilters(t *testing.T) {
 func TestGroupSchedule(t *testing.T) {
 	now := time.Now()
 	rec := groupRecord{Kind: GroupSubscription, UpdatedAt: now.Add(-3 * time.Hour).UnixMilli()}
-	off := Settings{SubscriptionAutoUpdate: false}
+	off := Settings{SettingsFields: SettingsFields{SubscriptionAutoUpdate: false}}
 	if updatesItself(rec, off) {
 		t.Error("a group as the settings say updates only with the updates on")
 	}
@@ -277,7 +277,7 @@ func TestGroupSchedule(t *testing.T) {
 		t.Error("a group of its own interval updates whatever the settings say, when its time comes")
 	}
 	rec.Settings = GroupSettings{Update: GroupUpdateNever}
-	if updatesItself(rec, Settings{SubscriptionAutoUpdate: true}) {
+	if updatesItself(rec, Settings{SettingsFields: SettingsFields{SubscriptionAutoUpdate: true}}) {
 		t.Error("a group that never updates by itself")
 	}
 }
@@ -304,14 +304,14 @@ func TestProfileSecurity(t *testing.T) {
 func TestSubscriptionRequestVersions(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	rec := groupRecord{Kind: GroupSubscription, Settings: GroupSettings{TLS: "1.3", HTTP: "1.1"}}
-	request := e.requestOf(rec, Settings{SubscriptionTLS: "1.2", SubscriptionUserAgent: "v2rayN"})
+	request := e.requestOf(rec, Settings{SettingsFields: SettingsFields{SubscriptionTLS: "1.2", SubscriptionUserAgent: "v2rayN"}})
 	client := request.client(e.client)
 	transport := client.Transport.(*http.Transport)
 	if request.userAgent != "v2rayN" || transport.TLSClientConfig.MinVersion != tls.VersionTLS13 || transport.ForceAttemptHTTP2 ||
 		transport.TLSNextProto == nil || client == e.client {
 		t.Errorf("the group's TLS 1.3 and HTTP/1.1 over the settings: %+v", request)
 	}
-	if plain := e.requestOf(groupRecord{Settings: GroupSettings{TLS: "auto"}}, Settings{SubscriptionTLS: "1.2"}); plain.client(e.client) != e.client {
+	if plain := e.requestOf(groupRecord{Settings: GroupSettings{TLS: "auto"}}, Settings{SettingsFields: SettingsFields{SubscriptionTLS: "1.2"}}); plain.client(e.client) != e.client {
 		t.Error("auto takes any TLS version with Poros's own client")
 	}
 }

@@ -5,11 +5,12 @@ import { useI18n } from 'vue-i18n'
 
 import NoteText from '@/components/settings/NoteText.vue'
 import OptionRow from '@/components/settings/OptionRow.vue'
+import SecretSetting from '@/components/settings/SecretSetting.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Button, Dialog, Input, Segmented, Select, Switch, Textarea } from '@/components/ui'
 import { useFailure } from '@/composables/useReason'
 import { useSetting } from '@/composables/useSetting'
-import { useSettingsBlock } from '@/composables/useSettingsBlock'
+import { deviceChanges, useSettingsBlock } from '@/composables/useSettingsBlock'
 import type { WARPDevice } from '@/platform/core-types'
 import { MethodWARPRegister, WARPHTTP2, WARPHTTP3, WARPModeMASQUE, WARPModeWireGuard } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -24,20 +25,20 @@ const { t, locale } = useI18n()
 const on = useSetting('warp')
 const config = useSettingsBlock()
 const mode = config.setting('warpMode')
-const wireGuard = config.setting('warpWireGuard')
-const masque = config.setting('warpMasque')
+const wireGuard = config.draft('warpWireGuard')
+const masque = config.draft('warpMasque')
 const hosts = config.setting('warpHosts')
 
 const isMasque = computed(() => mode.value === WARPModeMASQUE)
-const device = computed(() => (isMasque.value ? masque.value : wireGuard.value))
+const deviceKey = computed(() => isMasque.value ? 'warpMasque' : 'warpWireGuard')
+const device = computed(() => ({ ...core.settings![deviceKey.value], ...(isMasque.value ? masque.value : wireGuard.value) }))
 function change(field: keyof WARPDevice, value: string): void {
-  const next = { ...device.value, [field]: value }
-  if (isMasque.value) masque.value = next
-  else wireGuard.value = next
+  const current = isMasque.value ? masque : wireGuard
+  current.value = { ...current.value, [field]: value }
 }
-const field = (name: keyof WARPDevice) => computed({ get: () => String(device.value[name]), set: (value: string) => change(name, value) })
+const field = (name: Exclude<keyof WARPDevice, 'privateKey' | 'registeredAt'>) => computed({ get: () => device.value[name], set: (value: string) => change(name, value) })
 const endpoint = field('endpoint')
-const privateKey = field('privateKey')
+const privateKey = computed({ get: () => device.value.privateKey, set: (value: string) => change('privateKey', value) })
 const peerKey = field('peerKey')
 const addresses = field('addresses')
 const reserved = field('reserved')
@@ -53,7 +54,8 @@ const versions = computed(() => [
   { value: WARPHTTP3, label: t('routing.warp.http3') },
   { value: WARPHTTP2, label: t('routing.warp.http2') },
 ])
-const empty = computed(() => !device.value.endpoint && !device.value.privateKey && !device.value.peerKey && !device.value.addresses)
+const hasKey = computed(() => privateKey.value === undefined ? device.value.hasPrivateKey : !!privateKey.value)
+const empty = computed(() => !device.value.endpoint && !hasKey.value && !device.value.peerKey && !device.value.addresses)
 const registered = computed(() =>
   device.value.registeredAt ? new Intl.DateTimeFormat(locale.value, { day: 'numeric', month: 'long', year: 'numeric' }).format(device.value.registeredAt) : '',
 )
@@ -68,15 +70,19 @@ async function register(): Promise<void> {
   const requested = mode.value
   const current = requested === WARPModeMASQUE ? masque : wireGuard
   const before = current.value
+  const settings = core.settings
+  const generation = core.generation
   registering.value = true
   failure.value = ''
   try {
     const saved = await core.core().call(MethodWARPRegister, { mode: requested })
+    if (generation !== core.generation) return
+    if (core.settings === settings) core.settings = saved
     // The terms may have closed while registering. Keep newer edits and the other mode's device.
-    if (current.value === before) current.value = requested === WARPModeMASQUE ? saved.warpMasque : saved.warpWireGuard
+    if (before) current.value = deviceChanges(current.value, before)
     termsOpen.value = false
   } catch (error) {
-    failure.value = failureOf(error)
+    if (generation === core.generation) failure.value = failureOf(error)
   } finally {
     registering.value = false
   }
@@ -117,10 +123,7 @@ function saveHosts(): void {
         <span class="text-[12.5px] text-t2">Endpoint</span>
         <Input v-model="endpoint" mono :placeholder="isMasque ? '162.159.198.2:443' : '162.159.192.1:2408'" data-testid="warp-endpoint" />
       </label>
-      <label class="grid gap-[5px]">
-        <span class="text-[12.5px] text-t2">{{ t('routing.warp.privateKey') }}</span>
-        <Input v-model="privateKey" mono data-testid="warp-private-key" />
-      </label>
+      <SecretSetting v-model="privateKey" :field="deviceKey" :label="t('routing.warp.privateKey')" mono test-id="warp-private-key" />
       <label class="grid gap-[5px]">
         <span class="text-[12.5px] text-t2">{{ t('routing.warp.peerKey') }}</span>
         <Input v-model="peerKey" mono />

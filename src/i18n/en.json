@@ -564,6 +564,8 @@
     }
   },
   "proxy": {
+    "showPassword": "Show proxy password",
+    "hidePassword": "Hide proxy password",
     "title": "Local proxy",
     "lead": "{address} is the proxy of Poros on this computer. A program set to it goes online by the rules of the preset: through the server or directly.",
     "how": "Set it in the program's proxy settings: type HTTP or SOCKS5, address {host}, port {port}. Or copy a ready link:",
@@ -602,6 +604,10 @@
     "apply": "Restart"
   },
   "settings": {
+    "secret": {
+      "saved": "Saved",
+      "clear": "Clear"
+    },
     "back": "To the servers",
     "block": {
       "apply": "Apply",

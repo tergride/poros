@@ -95,7 +95,7 @@ func TestSettingsStartFromDefaultsAndPersist(t *testing.T) {
 	if _, err = e.SetSettings(want); err != nil {
 		t.Fatalf("SetSettings: %v", err)
 	}
-	if len(*events) != 1 || (*events)[0].method != EventSettingsChanged || (*events)[0].params != want {
+	if len(*events) != 1 || (*events)[0].method != EventSettingsChanged || (*events)[0].params != want.view() {
 		t.Fatalf("SetSettings must announce the new settings, got %+v", *events)
 	}
 

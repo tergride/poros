@@ -3,13 +3,13 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createAppI18n } from '@/i18n'
-import type { Settings } from '@/platform/core-types'
+import type { SettingsView } from '@/platform/core-types'
 import { ConnectionIdle, ConnectionRunning, ConnectionStarting, KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 import Portal from './Portal.vue'
 
-const settings = { tun: false, systemProxy: true, server: 's1', preset: 'all' } as Settings
+const settings = { tun: false, systemProxy: true, server: 's1', preset: 'all' } as SettingsView
 const server = { id: 's1', groupId: '', name: 'Germany', protocol: 'vless', host: '', port: 443, country: 'DE', security: '', upload: 0, download: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '', latency: 0 }
 const idle = { state: ConnectionIdle, serverId: '', tun: false, systemProxy: false, since: 0, error: '', errorText: '' }
 const blocked = { on: true, full: false, compatible: false, error: '', errorText: '' }

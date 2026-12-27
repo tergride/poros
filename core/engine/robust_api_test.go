@@ -234,6 +234,9 @@ func contractMethods() map[string]contractMethod {
 		MethodAppHandOver:              none,
 		MethodAppDebugInfo:             none,
 		MethodSettingsGet:              none,
+		MethodSettingsReveal: {params: SettingsReveal{}, base: func(f *contractFuzz) any {
+			return SettingsReveal{Field: []string{SecretProxyPassword, SecretWireGuard, SecretMASQUE}[f.r.IntN(3)]}
+		}},
 		MethodSettingsSet: {params: Settings{}, sanitize: sanitizeSettings, base: func(f *contractFuzz) any {
 			s, _ := f.store.Settings()
 			switch f.r.IntN(5) {
@@ -625,8 +628,10 @@ func (f *contractFuzz) typed(t reflect.Type, depth int) any {
 		return f.typed(t.Elem(), depth)
 	case reflect.Struct:
 		object := map[string]any{}
-		for i := range t.NumField() {
-			field := t.Field(i)
+		for _, field := range reflect.VisibleFields(t) {
+			if field.Anonymous && field.Tag.Get("json") == "" {
+				continue
+			}
 			name := jsonName(field)
 			share := 0.65
 			if field.Type.Kind() == reflect.Pointer {

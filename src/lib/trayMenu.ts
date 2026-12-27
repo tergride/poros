@@ -1,5 +1,5 @@
 import { serverTitle } from '@/lib/format'
-import type { ConnectionState, OTPCode, Preset, Server, Settings } from '@/platform/core-types'
+import type { ConnectionState, OTPCode, Preset, Server, SettingsView } from '@/platform/core-types'
 import {
   ConnectionIdle,
   ConnectionRunning,
@@ -16,7 +16,7 @@ export type TrayItem =
 
 export interface TrayState {
   connection: ConnectionState
-  settings: Settings
+  settings: SettingsView
   tunSupported?: boolean
   systemProxySupported?: boolean
   servers: Server[]

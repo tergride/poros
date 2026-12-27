@@ -40,8 +40,38 @@ type NetworkAction struct {
 	Action string `json:"action"`
 }
 
-// Settings are the user's choices the core keeps between runs.
+// Settings holds the full data used by the engine, persistence and explicit backups.
 type Settings struct {
+	SettingsFields `tstype:",extends"`
+	ProxyPassword  string     `json:"proxyPassword"`
+	WARPWireGuard  WARPDevice `json:"warpWireGuard"`
+	WARPMASQUE     WARPDevice `json:"warpMasque"`
+}
+
+// SettingsView is shared by ordinary RPC responses and settings.changed.
+type SettingsView struct {
+	SettingsFields   `tstype:",extends"`
+	HasProxyPassword bool           `json:"hasProxyPassword"`
+	WARPWireGuard    WARPDeviceView `json:"warpWireGuard"`
+	WARPMASQUE       WARPDeviceView `json:"warpMasque"`
+}
+
+type SettingsReveal struct {
+	Field string `json:"field" tstype:"typeof SecretProxyPassword | typeof SecretWireGuard | typeof SecretMASQUE"`
+}
+
+type SettingSecret struct {
+	Value string `json:"value"`
+}
+
+const (
+	SecretProxyPassword = "proxyPassword"
+	SecretWireGuard     = "warpWireGuard"
+	SecretMASQUE        = "warpMasque"
+)
+
+// SettingsFields are shared between the full settings and their desktop view.
+type SettingsFields struct {
 	// UIMode is "simple" or "advanced".
 	UIMode string `json:"uiMode"`
 	// Language is "" to follow the system, or "en" or "ru".
@@ -71,7 +101,6 @@ type Settings struct {
 	ProxyPort     int    `json:"proxyPort"`
 	ProxyAuth     bool   `json:"proxyAuth"`
 	ProxyUsername string `json:"proxyUsername"`
-	ProxyPassword string `json:"proxyPassword"`
 	// LatencyURL is what a delay test asks for through each server, "" for http://cp.cloudflare.com/;
 	// LatencyTimeout is how many milliseconds it waits, LatencyConcurrency how many servers it tests at once.
 	LatencyURL         string `json:"latencyUrl"`
@@ -156,10 +185,8 @@ type Settings struct {
 	// WARP sends what rules send «Through WARP» out through Cloudflare WARP after the server, so that sites see an
 	// address of Cloudflare; off, that traffic goes through the server. WARPMode is wireguard or masque, and each
 	// mode keeps a device of its own: its keys are data, kept whether WARP is on or not.
-	WARP          bool       `json:"warp"`
-	WARPMode      string     `json:"warpMode"`
-	WARPWireGuard WARPDevice `json:"warpWireGuard"`
-	WARPMASQUE    WARPDevice `json:"warpMasque"`
+	WARP     bool   `json:"warp"`
+	WARPMode string `json:"warpMode"`
 	// WARPHosts are the hosts of Cloudflare's API to register at, a line each, tried in turn; "" is
 	// api.cloudflareclient.com.
 	WARPHosts string `json:"warpHosts"`
@@ -222,6 +249,18 @@ type Settings struct {
 	// window's own actions, while it has the focus.
 	Hotkeys  Hotkeys  `json:"hotkeys"`
 	MenuKeys MenuKeys `json:"menuKeys"`
+}
+
+// WARPDeviceView excludes the private key even when the device is disabled.
+type WARPDeviceView struct {
+	Endpoint      string `json:"endpoint"`
+	HasPrivateKey bool   `json:"hasPrivateKey"`
+	PeerKey       string `json:"peerKey"`
+	Addresses     string `json:"addresses"`
+	Reserved      string `json:"reserved"`
+	ServerName    string `json:"serverName"`
+	HTTP          string `json:"http"`
+	RegisteredAt  int64  `json:"registeredAt"`
 }
 
 // Hotkeys are shortcuts as "Ctrl+Alt+P": modifiers in the order Ctrl, Alt, Shift, Win, then the key; "" is none.
@@ -1429,7 +1468,9 @@ const (
 	// and what the kill switch holds to the next one.
 	MethodAppHandOver = "app.handOver"
 	MethodSettingsGet = "settings.get"
-	// MethodSettingsSet applies the supplied fields to current settings and returns the complete result.
+	// MethodSettingsReveal returns one saved credential for an explicit user action.
+	MethodSettingsReveal = "settings.reveal"
+	// MethodSettingsSet applies only the supplied fields and returns a SettingsView.
 	MethodSettingsSet  = "settings.set"
 	MethodGroupsList   = "groups.list"
 	MethodGroupsAdd    = "groups.add"

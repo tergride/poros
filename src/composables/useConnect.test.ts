@@ -18,7 +18,7 @@ import {
   ReasonNeedsElevation,
   ReasonTunTaken,
   ReasonTunUnavailable,
-  type Settings,
+  type SettingsView,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -399,8 +399,8 @@ describe('restoring the last session', () => {
     const connect = useConnect()
     core.settings = { ...core.settings!, server: 'a', tun: false, systemProxy: true }
     core.connection = { ...core.connection, state: ConnectionRunning, serverId: 'a', systemProxy: true }
-    let release!: (settings: Settings) => void
-    const pending = new Promise<Settings>((resolve) => (release = resolve))
+    let release!: (settings: SettingsView) => void
+    const pending = new Promise<SettingsView>((resolve) => (release = resolve))
     const call = vi.spyOn(core.core(), 'call')
       .mockReturnValueOnce(pending)
       .mockResolvedValueOnce({ ...core.connection, state: ConnectionStopping })

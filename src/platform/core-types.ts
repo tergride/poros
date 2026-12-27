@@ -55,9 +55,34 @@ export interface NetworkAction {
   action: string;
 }
 /**
- * Settings are the user's choices the core keeps between runs.
+ * Settings holds the full data used by the engine, persistence and explicit backups.
  */
-export interface Settings {
+export interface Settings extends SettingsFields {
+  proxyPassword: string;
+  warpWireGuard: WARPDevice;
+  warpMasque: WARPDevice;
+}
+/**
+ * SettingsView is shared by ordinary RPC responses and settings.changed.
+ */
+export interface SettingsView extends SettingsFields {
+  hasProxyPassword: boolean;
+  warpWireGuard: WARPDeviceView;
+  warpMasque: WARPDeviceView;
+}
+export interface SettingsReveal {
+  field: typeof SecretProxyPassword | typeof SecretWireGuard | typeof SecretMASQUE;
+}
+export interface SettingSecret {
+  value: string;
+}
+export const SecretProxyPassword = "proxyPassword";
+export const SecretWireGuard = "warpWireGuard";
+export const SecretMASQUE = "warpMasque";
+/**
+ * SettingsFields are shared between the full settings and their desktop view.
+ */
+export interface SettingsFields {
   /**
    * UIMode is "simple" or "advanced".
    */
@@ -103,7 +128,6 @@ export interface Settings {
   proxyPort: number /* int */;
   proxyAuth: boolean;
   proxyUsername: string;
-  proxyPassword: string;
   /**
    * LatencyURL is what a delay test asks for through each server, "" for http://cp.cloudflare.com/;
    * LatencyTimeout is how many milliseconds it waits, LatencyConcurrency how many servers it tests at once.
@@ -234,8 +258,6 @@ export interface Settings {
    */
   warp: boolean;
   warpMode: string;
-  warpWireGuard: WARPDevice;
-  warpMasque: WARPDevice;
   /**
    * WARPHosts are the hosts of Cloudflare's API to register at, a line each, tried in turn; "" is
    * api.cloudflareclient.com.
@@ -340,6 +362,19 @@ export interface Settings {
    */
   hotkeys: Hotkeys;
   menuKeys: MenuKeys;
+}
+/**
+ * WARPDeviceView excludes the private key even when the device is disabled.
+ */
+export interface WARPDeviceView {
+  endpoint: string;
+  hasPrivateKey: boolean;
+  peerKey: string;
+  addresses: string;
+  reserved: string;
+  serverName: string;
+  http: string;
+  registeredAt: number /* int64 */;
 }
 /**
  * Hotkeys are shortcuts as "Ctrl+Alt+P": modifiers in the order Ctrl, Alt, Shift, Win, then the key; "" is none.
@@ -2100,7 +2135,11 @@ export const MethodAppHandOver = "app.handOver";
  */
 export const MethodSettingsGet = "settings.get";
 /**
- * MethodSettingsSet applies the supplied fields to current settings and returns the complete result.
+ * MethodSettingsReveal returns one saved credential for an explicit user action.
+ */
+export const MethodSettingsReveal = "settings.reveal";
+/**
+ * MethodSettingsSet applies only the supplied fields and returns a SettingsView.
  */
 export const MethodSettingsSet = "settings.set";
 /**

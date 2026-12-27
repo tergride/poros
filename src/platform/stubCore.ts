@@ -16,7 +16,6 @@ import type {
   SkipReason,
   SubscriptionUpdate,
   UpdateState,
-  WARPDevice,
   BackupInfo,
   CleanupItem,
   EndpointEntry,
@@ -35,10 +34,6 @@ import {
   ActionProxy,
   ConnectionIdle,
   ConnectionRunning,
-  DNSRoutingAuto,
-  TunBypassDefault,
-  TunIPv4Default,
-  TunIPv6Default,
   WARPModeMASQUE,
   WARPModeWireGuard,
   ConnectionStarting,
@@ -145,13 +140,16 @@ import {
   MethodServersStopTests,
   MethodServersTest,
   MethodSettingsGet,
+  MethodSettingsReveal,
+  SecretMASQUE,
+  SecretProxyPassword,
+  SecretWireGuard,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
   MethodSubscriptionsUpdate,
   MethodUpdatesCheck,
   MethodUpdatesState,
   ReasonCheckOff,
-  SpeedTestFull,
   ReasonDuplicate,
   LinkPreset,
   LinkSubscription,
@@ -195,106 +193,7 @@ import { createStubEndpoints, partKey, readOpenVPN } from './stubEndpoints'
 import { createStubOtp } from './stubOtp'
 import { stubQrEncode, stubQrRead, stubQrScan } from './stubQr'
 import { checkRules, readLists, stubRunningPrograms, writeLists } from './stubPresets'
-
-const noWarpDevice: WARPDevice = { endpoint: '', privateKey: '', peerKey: '', addresses: '', reserved: '', serverName: '', http: '', registeredAt: 0 }
-
-const defaultSettings: Settings = {
-  uiMode: 'simple',
-  language: '',
-  onboardingDone: false,
-  tun: false,
-  systemProxy: false,
-  tunMtu: 1500,
-  tunStrictRoute: true,
-  tunRouting: false,
-  tunIpv4: TunIPv4Default,
-  tunIpv6: TunIPv6Default,
-  tunBypass: TunBypassDefault,
-  server: '',
-  preset: 'all',
-  checkIp: true,
-  allowLan: false,
-  proxyPort: 0,
-  proxyAuth: false,
-  proxyUsername: '',
-  proxyPassword: '',
-  latencyUrl: '',
-  latencyTimeout: 3000,
-  latencyConcurrency: 10,
-  muxDefault: false,
-  muxProtocol: 'smux',
-  muxConcurrency: 8,
-  fragmentDefault: false,
-  fingerprintDefault: '',
-  spoofDefault: false,
-  spoofSni: '',
-  spoofMethod: '',
-  quicIdleTimeout: '',
-  quicKeepAlive: '',
-  quicStreamWindow: '',
-  quicConnectionWindow: '',
-  quicMaxStreams: 0,
-  quicInitialPacketSize: 0,
-  quicDisablePmtud: false,
-  ntp: false,
-  ntpServer: 'time.cloudflare.com',
-  ntpPort: 123,
-  ntpInterval: 30,
-  ntpOutbound: 'direct',
-  ignoreTlsErrors: false,
-  xraySystemCerts: false,
-  insecureDefault: false,
-  stats: true,
-  trafficHistory: true,
-  deviceData: '',
-  logLines: 500,
-  updateBeta: false,
-  hotkeys: { show: '', presets: '', system: '', tun: '', start: '' },
-  menuKeys: { search: 'Ctrl+K', paste: 'Ctrl+V', newProfile: '', scanQr: '', updateAll: '', testGroup: '', startStop: '', reset: '', settings: '', logs: '' },
-  ipv6: false,
-  realityOnXray: true,
-  dnsRemote: '',
-  dnsDirect: '',
-  dnsRouting: DNSRoutingAuto,
-  fakeIp: false,
-  fakeIpExceptions: '',
-  fakeIpCustomDns: false,
-  fakeIpDnsServers: '',
-  dnsHosts: true,
-  dnsAnswers: '',
-  dnsCache: true,
-  dnsCacheSize: 4096,
-  dnsIgnoreTtl: false,
-  dnsOptimistic: false,
-  dnsTimeout: 10,
-  dnsClientSubnet: '',
-  dnsObject: '',
-  addressFirst: '',
-  warp: false,
-  warpMode: WARPModeWireGuard,
-  warpWireGuard: noWarpDevice,
-  warpMasque: noWarpDevice,
-  warpHosts: '',
-  subscriptionAutoUpdate: true,
-  subscriptionUpdateHours: 0,
-  subscriptionViaProxy: false,
-  subscriptionUserAgent: '',
-  subscriptionTls: '',
-  subscriptionHttp: '',
-  speedTestMode: SpeedTestFull,
-  speedTestUrl: 'https://speed.cloudflare.com/__down?bytes=25000000',
-  sendDeviceInfo: false,
-  showChanges: true,
-  autoConnect: true,
-  autostart: false,
-  startMinimized: false,
-  closeToTray: true,
-  runAsAdmin: false,
-  killSwitch: KillSwitchConnected,
-  textSize: 'normal',
-  updateCheck: true,
-  debugLog: false,
-}
+import { debugSettings, defaultSettings, noWarpDevice, patchSettings, settingsView } from './stubSettings'
 
 /** The settings of a new group: nothing changed, as in core/engine. */
 const noGroupSettings: GroupSettings = {
@@ -1017,7 +916,7 @@ export function createStubCore(): CoreClient {
     const order = groupList().map((g) => g.id)
     const next = servers.find((s) => s.groupId === groupId) ?? [...servers].sort((a, b) => order.indexOf(a.groupId) - order.indexOf(b.groupId))[0]
     settings = { ...settings, server: next?.id ?? '' }
-    emit(EventSettingsChanged, { ...settings })
+    emit(EventSettingsChanged, settingsView(settings))
     refreshConnection()
   }
   const checkCopy = (draft: PresetCopy) => {
@@ -1101,13 +1000,18 @@ export function createStubCore(): CoreClient {
       return null
     },
     [MethodNetworkHelper]: () => methods[MethodAppInfo](undefined),
-    [MethodAppDebugInfo]: () => {
-      const shown = { ...settings, proxyPassword: '', fakeIpExceptions: '', fakeIpDnsServers: '' }
-      return `Poros stub\nsing-box stub, Xray stub\nSettings: ${JSON.stringify(shown, null, 2)}\n`
+    [MethodAppDebugInfo]: () => `Poros stub\nsing-box stub, Xray stub\nSettings: ${debugSettings(settings)}\n`,
+    [MethodSettingsGet]: () => settingsView(settings),
+    [MethodSettingsReveal]: ({ field }) => {
+      if (field === SecretProxyPassword) return { value: settings.proxyPassword }
+      if (field === SecretWireGuard || field === SecretMASQUE) return { value: settings[field].privateKey }
+      throw failed(ReasonInvalidValue, 'unknown credential')
     },
-    [MethodSettingsGet]: () => ({ ...settings }),
     [MethodSettingsSet]: (patch) => {
-      const next = { ...settings, ...patch }
+      if ('hasProxyPassword' in patch || 'hasPrivateKey' in (patch.warpWireGuard ?? {}) || 'hasPrivateKey' in (patch.warpMasque ?? {})) {
+        throw failed(ReasonInvalidValue, 'read-only settings')
+      }
+      const next = patchSettings(settings, patch)
       next.onboardingDone ||= settings.onboardingDone
       if (!presetList().some((p) => p.id === next.preset)) throw failed(ReasonUnknownPreset, `there is no preset "${next.preset}"`)
       if (next.server && !servers.some((s) => s.id === next.server)) throw failed(ReasonNotFound, `there is no server "${next.server}"`)
@@ -1117,10 +1021,10 @@ export function createStubCore(): CoreClient {
       checkDnsSettings(next)
       const previous = settings.killSwitch
       settings = { ...next }
-      emit(EventSettingsChanged, { ...settings })
+      emit(EventSettingsChanged, settingsView(settings))
       refreshConnection()
       if (settings.killSwitch !== previous) setTimeout(syncBlock, 0)
-      return { ...settings }
+      return settingsView(settings)
     },
     [MethodGroupsList]: () => groupList(),
     [MethodGroupsAdd]: ({ name }) => {
@@ -1370,7 +1274,7 @@ export function createStubCore(): CoreClient {
       emit(EventPresetsChanged, presetList())
       if (settings.preset === id) {
         settings = { ...settings, preset: copy.basedOn || standardPreset }
-        emit(EventSettingsChanged, { ...settings })
+        emit(EventSettingsChanged, settingsView(settings))
         refreshConnection()
       }
       return null
@@ -1414,8 +1318,8 @@ export function createStubCore(): CoreClient {
               warpWireGuard: { ...noWarpDevice, ...common, endpoint: '162.159.192.1:2408', peerKey: 'bmQzcGxhY2Vob2xkZXJwbGFjZWhvbGRlcnBsYWNlaG8=', reserved: '12, 85, 201' },
             }
           : { ...settings, warpMasque: { ...settings.warpMasque, ...common, endpoint: '162.159.198.2:443', peerKey: 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE' } }
-      emit(EventSettingsChanged, { ...settings })
-      return { ...settings }
+      emit(EventSettingsChanged, settingsView(settings))
+      return settingsView(settings)
     },
     [MethodDNSCheck]: ({ object }) => {
       if (!object.trim()) throw failed(ReasonInvalidValue, 'the dns object is empty')
@@ -1466,7 +1370,7 @@ export function createStubCore(): CoreClient {
     [MethodCleanupRun]: () => {
       if (settings.autostart) {
         settings = { ...settings, autostart: false }
-        emit(EventSettingsChanged, { ...settings })
+        emit(EventSettingsChanged, settingsView(settings))
       }
       requestId++
       setConnection(idle)
@@ -1522,7 +1426,7 @@ export function createStubCore(): CoreClient {
       if (!presetList().some((p) => p.id === next.preset)) next.preset = 'all'
       if (next.server && !servers.some((s) => s.id === next.server)) next.server = ''
       settings = next
-      emit(EventSettingsChanged, { ...settings })
+      emit(EventSettingsChanged, settingsView(settings))
       emit(EventGroupsChanged, groupList())
       emit(EventServersChanged, { groupId: '' })
       return backupInfo(file)

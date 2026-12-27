@@ -87,9 +87,9 @@ func TestBackupSensitiveSettings(t *testing.T) {
 	for name, settings := range map[string]Settings{
 		"WireGuard off": {WARPWireGuard: WARPDevice{PrivateKey: warpKey}},
 		"MASQUE off":    {WARPMASQUE: WARPDevice{PrivateKey: "test key"}},
-		"custom DNS":    {DNSObject: `{"servers":[{"type":"https","headers":{"Authorization":"test"}}]}`},
-		"latency":       {LatencyURL: "https://test:pw@example.org/"},
-		"speed":         {SpeedTestURL: "https://test:pw@example.org/"},
+		"custom DNS":    {SettingsFields: SettingsFields{DNSObject: `{"servers":[{"type":"https","headers":{"Authorization":"test"}}]}`}},
+		"latency":       {SettingsFields: SettingsFields{LatencyURL: "https://test:pw@example.org/"}},
+		"speed":         {SettingsFields: SettingsFields{SpeedTestURL: "https://test:pw@example.org/"}},
 	} {
 		if !sensitiveSettings(&settings) {
 			t.Errorf("no warning for %s", name)

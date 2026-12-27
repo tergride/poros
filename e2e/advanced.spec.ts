@@ -1229,6 +1229,7 @@ test('WARP takes a device from Cloudflare after its terms, and rules send traffi
   await expect(page.getByTestId('notice')).toContainText('Неверное значение')
   await expect(page.getByTestId('warp-on')).toHaveAttribute('data-state', 'unchecked')
 
+  await page.getByTestId('notice').getByRole('button', { name: 'Закрыть' }).click()
   await page.getByTestId('warp-register').click()
   const terms = page.getByRole('dialog', { name: 'Получить конфигурацию WARP?' })
   await expect(terms).toContainText('условия использования Cloudflare WARP')
@@ -1237,6 +1238,11 @@ test('WARP takes a device from Cloudflare after its terms, and rules send traffi
   await expect(terms).toBeHidden()
   await expect(page.getByTestId('warp-state')).toContainText('Конфигурация получена')
   await expect(page.getByTestId('warp-endpoint')).toHaveValue('162.159.192.1:2408')
+  await expect(page.getByTestId('warp-private-key')).toHaveValue('')
+  await page.getByTestId('warp-private-key-show').click()
+  await expect(page.getByTestId('warp-private-key')).toHaveValue(/.+/)
+  await page.getByTestId('warp-private-key-show').click()
+  await expect(page.getByTestId('warp-private-key')).toHaveValue('')
   // The core keeps the device at once; with it, the switch stays on.
   await expect(page.getByTestId('block-bar')).toHaveCount(0)
   await page.getByTestId('warp-on').click()
@@ -1265,6 +1271,7 @@ test('WARP takes a device from Cloudflare after its terms, and rules send traffi
 })
 
 test('«Inbound» sets the port and a password of the local proxy, «Tests» the delay test, each card on its Apply', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await toAdvanced(page)
   await page.getByTestId('rail-settings').click()
   await page.getByRole('link', { name: 'Входящие', exact: true }).click()
@@ -1284,11 +1291,22 @@ test('«Inbound» sets the port and a password of the local proxy, «Tests» the
   await expect(page.getByTestId('proxy-auth')).toHaveAttribute('data-state', 'checked')
   await expect(page.getByTestId('proxy-username')).toHaveValue('me')
   await shot(page, 'adv-settings-inbound-refused')
-  await page.getByTestId('proxy-password').fill('secret')
+  await page.getByTestId('proxy-password').fill('secret@:/%')
   await expect(auth.getByTestId('block-problem')).toHaveCount(0)
   await shot(page, 'adv-settings-inbound')
   await auth.getByTestId('block-apply').click()
   await expect(auth.getByTestId('block-bar')).toHaveCount(0)
+  await expect(page.getByTestId('proxy-password')).toHaveValue('')
+  await page.getByTestId('proxy-password-show').click()
+  await expect(page.getByTestId('proxy-password')).toHaveValue('secret@:/%')
+  await page.getByTestId('proxy-password-show').click()
+  await expect(page.getByTestId('proxy-password')).toHaveValue('')
+  await expect(auth.getByTestId('block-bar')).toHaveCount(0)
+  await shot(page, 'adv-settings-inbound-saved')
+  await page.getByTestId('proxy-password-clear').click()
+  await expect(auth.getByTestId('block-bar')).toBeVisible()
+  await auth.getByTestId('block-discard').click()
+  await expect(page.getByTestId('proxy-password-show')).toBeVisible()
 
   await page.getByRole('link', { name: 'Тесты', exact: true }).click()
   await expect(page.getByTestId('latency-url')).toHaveAttribute('placeholder', 'http://cp.cloudflare.com/')
@@ -1303,12 +1321,26 @@ test('«Inbound» sets the port and a password of the local proxy, «Tests» the
   await page.locator('section', { has: page.getByTestId('latency-timeout') }).getByTestId('block-apply').click()
   await expect(page.getByTestId('block-bar')).toHaveCount(0)
 
-  // The local proxy, from the app menu, is shown with its port and the password in its links.
+  // Copy includes the credentials without revealing them in the dialog.
   await page.getByRole('button', { name: 'Меню' }).click()
   await page.getByTestId('menu-proxy').click()
   const proxy = page.getByRole('dialog', { name: 'Локальный прокси' })
   await expect(proxy).toContainText('127.0.0.1:2095')
-  await expect(proxy).toContainText('socks5://me:secret@127.0.0.1:2095')
+  const full = 'socks5://me:secret%40%3A%2F%25@127.0.0.1:2095'
+  await expect(proxy).not.toContainText('secret')
+  await shot(page, 'adv-proxy-masked')
+  await proxy.getByTestId('proxy-socks5').click()
+  await expect(proxy.getByTestId('proxy-socks5')).toContainText('Скопировано')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(full)
+  await expect(proxy).not.toContainText('secret')
+  await proxy.getByTestId('proxy-password-toggle').click()
+  await expect(proxy).toContainText(full)
+  await page.keyboard.press('Escape')
+  await expect(proxy).toBeHidden()
+  await page.getByRole('button', { name: 'Меню' }).click()
+  await page.getByTestId('menu-proxy').click()
+  await expect(proxy).toBeVisible()
+  await expect(proxy).not.toContainText('secret')
 })
 
 test('«TUN» sets the adapter, its addresses and the ranges it keeps out, with defaults to come back to', async ({ page }) => {

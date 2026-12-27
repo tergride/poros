@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import SecretSetting from '@/components/settings/SecretSetting.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Input, Switch } from '@/components/ui'
 import { useSettingsBlock } from '@/composables/useSettingsBlock'
@@ -17,7 +18,7 @@ const port = portBlock.setting('proxyPort')
 const authBlock = useSettingsBlock()
 const auth = authBlock.setting('proxyAuth')
 const username = authBlock.setting('proxyUsername')
-const password = authBlock.setting('proxyPassword')
+const password = authBlock.draft('proxyPassword')
 
 const portText = computed({
   get: () => (port.value ? String(port.value) : ''),
@@ -47,10 +48,7 @@ const portText = computed({
         <span class="text-[12.5px] text-t2">{{ t('settings.inbound.username') }}</span>
         <Input v-model="username" :disabled="!auth" autocomplete="off" data-testid="proxy-username" />
       </label>
-      <label class="grid gap-[5px]">
-        <span class="text-[12.5px] text-t2">{{ t('settings.inbound.password') }}</span>
-        <Input v-model="password" type="password" :disabled="!auth" autocomplete="new-password" data-testid="proxy-password" />
-      </label>
+      <SecretSetting v-model="password" field="proxyPassword" :label="t('settings.inbound.password')" :disabled="!auth" test-id="proxy-password" />
     </div>
   </SettingsCard>
 </template>

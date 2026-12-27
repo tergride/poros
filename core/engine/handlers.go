@@ -154,12 +154,15 @@ func (e *Engine) appHandlers() map[string]jsonrpc.Handler {
 				return tx.Bucket(bucketMeta).Delete(keyKillSwitchNotice)
 			})
 		}),
-		MethodNetworkHelper:   withContext(e.networkHelper),
-		MethodAppDebugInfo:    noParams(e.DebugInfo),
-		MethodSettingsGet:     noParams(e.Settings),
-		MethodSettingsSet:     e.patchSettings,
-		MethodDNSCheck:        withParams(func(p DNSObject) (any, error) { return nil, checkDNSObject(p.Object) }),
-		MethodWARPRegister:    withContext(e.RegisterWARP),
+		MethodNetworkHelper:  withContext(e.networkHelper),
+		MethodAppDebugInfo:   noParams(e.DebugInfo),
+		MethodSettingsGet:    noParams(func() (SettingsView, error) { return settingsReply(e.Settings()) }),
+		MethodSettingsReveal: withParams(e.revealSetting),
+		MethodSettingsSet:    e.patchSettings,
+		MethodDNSCheck:       withParams(func(p DNSObject) (any, error) { return nil, checkDNSObject(p.Object) }),
+		MethodWARPRegister: withContext(func(ctx context.Context, p WARPRegister) (SettingsView, error) {
+			return settingsReply(e.RegisterWARP(ctx, p))
+		}),
 		MethodCleanupScan:     noParams(func() (CleanupReport, error) { return e.ScanCleanup(), nil }),
 		MethodCleanupRun:      noParams(e.RunCleanup),
 		MethodUpdatesState:    noParams(func() (UpdateState, error) { return e.UpdatesState(), nil }),

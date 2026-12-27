@@ -78,7 +78,11 @@ import type {
   ServersResolved,
   ServersSpeedTested,
   ServersTested,
-  Settings,
+  SettingSecret,
+  SettingsFields,
+  SettingsReveal,
+  SettingsView,
+  WARPDevice,
   SubscriptionUpdate,
   Traffic,
   UpdateState,
@@ -181,6 +185,7 @@ import {
   MethodServersStopTests,
   MethodServersTest,
   MethodSettingsGet,
+  MethodSettingsReveal,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
   MethodSubscriptionsUpdate,
@@ -188,14 +193,21 @@ import {
   MethodUpdatesState,
 } from './core-types'
 
+export type SettingsPatch = Partial<SettingsFields> & {
+  proxyPassword?: string
+  warpWireGuard?: Partial<WARPDevice>
+  warpMasque?: Partial<WARPDevice>
+}
+
 /** What each method of core/engine/api.go takes and returns. */
 export interface CoreMethods {
   [MethodAppInfo]: { params: undefined; result: AppInfo }
   [MethodAppAcknowledgeKillSwitch]: { params: undefined; result: null }
   [MethodNetworkHelper]: { params: NetworkAction; result: AppInfo }
   [MethodAppDebugInfo]: { params: undefined; result: string }
-  [MethodSettingsGet]: { params: undefined; result: Settings }
-  [MethodSettingsSet]: { params: Partial<Settings>; result: Settings }
+  [MethodSettingsGet]: { params: undefined; result: SettingsView }
+  [MethodSettingsReveal]: { params: SettingsReveal; result: SettingSecret }
+  [MethodSettingsSet]: { params: SettingsPatch; result: SettingsView }
   [MethodGroupsList]: { params: undefined; result: Group[] }
   [MethodGroupsAdd]: { params: AddGroup; result: Group }
   [MethodGroupsConfigure]: { params: ConfigureGroup; result: Group }
@@ -234,7 +246,7 @@ export interface CoreMethods {
   [MethodPresetsReplace]: { params: PresetReplace; result: Preset }
   [MethodPresetsCheck]: { params: PresetRules; result: PresetRules }
   [MethodDNSCheck]: { params: DNSObject; result: null }
-  [MethodWARPRegister]: { params: WARPRegister; result: Settings }
+  [MethodWARPRegister]: { params: WARPRegister; result: SettingsView }
   [MethodPresetsWriteLists]: { params: PresetRules; result: PresetLists }
   [MethodPresetsReadLists]: { params: PresetListsInput; result: PresetListsRead }
   [MethodProgramsRunning]: { params: undefined; result: RunningProgram[] }
@@ -280,7 +292,7 @@ export interface CoreMethods {
 }
 
 export interface CoreEvents {
-  [EventSettingsChanged]: Settings
+  [EventSettingsChanged]: SettingsView
   [EventGroupsChanged]: Group[]
   [EventServersChanged]: ServersChanged
   [EventServersTested]: ServersTested

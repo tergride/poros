@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ConnectionState, OTPCode, Preset, Server, Settings } from '@/platform/core-types'
+import type { ConnectionState, OTPCode, Preset, Server, SettingsView } from '@/platform/core-types'
 
 import { type TrayActions, type TrayItem, type TrayState, type TrayWords, trayFallback, trayMenu } from './trayMenu'
 
@@ -26,10 +26,10 @@ const words: TrayWords = {
   presetName: (p) => p.name,
 }
 
-function state(overrides: Partial<Settings> = {}, connection: Partial<ConnectionState> = {}): TrayState {
+function state(overrides: Partial<SettingsView> = {}, connection: Partial<ConnectionState> = {}): TrayState {
   return {
     connection: { state: 'idle', serverId: '', tun: false, systemProxy: false, since: 0, error: '', errorText: '', ...connection },
-    settings: { server: 's2', preset: 'home', tun: true, systemProxy: false, ...overrides } as Settings,
+    settings: { server: 's2', preset: 'home', tun: true, systemProxy: false, ...overrides } as SettingsView,
     servers: [{ id: 's2', name: '🇩🇪 Frankfurt', country: 'DE' } as Server],
     presets: [preset('all', true), preset('hardened', true), preset('home', false)],
   }

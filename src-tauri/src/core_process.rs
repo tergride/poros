@@ -1011,20 +1011,28 @@ mod tests {
         assert_eq!(invalid.code, 1);
         assert_eq!(invalid.data.unwrap()["reason"], "invalid_value");
 
-        let mut settings = core
+        let settings = core
             .call("settings.get", Value::Null)
             .await
             .expect("settings.get");
-        settings["tun"] = Value::Bool(true);
-        core.call("settings.set", settings)
+        assert_eq!(settings["hasProxyPassword"], false);
+        assert!(settings.get("proxyPassword").is_none());
+        let next = core
+            .call(
+                "settings.set",
+                serde_json::json!({"tun": true, "proxyPassword": "test-only"}),
+            )
             .await
             .expect("settings.set");
+        assert_eq!(next["hasProxyPassword"], true);
+        assert!(next.get("proxyPassword").is_none());
         let (method, params) = tokio::time::timeout(CALL_TIMEOUT, events.recv())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(method, "settings.changed");
         assert_eq!(params["tun"], Value::Bool(true));
+        assert_eq!(params, next);
 
         // A new core takes over the data folder once the old one has let it go.
         core.restart().await.expect("restart");
@@ -1034,6 +1042,16 @@ mod tests {
             .await
             .expect("settings.get after the restart");
         assert_eq!(settings["tun"], Value::Bool(true));
+        assert_eq!(settings["hasProxyPassword"], true);
+        assert!(settings.get("proxyPassword").is_none());
+        let secret = core
+            .call(
+                "settings.reveal",
+                serde_json::json!({"field": "proxyPassword"}),
+            )
+            .await
+            .expect("settings.reveal");
+        assert_eq!(secret["value"], "test-only");
         assert!(
             data_dir.join("logs").join("core.log").exists(),
             "the core keeps its log in the data folder"
