@@ -5,6 +5,34 @@ import org.junit.Test
 
 class VpnSessionTest {
     @Test
+    fun journalKeepsOnlyRecentTransitionsWithoutChangingTheConnection() {
+        val session = VpnSession()
+        val id = "0123456789abcdef"
+        assertTrue(session.journal().isEmpty())
+        session.request(id)
+        session.authorize(true)
+        session.connected(1000)
+        repeat(5) { session.retry() }
+        val first = session.journal()
+        assertEquals(listOf("RETRYING", "ON", "STARTING", "PERMISSION"), first.map { it.phase.name })
+        assertTrue(first.all { it.time > 0 })
+        repeat(32) {
+            session.networkChanged(false)
+            session.networkChanged(true)
+        }
+        assertEquals(50, session.journal().size)
+        assertEquals(4, first.size)
+        assertTrue(session.connected(6000))
+        session.clearJournal()
+        assertTrue(session.journal().isEmpty())
+        assertEquals(id, session.approvedServer)
+        assertEquals(8L, session.elapsed(9000))
+        session.stop()
+        session.finish(false)
+        assertEquals(listOf("OFF", "STOPPING"), session.journal().map { it.phase.name })
+    }
+
+    @Test
     fun approvalOnlySurvivesChangesWithinTheSameSession() {
         val session = VpnSession()
         val id = "0123456789abcdef"

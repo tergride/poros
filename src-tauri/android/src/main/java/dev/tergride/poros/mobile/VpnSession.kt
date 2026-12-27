@@ -5,8 +5,19 @@ package dev.tergride.poros.mobile
 internal class VpnSession {
     enum class Phase { OFF, PERMISSION, STARTING, ON, OFFLINE, RETRYING, STOPPING, DENIED, FAILED }
 
+    data class Event(val time: Long, val phase: Phase)
+
+    private val events = ArrayDeque<Event>()
+    fun journal() = events.toList()
+    fun clearJournal() = events.clear()
+
     var phase = Phase.OFF
-        private set
+        private set(value) {
+            if (value == field) return
+            field = value
+            if (events.size == 50) events.removeLast()
+            events.addFirst(Event(System.currentTimeMillis(), value))
+        }
     var approvedServer = ""
         private set
     private var since: Long? = null

@@ -28,6 +28,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
 import org.json.JSONObject
 
 @InvokeArg
@@ -253,6 +254,15 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             val owner = current as? AppCompatActivity
             if (owner == null || document != null || pending.get()) {
                 invoke.reject("busy")
+                return@post
+            }
+            if (action == "journal" || action == "clearJournal") {
+                if (action == "clearJournal") vpn.clearJournal()
+                val entries = JSONArray()
+                for (event in vpn.journal()) {
+                    entries.put(JSONObject().put("time", event.time).put("phase", event.phase.name))
+                }
+                invoke.resolve(JSObject().apply { put("entries", entries) })
                 return@post
             }
             if (action == "vpnSettings") {

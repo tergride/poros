@@ -1,5 +1,16 @@
 {
   "daily": {
+    "advanced": "Advanced mode",
+    "advancedHint": "More options in the same sections",
+    "monitoring": "Monitoring",
+    "journal": "VPN log",
+    "journalHint": "Up to 50 recent VPN status changes are kept in memory until the Poros process exits.",
+    "noEvents": "No events yet",
+    "refreshJournal": "Refresh log",
+    "clearJournal": "Clear log",
+    "stats": "Statistics",
+    "duration": "Connection time",
+    "statsHint": "Android counts data received and sent by Poros since the VPN service started. This includes service traffic.",
     "apps": "Apps",
     "modes": {
       "all": "All",

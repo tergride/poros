@@ -23,6 +23,9 @@ for (const language of ['ru', 'en']) {
         }
         const invoke = (_: string, args: { method: string, params?: { action: string } }) => {
           if (args.method === 'vpn.state') return Promise.resolve({ phase: 'OFF', checkMode: false, mode: 'all' })
+          if (args.params?.action === 'journal') return Promise.resolve({
+            entries: Array.from({ length: 50 }, (_, i) => ({ time: Date.now() - i * 1000, phase: i % 2 ? 'DENIED' : 'OFFLINE' })),
+          })
           if (args.params?.action === 'preset') return Promise.resolve({
             id: 'all', builtin: true, name: 'All traffic', dns: '', default: 'proxy',
             lists: { proxy: '', direct: '', block: '' }, advanced: false, hidden: 0,
@@ -65,8 +68,16 @@ for (const language of ['ru', 'en']) {
           await page.getByRole('navigation').getByRole('button', { name }).click()
           await fits()
         }
-        await page.getByRole('button', { name: t.apps + ' ' + t.allApps }).click()
         const dialog = page.getByRole('dialog')
+        const advanced = page.getByRole('switch', { name: t.advanced })
+        if (!(await advanced.isChecked())) await advanced.click()
+        await page.getByRole('button', { name: t.journal }).click()
+        await dialog.getByRole('heading', { name: t.journal }).waitFor()
+        await fits()
+        await dialog.getByRole('button', { name: t.clearJournal }).scrollIntoViewIfNeeded()
+        await dialog.getByRole('button', { name: t.close }).last().click()
+        await expect(dialog).toHaveCount(0)
+        await page.getByRole('button', { name: t.apps + ' ' + t.allApps }).click()
         await dialog.getByRole('button', { name: t.modes.only }).click()
         await fits()
         const done = dialog.getByRole('button', { name: t.done })

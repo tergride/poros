@@ -23,6 +23,46 @@ const library: Library = {
   server: 'Amber', preset: 'all', presets: [],
 }
 
+it('keeps the mode across views and reads or clears VPN events only on demand', async () => {
+  const state = { phase: 'ON', seconds: 62, rx: 4194304, tx: 4096 }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce(state).mockResolvedValueOnce({}).mockResolvedValueOnce(library).mockResolvedValueOnce(state)
+    .mockResolvedValueOnce({ entries: [{ phase: 'OFFLINE', time: 1738000000000 }] }).mockResolvedValueOnce({ entries: [] })
+  const open = () => mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  let view = open()
+  try {
+    await flushPromises()
+    await view.get('nav button:last-child').trigger('click')
+    expect(view.text()).not.toContain(ru.daily.journal)
+    await view.get('[role=switch]').trigger('click')
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    expect(view.text()).toContain(ru.daily.journal)
+    view.unmount()
+    view = open()
+    await flushPromises()
+    await view.get('nav button:last-child').trigger('click')
+    expect(view.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    const row = (label: string) => view.findAll('button').find(b => b.text() === label)!
+    await row(ru.daily.stats).trigger('click')
+    expect(view.get('.sheet').text()).toContain('00:01:02')
+    expect(view.get('.sheet').text()).toContain('4 MB')
+    expect(request).toHaveBeenCalledTimes(6)
+    await view.get('.sheet .plain').trigger('click')
+    await row(ru.daily.journal).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'journal' } })
+    expect(view.get('.sheet').text()).toContain(ru.android.phase.OFFLINE)
+    await row(ru.daily.clearJournal).trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'clearJournal' } })
+    expect(view.get('.sheet').text()).toContain(ru.daily.noEvents)
+    expect(view.get('.sheet').text()).not.toContain(ru.android.phase.OFFLINE)
+  } finally {
+    view.unmount()
+    localStorage.removeItem('poros-advanced')
+  }
+})
+
 it('intersects favorite servers with search by name, group or protocol', () => {
   const ids = new Set(['Amber'])
   expect(filterGroups(library, 'blue', ids, true)).toEqual([])

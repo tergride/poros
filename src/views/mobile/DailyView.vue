@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {
-  Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleCheck, CircleHelp, ClipboardPaste,
+  Activity, ArrowDownLeft, ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Check, ChevronRight, CircleCheck, CircleHelp, ClipboardPaste,
   Copy, DatabaseBackup, File, Gauge, Globe, HardDriveDownload, House, Info, Layers, LayoutGrid, Link, LoaderCircle, Lock,
-  Pencil, Plus, Power, QrCode, RefreshCw, Search, Server, Shield, SlidersHorizontal, Square, Star, Trash2, X,
+  Logs, Pencil, Plus, Power, QrCode, RefreshCw, Search, Server, Settings2, Shield, SlidersHorizontal, Square, Star, Trash2, X,
 } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -14,7 +14,7 @@ import { isCoreError } from '@/platform/core'
 import type { AppInfo } from '@/platform/core-types'
 
 import { elapsed, favorites, filterGroups, mobile, native, startVpn } from './client'
-import type { AppList, AppMode, Library, MobileGroup, MobileServer, PresetResult, PresetView, Preview, RouteAction, VpnState } from './client'
+import type { AppList, AppMode, Library, MobileGroup, MobileServer, PresetResult, PresetView, Preview, RouteAction, VpnEvent, VpnState } from './client'
 
 const { t, te, locale } = useI18n()
 const tabs = [
@@ -22,12 +22,15 @@ const tabs = [
   { id: 'routes', icon: Layers }, { id: 'more', icon: SlidersHorizontal },
 ] as const
 type Tab = typeof tabs[number]['id']
-type Panel = 'add' | 'text' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection' | 'apps' | 'editRoutes' | 'deletePreset' | ''
+type Panel = 'add' | 'text' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection'
+  | 'apps' | 'editRoutes' | 'deletePreset' | 'journal' | 'stats' | ''
 const tab = ref<Tab>('home')
 const panel = ref<Panel>('')
 const library = ref<Library>()
 const core = ref<AppInfo>()
 const vpn = ref<VpnState>()
+const advanced = ref(false)
+const events = ref<VpnEvent[]>([])
 const preview = ref<Preview>()
 const routing = ref(false)
 const text = ref('')
@@ -133,6 +136,8 @@ async function refresh() {
   library.value = await mobile<Library>({ action: 'library' })
 }
 function initialize() {
+  try { advanced.value = localStorage.getItem('poros-advanced') === 'true' }
+  catch { /* Keep the default when WebView storage is unavailable. */ }
   return run(async () => {
     core.value = await native<AppInfo>('app.info')
     await refresh()
@@ -158,6 +163,7 @@ function back() {
   if (!busy.value) panel.value = ''
 }
 watch(panel, (next, previous) => {
+  if (next !== 'journal') events.value = []
   if (next !== 'apps') appList.value = undefined
   if (next !== 'editRoutes' && next !== 'deletePreset') draft.value = undefined
   password.value = ''
@@ -371,6 +377,18 @@ async function testLatency() {
   }
   if (current === batch) testing.value = false
 }
+function toggleAdvanced() {
+  advanced.value = !advanced.value
+  try { localStorage.setItem('poros-advanced', String(advanced.value)) }
+  catch { problem.value = t('daily.errors.failed') }
+}
+function readJournal(clear = false) {
+  return run(async () => {
+    const result = await mobile<{ entries: VpnEvent[] }>({ action: clear ? 'clearJournal' : 'journal' })
+    events.value = result.entries
+    show('journal')
+  })
+}
 function diagnose() {
   show('diagnose')
   if (phase.value === 'ON') void run(async () => {
@@ -493,10 +511,22 @@ onUnmounted(() => {
       <section v-else class="page stack">
         <h1>{{ t('daily.more') }}</h1>
         <div class="card">
+          <button class="row" role="switch" :aria-checked="advanced" @click="toggleAdvanced">
+            <Settings2 /><span class="grow">{{ t('daily.advanced') }}<small>{{ t('daily.advancedHint') }}</small></span><i class="switch" />
+          </button>
+        </div>
+        <div class="card">
           <button class="row" @click="openApps"><LayoutGrid />{{ t('daily.apps') }}<small class="end">{{ scope }}</small><ChevronRight /></button>
           <button class="row" @click="diagnose"><Activity />{{ t('daily.diagnose') }}<ChevronRight class="end" /></button>
           <button class="row" @click="show('protection')"><Shield />{{ t('daily.protection') }}<ChevronRight class="end" /></button>
         </div>
+        <template v-if="advanced">
+          <p>{{ t('daily.monitoring') }}</p>
+          <div class="card">
+            <button class="row" :disabled="busy" @click="readJournal()"><Logs />{{ t('daily.journal') }}<ChevronRight class="end" /></button>
+            <button class="row" @click="show('stats')"><ChartNoAxesColumn />{{ t('daily.stats') }}<ChevronRight class="end" /></button>
+          </div>
+        </template>
         <p>{{ t('daily.transfer') }}</p>
         <div class="card">
           <button class="row" @click="begin('restore')"><DatabaseBackup />{{ t('daily.restore') }}<ChevronRight class="end" /></button>
@@ -631,6 +661,27 @@ onUnmounted(() => {
           </template>
           <button class="primary" :disabled="busy || !canStart" @click="panel === 'connect' ? start() : switchTo()">{{ t('daily.continue') }}</button>
         </template>
+        <template v-else-if="panel === 'journal'">
+          <p>{{ t('daily.journalHint') }}</p>
+          <button class="secondary" :disabled="busy" @click="readJournal()"><RefreshCw />{{ t('daily.refreshJournal') }}</button>
+          <div v-if="events.length" class="card">
+            <div v-for="(event, index) in events" :key="index" class="row">
+              <span class="grow">{{ t('android.phase.' + event.phase) }}</span>
+              <small class="end">{{ new Date(event.time).toLocaleString(locale) }}</small>
+            </div>
+          </div>
+          <p v-else>{{ t('daily.noEvents') }}</p>
+          <button v-if="events.length" class="secondary" :disabled="busy" @click="readJournal(true)"><Trash2 />{{ t('daily.clearJournal') }}</button>
+        </template>
+        <template v-else-if="panel === 'stats'">
+          <strong>{{ t('android.phase.' + phase) }}</strong>
+          <div v-if="active && vpn" class="card">
+            <div v-if="phase === 'ON'" class="row">{{ t('daily.duration') }}<b class="end">{{ elapsed(vpn.seconds) }}</b></div>
+            <div class="row"><ArrowDownLeft />{{ t('daily.rx') }}<b class="end">{{ volume(vpn.rx) }}</b></div>
+            <div class="row"><ArrowUpRight />{{ t('daily.tx') }}<b class="end">{{ volume(vpn.tx) }}</b></div>
+          </div>
+          <p>{{ t('daily.statsHint') }}</p>
+        </template>
         <template v-else-if="panel === 'diagnose'">
           <div class="status">{{ t('android.phase.' + phase) }}</div>
           <p v-if="phase !== 'ON'">{{ t('daily.needVpn') }}</p>
@@ -654,7 +705,7 @@ onUnmounted(() => {
         </template>
         <p v-if="problem" role="alert" class="warn">{{ problem }}</p>
         <p v-if="busy"><LoaderCircle class="spinner" /> {{ t('daily.busy') }}</p>
-        <button v-else class="plain" @click="close">{{ t(panel === 'diagnose' || panel === 'protection' ? 'daily.close' : 'android.cancel') }}</button>
+        <button v-else class="plain" @click="close">{{ t(['diagnose', 'protection', 'journal', 'stats'].includes(panel) ? 'daily.close' : 'android.cancel') }}</button>
       </section>
     </div>
   </div>

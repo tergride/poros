@@ -56,6 +56,10 @@ export interface Preview {
   backup?: BackupInfo
 }
 export type VpnPhase = 'ON' | 'OFF' | 'DENIED' | 'PERMISSION' | 'STARTING' | 'STOPPING' | 'OFFLINE' | 'RETRYING' | 'FAILED'
+export interface VpnEvent {
+  time: number
+  phase: VpnPhase
+}
 export type AppMode = 'all' | 'only' | 'except'
 export interface AppList {
   apps: { id: string, name: string }[]
@@ -76,7 +80,7 @@ export interface VpnState {
 }
 
 type Request =
-  | { action: 'library' | 'discard' | 'paste' | 'applications' | 'vpnSettings' }
+  | { action: 'library' | 'discard' | 'paste' | 'applications' | 'vpnSettings' | 'journal' | 'clearJournal' }
   | { action: 'applyApps', mode: AppMode, packages: string[], reconnect: boolean, blockConfirmed: boolean }
   | { action: 'open', kind: 'text' | 'backup' | 'qr', password?: string, name?: string }
   | { action: 'preview', kind: 'text' | 'update', text?: string, name?: string, id?: string }
