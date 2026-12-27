@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.13.1
+
+<!-- ru -->
+- **Linux — бета для Ubuntu 24.04 x64 с GNOME.** Обновления устанавливаются вручную.
+- **Сборки для macOS остаются экспериментальными.** Используйте только тестовые данные. Сетевые функции и защита ключей ещё проходят проверку. Автообновления недоступны. Нужна macOS 13 Ventura или новее. Приложение подписано ad hoc без нотаризации Apple, поэтому macOS может заблокировать запуск.
+- **Перед обновлением** отключитесь от VPN. На Linux и macOS сделайте резервную копию с паролем. В новой версии перед запуском TUN обновите сетевой помощник в разделе «Настройки → Подключение».
+- **TUN на Mac.** Исправлены маршруты, из-за которых мог пропадать доступ к серверу. Kill switch теперь учитывает активные конечные точки, включая резервные адреса OpenVPN. На время сеанса для программ вашей учётной записи разрешается до 32 точных сочетаний IP-адреса, порта и протокола. При превышении лимита подключение не запускается.
+- **Задержка.** Замер через профиль заканчивается при получении первых заголовков ответа тестового сайта, в том числе при переадресации. Время следующего запроса больше не прибавляется. Результат может превышать обычный ping до сервера.
+- **Подписки и профили.** При переадресации Poros не передаёт ссылку подписки в Referer. После смены протокола, хоста или порта перестаёт отправлять HWID и сведения об устройстве. Исправлен импорт профилей OpenVPN, WireGuard и Shadowsocks.
+- **Подключение.** Исправлены повторное подключение, вход в F5 через браузер и восстановление системного прокси. Повторная ошибка запуска теперь видна, даже если предыдущее уведомление закрыли.
+- **Интерфейс.** Сохранение пресета больше не затирает новые правки DNS и WARP. Исправлены устаревшие результаты тестов после правки профиля и показ QR-кодов и ссылок от предыдущего выбора.
+
+<!-- en -->
+- **Linux beta for Ubuntu 24.04 x64 with GNOME.** Install updates manually.
+- **macOS builds remain experimental.** Use test data only. Networking and key storage are still being tested. Automatic updates are unavailable. Macs require macOS 13 Ventura or later. The app is ad hoc signed without Apple notarization, so macOS may block it.
+- **Before updating**, disconnect from the VPN. On Linux and macOS, make a password-protected backup. In the new version, update the network helper in Settings → Connection before starting TUN.
+- **TUN on Mac.** Fixed routes that could make the server unreachable. The kill switch now accounts for active endpoints, including backup OpenVPN addresses. During the session, apps under your account can reach up to 32 exact combinations of IP address, port, and protocol. The connection will not start if this limit is exceeded.
+- **Latency.** The test through a profile ends when the test site returns its first response headers, including redirects. The test no longer follows redirects. The result can exceed the time it takes to ping the server directly.
+- **Subscriptions and profiles.** Poros omits the subscription URL from the Referer header on redirects. Once the scheme, host, or port changes, Poros stops sending the HWID and device details. Fixed imports for OpenVPN, WireGuard, and Shadowsocks profiles.
+- **Connections.** Fixed reconnection, browser sign-in for F5, and system proxy restoration. If a connection fails again after you dismissed the previous alert, Poros now shows the error again.
+- **Interface.** Saving a preset no longer overwrites newer DNS and WARP edits. Fixed stale test results after profile edits and QR codes and links that could appear for a previous selection.
+
 ## 0.13.0
 
 <!-- ru -->
