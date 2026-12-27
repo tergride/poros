@@ -5,6 +5,29 @@ import org.junit.Test
 
 class VpnSessionTest {
     @Test
+    fun tileIsSingleUseAndNeverAuthorizesTheVpn() {
+        val session = VpnSession()
+        val updates = mutableListOf<VpnSession.Phase>()
+        session.onPhaseChanged = { updates.add(session.phase) }
+        val first = session.requestTile(10)!!
+        assertEquals(first, session.pendingTile(20))
+        val second = session.requestTile(30)!!
+        assertFalse(session.claimTile(first, 31))
+        assertTrue(session.claimTile(second, 32))
+        assertFalse(session.claimTile(second, 33))
+        val expired = session.requestTile(40)!!
+        assertFalse(session.claimTile(expired, 60_040))
+        val replaced = session.requestTile(70_000)!!
+        assertEquals(VpnSession.Phase.OFF, session.phase)
+        assertTrue(session.request())
+        assertNull(session.requestTile(70_001))
+        assertFalse(session.claimTile(replaced, 70_002))
+        assertTrue(session.authorize(true))
+        assertNull(session.requestTile(70_003))
+        assertEquals(listOf(VpnSession.Phase.PERMISSION, VpnSession.Phase.STARTING), updates)
+    }
+
+    @Test
     fun journalKeepsOnlyRecentTransitionsWithoutChangingTheConnection() {
         val session = VpnSession()
         val id = "0123456789abcdef"

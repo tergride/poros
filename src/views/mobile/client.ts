@@ -72,6 +72,7 @@ export interface AppList {
 export interface VpnState {
   phase: VpnPhase
   pendingImport?: string
+  pendingTile?: string
   seconds: number
   rx: number
   tx: number
@@ -92,7 +93,7 @@ type Request =
   | { action: 'resolveLink', kind: 'server' | 'subscription', token: string }
   | { action: 'backup', password: string }
   | { action: 'confirm', token: string, routing: boolean }
-  | { action: 'reviewShare' | 'discardShare', token: string }
+  | { action: 'reviewShare' | 'discardShare' | 'claimTile', token: string }
   | { action: 'preset' | 'removePreset', id: string }
   | { action: 'savePreset', edit: PresetEdit }
   | { action: 'select', id?: string, preset?: string }

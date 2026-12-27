@@ -371,7 +371,20 @@ function switchTo() {
   })
 }
 const testing = ref(false)
+let lastTile = ''
 watch([vpn, busy, testing], () => {
+  const tile = vpn.value?.pendingTile
+  if (tile && tile !== lastTile && library.value && !busy.value && !testing.value && !document.hidden) {
+    lastTile = tile
+    const available = !panel.value && !vpn.value?.pendingImport
+    void mobile<{ claimed: boolean }>({ action: 'claimTile', token: tile }).then(({ claimed }) => {
+      if (!claimed || !available || stopped || document.hidden || locked.value || testing.value || panel.value ||
+        vpn.value?.pendingImport || vpn.value?.alwaysOn) return
+      if (first.value) begin('add')
+      else if (!selected.value?.supported) navigate('servers')
+      else show('connect')
+    }).catch(() => { if (!stopped) problem.value = t('android.stateError') })
+  }
   const token = vpn.value?.pendingImport
   if (!token || token === incoming.value || !library.value || panel.value || busy.value || testing.value || document.hidden) return
   incoming.value = token

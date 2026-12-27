@@ -173,6 +173,9 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 put("remote", PorosVpnService.isRemote(app))
                 put("checkMode", PorosVpnService.checkMode(app))
                 put("pendingImport", SharedImport.id())
+                if ((current as? Activity)?.hasWindowFocus() == true) {
+                    put("pendingTile", vpn.pendingTile(SystemClock.elapsedRealtime()))
+                }
                 put("rx", PorosVpnService.received())
                 put("tx", PorosVpnService.sent())
                 put("alwaysOn", PorosVpnService.alwaysOn() ?: JSONObject.NULL)
@@ -265,6 +268,12 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         main.post {
             val action = request.optString("action")
             val owner = current as? AppCompatActivity
+            if (action == "claimTile") {
+                val claimed = owner?.hasWindowFocus() == true &&
+                    vpn.claimTile(request.optString("token"), SystemClock.elapsedRealtime())
+                invoke.resolve(JSObject().apply { put("claimed", claimed && SharedImport.id() == null) })
+                return@post
+            }
             if (action == "discardShare") {
                 SharedImport.take(request.optString("token"))
                 invoke.resolve()

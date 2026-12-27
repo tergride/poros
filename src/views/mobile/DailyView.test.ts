@@ -23,6 +23,31 @@ const library: Library = {
   server: 'Amber', preset: 'all', presets: [],
 }
 
+it.each(['ready', 'expired', 'online', 'share'] as const)('handles a tile press only in the foreground (%s)', async mode => {
+  const state = {
+    phase: mode === 'online' ? 'ON' : 'OFF',
+    pendingTile: 'test-tile',
+    pendingImport: mode === 'share' ? 'incoming' : undefined,
+  }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({
+    ...library, servers: library.servers.map(server => ({ ...server, unencrypted: true })),
+  }).mockResolvedValueOnce(state).mockResolvedValueOnce({ claimed: mode !== 'expired' })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'claimTile', token: 'test-tile' } })
+    if (mode === 'ready') {
+      expect(view.get('.sheet input[type="checkbox"]').element).toHaveProperty('checked', false)
+      expect(view.get('.sheet .primary').attributes('disabled')).toBeDefined()
+    } else if (mode === 'share') {
+      expect(view.get('.sheet').text()).toContain(ru.daily.review)
+    } else {
+      expect(view.find('.sheet').exists()).toBe(false)
+    }
+    expect(request).toHaveBeenCalledTimes(4)
+  } finally { view.unmount() }
+})
+
 it('keeps the mode across views and reads or clears VPN events only on demand', async () => {
   const state = { phase: 'ON', seconds: 62, rx: 4194304, tx: 4096 }
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)

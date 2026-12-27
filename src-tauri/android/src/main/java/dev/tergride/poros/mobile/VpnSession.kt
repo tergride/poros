@@ -1,5 +1,7 @@
 package dev.tergride.poros.mobile
 
+import java.util.UUID
+
 // Only the main thread advances the session. A late worker result cannot
 // resurrect a canceled connection or reset its clock on Activity recreation.
 internal class VpnSession {
@@ -11,23 +13,47 @@ internal class VpnSession {
     fun journal() = events.toList()
     fun clearJournal() = events.clear()
 
+    var onPhaseChanged: (() -> Unit)? = null
+    private var tileRequest: String? = null
+    private var tileDeadline = 0L
+
+    // The launcher and the WebView can both read state before the visible screen is ready.
+    fun requestTile(now: Long): String? {
+        if (!canRequest) return null
+        tileDeadline = now + 60_000
+        return UUID.randomUUID().toString().also { tileRequest = it }
+    }
+
+    fun pendingTile(now: Long): String? = tileRequest?.takeIf { canRequest && now < tileDeadline }
+
+    fun claimTile(id: String, now: Long): Boolean {
+        if (id != pendingTile(now)) return false
+        tileRequest = null
+        return true
+    }
+
     var phase = Phase.OFF
         private set(value) {
             if (value == field) return
             field = value
             if (events.size == 50) events.removeLast()
             events.addFirst(Event(System.currentTimeMillis(), value))
+            tileRequest = null
+            onPhaseChanged?.invoke()
         }
     var approvedServer = ""
         private set
     private var since: Long? = null
     private var retryDelay = 1000L
 
-    private val active: Boolean
+    val active: Boolean
         get() = phase == Phase.ON || phase == Phase.STARTING || phase == Phase.RETRYING || phase == Phase.OFFLINE
 
+    private val canRequest: Boolean
+        get() = phase == Phase.OFF || phase == Phase.DENIED || phase == Phase.FAILED
+
     fun request(approval: String = ""): Boolean {
-        if (phase != Phase.OFF && phase != Phase.DENIED && phase != Phase.FAILED) return false
+        if (!canRequest) return false
         if (approval.isNotEmpty() && !approval.matches(Regex("[0-9a-f]{16}"))) return false
         approvedServer = approval
         phase = Phase.PERMISSION

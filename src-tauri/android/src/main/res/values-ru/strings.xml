@@ -1,6 +1,10 @@
 <resources>
     <string name="vpn_connected">VPN подключён</string>
-    <string name="vpn_channel">Poros · VLESS</string>
+    <string name="vpn_channel">Poros VPN</string>
+    <string name="tile_connect">Подключить…</string>
+    <string name="tile_managed">Настройки VPN</string>
+    <string name="tile_permission">Ожидаем разрешение</string>
+    <string name="tile_stopping">Отключаем…</string>
     <string name="vpn_starting">Проверяем туннель…</string>
     <string name="vpn_on">Тестовый VPN подключён</string>
     <string name="vpn_offline">Ожидаем сеть</string>
