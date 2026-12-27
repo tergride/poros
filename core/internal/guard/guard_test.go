@@ -101,8 +101,7 @@ func TestLocalBlockStopsOnce(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		active := &fakeBackend{}
 		events := make(chan Event, 2)
-		b := &LocalBlock{stop: make(chan struct{}), done: make(chan struct{})}
-		go b.watch(active, events)
+		b := watchLocalBlock(active, events)
 		events <- Event{Code: CodeCompatible}
 		if fail {
 			events <- Event{Fatal: true, Code: CodeTampered}
@@ -117,6 +116,36 @@ func TestLocalBlockStopsOnce(t *testing.T) {
 		if active.count() != 1 {
 			t.Fatalf("local block disarmed %d times", active.count())
 		}
+	}
+}
+
+func TestLocalBlocksHaveIndependentLifetimes(t *testing.T) {
+	first, second := &fakeBackend{}, &fakeBackend{}
+	failed, live := make(chan Event, 1), make(chan Event)
+	a := watchLocalBlock(first, failed)
+	b := watchLocalBlock(second, live)
+	t.Cleanup(a.Disarm)
+	t.Cleanup(b.Disarm)
+
+	failed <- Event{Fatal: true, Code: CodeTampered}
+	select {
+	case <-a.Lost():
+	case <-time.After(5 * time.Second):
+		t.Fatal("lost filter session still active")
+	}
+	select {
+	case live <- Event{Code: CodeCompatible}:
+	case <-b.Lost():
+		t.Fatal("independent filter session stopped")
+	case <-time.After(5 * time.Second):
+		t.Fatal("remaining filter session stopped processing events")
+	}
+	if first.count() != 1 || second.count() != 0 {
+		t.Fatalf("disarms after one failure: %d and %d", first.count(), second.count())
+	}
+	b.Disarm()
+	if second.count() != 1 {
+		t.Fatal("remaining filter session did not disarm")
 	}
 }
 

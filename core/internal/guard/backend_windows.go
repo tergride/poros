@@ -126,9 +126,13 @@ func ArmLocal(c Config) (*LocalBlock, error) {
 		active.Disarm()
 		return nil, err
 	}
+	return watchLocalBlock(active, events), nil
+}
+
+func watchLocalBlock(active backend, events <-chan Event) *LocalBlock {
 	b := &LocalBlock{stop: make(chan struct{}), done: make(chan struct{})}
 	go b.watch(active, events)
-	return b, nil
+	return b
 }
 
 func (b *LocalBlock) watch(active backend, events <-chan Event) {
