@@ -75,8 +75,13 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         resumed?.send(JSObject())
     }
 
-    private fun View.hasWebView(): Boolean = this is WebView ||
-        (this is ViewGroup && (0 until childCount).any { getChildAt(it).hasWebView() })
+    private fun View.findWebView(): WebView? {
+        if (this is WebView) return this
+        if (this is ViewGroup) {
+            for (i in 0 until childCount) getChildAt(i).findWebView()?.let { return it }
+        }
+        return null
+    }
 
     // A replacement Activity can register a new plugin before the old one is destroyed.
     private fun attach(owner: AppCompatActivity) {
@@ -102,7 +107,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             private var attempts = 0
             private val restore = object : Runnable {
                 override fun run() {
-                    if (owner !== current || owner.isFinishing || owner.window.decorView.hasWebView()) return
+                    if (owner !== current || owner.isFinishing || content.findWebView() != null) return
                     android.util.Log.i("PorosActivity", "Restoring missing WebView")
                     resumed?.send(JSObject())
                     if (++attempts < 3) main.postDelayed(this, 1000)
@@ -121,6 +126,15 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             override fun onDestroy(owner: LifecycleOwner) {
                 android.util.Log.i("PorosVPN", "Activity destroyed")
                 main.removeCallbacks(restore)
+                // Wry reads the webview ID after the lifecycle callback. Only
+                // release this Activity's renderer after that handoff.
+                content.findWebView()?.let { webView ->
+                    main.post {
+                        (webView.parent as? ViewGroup)?.removeView(webView)
+                        webView.stopLoading()
+                        webView.destroy()
+                    }
+                }
                 session.close()
                 if (owner === current) {
                     document?.first?.reject("closed")
