@@ -1,0 +1,90 @@
+import { invoke } from '@tauri-apps/api/core'
+
+import type { BackupInfo, Preset } from '@/platform/core-types'
+
+export interface MobileGroup {
+  id: string
+  kind: 'manual' | 'subscription'
+  name: string
+  used: number
+  total: number
+  expire: number
+}
+export interface MobileServer {
+  id: string
+  group: string
+  name: string
+  protocol: string
+  country: string
+  supported: boolean
+}
+export interface Library {
+  groups: MobileGroup[]
+  servers: MobileServer[]
+  presets: Preset[]
+  server: string
+  preset: string
+}
+export interface Preview {
+  token: string
+  kind: 'text' | 'subscription' | 'update' | 'backup'
+  count: number
+  name: string
+  names: string[]
+  unsupported: number
+  skipped: number
+  duplicates: number
+  routing: boolean
+  backup?: BackupInfo
+}
+export type VpnPhase = 'ON' | 'OFF' | 'DENIED' | 'PERMISSION' | 'STARTING' | 'STOPPING' | 'OFFLINE' | 'RETRYING' | 'FAILED'
+export interface VpnState {
+  phase: VpnPhase
+  seconds: number
+  rx: number
+  tx: number
+  lockdown: boolean
+}
+
+type Request =
+  | { action: 'library' | 'discard' | 'paste' }
+  | { action: 'open', kind: 'text' | 'backup' | 'qr', password?: string, name?: string }
+  | { action: 'preview', kind: 'text' | 'update', text?: string, name?: string, id?: string }
+  | { action: 'backup', password: string }
+  | { action: 'confirm', token: string, routing: boolean }
+  | { action: 'select', id?: string, preset?: string }
+  | { action: 'remove' | 'latency', id: string }
+
+export function mobile<T = void>(params: Request): Promise<T> {
+  return invoke<T>('core_call', { method: 'mobile.call', params })
+}
+
+export function native<T = void>(method: 'vpn.start' | 'vpn.stop' | 'vpn.state' | 'app.info' | 'vpn.diagnose') {
+  return invoke<T>('core_call', { method, params: null })
+}
+
+export function elapsed(seconds: number) {
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(value => String(value).padStart(2, '0')).join(':')
+}
+
+export function favorites() {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem('poros-favorites') ?? '[]')
+    if (Array.isArray(ids)) return new Set(ids.filter((id): id is string => typeof id === 'string'))
+  } catch { /* Storage may be disabled in WebView. */ }
+  return new Set<string>()
+}
+
+export function filterGroups(lib: Library, search: string, starred: Set<string>, onlyStarred: boolean) {
+  const match = search.trim().toLocaleLowerCase()
+  const lookup = new Map(lib.groups.map(group => [group.id, { ...group, items: [] as MobileServer[] }]))
+  for (const server of lib.servers) {
+    const group = lookup.get(server.group)
+    if (!group || (onlyStarred && !starred.has(server.id))) continue
+    if ([server.name, server.protocol, group.name].some(value => value.toLocaleLowerCase().includes(match))) {
+      group.items.push(server)
+    }
+  }
+  return Array.from(lookup.values()).filter(group => group.items.length > 0 || (!match && !onlyStarred))
+}

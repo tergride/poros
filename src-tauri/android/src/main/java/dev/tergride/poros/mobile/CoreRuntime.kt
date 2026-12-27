@@ -6,6 +6,7 @@ import java.util.concurrent.Executors
 
 internal object NativeCore {
     external fun info(dir: String, keys: ProfileKeys): ByteArray
+    external fun call(request: ByteArray): ByteArray
     external fun startVpn(service: PorosVpnService, remote: Boolean, fixture: String): Boolean
     external fun stopVpn()
     external fun close(): Boolean
@@ -32,6 +33,23 @@ internal class CoreRuntime(
 
     inner class Client(private val dir: File) {
         private var closed = false
+
+        fun run(action: () -> String, reply: (String) -> Unit) {
+            worker.execute {
+                if (closed || !loaded || !clients.contains(this)) {
+                    reply("""{"error":"closed"}""")
+                    return@execute
+                }
+                val value = try {
+                    action()
+                } catch (_: Exception) {
+                    """{"error":"file_failed"}"""
+                } catch (_: LinkageError) {
+                    """{"error":"library_missing"}"""
+                }
+                reply(value)
+            }
+        }
 
         fun info(reply: (String) -> Unit) {
             worker.execute {

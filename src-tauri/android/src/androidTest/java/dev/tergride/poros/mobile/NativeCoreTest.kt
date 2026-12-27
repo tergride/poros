@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.nio.file.Files
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -13,6 +14,52 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeCoreTest {
+    @Test
+    fun importRequiresConfirmationAndSurvivesReopening() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "mobile").toFile()
+        val core = CoreRuntime.shared
+        fun open(): CoreRuntime.Client {
+            val client = core.Client(dir)
+            val ready = ArrayBlockingQueue<String>(1)
+            client.info { ready.offer(it) }
+            assertTrue(JSONObject(checkNotNull(ready.poll(15, TimeUnit.SECONDS))).has("singBox"))
+            return client
+        }
+        fun call(action: String, data: JSONObject = JSONObject()): JSONObject {
+            val request = data.put("action", action).toString().toByteArray()
+            return JSONObject(String(NativeCore.call(request), Charsets.UTF_8))
+        }
+        val first = open()
+        val id = UUID.randomUUID()
+        val password = UUID.randomUUID().toString()
+        val link = "vless://$id@edge.example:443?security=tls#Москва"
+        try {
+            val preview = call("preview", JSONObject().put("kind", "text").put("text", link))
+            assertEquals(1, preview.getInt("count"))
+            assertTrue(!preview.toString().contains(id.toString()))
+            assertEquals(0, call("library").getJSONArray("servers").length())
+            call("confirm", JSONObject().put("token", preview.getString("token")))
+            val lib = call("library")
+            assertTrue(!lib.toString().contains(id.toString()))
+            assertEquals("Москва", lib.getJSONArray("servers").getJSONObject(0).getString("name"))
+            val file = call("backup", JSONObject().put("password", password)).getString("text")
+            assertTrue(!file.contains(id.toString()))
+            val restore = JSONObject().put("kind", "backup").put("text", file)
+            assertEquals("backup_password_wrong", call("preview", restore.put("password", "wrong")).getString("error"))
+            val token = call("preview", restore.put("password", password)).getString("token")
+            call("confirm", JSONObject().put("token", token))
+        } finally {
+            first.close()
+        }
+        val again = open()
+        try {
+            assertEquals(1, call("library").getJSONArray("servers").length())
+        } finally {
+            again.close()
+        }
+    }
+
     @Test
     fun coldStartAndReopenWithoutWebView() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

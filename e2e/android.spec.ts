@@ -1,0 +1,64 @@
+import { expect, test } from '@playwright/test'
+
+import en from '../src/i18n/en.json' with { type: 'json' }
+import ru from '../src/i18n/ru.json' with { type: 'json' }
+
+for (const language of ['ru', 'en']) {
+  test.describe(language, () => {
+    test.use({ locale: language === 'ru' ? 'ru-RU' : 'en-US' })
+    test('Android layout, long names, orientation, keyboard and large text', async ({ page }) => {
+      const t = language === 'ru' ? ru.daily : en.daily
+      const problems: string[] = []
+      page.on('pageerror', err => problems.push(err.message))
+      page.on('console', entry => {
+        if (entry.type() === 'warning' && /intlify/.test(entry.text())) problems.push(entry.text())
+      })
+      await page.addInitScript(() => {
+        const sample = 'Helsinki'.repeat(18)
+        const library = {
+          groups: [{ id: 'group', name: sample, kind: 'subscription', total: 102400, used: 51200, expire: 0 }],
+          servers: [{ id: 'test', name: sample, group: 'group', protocol: 'vless', supported: true, country: 'FI' }],
+          presets: ['all', 'hardened'].map(id => ({ id, name: id, builtin: true })),
+          server: 'test', preset: 'all',
+        }
+        const invoke = (_: string, args: { method: string }) => {
+          if (args.method === 'vpn.state') return Promise.resolve({ phase: 'OFF', checkMode: false })
+          if (args.method === 'app.info') return Promise.resolve({ singBox: '1', xray: '2' })
+          if (location.search === '?empty') return Promise.resolve({ ...library, groups: [], servers: [] })
+          return Promise.resolve(library)
+        }
+        Object.defineProperty(window, '__TAURI_INTERNALS__', { value: { invoke } })
+      })
+      async function fits() {
+        await page.evaluate(() => document.fonts.ready)
+        const clipped = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>(
+          'main, nav, .sheet, .card, .row, button, .stack, .item, h1, h2, .stats, .group, .grow',
+        )).filter(el => el.scrollWidth > el.clientWidth + 2 || el.getBoundingClientRect().right > innerWidth + 2)
+          .map(el => el.tagName + '.' + el.className))
+        expect(clipped).toEqual([])
+      }
+      for (const [width, height] of [[320, 568], [360, 780], [430, 932], [780, 360]] as const) {
+        await page.setViewportSize({ width, height })
+        await page.goto('/android.html?empty')
+        await page.getByText(t.welcome).waitFor()
+        await fits()
+        await page.getByRole('button', { name: t.add }).click()
+        await page.getByRole('button', { name: t.text }).click()
+        await page.setViewportSize({ width, height: Math.max(260, height - 315) })
+        await page.locator('textarea').fill('sample')
+        await page.getByRole('button', { name: t.review }).scrollIntoViewIfNeeded()
+        await expect(page.getByRole('button', { name: t.review })).toBeInViewport()
+        await fits()
+        await page.setViewportSize({ width, height })
+        await page.goto('/android.html')
+        await page.getByRole('navigation').waitFor()
+        if (width === 320 || width === 430) await page.addStyleTag({ content: '.daily {font-size:21px!important} .daily nav button {font-size:16px!important} .daily h1 {font-size:30px!important}' })
+        for (const name of [t.home, t.servers, t.routes, t.more]) {
+          await page.getByRole('navigation').getByRole('button', { name }).click()
+          await fits()
+        }
+      }
+      expect(problems).toEqual([])
+    })
+  })
+}

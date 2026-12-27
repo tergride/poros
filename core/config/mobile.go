@@ -13,6 +13,44 @@ import (
 	"github.com/sagernet/sing/common/json/badoption"
 )
 
+func MobileSupported(server profile.Profile) bool {
+	return server.Type == profile.TypeVLESS && server.VLESS != nil &&
+		server.VLESS.TLS.Enabled && !server.VLESS.TLS.Insecure && !RunsOnXray(server, false) &&
+		validateServer(server, nil) == nil
+}
+
+// MobileConnection uses the same preset as desktop. Android owns the interface
+// and its routes. There must be no listener for a desktop system proxy.
+func MobileConnection(server profile.Profile, preset Preset, address netip.Addr) (option.Options, error) {
+	if !MobileSupported(server) || !address.IsValid() || address.IsUnspecified() || address.IsMulticast() {
+		return option.Options{}, errors.New("invalid Android profile")
+	}
+	in := Input{Server: server, Preset: preset, Tun: true, MixedPort: 1,
+		DNS: DNS{Routing: RoutingProxy}}
+	built, err := Build(in)
+	if err != nil {
+		return option.Options{}, err
+	}
+	opts := built.SingBox
+	proxy, ok := opts.Outbounds[0].Options.(*option.VLESSOutboundOptions)
+	if !ok {
+		return option.Options{}, errors.New("unsupported Android outbound")
+	}
+	if proxy.TLS != nil && proxy.TLS.ServerName == "" {
+		proxy.TLS.ServerName = server.Server
+	}
+	proxy.Server = address.String()
+	opts.Log = &option.LogOptions{Disabled: true}
+	opts.Inbounds = mobileInbounds()
+	return opts, nil
+}
+
+func mobileInbounds() []option.Inbound {
+	return []option.Inbound{{Type: C.TypeTun, Tag: tagTun, Options: &option.TunInboundOptions{
+		MTU: tunMTU, Address: badoption.Listable[netip.Prefix]{tunAddress4, tunAddress6},
+	}}}
+}
+
 // MobileFixture consumes the private test input. A remote check carries one
 // validated link and a pre-resolved endpoint, never a subscription URL.
 func MobileFixture(data string, remote bool) (option.Options, error) {
@@ -37,8 +75,7 @@ func MobileFixture(data string, remote bool) (option.Options, error) {
 		return option.Options{}, invalid
 	}
 	server, err := profile.ParseLink(test.Link)
-	if err != nil || server.Type != profile.TypeVLESS || server.VLESS == nil ||
-		!server.VLESS.TLS.Enabled || server.VLESS.TLS.Insecure || RunsOnXray(server, false) {
+	if err != nil || !MobileSupported(server) {
 		return option.Options{}, invalid
 	}
 	if server.VLESS.TLS.ServerName == "" {
@@ -76,10 +113,8 @@ func mobileTunnel(server profile.Profile) (option.Options, error) {
 		return option.Options{}, err
 	}
 	return option.Options{
-		Log: &option.LogOptions{Disabled: true},
-		Inbounds: []option.Inbound{{Type: C.TypeTun, Tag: tagTun, Options: &option.TunInboundOptions{
-			MTU: tunMTU, Address: badoption.Listable[netip.Prefix]{tunAddress4, tunAddress6},
-		}}},
+		Log:       &option.LogOptions{Disabled: true},
+		Inbounds:  mobileInbounds(),
 		Outbounds: []option.Outbound{proxy},
 		Route:     &option.RouteOptions{AutoDetectInterface: true},
 	}, nil

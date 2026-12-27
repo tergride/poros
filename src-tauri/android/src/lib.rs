@@ -12,18 +12,22 @@ async fn core_call(
     method: String,
     params: Option<Value>,
 ) -> Result<Value, Value> {
-    let command = match (method.as_str(), params) {
+    let command = match (method.as_str(), params.as_ref()) {
         ("app.info", None) => "appInfo",
         ("vpn.state", None) => "vpnState",
         ("vpn.start", None) => "vpnStart",
         ("vpn.stop", None) => "vpnStop",
+        ("vpn.diagnose", None) => "vpnDiagnose",
+        ("mobile.call", Some(Value::Object(_))) => "mobileCall",
         _ => return Err(json!({"code": -32600, "message": "Unsupported mobile call"})),
     };
+    let (args, timeout) = match params {
+        Some(payload) => (json!({ "payload": payload.to_string() }), 180),
+        None => (json!({}), 15),
+    };
     let response = tokio::time::timeout(
-        Duration::from_secs(15),
-        native
-            .0
-            .run_mobile_plugin_async::<Value>(command, json!({})),
+        Duration::from_secs(timeout),
+        native.0.run_mobile_plugin_async::<Value>(command, args),
     )
     .await
     .map_err(|_| json!({"code": -33003, "message": "not_answering"}))?

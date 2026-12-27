@@ -16,6 +16,8 @@ import (
 
 	"PorosCore/config"
 	"PorosCore/internal/boxmain"
+
+	"github.com/sagernet/sing-box/option"
 )
 
 // CoreRuntime serializes start and stop. Dialers can outlive box.Close,
@@ -60,7 +62,14 @@ func poros_start_vpn(vm *C.JavaVM, service C.jobject, remote C.jboolean, data *C
 	if activeVPN != nil {
 		return 0
 	}
-	opts, err := config.MobileFixture(C.GoString(data), remote != 0)
+	fixture := C.GoString(data)
+	var opts option.Options
+	var err error
+	if fixture == "" {
+		opts, err = host.VPN()
+	} else {
+		opts, err = config.MobileFixture(fixture, remote != 0)
+	}
 	if err != nil {
 		return 0
 	}

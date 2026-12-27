@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -45,6 +46,31 @@ func TestMobileFixtureSeparatesRemoteAndLoopback(t *testing.T) {
 	server.VLESS.TLS = profile.TLS{}
 	if _, err := MobileFixture(fixture("192.0.2.7"), true); err == nil {
 		t.Fatal("accepted plaintext")
+	}
+}
+
+func TestMobileConnectionKeepsPresetAndTLS(t *testing.T) {
+	server := profile.Profile{Type: profile.TypeVLESS, Server: "edge.example.org", ServerPort: 443,
+		VLESS: &profile.VLESS{UUID: testUUID, TLS: profile.TLS{Enabled: true}}}
+	address := netip.MustParseAddr("192.0.2.7")
+	opts, err := MobileConnection(server, allPreset, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.Inbounds) != 1 || opts.Inbounds[0].Type != "tun" || !opts.Log.Disabled ||
+		opts.DNS == nil || opts.Route == nil || opts.Route.Final.Tag != TagProxy || len(opts.Route.Rules) < 2 {
+		t.Fatal("expected Android TUN, DNS and the preset's routing policy")
+	}
+	proxy := opts.Outbounds[0].Options.(*option.VLESSOutboundOptions)
+	if proxy.Server != address.String() || proxy.TLS == nil || proxy.TLS.ServerName != server.Server {
+		t.Fatal("address resolution changed TLS verification")
+	}
+	if _, err := MobileConnection(server, allPreset, netip.IPv4Unspecified()); err == nil {
+		t.Fatal("accepted unspecified server address")
+	}
+	server.VLESS.TLS.Insecure = true
+	if _, err := MobileConnection(server, allPreset, address); err == nil {
+		t.Fatal("accepted insecure TLS")
 	}
 }
 

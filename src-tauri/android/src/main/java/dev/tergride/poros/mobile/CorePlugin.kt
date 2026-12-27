@@ -2,6 +2,7 @@ package dev.tergride.poros.mobile
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ClipboardManager
 import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +25,12 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+
+@InvokeArg
+internal class MobileRequest {
+    lateinit var payload: String
+}
 
 @InvokeArg
 internal class ActivityWatch {
@@ -36,6 +43,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
     private val main = Handler(Looper.getMainLooper())
     private val vpn = PorosVpnService.session
     private var permission: Invoke? = null
+    private var document: Pair<Invoke, JSONObject>? = null
     private var resumed: Channel? = null
     private val dir = File(owner.applicationContext.noBackupFilesDir, "profile")
     private val pending = AtomicBoolean()
@@ -82,6 +90,8 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 android.util.Log.i("PorosVPN", "Activity destroyed")
                 session.close()
                 if (owner === current) {
+                    document?.first?.reject("closed")
+                    document = null
                     if (permission != null) {
                         permission = null
                         vpn.authorize(false)
@@ -101,7 +111,27 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 put("seconds", vpn.elapsed(SystemClock.elapsedRealtime()))
                 put("available", PorosVpnService.profile(app).isFile)
                 put("remote", PorosVpnService.isRemote(app))
+                put("checkMode", PorosVpnService.checkMode(app))
+                put("rx", PorosVpnService.received())
+                put("tx", PorosVpnService.sent())
+                put("lockdown", PorosVpnService.lockdown())
             })
+        }
+    }
+
+    @Command
+    fun vpnDiagnose(invoke: Invoke) {
+        main.post {
+            val session = client
+            if (session == null || vpn.phase != VpnSession.Phase.ON || !pending.compareAndSet(false, true)) {
+                invoke.reject("unavailable")
+                return@post
+            }
+            session.run({ TunnelCheck.diagnose(app) }) { result ->
+                pending.set(false)
+                val data = JSObject(result)
+                if (data.has("ip")) invoke.resolve(data) else invoke.reject("failed")
+            }
         }
     }
 
@@ -109,7 +139,8 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
     fun vpnStart(invoke: Invoke) {
         main.post {
             val activity = current as? AppCompatActivity
-            if (activity == null || !activity.hasWindowFocus() || !PorosVpnService.profile(app).isFile || !vpn.request()) {
+            if (activity == null || !activity.hasWindowFocus() || pending.get() ||
+                (PorosVpnService.checkMode(app) && !PorosVpnService.profile(app).isFile) || !vpn.request()) {
                 invoke.reject("unavailable")
                 return@post
             }
@@ -153,6 +184,71 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         main.post {
             PorosVpnService.stop()
             invoke.resolve()
+        }
+    }
+
+    @Command
+    fun mobileCall(invoke: Invoke) {
+        val request = JSONObject(invoke.parseArgs(MobileRequest::class.java).payload)
+        main.post {
+            val action = request.optString("action")
+            val owner = current as? AppCompatActivity
+            if (owner == null || document != null || pending.get()) {
+                invoke.reject("busy")
+                return@post
+            }
+            if (action == "paste") {
+                val text = if (owner.hasWindowFocus()) owner.getSystemService(ClipboardManager::class.java)
+                    .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text else null
+                invoke.resolve(JSObject().apply { put("text", text?.toString().orEmpty()) })
+                return@post
+            }
+            if (action == "backup" || action == "open") {
+                try {
+                    document = invoke to request
+                    startActivityForResult(invoke, MobileFiles.intent(request), "fileResult")
+                } catch (_: Exception) {
+                    document = null
+                    invoke.reject("file_failed")
+                }
+                return@post
+            }
+            runRequest(invoke, request, null)
+        }
+    }
+
+    @ActivityCallback
+    fun fileResult(invoke: Invoke, result: ActivityResult) {
+        val (original, request) = document ?: return
+        if (original !== invoke) return
+        document = null
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null || uri.scheme != "content") {
+            invoke.resolve(JSObject().apply { put("error", "canceled") })
+            return
+        }
+        runRequest(invoke, request, uri)
+    }
+
+    private fun runRequest(invoke: Invoke, request: JSONObject, uri: android.net.Uri?) {
+        val action = request.optString("action")
+        if (action !in setOf("library", "discard") && vpn.phase !in
+            setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)) {
+            invoke.resolve(JSObject().apply { put("error", "disconnect_first") })
+            return
+        }
+        val session = client
+        if (session == null || !pending.compareAndSet(false, true)) {
+            invoke.reject("busy")
+            return
+        }
+        session.run({ MobileFiles.execute(app.contentResolver, request, uri) }) { result ->
+            pending.set(false)
+            try {
+                invoke.resolve(JSObject(result))
+            } catch (_: org.json.JSONException) {
+                invoke.reject("invalid_response")
+            }
         }
     }
 

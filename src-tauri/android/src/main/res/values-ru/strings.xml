@@ -1,4 +1,5 @@
 <resources>
+    <string name="vpn_connected">VPN подключён</string>
     <string name="vpn_channel">Poros · VLESS</string>
     <string name="vpn_starting">Проверяем туннель…</string>
     <string name="vpn_on">Тестовый VPN подключён</string>

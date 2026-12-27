@@ -1,0 +1,173 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestMobileSubscriptionRedirect(t *testing.T) {
+	origin, _ := http.NewRequest(http.MethodGet, "https://sub.example/private", nil)
+	for _, target := range []string{"http://sub.example/other", "https://user@other.example"} {
+		next, _ := http.NewRequest(http.MethodGet, target, nil)
+		if mobileRedirect(next, []*http.Request{origin}) == nil {
+			t.Fatal("accepted unsafe redirect")
+		}
+	}
+	next, _ := http.NewRequest(http.MethodGet, "https://other.example", nil)
+	next.Header.Set("Referer", origin.URL.String())
+	if mobileRedirect(next, []*http.Request{origin}) != nil || next.Referer() != "" {
+		t.Fatal("expected HTTPS redirect without the subscription link")
+	}
+}
+
+func TestMobileReviewedSubscription(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, vless("edge.example", fmt.Sprintf("Edge %d", requests.Add(1))))
+	}))
+	defer server.Close()
+	e.client = server.Client()
+	link := server.URL + "/secret-token"
+	preview, err := e.PreviewMobile(t.Context(), "text", link, "Test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := e.MobileLibrary()
+	if err != nil || len(lib.Groups) != 0 || len(preview.Names) != 1 || preview.Names[0] != "Edge 1" {
+		t.Fatal("preview was not read only")
+	}
+	if preview.Confirm("other", false) == nil {
+		t.Fatal("wrong confirmation")
+	}
+	if err = preview.Confirm(preview.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	if preview.Confirm(preview.Token, false) == nil {
+		t.Fatal("replayed confirmation")
+	}
+	lib, err = e.MobileLibrary()
+	if err != nil || len(lib.Servers) != 1 || requests.Load() != 1 || lib.Server != lib.Servers[0].ID {
+		t.Fatal("did not apply the reviewed server")
+	}
+	for _, value := range []any{preview, lib} {
+		raw, _ := json.Marshal(value)
+		if strings.Contains(string(raw), "secret-token") || strings.Contains(string(raw), testUUID) {
+			t.Fatal("credential in mobile view")
+		}
+	}
+	if _, err = e.PreviewMobile(t.Context(), "subscription", link, "", "", ""); err == nil {
+		t.Fatal("duplicate subscription")
+	}
+	update, err := e.PreviewMobile(t.Context(), "update", "", "", "", lib.Groups[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, _ = e.MobileLibrary()
+	if lib.Servers[0].Name != "Edge 1" {
+		t.Fatal("unconfirmed update")
+	}
+	if err = update.Confirm(update.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	lib, _ = e.MobileLibrary()
+	if len(lib.Servers) != 1 || lib.Servers[0].Name != "Edge 2" || requests.Load() != 2 {
+		t.Fatal("update did not use preview")
+	}
+}
+
+func TestMobileDesktopBackup(t *testing.T) {
+	desktop, _, _, _ := backupSource(t)
+	mobile, _ := openTest(t, tempDir(t))
+	original, err := mobile.AddServers(AddServers{NewGroup: "Original", Text: vless("local.example", "Local")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := func(password string) string {
+		b, err := desktop.CreateBackup(BackupParts{Parts: backupParts, Password: password})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Text
+	}
+	inspect := func(body, password string) (*MobilePreview, error) {
+		return mobile.PreviewMobile(t.Context(), "backup", body, "", password, "")
+	}
+	sealed := export("test backup")
+	var oversized sealedBackup
+	if err := json.Unmarshal([]byte(sealed), &oversized); err != nil {
+		t.Fatal(err)
+	}
+	oversized.Sealed.Memory = 129 * 1024
+	data, _ := json.Marshal(oversized)
+	if _, err := inspect(string(data), "test backup"); err == nil || !strings.Contains(err.Error(), "mobile resource") {
+		t.Fatal("expected resource check before opening the backup", err)
+	}
+	if _, err = inspect(sealed, "wrong"); err == nil {
+		t.Fatal("wrong password accepted")
+	}
+	if _, err = inspect(export(""), "test backup"); err == nil {
+		t.Fatal("unsealed copy accepted")
+	}
+	rule := PresetRule{Action: ActionDirect, Conditions: []RuleCondition{{Kind: CondProcessName, Values: []string{"sample.exe"}}, {Kind: CondSuffix, Values: []string{"example.org"}}}}
+	if _, err = desktop.SavePreset(PresetCopy{Name: "Programs", BasedOn: "all", Advanced: true, Rules: []PresetRule{rule}}); err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := inspect(export("test backup"), "test backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mixed.Routing || mixed.Confirm(mixed.Token, true) == nil {
+		t.Fatal("incompatible preset accepted")
+	}
+	before, _ := mobile.MobileLibrary()
+	if len(before.Servers) != 1 || before.Servers[0].ID != original.IDs[0] || len(before.Presets) != 2 {
+		t.Fatal("partial restore")
+	}
+	ready, err := inspect(sealed, "test backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ready.Confirm(ready.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	after, err := mobile.MobileLibrary()
+	if err != nil || len(after.Servers) != 1 || after.Servers[0].Name != "Home" || len(after.Presets) != 3 {
+		t.Fatal("did not restore profiles and routing")
+	}
+	settings, _ := mobile.Settings()
+	if settings.LogLines == 700 || settings.Preset != "all" {
+		t.Fatal("restored desktop settings")
+	}
+}
+
+func TestMobileImportAndChoice(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	line := vless("first.example", "First")
+	p, err := e.PreviewMobile(t.Context(), "text", line+"\n"+line+"\n"+"trojan://pw@other.example:443#Other", "Test", "", "")
+	if err != nil || p.Duplicates != 1 || p.Unsupported != 1 {
+		t.Fatal("missing summary", err)
+	}
+	if err = p.Confirm(p.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := e.MobileLibrary()
+	if err != nil || len(lib.Servers) != 3 {
+		t.Fatal("missing servers")
+	}
+	if e.ChooseMobile(lib.Servers[2].ID, "hardened") == nil {
+		t.Fatal("unsupported server selected")
+	}
+	if err = e.ChooseMobile(lib.Servers[1].ID, "hardened"); err != nil {
+		t.Fatal(err)
+	}
+	selected, preset, err := e.MobileConnection()
+	if err != nil || selected.Name != "First" || !preset.Hardened {
+		t.Fatal("selection not applied")
+	}
+}

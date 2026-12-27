@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +25,10 @@ class PorosVpnService : VpnService() {
         internal fun profile(context: Context) = remoteProfile(context).takeIf { it.isFile }
             ?: File(context.cacheDir, "vpn-check.json")
         internal fun isRemote(context: Context) = running?.remote ?: remoteProfile(context).isFile
+        internal fun checkMode(context: Context) = File(context.cacheDir, "vpn-test-mode").isFile
+        internal fun lockdown() = running?.isLockdownEnabled == true
+        internal fun received() = running?.let { (TrafficStats.getUidRxBytes(it.applicationInfo.uid) - it.rx).coerceAtLeast(0) } ?: 0L
+        internal fun sent() = running?.let { (TrafficStats.getUidTxBytes(it.applicationInfo.uid) - it.tx).coerceAtLeast(0) } ?: 0L
 
         internal fun stop() {
             if (session.stop()) running?.shutdown(false)
@@ -35,6 +40,9 @@ class PorosVpnService : VpnService() {
     @Volatile private var closing = false
     private var started = false
     private var remote = false
+    private var test = false
+    private var rx = 0L
+    private var tx = 0L
     private var monitor: TunnelMonitor? = null
     private var notified: VpnSession.Phase? = null
 
@@ -48,7 +56,10 @@ class PorosVpnService : VpnService() {
         running = this
         try {
             val file = profile(this)
-            remote = file == remoteProfile(this)
+            test = checkMode(this)
+            rx = TrafficStats.getUidRxBytes(applicationInfo.uid)
+            tx = TrafficStats.getUidTxBytes(applicationInfo.uid)
+            remote = !test || file == remoteProfile(this)
             val notifications = getSystemService(NotificationManager::class.java)
             notifications.createNotificationChannel(
                 NotificationChannel(CHANNEL, getString(R.string.vpn_channel), NotificationManager.IMPORTANCE_LOW)
@@ -63,7 +74,7 @@ class PorosVpnService : VpnService() {
             core.info { info ->
                 val ready = try {
                     check(!closing && JSONObject(info).has("singBox"))
-                    val data = try {
+                    val data = if (!test) "" else try {
                         check(file.length() in 1L..65536L)
                         file.readText()
                     } finally {
@@ -106,7 +117,7 @@ class PorosVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    // Only the check APK enters this VPN. detachFd transfers ownership to Go
+    // Only fixtures are restricted to Poros. detachFd transfers ownership to Go
     // even if the native stack later fails to start.
     fun establishTunnel(v4: String, prefix4: Int, v6: String, prefix6: Int, mtu: Int): Int {
         if (closing) return -1
@@ -118,13 +129,13 @@ class PorosVpnService : VpnService() {
             .addRoute("0.0.0.0", 0)
             .addRoute("::", 0)
             .addDnsServer(if (remote) "1.1.1.1" else "192.0.2.53")
-            .addAllowedApplication(packageName)
+            .apply { if (test) addAllowedApplication(packageName) }
             .establish()?.use { it.detachFd() } ?: -1
     }
 
     private fun notification(): Notification {
         val text = when (session.phase) {
-            VpnSession.Phase.ON -> R.string.vpn_on
+            VpnSession.Phase.ON -> if (test) R.string.vpn_on else R.string.vpn_connected
             VpnSession.Phase.OFFLINE -> R.string.vpn_offline
             VpnSession.Phase.RETRYING -> R.string.vpn_retrying
             else -> R.string.vpn_starting

@@ -13,9 +13,10 @@ import (
 )
 
 type Host struct {
-	mu   sync.Mutex
-	core *engine.Engine
-	dir  string
+	mu      sync.Mutex
+	core    *engine.Engine
+	dir     string
+	preview *engine.MobilePreview
 }
 
 // The keyring must not outlive the JNI frame that opens the database.
@@ -26,7 +27,7 @@ func (h *Host) Info(dir string, keys secrets.Keyring) ([]byte, error) {
 		return nil, errors.New("invalid mobile profile")
 	}
 	if h.core == nil {
-		core, err := engine.Open(engine.Config{DataDir: dir, Keyring: keys})
+		core, err := engine.OpenMobile(engine.Config{DataDir: dir, Keyring: keys})
 		if err != nil {
 			return nil, err
 		}
@@ -47,5 +48,6 @@ func (h *Host) Close() error {
 	}
 	err := h.core.Close()
 	h.core, h.dir = nil, ""
+	h.preview = nil
 	return err
 }

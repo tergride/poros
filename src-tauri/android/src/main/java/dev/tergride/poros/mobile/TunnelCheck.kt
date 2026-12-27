@@ -2,6 +2,7 @@ package dev.tergride.poros.mobile
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.InetAddresses
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.SystemClock
@@ -13,6 +14,7 @@ import java.net.InetSocketAddress
 import java.net.URL
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
+import org.json.JSONObject
 
 internal object TunnelCheck {
     private const val TIMEOUT = 3000
@@ -27,6 +29,36 @@ internal object TunnelCheck {
             SystemClock.sleep(50)
         }
         error("VPN unavailable")
+    }
+
+    fun diagnose(context: Context): String {
+        val vpn = awaitVpn(context) { false }
+        val started = SystemClock.elapsedRealtime()
+        val url = URL("https://ipinfo.io/json")
+        check(vpn.getAllByName(url.host).isNotEmpty())
+        val request = vpn.openConnection(url) as HttpsURLConnection
+        try {
+            request.connectTimeout = 5000
+            request.readTimeout = 5000
+            request.instanceFollowRedirects = false
+            request.useCaches = false
+            check(request.responseCode == 200)
+            val data = ByteArray(65537)
+            var size = 0
+            request.inputStream.use {
+                while (size < data.size) {
+                    val n = it.read(data, size, data.size - size)
+                    if (n < 0) break
+                    size += n
+                }
+            }
+            check(size < data.size)
+            val ip = JSONObject(String(data, 0, size, Charsets.UTF_8)).getString("ip")
+            check(InetAddresses.isNumericAddress(ip))
+            return JSONObject().put("ip", ip).put("ms", SystemClock.elapsedRealtime() - started).toString()
+        } finally {
+            request.disconnect()
+        }
     }
 
     // A configured interface alone does not prove that the local peer is

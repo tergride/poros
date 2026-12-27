@@ -63,6 +63,11 @@ func poros_info(env *C.JNIEnv, store C.jobject, path *C.char) *C.char {
 	}
 }
 
+//export poros_call
+func poros_call(data *C.jbyte, length C.int) *C.char {
+	return C.CString(string(host.Call(C.GoBytes(unsafe.Pointer(data), length))))
+}
+
 //export poros_close
 func poros_close() C.jboolean {
 	if err := host.Close(); err != nil {

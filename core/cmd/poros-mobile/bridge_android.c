@@ -50,6 +50,22 @@ Java_dev_tergride_poros_mobile_NativeCore_info(JNIEnv *env, jobject self, jstrin
     return bytes;
 }
 
+JNIEXPORT jbyteArray JNICALL
+Java_dev_tergride_poros_mobile_NativeCore_call(JNIEnv *env, jobject self, jbyteArray request) {
+    if (!request) return NULL;
+    jsize length = (*env)->GetArrayLength(env, request);
+    if (!length || length > (48 << 20)) return NULL;
+    jbyte *data = (*env)->GetByteArrayElements(env, request, NULL);
+    if (!data) return NULL;
+    char *result = poros_call(data, length);
+    (*env)->ReleaseByteArrayElements(env, request, data, JNI_ABORT);
+    jsize size = (jsize)strlen(result);
+    jbyteArray bytes = (*env)->NewByteArray(env, size);
+    if (bytes) (*env)->SetByteArrayRegion(env, bytes, 0, size, (jbyte *)result);
+    free(result);
+    return bytes;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_dev_tergride_poros_mobile_NativeCore_close(JNIEnv *env, jobject self) {
     return poros_close();
