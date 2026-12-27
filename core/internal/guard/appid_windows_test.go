@@ -55,3 +55,55 @@ func TestPermitPorosByItsPathInLowerCase(t *testing.T) {
 		fwpmFreeMemory0(unsafe.Pointer(&appID))
 	}
 }
+
+func TestAppAndTunnelPermitsAreSeparate(t *testing.T) {
+	copyID := func() *fwpByteBlob {
+		t.Helper()
+		file := filepath.Join(t.TempDir(), "PorosCore.exe")
+		if err := os.WriteFile(file, []byte("same content"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		id, err := appIDFromFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { fwpmFreeMemory0(unsafe.Pointer(&id)) })
+		return id
+	}
+	first, second := copyID(), copyID()
+	if strings.EqualFold(blobText(first), blobText(second)) {
+		t.Fatal("copies in different folders have the same app ID")
+	}
+
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	app := baseRules(&config{}, first, &pin)[0]
+	if app.action != fwpActionPermit || !slices.Equal(app.layers, aleLayers) || len(app.conditions) == 0 {
+		t.Fatalf("expected a conditional app permit: %+v", app)
+	}
+	for _, c := range app.conditions {
+		if c.fieldKey != conditionALEAppID || c.matchType != fwpMatchEqual || c.conditionValue.typ != fwpByteBlobType {
+			t.Fatalf("unexpected app condition: %+v", c)
+		}
+		permitted := blobText(*(**fwpByteBlob)(unsafe.Pointer(&c.conditionValue.value)))
+		if strings.EqualFold(permitted, blobText(second)) {
+			t.Fatal("the app permit includes the other copy")
+		}
+	}
+
+	if rules := tunRules(nil, &pin); len(rules) != 0 {
+		t.Fatalf("tunnel permits without an adapter: %+v", rules)
+	}
+	tun := tunAdapter{luid: 1<<40 | 7, index: 3}
+	rules := tunRules([]tunAdapter{tun}, &pin)
+	if len(rules) == 0 || rules[0].action != fwpActionPermit || !slices.Equal(rules[0].layers, aleLayers) || len(rules[0].conditions) != 1 {
+		t.Fatalf("expected a separate tunnel permit: %+v", rules)
+	}
+	c := rules[0].conditions[0]
+	if c.fieldKey != conditionIPLocalInterface || c.matchType != fwpMatchEqual || c.conditionValue.typ != fwpUint64 {
+		t.Fatalf("unexpected tunnel condition: %+v", c)
+	}
+	if got := **(**uint64)(unsafe.Pointer(&c.conditionValue.value)); got != tun.luid {
+		t.Fatalf("permitted LUID %d, want %d", got, tun.luid)
+	}
+}
