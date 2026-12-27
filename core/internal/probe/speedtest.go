@@ -7,10 +7,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"PorosCore/internal/httperr"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/service"
@@ -69,7 +70,7 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 func countryTest(ctx context.Context, dialer func(ctx context.Context, network string, address string) (net.Conn, error), res *SpeedTestResult) error {
 	srv, closeClient, err := getSpeedtestServer(ctx, dialer)
 	if err != nil {
-		return err
+		return httperr.Request(err)
 	}
 	defer closeClient()
 	res.ServerName = srv.Name
@@ -181,7 +182,7 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 	// A custom download URL may contain a private path or a signed query.
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
+			return httperr.ErrRedirectLimit
 		}
 		next.Header.Del("Referer")
 		return nil
@@ -208,11 +209,7 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 		reqStart := time.Now()
 		resp, err := client.Do(req)
 		if err != nil {
-			var requestErr *url.Error
-			if errors.As(err, &requestErr) {
-				err = requestErr.Err
-			}
-			downloadErr = err
+			downloadErr = httperr.Request(err)
 			return
 		}
 		defer resp.Body.Close()
@@ -228,7 +225,7 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 			return
 		}
 		if err != nil {
-			downloadErr = err
+			downloadErr = httperr.Request(err)
 		} else if n == 0 {
 			downloadErr = errors.New("download returned no data")
 		}
@@ -271,6 +268,7 @@ func simpleDownloadTest(ctx context.Context, dialer func(ctx context.Context, ne
 
 func speedTestWithDialer(ctx context.Context, dialer func(ctx context.Context, network string, address string) (net.Conn, error), res *SpeedTestResult, testDl, testUl bool, timeout time.Duration) error {
 	srv, closeClient, err := getSpeedtestServer(ctx, dialer)
+	err = httperr.Request(err)
 	if err == nil && srv.Latency <= 0 {
 		closeClient()
 		err = errors.New("no server of speedtest.net answered")
@@ -303,7 +301,7 @@ func speedTestWithDialer(ctx context.Context, dialer func(ctx context.Context, n
 			timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			if e := srv.DownloadTestContext(timeoutCtx); e != nil && !errors.Is(e, context.Canceled) {
-				testErr = e
+				testErr = httperr.Request(e)
 				return
 			}
 		}
@@ -311,7 +309,7 @@ func speedTestWithDialer(ctx context.Context, dialer func(ctx context.Context, n
 			timeoutCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			if e := srv.UploadTestContext(timeoutCtx); e != nil && !errors.Is(e, context.Canceled) {
-				testErr = e
+				testErr = httperr.Request(e)
 				return
 			}
 		}
@@ -375,18 +373,18 @@ func httpsSpeedTest(ctx context.Context, dialer func(ctx context.Context, networ
 		n, rate, err := measureStreams(ctx, timeout, func(ctx context.Context, counted *countingWriter) error {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpsDownURL, nil)
 			if err != nil {
-				return err
+				return httperr.Request(err)
 			}
 			resp, err := client.Do(req)
 			if err != nil {
-				return err
+				return httperr.Request(err)
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("%s: %s", httpsDownURL, resp.Status)
+				return fmt.Errorf("download returned HTTP %d", resp.StatusCode)
 			}
 			_, err = io.Copy(counted, resp.Body)
-			return err
+			return httperr.Request(err)
 		})
 		res.DlBytes = n
 		if err != nil {
@@ -398,18 +396,18 @@ func httpsSpeedTest(ctx context.Context, dialer func(ctx context.Context, networ
 		n, rate, err := measureStreams(ctx, timeout, func(ctx context.Context, counted *countingWriter) error {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpsUpURL, &zeroes{left: httpsUpChunk, counted: counted})
 			if err != nil {
-				return err
+				return httperr.Request(err)
 			}
 			req.ContentLength = httpsUpChunk
 			req.Header.Set("Content-Type", "application/octet-stream")
 			resp, err := client.Do(req)
 			if err != nil {
-				return err
+				return httperr.Request(err)
 			}
 			defer resp.Body.Close()
 			_, _ = io.Copy(io.Discard, resp.Body)
 			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("%s: %s", httpsUpURL, resp.Status)
+				return fmt.Errorf("upload returned HTTP %d", resp.StatusCode)
 			}
 			return nil
 		})

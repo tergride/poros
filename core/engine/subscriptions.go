@@ -116,7 +116,7 @@ func (e *Engine) download(ctx context.Context, rec groupRecord) (profile.Documen
 	}
 	settings, err := e.Settings()
 	if err != nil {
-		return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonFetchFailed, err.Error()}
+		return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonFetchFailed, "could not read subscription settings"}
 	}
 	request := e.requestOf(rec, settings)
 	base, done := e.fetchClient()
@@ -136,10 +136,6 @@ func (e *Engine) download(ctx context.Context, rec groupRecord) (profile.Documen
 			return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonDeviceBlocked, err.Error()}
 		case errors.Is(err, subfetch.ErrEmpty):
 			return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonNoServers, err.Error()}
-		}
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
 		}
 		return profile.Document{}, subfetch.Info{}, &updateFailure{ReasonFetchFailed, err.Error()}
 	}

@@ -3,6 +3,7 @@ package netcheck
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 )
 
 // The answers are shaped like the real ones of 2026-11-05, with documentation addresses and AS numbers.
@@ -120,6 +122,53 @@ func TestLookupFallsBackToTheNextService(t *testing.T) {
 	}
 	if _, err = Lookup(context.Background(), server.Client(), services[:1], 4); err == nil {
 		t.Fatal("with every service down Lookup must fail")
+	}
+}
+
+func TestLookupKeepsRejectedRedirectPrivate(t *testing.T) {
+	denied := errors.New("private-policy")
+	client := &http.Client{
+		Transport: testTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusFound, Body: http.NoBody,
+				Header: http.Header{"Location": {"/private-target?key=private-token"}},
+			}, nil
+		}),
+		CheckRedirect: func(r *http.Request, _ []*http.Request) error {
+			return fmt.Errorf("%s: %w", r.URL, denied)
+		},
+	}
+	service := Service{URL: "http://private-user:private-password@127.0.0.1:8080/private-path", Parse: parseIPInfo}
+	_, err := Lookup(t.Context(), client, []Service{service}, 4)
+	if !errors.Is(err, denied) || !strings.HasPrefix(err.Error(), "127.0.0.1: ") || strings.Contains(err.Error(), "private-") {
+		t.Fatal("expected a safe host and a recognizable redirect denial")
+	}
+	service.URL += "%zz"
+	if _, err := Lookup(t.Context(), client, []Service{service}, 4); err == nil || strings.Contains(err.Error(), "private-") {
+		t.Fatal("an invalid request URL exposed private details")
+	}
+}
+
+func TestLookupKeepsResponseDetailsPrivate(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		body io.Reader
+		want string
+	}{
+		{503, strings.NewReader("private-body"), "status 503"},
+		{200, strings.NewReader(`{"success":false,"message":"private-refusal"}`), "the service refused the request"},
+		{200, strings.NewReader(`{"connection":{"asn":1234567890123456789012345}}`), "invalid service response"},
+		{200, iotest.ErrReader(errors.New("private-read")), "HTTP request failed"},
+	} {
+		client := &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: tc.code, Status: fmt.Sprintf("%d private-status", tc.code), Body: io.NopCloser(tc.body),
+			}, nil
+		})}
+		_, err := Lookup(t.Context(), client, []Service{{URL: "http://127.0.0.1/", Parse: parseIPWho}}, 4)
+		if err == nil || err.Error() != "127.0.0.1: "+tc.want {
+			t.Errorf("expected only the service name and %q", tc.want)
+		}
 	}
 }
 

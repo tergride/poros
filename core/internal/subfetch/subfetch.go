@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"PorosCore/internal/httperr"
 )
 
 // MaxBody bounds a subscription: tens of thousands of servers fit, an endless stream does not.
@@ -63,7 +65,7 @@ var (
 func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, extra http.Header) (Result, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return Result{}, err
+		return Result{}, httperr.Request(err)
 	}
 	for name, values := range extra {
 		req.Header[http.CanonicalHeaderKey(name)] = values
@@ -80,7 +82,7 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 				return err
 			}
 		} else if len(via) >= 10 {
-			return errors.New("stopped after 10 redirects")
+			return httperr.ErrRedirectLimit
 		}
 		next.Header.Del("Referer")
 		if leftOrigin || !sameOrigin(req.URL, next.URL) {
@@ -93,7 +95,7 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 	}
 	resp, err := download.Do(req)
 	if err != nil {
-		return Result{}, err
+		return Result{}, httperr.Request(err)
 	}
 	defer resp.Body.Close()
 	// A provider may return a valid placeholder profile even on a refusal.
@@ -114,11 +116,11 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 		return Result{}, ErrDeviceRequired
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return Result{}, fmt.Errorf("the server answered %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return Result{}, errors.New(statusMessage(resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	if err != nil {
-		return Result{}, err
+		return Result{}, httperr.Request(err)
 	}
 	if len(body) > MaxBody {
 		return Result{}, ErrTooLarge
@@ -127,6 +129,22 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, userAgent string, e
 		return Result{}, ErrEmpty
 	}
 	return Result{Body: body, Info: providerInfo(resp.Header, body)}, nil
+}
+
+func statusMessage(code int) string {
+	return fmt.Sprintf("the server answered %d %s", code, http.StatusText(code))
+}
+
+// SavedError also covers groups restored from a backup created by an older client.
+func SavedError(message string) string {
+	if message == ErrTooLarge.Error() {
+		return message
+	}
+	var code int
+	if _, err := fmt.Sscanf(message, "the server answered %d", &code); err == nil && code >= 100 && code <= 999 && message == statusMessage(code) {
+		return message
+	}
+	return httperr.SavedMessage(message)
 }
 
 func sameOrigin(a, b *url.URL) bool {

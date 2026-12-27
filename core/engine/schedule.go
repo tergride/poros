@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
+
+	"PorosCore/internal/jsonrpc"
 )
 
 const (
@@ -53,9 +56,12 @@ func (e *Engine) updateDue(ctx context.Context) {
 		if !updateIsDue(rec, settings, now) {
 			continue
 		}
-		// A failure is kept on the subscription for the interface to show.
+		// Download failures already record their reason in commitSubscription.
 		if _, err := e.updateSubscription(ctx, rec.ID, true); err != nil && ctx.Err() == nil {
-			log.Printf("subscription %s: update failed: %v", rec.ID, err)
+			var reported *jsonrpc.Error
+			if !errors.As(err, &reported) {
+				log.Printf("subscription %s: could not apply the scheduled update", rec.ID)
+			}
 		}
 	}
 }

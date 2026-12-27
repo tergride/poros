@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -373,6 +374,73 @@ func TestUpdateKeepsSSHAccountsDistinct(t *testing.T) {
 	update, err := e.UpdateSubscription(t.Context(), added.Group.ID)
 	if err != nil || update.Added != 2 || update.Removed != 2 {
 		t.Fatalf("ambiguous replacements must not inherit an arbitrary ID: %+v, %v", update, err)
+	}
+}
+
+func TestSubscriptionRedirectDiagnostics(t *testing.T) {
+	e, events := openTest(t, tempDir(t))
+	clock := time.UnixMilli(1_000_000)
+	e.now = func() time.Time { return clock }
+	p := newProvider(t)
+	p.serve(http.StatusOK, vless("example.test", "Test"))
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.headers["Location"] = "/redirect-token/%zz?key=query-token"
+	p.status = http.StatusFound
+	p.mu.Unlock()
+	*events = nil
+	var output strings.Builder
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&output)
+	_, err = e.UpdateSubscription(t.Context(), added.Group.ID)
+	if reason(err) != ReasonFetchFailed {
+		t.Fatal("broken redirect did not report a download failure")
+	}
+	clock = clock.Add(7 * time.Hour)
+	e.updateDue(t.Context())
+	groups, readErr := e.Groups()
+	if readErr != nil || len(groups) != 1 || groups[0].Error != ReasonFetchFailed || groups[0].Servers != 1 || p.requests() != 3 {
+		t.Fatal("manual and scheduled updates should keep the old servers and expose a failure")
+	}
+	check := func(where, text string) {
+		t.Helper()
+		if strings.Contains(text, "secret-token") || strings.Contains(text, "redirect-token") || strings.Contains(text, "query-token") {
+			t.Errorf("%s exposes a private URL", where)
+		}
+	}
+	check("request", err.Error())
+	check("saved group", jsonText(t, groups))
+	check("schedule log", output.String())
+	changes := 0
+	for _, ev := range *events {
+		if ev.method == EventGroupsChanged {
+			changes++
+			check("group event", jsonText(t, ev.params))
+		}
+	}
+	if changes != 2 || !strings.Contains(output.String(), ReasonFetchFailed) {
+		t.Fatal("missing failure notification or diagnostic reason")
+	}
+}
+
+func TestSubscriptionViewHidesLegacyRedirectDetails(t *testing.T) {
+	record := groupRecord{Kind: GroupSubscription, Error: ReasonFetchFailed}
+	for _, value := range []string{
+		"failed to parse Location header /private-token/%zz",
+		"the server answered 500 Internal Server Error private-token",
+	} {
+		record.ErrorText = value
+		view := record.view()
+		if view.Error != record.Error || view.ErrorText == "" || strings.Contains(view.ErrorText, "private-token") {
+			t.Error("unsafe failure detail reached the group view")
+		}
+	}
+	record.ErrorText = "the server answered 404 Not Found"
+	if record.view().ErrorText != record.ErrorText {
+		t.Fatal("lost the standard HTTP response code")
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/sagernet/bbolt"
 )
 
 const (
@@ -18,14 +20,24 @@ const (
 	logLineBytes = 512
 )
 
+func (e *Engine) logLimit() int {
+	var options struct {
+		Lines int `json:"logLines"`
+	}
+	err := e.db.View(func(tx *bbolt.Tx) error {
+		_, err := decodeStoredJSON(tx, bucketSettings, keySettings, &options)
+		return err
+	})
+	if err != nil || options.Lines < minLogLines || options.Lines > maxLogLines {
+		return defaultLogLines
+	}
+	return options.Lines
+}
+
 // Logs gives the lines of the core's log, which goes on across runs: those written after the byte q.After, or with
 // 0 the last ones. Only whole lines come; one still being written comes with the next query.
 func (e *Engine) Logs(q LogsQuery) (LogsChunk, error) {
-	settings, err := e.Settings()
-	if err != nil {
-		settings = DefaultSettings()
-	}
-	maxLines := settings.LogLines
+	maxLines := e.logLimit()
 	tail := int64(max(maxLines*logLineBytes, 256<<10))
 	file, err := os.Open(filepath.Join(e.dataDir, "logs", "core.log"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -79,10 +91,15 @@ func (e *Engine) Logs(q LogsQuery) (LogsChunk, error) {
 	if whole == 0 {
 		return chunk, nil
 	}
-	lines := strings.Split(string(data[:whole-1]), "\n")
-	if len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
+	// Trim by byte offset before allocating a slice for a tail full of short lines.
+	first := whole
+	for range maxLines {
+		first = bytes.LastIndexByte(data[:first-1], '\n') + 1
+		if first == 0 {
+			break
+		}
 	}
+	lines := strings.Split(string(data[first:whole-1]), "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimRight(line, "\r")
 	}

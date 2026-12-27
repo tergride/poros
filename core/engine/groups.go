@@ -44,6 +44,10 @@ func (r groupRecord) view() Group {
 		}
 	}
 	name := cmp.Or(r.Name, r.Info.Title, host)
+	detail := r.ErrorText
+	if r.Error == ReasonFetchFailed {
+		detail = subfetch.SavedError(detail)
+	}
 	return Group{
 		ID:         r.ID,
 		Kind:       r.Kind,
@@ -61,7 +65,7 @@ func (r groupRecord) view() Group {
 		SupportURL: r.Info.SupportURL,
 		Announce:   r.Info.Announce,
 		Error:      r.Error,
-		ErrorText:  r.ErrorText,
+		ErrorText:  detail,
 		Settings:   r.Settings,
 		Need:       r.Lost,
 	}

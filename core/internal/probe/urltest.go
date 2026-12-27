@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"PorosCore/internal/httperr"
+
 	"github.com/sagernet/sing-box/adapter"
 )
 
@@ -59,7 +61,7 @@ func urlTest(ctx context.Context, client *http.Client, url string, timeout time.
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return 0, err
+		return 0, httperr.Request(err)
 	}
 	// A redirect already answers the probe. Following it would time another site as well.
 	probe := *client
@@ -67,7 +69,7 @@ func urlTest(ctx context.Context, client *http.Client, url string, timeout time.
 	begin := time.Now()
 	resp, err := probe.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, httperr.Request(err)
 	}
 	elapsed := time.Since(begin)
 	_ = resp.Body.Close()

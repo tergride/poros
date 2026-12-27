@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/bbolt"
+
 	"PorosCore/internal/boxmain"
 )
 
@@ -106,6 +108,16 @@ func TestLogsGiveTheLastLines(t *testing.T) {
 	}
 	if chunk, err = e.Logs(LogsQuery{}); err != nil || len(chunk.Lines) != 100 || chunk.Lines[0] != "line 602" {
 		t.Fatalf("100 lines: %d, %v", len(chunk.Lines), err)
+	}
+	for _, invalid := range []int{-1, maxLogLines + 1} {
+		if err := e.db.Update(func(tx *bbolt.Tx) error {
+			return putJSON(tx, bucketSettings, keySettings, map[string]int{"logLines": invalid})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if chunk, err = e.Logs(LogsQuery{}); err != nil || len(chunk.Lines) != defaultLogLines {
+			t.Fatalf("invalid log limit %d: %d lines, %v", invalid, len(chunk.Lines), err)
+		}
 	}
 }
 

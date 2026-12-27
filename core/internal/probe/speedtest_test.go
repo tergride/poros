@@ -49,11 +49,11 @@ func TestHTTPSSpeedTest(t *testing.T) {
 
 	httpsSpeedServer(t, true)
 	res = new(SpeedTestResult)
-	if err := httpsSpeedTest(t.Context(), dialer.DialContext, res, true, false, 300*time.Millisecond); err == nil || !strings.Contains(err.Error(), "403") {
+	if err := httpsSpeedTest(t.Context(), dialer.DialContext, res, true, false, 300*time.Millisecond); err == nil || err.Error() != "download returned HTTP 403" {
 		t.Errorf("a server that refuses: %v, %+v", err, res)
 	}
 	res = new(SpeedTestResult)
-	if err := httpsSpeedTest(t.Context(), dialer.DialContext, res, false, true, time.Second); err == nil || !strings.Contains(err.Error(), "403") || res.UlSpeed != "" {
+	if err := httpsSpeedTest(t.Context(), dialer.DialContext, res, false, true, time.Second); err == nil || err.Error() != "upload returned HTTP 403" || res.UlSpeed != "" {
 		t.Errorf("a rejected upload reported a speed: %v, %+v", err, res)
 	}
 }
@@ -89,6 +89,11 @@ func TestSimpleDownloadKeepsURLPrivate(t *testing.T) {
 			http.Redirect(w, r, "/loop?key=private", http.StatusFound)
 			return
 		}
+		if r.URL.Path == "/broken" {
+			w.Header().Set("Location", "/%zz?key=private")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		_, _ = io.WriteString(w, "ok")
 	}))
 	defer file.Close()
@@ -104,5 +109,10 @@ func TestSimpleDownloadKeepsURLPrivate(t *testing.T) {
 	err := simpleDownloadTest(t.Context(), dialer.DialContext, new(SpeedTestResult), start.URL+"/loop?key=private", 2*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "10 redirects") || strings.Contains(err.Error(), "private") {
 		t.Fatal("redirect limit failed or disclosed the URL")
+	}
+	res = new(SpeedTestResult)
+	err = simpleDownloadTest(t.Context(), dialer.DialContext, res, start.URL+"/broken", 2*time.Second)
+	if err == nil || res.Error == nil || strings.Contains(err.Error(), "private") || strings.Contains(res.Error.Error(), "private") {
+		t.Fatal("invalid redirect succeeded or disclosed its Location")
 	}
 }

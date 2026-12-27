@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,21 @@ import (
 
 	mDNS "github.com/miekg/dns"
 )
+
+type dohRefusal struct{}
+
+func (dohRefusal) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusTooManyRequests, Status: "429 private-status", Body: http.NoBody}, nil
+}
+
+func TestDoHKeepsOnlyHTTPStatusCode(t *testing.T) {
+	query := new(mDNS.Msg)
+	query.SetQuestion("example.test.", mDNS.TypeA)
+	_, err := askDoH(t.Context(), &http.Client{Transport: dohRefusal{}}, "https://example.test/dns-query?key=private", query)
+	if err == nil || !strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "private") {
+		t.Fatal("DoH lost the status code or exposed the URL or status text")
+	}
+}
 
 // tunnelStub stands for an endpoint: UDP to port 53 goes to a socket that never answers, as in a network that keeps
 // the port for its own resolvers, and TCP to port 443 reaches the DoH server of the test.

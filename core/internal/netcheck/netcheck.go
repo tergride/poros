@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"PorosCore/internal/httperr"
 )
 
 // Info is what a service knows about an address.
@@ -176,7 +178,7 @@ func LeakFallback(ctx context.Context, client *http.Client, resolve Resolver) ([
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ipleak.net/dnsdetection/", nil)
 	if err != nil {
-		return nil, err
+		return nil, httperr.Request(err)
 	}
 	request.Host = last
 	body, err := fetch(client, request)
@@ -224,7 +226,7 @@ func LeakFallback(ctx context.Context, client *http.Client, resolve Resolver) ([
 func get(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, httperr.Request(err)
 	}
 	return fetch(client, request)
 }
@@ -235,30 +237,34 @@ func fetch(client *http.Client, request *http.Request) ([]byte, error) {
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request.WithContext(ctx))
 	if err != nil {
-		var requestErr *url.Error
-		if errors.As(err, &requestErr) {
-			return nil, requestErr.Err
-		}
-		return nil, err
+		return nil, httperr.Request(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("status %s", response.Status)
+		return nil, fmt.Errorf("status %d", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxBody+1))
 	if len(body) > maxBody {
 		return nil, errors.New("the service response is too large")
 	}
-	return body, err
+	if err != nil {
+		return nil, httperr.Request(err)
+	}
+	return body, nil
 }
 
-func hostOf(url string) string {
-	host := strings.TrimPrefix(strings.TrimPrefix(url, "https://"), "http://")
-	host, _, _ = strings.Cut(host, "/")
-	return host
+func hostOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "IP service"
+	}
+	return u.Hostname()
 }
 
-var errNoAddress = errors.New("the answer has no address")
+var (
+	errNoAddress     = errors.New("the answer has no address")
+	errInvalidAnswer = errors.New("invalid service response")
+)
 
 func parseIPLeak(body []byte) (Info, error) {
 	var answer struct {
@@ -268,8 +274,8 @@ func parseIPLeak(body []byte) (Info, error) {
 		ISP         string `json:"isp_name"`
 		ASN         int    `json:"as_number"`
 	}
-	if err := json.Unmarshal(body, &answer); err != nil {
-		return Info{}, err
+	if json.Unmarshal(body, &answer) != nil {
+		return Info{}, errInvalidAnswer
 	}
 	if answer.IP == "" {
 		return Info{}, errNoAddress
@@ -284,8 +290,8 @@ func parseIPInfo(body []byte) (Info, error) {
 		City    string `json:"city"`
 		Org     string `json:"org"`
 	}
-	if err := json.Unmarshal(body, &answer); err != nil {
-		return Info{}, err
+	if json.Unmarshal(body, &answer) != nil {
+		return Info{}, errInvalidAnswer
 	}
 	if answer.IP == "" {
 		return Info{}, errNoAddress
@@ -298,7 +304,7 @@ func parseIPWho(body []byte) (Info, error) {
 	var answer struct {
 		IP          string `json:"ip"`
 		Success     bool   `json:"success"`
-		Message     string `json:"message"`
+		Message     string `json:"message"` // Validate its type without publishing the service's text.
 		CountryCode string `json:"country_code"`
 		City        string `json:"city"`
 		Connection  struct {
@@ -306,11 +312,11 @@ func parseIPWho(body []byte) (Info, error) {
 			ISP string `json:"isp"`
 		} `json:"connection"`
 	}
-	if err := json.Unmarshal(body, &answer); err != nil {
-		return Info{}, err
+	if json.Unmarshal(body, &answer) != nil {
+		return Info{}, errInvalidAnswer
 	}
 	if !answer.Success {
-		return Info{}, fmt.Errorf("the service refused: %s", answer.Message)
+		return Info{}, errors.New("the service refused the request")
 	}
 	if answer.IP == "" {
 		return Info{}, errNoAddress
@@ -338,8 +344,8 @@ func parseLeak(body []byte) ([]Info, error) {
 		City    string `json:"city_name"`
 		ASN     string `json:"asn"`
 	}
-	if err := json.Unmarshal(body, &records); err != nil {
-		return nil, err
+	if json.Unmarshal(body, &records) != nil {
+		return nil, errInvalidAnswer
 	}
 	servers := []Info{}
 	for _, record := range records {

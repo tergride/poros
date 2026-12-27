@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"PorosCore/internal/httperr"
+
 	"github.com/sagernet/sing-box/adapter"
 )
 
@@ -60,11 +62,11 @@ func ipTest(ctx context.Context, client *http.Client, timeout time.Duration) (IP
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", ipInfoAPI, nil)
 	if err != nil {
-		return res, err
+		return res, httperr.Request(err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return res, err
+		return res, httperr.Request(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -73,13 +75,13 @@ func ipTest(ctx context.Context, client *http.Client, timeout time.Duration) (IP
 	const maxBody = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return res, err
+		return res, httperr.Request(err)
 	}
 	if len(data) > maxBody {
 		return res, errors.New("IP lookup response too large")
 	}
 	if err = json.Unmarshal(data, &res); err != nil {
-		return IPInfo{}, err
+		return IPInfo{}, errors.New("IP lookup returned invalid JSON")
 	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(res.IP))
 	if err != nil || addr.Zone() != "" || !addr.IsGlobalUnicast() {

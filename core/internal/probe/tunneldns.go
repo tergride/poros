@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"PorosCore/internal/httperr"
+
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns"
@@ -99,14 +101,14 @@ func (n *tunnelNames) dial(ctx context.Context, _ string, addr string) (net.Conn
 func (n *tunnelNames) resolve(ctx context.Context, page string) error {
 	parsed, err := url.Parse(page)
 	if err != nil {
-		return err
+		return httperr.Request(err)
 	}
 	host := parsed.Hostname()
 	if _, err := netip.ParseAddr(host); err == nil || host == "" {
 		return nil
 	}
 	_, err = n.addresses(ctx, host)
-	return err
+	return httperr.Request(err)
 }
 
 func lookupThroughTunnel(ctx context.Context, dialer N.Dialer, host string) ([]netip.Addr, error) {
@@ -195,21 +197,21 @@ func askDoH(ctx context.Context, client *http.Client, server string, query *mDNS
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server, bytes.NewReader(wire))
 	if err != nil {
-		return nil, err
+		return nil, httperr.Request(err)
 	}
 	request.Header.Set("Content-Type", dohMessage)
 	request.Header.Set("Accept", dohMessage)
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, httperr.Request(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, E.New(server, ": ", response.Status)
+		return nil, E.New("DoH returned HTTP ", response.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, mDNS.MaxMsgSize))
 	if err != nil {
-		return nil, err
+		return nil, httperr.Request(err)
 	}
 	answer := new(mDNS.Msg)
 	if err := answer.Unpack(body); err != nil {
