@@ -90,8 +90,11 @@ func (e *Engine) stopForDataChange() error {
 			if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
 				return jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
 			}
+			if state.ProxyReleaseFailed {
+				return jsonrpc.Failed(ReasonSystemProxyReleaseFailed, "system proxy recovery is not confirmed")
+			}
 			switch state.Error {
-			case ReasonStopTimeout, ReasonKillSwitchReleaseFailed:
+			case ReasonStopFailed, ReasonStopTimeout, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed:
 				return jsonrpc.Failed(state.Error, "could not confirm that the connection stopped")
 			}
 			return nil

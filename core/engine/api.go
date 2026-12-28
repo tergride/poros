@@ -581,6 +581,8 @@ type ConnectionState struct {
 	ServerID    string `json:"serverId"`
 	Tun         bool   `json:"tun"`
 	SystemProxy bool   `json:"systemProxy"`
+	// ProxyReleaseFailed survives unrelated connection errors until recovery succeeds.
+	ProxyReleaseFailed bool `json:"proxyReleaseFailed,omitempty"`
 	// Servers are all the servers the connection goes through: the chosen one, the links of a chain and the proxies
 	// of its group. A change of any of them waits for a restart.
 	Servers []string `json:"servers,omitempty"`
@@ -1734,6 +1736,10 @@ const (
 	ReasonSecretsLost = "secrets_lost"
 	// ReasonSystemProxyFailed is a connection that runs without the system proxy, which could not be set.
 	ReasonSystemProxyFailed = "system_proxy_failed"
+	// ReasonSystemProxyReleaseFailed asks the user to retry restoring the previous OS settings.
+	ReasonSystemProxyReleaseFailed = "system_proxy_release_failed"
+	// ReasonStopFailed reports an engine or network session that did not confirm shutdown.
+	ReasonStopFailed = "stop_failed"
 	// ReasonStopTimeout is a connection that did not close in time; the core has to restart to let go of it.
 	ReasonStopTimeout = "stop_timeout"
 	// ReasonTunBusy is a TUN adapter of an earlier core that Windows has not removed yet.

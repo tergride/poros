@@ -274,6 +274,25 @@ test('TUN protection follows the surviving block and reports connection errors s
   await expect(connection).toContainText('Kill switch')
 })
 
+test('one Stop retries proxy and guard recovery without hiding the connection error', async ({ page }) => {
+  await throughWizard(page)
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.connection = { ...core.connection, error: 'no_server', proxyReleaseFailed: true }
+    core.killSwitch = { ...core.killSwitch, error: 'kill_switch_release_failed' }
+  })
+  const warning = page.getByTestId('proxy-release-failed')
+  await expect(warning).toContainText('системного прокси')
+  await expect(warning).toContainText('Kill switch')
+  await expect(page.getByTestId('connection-error')).toContainText(/сервер не выбран/i)
+  const retry = warning.getByRole('button', { name: 'Стоп' })
+  await expect(retry).toHaveCount(1)
+  await retry.click()
+  await expect(warning).toBeHidden()
+})
+
 test('a mark next to the kill switch chip tells its compatible mode', async ({ page }) => {
   await page.addInitScript(() => {
     ;(window as { porosWinDivert?: boolean }).porosWinDivert = true

@@ -22,6 +22,11 @@ it('waits for manual release of a held, pending or unconfirmed block even when t
     updates.disconnectOpen = false
   }
   core.killSwitch = idle
+  core.connection.proxyReleaseFailed = true
+  await updates.install()
+  expect(updates.disconnectOpen).toBe(true)
+  updates.disconnectOpen = false
+  core.connection.proxyReleaseFailed = false
   expect(install).not.toHaveBeenCalled()
   await updates.install()
   expect(install).toHaveBeenCalledOnce()

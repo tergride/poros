@@ -20,6 +20,7 @@ export const useUpdates = defineStore('updates', () => {
   const mustDisconnect = computed(
     () =>
       core.connection.state !== ConnectionIdle ||
+      core.proxyRecoveryPending ||
       core.killSwitch.on ||
       !!core.killSwitch.activating ||
       core.killSwitch.error === ReasonKillSwitchReleaseFailed,

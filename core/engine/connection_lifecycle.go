@@ -37,8 +37,8 @@ func (e *Engine) runStart(ctx context.Context, serial uint64) {
 	state, err := e.startRunning(ctx)
 	took := time.Since(began).Round(time.Millisecond)
 	if err == nil {
-		if stopErr != nil {
-			state.Error, state.ErrorText = ReasonStopTimeout, stopErr.Error()
+		if reason := shutdownFailure(stopErr); reason != "" {
+			state.Error, state.ErrorText = reason, stopErr.Error()
 		}
 		if err = e.publishStart(ctx, serial, state); err == nil {
 			log.Printf("connection: running in %s", took)
@@ -97,6 +97,26 @@ func (e *Engine) publishStart(ctx context.Context, serial uint64, state Connecti
 	return nil
 }
 
+func shutdownFailure(err error) string {
+	switch {
+	case errors.Is(err, errCloseTimeout):
+		return ReasonStopTimeout
+	case errors.Is(err, errCloseFailed):
+		return ReasonStopFailed
+	}
+	return ""
+}
+
+func (e *Engine) stopFailure(err error) string {
+	if reason := shutdownFailure(err); reason != "" {
+		return reason
+	}
+	if e.conn.proxyReleaseFailed.Load() {
+		return ReasonSystemProxyReleaseFailed
+	}
+	return ReasonKillSwitchReleaseFailed
+}
+
 func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
@@ -104,13 +124,18 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 		return
 	}
 	state := ConnectionState{State: ConnectionIdle}
+	previous := e.ConnectionState()
+	// A second Stop can restore the proxy and filters, but cannot close a
+	// runtime the previous Stop already handed off to a stalled engine.
+	if previous.State == ConnectionIdle && (previous.Error == ReasonStopTimeout || previous.Error == ReasonStopFailed) {
+		state.Error, state.ErrorText = previous.Error, previous.ErrorText
+	}
 	settings, _ := e.Settings()
 	err := e.releaseKillSwitch()
 	e.syncStandby(settings)
 	if err != nil {
-		state.Error, state.ErrorText = ReasonStopTimeout, err.Error()
-		if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
-			state.Error = ReasonKillSwitchReleaseFailed
+		if state.Error == "" {
+			state.Error, state.ErrorText = e.stopFailure(err), err.Error()
 		}
 		log.Printf("connection: stop: %v", err)
 	}

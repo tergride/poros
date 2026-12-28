@@ -52,7 +52,7 @@ func TestRunningConnectionCloseTimeout(t *testing.T) {
 			if elapsed := time.Since(start); elapsed != time.Second {
 				t.Errorf("close took %v, want one second", elapsed)
 			}
-			if !errors.Is(err, networkErr) || !strings.Contains(err.Error(), "the connection did not close in time") {
+			if !errors.Is(err, networkErr) || shutdownFailure(err) != ReasonStopTimeout {
 				t.Errorf("expected both timeout and network close errors, got %v", err)
 			}
 		case <-time.After(2 * time.Second):

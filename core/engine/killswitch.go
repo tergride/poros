@@ -529,6 +529,7 @@ func (e *Engine) afterFailedStart(held, cancelled bool) {
 // settings ask for. The TUN needs rights: without them the block of Windows, if there is one, holds alone. The
 // caller holds the lifecycle and nothing runs.
 func (e *Engine) startRefusal(settings Settings) {
+	defer e.publishProxyRecovery()
 	e.ks.mu.Lock()
 	closed := e.ks.closed
 	e.ks.mu.Unlock()
@@ -635,7 +636,7 @@ func (e *Engine) restartRefusal() {
 // refusalFailed leaves what still holds: the block of Windows with the TUN on. A system proxy would point at a
 // port that is not Poros's, so it goes. The caller holds the lifecycle.
 func (e *Engine) refusalFailed(settings Settings, err error) {
-	if clearErr := e.sysProxy.Clear(); clearErr != nil {
+	if clearErr := e.clearSystemProxy(); clearErr != nil {
 		log.Printf("kill switch: system proxy: %v", clearErr)
 	}
 	e.failKillSwitch(ReasonKillSwitchFailed, fmt.Errorf("the refusal did not start: %w", err))

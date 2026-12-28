@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"runtime"
 	"sync"
@@ -21,6 +22,11 @@ import (
 
 // stopTimeout bounds the close of the engines. A stalled TUN may require a core restart.
 const stopTimeout = 10 * time.Second
+
+var (
+	errCloseTimeout = errors.New("the connection did not close in time")
+	errCloseFailed  = errors.New("connection shutdown failed")
+)
 
 type runningConnection struct {
 	network interface {
@@ -81,7 +87,7 @@ func (e *Engine) launchConnection(ctx context.Context, plan *connectionPlan, bui
 		if settings.SystemProxy && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 			return ConnectionState{}, failure(ReasonSystemProxyFailed, "%v", err)
 		}
-		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
+		state.Error, state.ErrorText = proxyFailure(settings.SystemProxy), err.Error()
 		log.Printf("connection: system proxy: %v", err)
 	}
 	state.SystemProxy = running.systemProxy
@@ -216,7 +222,7 @@ func (r *runningConnection) stopTraffic() {
 func (e *Engine) stopRunning(proxy proxyOnStop) error {
 	var err error
 	if proxy == restoreSystemProxy {
-		err = e.sysProxy.Clear()
+		err = e.clearSystemProxy()
 	}
 	r := e.conn.running
 	if r == nil {
@@ -229,10 +235,13 @@ func (e *Engine) stopRunning(proxy proxyOnStop) error {
 	r.stopTraffic()
 	e.recordHistory(e.conn.history.Swap(nil))
 	closeErr := r.close(stopTimeout)
-	if r.tun && closeErr == nil {
+	if closeErr != nil {
+		return errors.Join(fmt.Errorf("%w: %w", errCloseFailed, closeErr), err)
+	}
+	if r.tun {
 		e.tunnelStopped()
 	}
-	return errors.Join(err, closeErr)
+	return err
 }
 
 func (r *runningConnection) close(timeout time.Duration) error {
@@ -249,7 +258,7 @@ func (r *runningConnection) close(timeout time.Duration) error {
 	select {
 	case err = <-done:
 	case <-time.After(timeout):
-		err = errors.New("the connection did not close in time")
+		err = errCloseTimeout
 	}
 	if r.network != nil {
 		err = errors.Join(err, r.network.Close())

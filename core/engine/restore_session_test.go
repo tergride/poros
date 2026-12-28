@@ -50,7 +50,7 @@ func TestRestoreRejectsUnconfirmedStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, failure := range []string{ReasonStopTimeout, ReasonKillSwitchReleaseFailed} {
+	for _, failure := range []string{ReasonStopTimeout, ReasonStopFailed, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed} {
 		e.conn.mu.Lock()
 		e.conn.state.Error = failure
 		e.conn.mu.Unlock()

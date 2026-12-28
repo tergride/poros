@@ -7,12 +7,21 @@ import OptionRow from '@/components/settings/OptionRow.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import ProfilePassword from '@/components/shell/ProfilePassword.vue'
 import { Button, Dialog } from '@/components/ui'
-import { reasonOf } from '@/composables/useReason'
+import { reasonOf, useReason } from '@/composables/useReason'
 import type { ProtectionMode } from '@/platform'
-import { ConnectionIdle, ReasonProfileBusy } from '@/platform/core-types'
+import {
+  ConnectionIdle,
+  ReasonKillSwitchReleaseFailed,
+  ReasonProfileBusy,
+  ReasonStopFailed,
+  ReasonStopTimeout,
+  ReasonSystemProxyReleaseFailed,
+} from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 const core = useCoreStore()
+const reason = useReason()
+const stopFailures = [ReasonProfileBusy, ReasonStopFailed, ReasonStopTimeout, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed]
 const { t } = useI18n()
 const enabled = computed(() => core.info?.profileProtection === 'password')
 const active = computed(() => core.connection.state !== ConnectionIdle)
@@ -43,7 +52,7 @@ async function apply(stop: boolean): Promise<void> {
     await core.changeProtection(mode.value === 'plain' ? { mode: 'plain' } : { mode: 'password', password: password.value }, stop)
     close()
   } catch (cause) {
-    error.value = reasonOf(cause) === ReasonProfileBusy ? t('reason.profile_busy') : t('profile.failed')
+    error.value = stopFailures.includes(reasonOf(cause)) ? reason(cause) : t('profile.failed')
   } finally {
     password.value = repeat.value = ''
     busy.value = false

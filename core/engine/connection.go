@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -51,6 +50,8 @@ type connection struct {
 	// lifecycle runs one start or stop at a time and guards running.
 	lifecycle sync.Mutex
 	running   *runningConnection
+	// Recovery may fail alongside a separate connection or guard error.
+	proxyReleaseFailed atomic.Bool
 	// box is the running sing-box, for downloads through the connection that must not wait for a start.
 	box atomic.Pointer[boxbox.Box]
 	// tracker follows its connections while the statistics are on, for lists that must not wait for a start either.
@@ -82,6 +83,7 @@ func (e *Engine) ConnectionState() ConnectionState {
 // setState announces a state; the caller holds conn.mu, so that events leave in the order of the changes.
 func (e *Engine) setState(state ConnectionState) {
 	state.RequestID = e.conn.serial
+	state.ProxyReleaseFailed = e.conn.proxyReleaseFailed.Load()
 	if state.State == ConnectionIdle {
 		e.conn.applied = nil
 	}
@@ -156,61 +158,6 @@ func (e *Engine) StopConnection() (ConnectionState, error) {
 	return state, nil
 }
 
-// syncProxyOf points the system proxy at Poros when the settings ask for it and gives it back otherwise. Apply may
-// set some connections before failing on others, and Clear still sees them. The caller holds the lifecycle.
-func (e *Engine) syncProxyOf(settings Settings) error {
-	var err error
-	if settings.SystemProxy {
-		err = e.applySystemProxy()
-	} else {
-		err = e.sysProxy.Clear()
-	}
-	running := e.conn.running
-	running.systemProxy = settings.SystemProxy && err == nil
-	if !running.tun {
-		// Keep any previous block through the handshake and the OS proxy change.
-		// On a cold start, nothing protects System until that change is confirmed.
-		e.setGuarding(running.protects(settings), running)
-		if !settings.Tun && (!settings.SystemProxy || err == nil || settings.KillSwitch == KillSwitchOff) {
-			_ = e.disarmBlock()
-		}
-	}
-	return err
-}
-
-func (r *runningConnection) protects(settings Settings) bool {
-	return settings.KillSwitch == KillSwitchConnected && (r.tun || !settings.SystemProxy || r.systemProxy)
-}
-
-// syncSystemProxy sets or clears the system proxy of a running connection or refusal after the setting changed.
-func (e *Engine) syncSystemProxy() {
-	e.conn.lifecycle.Lock()
-	defer e.conn.lifecycle.Unlock()
-	running := e.conn.running
-	settings, err := e.Settings()
-	if running == nil || err != nil || settings.SystemProxy == running.systemProxy && settings.SystemProxy == e.sysProxy.Active() {
-		return
-	}
-	err = e.syncProxyOf(settings)
-	if running.refusing {
-		if err != nil {
-			log.Printf("kill switch: system proxy: %v", err)
-		}
-		return
-	}
-	state := e.ConnectionState()
-	state.Error, state.ErrorText = "", ""
-	state.SystemProxy = running.systemProxy
-	if err != nil {
-		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
-	}
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	if e.conn.state.State == ConnectionRunning {
-		e.setState(state)
-	}
-}
-
 // onDefaultInterface reconnects a connection on Xray when the network changes: its sockets are bound to the old
 // interface. sing-box follows the network on its own.
 func (e *Engine) onDefaultInterface(iface *control.Interface, _ int) {
@@ -239,17 +186,6 @@ func (e *Engine) onDefaultInterface(iface *control.Interface, _ int) {
 			e.requestNetworkCheck()
 		}
 	}()
-}
-
-func (e *Engine) applySystemProxy() error {
-	if e.foreignUser {
-		return errors.New("the core runs as another account than Poros: its system proxy would be that account's")
-	}
-	port := e.mixedPort
-	if running := e.conn.running; running != nil {
-		port = running.systemProxyPort()
-	}
-	return e.sysProxy.Apply("127.0.0.1", port)
 }
 
 // tunGoneTimeout covers Windows removing the adapter of a core that was killed with the TUN up.

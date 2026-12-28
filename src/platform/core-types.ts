@@ -819,6 +819,10 @@ export interface ConnectionState {
   tun: boolean;
   systemProxy: boolean;
   /**
+   * ProxyReleaseFailed survives unrelated connection errors until recovery succeeds.
+   */
+  proxyReleaseFailed?: boolean;
+  /**
    * Servers are all the servers the connection goes through: the chosen one, the links of a chain and the proxies
    * of its group. A change of any of them waits for a restart.
    */
@@ -2756,6 +2760,14 @@ export const ReasonSecretsLost = "secrets_lost";
  * ReasonSystemProxyFailed is a connection that runs without the system proxy, which could not be set.
  */
 export const ReasonSystemProxyFailed = "system_proxy_failed";
+/**
+ * ReasonSystemProxyReleaseFailed asks the user to retry restoring the previous OS settings.
+ */
+export const ReasonSystemProxyReleaseFailed = "system_proxy_release_failed";
+/**
+ * ReasonStopFailed reports an engine or network session that did not confirm shutdown.
+ */
+export const ReasonStopFailed = "stop_failed";
 /**
  * ReasonStopTimeout is a connection that did not close in time; the core has to restart to let go of it.
  */

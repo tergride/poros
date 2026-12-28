@@ -20,6 +20,7 @@ import {
   ReasonKillSwitchReleaseFailed,
   ReasonKillSwitchTaken,
   ReasonSecretsLost,
+  ReasonSystemProxyReleaseFailed,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -71,6 +72,7 @@ const killSwitchTaken = computed(() => core.killSwitch.error === ReasonKillSwitc
 const connectionError = computed(
   () =>
     !!core.connection.error &&
+    core.connection.error !== ReasonSystemProxyReleaseFailed &&
     !connect.tunFailed &&
     !connect.spoofFailed &&
     !guardBanner.value &&
@@ -125,8 +127,10 @@ const lostGroup = computed(() => {
       <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.killSwitchFailed = false"><X /></Button>
     </template>
   </Banner>
-  <Banner v-if="core.killSwitch.error === ReasonKillSwitchReleaseFailed" data-testid="kill-switch-release-failed">
-    {{ sentence(t('reason.kill_switch_release_failed')) }}
+  <Banner v-if="core.proxyRecoveryPending || core.killSwitch.error === ReasonKillSwitchReleaseFailed"
+    :data-testid="core.proxyRecoveryPending ? 'proxy-release-failed' : 'kill-switch-release-failed'">
+    <p v-if="core.proxyRecoveryPending">{{ sentence(t('reason.system_proxy_release_failed')) }}</p>
+    <p v-if="core.killSwitch.error === ReasonKillSwitchReleaseFailed">{{ sentence(t('reason.kill_switch_release_failed')) }}</p>
     <template #actions>
       <Button v-if="core.connection.state === ConnectionIdle" size="sm" :disabled="!core.ready" @click="attempt(() => connect.stop())">
         {{ t('portal.stop') }}

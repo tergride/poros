@@ -85,6 +85,13 @@ func TestApplyAndClearGiveTheSettingsBack(t *testing.T) {
 	}
 }
 
+func TestApplyRequiresAConnection(t *testing.T) {
+	p, _ := testProxy(t, newFake(map[string]fakeSetting{}))
+	if err := p.Apply("127.0.0.1", 2090); err == nil || p.Active() {
+		t.Fatal("an empty connection list cannot confirm a proxy change")
+	}
+}
+
 func TestApplyRequiresAnEnabledProxyAtTheRequestedAddress(t *testing.T) {
 	const flagAutoProxyURL = 4
 	for _, before := range []fakeSetting{
@@ -117,6 +124,49 @@ func TestClearLeavesSomeoneElsesProxy(t *testing.T) {
 	}
 	if got := b.settings[""]; got.server != "127.0.0.1:2080" {
 		t.Errorf("another client's proxy must stay, got %+v", got)
+	}
+}
+
+func TestClearRetriesRecoveryFileRemoval(t *testing.T) {
+	before := fakeSetting{flagDirect, ""}
+	b := newFake(map[string]fakeSetting{"": before}, "")
+	p, path := testProxy(t, b)
+	if err := p.Apply("127.0.0.1", 2090); err != nil {
+		t.Fatal(err)
+	}
+	// The recovery file itself keeps this directory nonempty, so removal must fail.
+	p.path = filepath.Dir(path)
+	if err := p.Clear(); err == nil || !p.Active() || b.settings[""] != before {
+		t.Fatalf("restore must leave cleanup pending: %+v, active %v, %v", b.settings[""], p.Active(), err)
+	}
+	p.path = path
+	other := fakeSetting{flagDirect | flagProxy, "127.0.0.1:2080"}
+	b.settings[""] = other
+	if err := p.Clear(); err != nil || p.Active() || b.settings[""] != other {
+		t.Fatalf("cleanup retry must preserve the new proxy: %+v, active %v, %v", b.settings[""], p.Active(), err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cleanup retry must remove the recovery file: %v", err)
+	}
+}
+
+func TestClearRetriesFailedRecoveryRead(t *testing.T) {
+	before := fakeSetting{flagDirect, ""}
+	b := newFake(map[string]fakeSetting{"": before}, "")
+	p, path := testProxy(t, b)
+	if err := p.Apply("127.0.0.1", 2090); err != nil {
+		t.Fatal(err)
+	}
+	next := newProxy(filepath.Dir(path), b)
+	if err := next.Recover(); err == nil || !next.Active() {
+		t.Fatal("an unreadable state file must leave recovery pending")
+	}
+	if err := next.Apply("127.0.0.1", 2091); err == nil || b.settings[""].server != "127.0.0.1:2090" {
+		t.Fatal("a new start must not overwrite unread recovery data")
+	}
+	next.path = path
+	if err := next.Clear(); err != nil || next.Active() || b.settings[""] != before {
+		t.Fatalf("retry must restore the original settings: %+v, %v", b.settings[""], err)
 	}
 }
 

@@ -2,7 +2,7 @@ import { computed, ref, type Ref } from 'vue'
 
 import { speedSeconds } from '@/lib/speedChart'
 import type { AppInfo, ConnectionState, KillSwitchState, NetworkState, SettingsView, Traffic } from '@/platform/core-types'
-import { ConnectionIdle, ConnectionRunning, ConnectionStarting, KillSwitchConnected } from '@/platform/core-types'
+import { ConnectionIdle, ConnectionRunning, ConnectionStarting, KillSwitchConnected, ReasonSystemProxyReleaseFailed } from '@/platform/core-types'
 
 const idle: ConnectionState = {
   state: ConnectionIdle,
@@ -37,6 +37,7 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
   // The speed of the last minute of the connection, for the charts of «Connections» and «Statistics».
   const speedHistory = ref<Traffic[]>([])
   const running = computed(() => connection.value.state === ConnectionRunning)
+  const proxyRecoveryPending = computed(() => !!connection.value.proxyReleaseFailed || connection.value.error === ReasonSystemProxyReleaseFailed)
   const pendingProtection = computed(() => {
     const active = connection.value
     const guard = killSwitch.value
@@ -90,7 +91,7 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
   }
 
   return {
-    state: { connection, network, killSwitch, traffic, speedHistory, running, pendingProtection, protectionActive, helperBlocking },
+    state: { connection, network, killSwitch, traffic, speedHistory, running, proxyRecoveryPending, pendingProtection, protectionActive, helperBlocking },
     currentNetwork,
     setConnection,
     recordTraffic,

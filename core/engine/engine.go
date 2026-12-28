@@ -87,7 +87,7 @@ type Engine struct {
 	// latencyURL is what a delay test requests through each server; tests point it at a page of their own.
 	latencyURL  string
 	mixedPort   uint16
-	sysProxy    *sysproxy.Proxy
+	sysProxy    systemProxy
 	foreignUser bool
 	// programDir is the folder of the programs; the cleanup leaves it and removes what points into it.
 	programDir string
@@ -135,6 +135,7 @@ func OpenWithProfile(cfg Config, access ProfileAccess) (*Engine, []byte, error) 
 	if mixedPort == 0 {
 		mixedPort = DefaultMixedPort
 	}
+	proxy := sysproxy.New(filepath.Join(cfg.DataDir, "system-proxy.json"))
 	e := &Engine{
 		dataDir:     cfg.DataDir,
 		started:     time.Now(),
@@ -149,7 +150,7 @@ func OpenWithProfile(cfg Config, access ProfileAccess) (*Engine, []byte, error) 
 		mixedPort:   mixedPort,
 		foreignUser: cfg.ForeignUser,
 		guard:       cfg.Guard,
-		sysProxy:    sysproxy.New(filepath.Join(cfg.DataDir, "system-proxy.json")),
+		sysProxy:    proxy,
 	}
 	transport.DialContext = e.dialDirect
 	e.conn.state = ConnectionState{State: ConnectionIdle}
@@ -175,19 +176,21 @@ func OpenWithProfile(cfg Config, access ProfileAccess) (*Engine, []byte, error) 
 	e.net.state = NetworkState{DNS: []DNSServer{}}
 	// A core under another account sets no proxy of Windows, so it keeps no entry for the next sign-in either.
 	if hook := ProxyRecovery(cfg.DataDir); hook != nil && !cfg.ForeignUser {
-		e.sysProxy.OnPending(hook)
+		proxy.OnPending(hook)
 	}
 	// Only now, with the data folder locked: the proxy of another core on the folder is not this one's to clear.
 	e.ks.window = cfg.Window
 	if settings, _ := e.Settings(); e.readMark() && settings.KillSwitch != KillSwitchOff {
 		e.ks.marked = true
-		err = e.sysProxy.Adopt()
+		err = proxy.Adopt()
 	} else {
 		e.writeMark(false)
-		err = e.sysProxy.Recover()
+		err = proxy.Recover()
 	}
 	if err != nil {
-		e.conn.state.Error, e.conn.state.ErrorText = ReasonSystemProxyFailed, err.Error()
+		e.conn.proxyReleaseFailed.Store(true)
+		e.conn.state.ProxyReleaseFailed = true
+		e.conn.state.Error, e.conn.state.ErrorText = ReasonSystemProxyReleaseFailed, err.Error()
 	}
 	if monitor := netmon.Monitor(); monitor != nil {
 		e.netCallback = monitor.RegisterCallback(e.onDefaultInterface)

@@ -61,6 +61,8 @@ type Proxy struct {
 	serves func(server string) bool
 	// pending hears whether settings wait to be given back, each time the state file changes.
 	pending func(bool)
+	// Stop may have restored every proxy but still owe file cleanup.
+	retryLoad, retryRemove bool
 }
 
 // New keeps the state in path, a file of the data folder.
@@ -120,6 +122,9 @@ func owns(connection saved, applied, current string) bool {
 func (p *Proxy) Apply(host string, port uint16) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.retryRecovery(); err != nil {
+		return err
+	}
 	if p.desktop != nil {
 		return p.applyDesktop(net.JoinHostPort(host, strconv.Itoa(int(port))))
 	}
@@ -159,6 +164,9 @@ func (p *Proxy) Apply(host string, port uint16) error {
 		next[name] = connection
 	}
 	if len(writable) == 0 {
+		if len(errs) == 0 {
+			return ErrUnsupported
+		}
 		return errors.Join(errs...)
 	}
 	// Either the previous or intended address can be live if the process stops partway through.
@@ -238,15 +246,26 @@ func (p *Proxy) Adopt() error {
 	return nil
 }
 
-// Active tells whether the proxy points at Poros, with settings to give back.
+// Active reports outstanding recovery work, not confirmation of the current OS settings.
 func (p *Proxy) Active() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return len(p.saved) > 0
+	return len(p.saved) > 0 || p.retryLoad || p.retryRemove
+}
+
+func (p *Proxy) retryRecovery() error {
+	if p.retryLoad {
+		return p.load()
+	}
+	if p.retryRemove {
+		return p.save()
+	}
+	return nil
 }
 
 // load reads the state file into a Proxy that has applied nothing yet.
-func (p *Proxy) load() error {
+func (p *Proxy) load() (err error) {
+	defer func() { p.retryLoad = err != nil }()
 	if p.backend == nil && p.desktop == nil || len(p.saved) > 0 {
 		return nil
 	}
@@ -275,6 +294,9 @@ func (p *Proxy) load() error {
 }
 
 func (p *Proxy) clear() error {
+	if err := p.retryRecovery(); err != nil {
+		return err
+	}
 	if p.desktop != nil && len(p.saved) != 0 {
 		return p.clearDesktop()
 	}
@@ -313,8 +335,10 @@ func (p *Proxy) clear() error {
 func (p *Proxy) save() error {
 	if len(p.saved) == 0 {
 		if err := os.Remove(p.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			p.retryRemove = true
 			return err
 		}
+		p.retryRemove = false
 		if p.pending != nil {
 			p.pending(false)
 		}
