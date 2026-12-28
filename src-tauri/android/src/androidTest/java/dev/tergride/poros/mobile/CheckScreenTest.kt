@@ -12,9 +12,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
+internal const val checkPackage = "dev.tergride.poros.check"
+private val engineVersions = listOf("sing-box", "Xray").map { Regex("""$it\s+[vV]?\d+\.\d+""") }
+
+internal fun hasEngineVersions(labels: List<String>): Boolean {
+    val text = labels.joinToString(" ")
+    return engineVersions.all { it.containsMatchIn(text) }
+}
+
 @RunWith(AndroidJUnit4::class)
 class CheckScreenTest {
-    private val target = "dev.tergride.poros.check"
+    private val target = checkPackage
 
     @Test
     fun versionsExposedOnRepeatedLaunch() {
@@ -26,7 +34,6 @@ class CheckScreenTest {
         val automation = runner.uiAutomation
         fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
             .bufferedReader().use { it.readText() }
-        val versions = listOf("sing-box", "Xray").map { Regex("""$it\s+[vV]?\d+\.\d+""") }
         try {
             for (step in 0..count) {
                 if (step > 0) {
@@ -75,8 +82,7 @@ class CheckScreenTest {
                             for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it) }
                         }
                         collect(root)
-                        val text = labels.joinToString(" ")
-                        if (versions.all { it.containsMatchIn(text) }) break
+                        if (hasEngineVersions(labels)) break
                     }
                     if (SystemClock.elapsedRealtime() >= end) {
                         fail("Missing versions at step $step (nodes=$nodes, webChildren=$webChildren, focus=$focused) $structure")
