@@ -337,7 +337,12 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 	if err != nil {
 		return BackupInfo{}, err
 	}
-	parts := p.Parts
+	return e.restoreFile(file, p.Parts, nil)
+}
+
+// restoreFile accepts a validated backup. A reviewed import also carries the
+// revision of the catalog against which its summary was calculated.
+func (e *Engine) restoreFile(file backupFile, parts []string, reviewed *uint64) (BackupInfo, error) {
 	if len(parts) == 0 {
 		parts = file.Parts
 	}
@@ -346,20 +351,26 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 			return BackupInfo{}, invalidBackup("the backup has no part %q", part)
 		}
 	}
+	if reviewed != nil && *reviewed != e.catalogRevision.Load() {
+		return BackupInfo{}, previewExpired()
+	}
 	has := func(part string) bool { return slices.Contains(parts, part) }
-	if err = e.reserveRestore(); err != nil {
+	if err := e.reserveRestore(); err != nil {
 		return BackupInfo{}, err
 	}
 	defer e.finishRestore()
-	if err = e.stopForRestore(); err != nil {
+	if err := e.stopForRestore(); err != nil {
 		return BackupInfo{}, err
 	}
 
 	// Commit the restored data and any repaired selection before notifying readers.
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	if reviewed != nil && *reviewed != e.catalogRevision.Load() {
+		return BackupInfo{}, previewExpired()
+	}
 	var previous, settings Settings
-	err = e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *bbolt.Tx) error {
 		var err error
 		if previous, err = readSettings(tx); err != nil {
 			return err
@@ -433,6 +444,7 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 	}
 	if has(BackupProfiles) {
 		e.profileGeneration.Add(1)
+		e.catalogRevision.Add(1)
 		e.forgetResults(nil, true)
 	}
 	e.settingsChanged(previous, settings)

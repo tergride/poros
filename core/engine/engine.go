@@ -69,9 +69,11 @@ type Engine struct {
 	writeMu sync.Mutex
 	// A restored catalog can reuse every ID, URL and setting of an old download.
 	profileGeneration atomic.Uint64
-	// updating holds a lock per subscription, so one is not fetched twice at once.
+	// Reviews can outlive a catalog edit as well as a full restore.
+	catalogRevision atomic.Uint64
+	// Only in-flight downloads keep a slot. Waiters may cancel independently.
 	updatingMu sync.Mutex
-	updating   map[string]*sync.Mutex
+	updating   map[string]chan struct{}
 
 	stop    context.CancelFunc
 	stopped sync.WaitGroup
@@ -182,7 +184,7 @@ func Open(cfg Config) (*Engine, error) {
 		presets:     presets,
 		now:         time.Now,
 		client:      &http.Client{Timeout: fetchTimeout, Transport: transport},
-		updating:    map[string]*sync.Mutex{},
+		updating:    map[string]chan struct{}{},
 		stop:        func() {},
 		mixedPort:   mixedPort,
 		foreignUser: cfg.ForeignUser,

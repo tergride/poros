@@ -205,6 +205,20 @@ func TestMobileDesktopBackup(t *testing.T) {
 	if len(before.Servers) != 1 || before.Servers[0].ID != original.IDs[0] || len(before.Presets) != 2 {
 		t.Fatal("partial restore")
 	}
+	stale, err := inspect(sealed, "test backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mobile.AddGroup(AddGroup{Name: "Created after preview"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.Confirm(stale.Token, true); reason(err) != "preview_expired" {
+		t.Fatalf("restore over a changed mobile catalog: %v", err)
+	}
+	unchanged, err := mobile.MobileLibrary()
+	if err != nil || len(unchanged.Groups) != 2 || len(unchanged.Presets) != 2 {
+		t.Fatal("stale confirmation replaced mobile data", err)
+	}
 	ready, err := inspect(sealed, "test backup")
 	if err != nil {
 		t.Fatal(err)

@@ -193,5 +193,5 @@ func (e *Engine) announceServerEdits(store *serverStore, groups []string, edited
 		}
 		e.forgetResults(affected, true)
 	}
-	e.announce(groups...)
+	e.catalogChanged(groups...)
 }

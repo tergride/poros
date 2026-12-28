@@ -88,14 +88,21 @@ func (e *Engine) builtin(id string) (presetRecord, bool) {
 
 func (e *Engine) copies() (list []copyRecord, err error) {
 	err = e.db.View(func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketPresets).ForEach(func(key, _ []byte) error {
-			var record copyRecord
-			if _, err := getJSON(tx, bucketPresets, key, &record); err != nil {
-				return err
-			}
-			list = append(list, record)
-			return nil
-		})
+		list, err = presetCopies(tx)
+		return err
+	})
+	return list, err
+}
+
+func presetCopies(tx *bbolt.Tx) ([]copyRecord, error) {
+	var list []copyRecord
+	err := tx.Bucket(bucketPresets).ForEach(func(key, _ []byte) error {
+		var record copyRecord
+		if _, err := getJSON(tx, bucketPresets, key, &record); err != nil {
+			return err
+		}
+		list = append(list, record)
+		return nil
 	})
 	slices.SortStableFunc(list, func(a, b copyRecord) int { return cmp.Compare(a.AddedAt, b.AddedAt) })
 	return list, err
@@ -113,8 +120,16 @@ func (e *Engine) copyRecord(id string) (copyRecord, bool, error) {
 }
 
 // Presets lists the built-in presets, then the user's copies in the order they were made.
-func (e *Engine) Presets() ([]Preset, error) {
-	copies, err := e.copies()
+func (e *Engine) Presets() (list []Preset, err error) {
+	err = e.db.View(func(tx *bbolt.Tx) error {
+		list, err = e.presetsTx(tx)
+		return err
+	})
+	return list, err
+}
+
+func (e *Engine) presetsTx(tx *bbolt.Tx) ([]Preset, error) {
+	copies, err := presetCopies(tx)
 	if err != nil {
 		return nil, err
 	}

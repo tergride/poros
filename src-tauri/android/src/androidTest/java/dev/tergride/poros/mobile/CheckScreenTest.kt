@@ -18,40 +18,60 @@ class CheckScreenTest {
 
     @Test
     fun versionsExposedOnRepeatedLaunch() {
-        val count = InstrumentationRegistry.getArguments().getString("reopens")?.toIntOrNull() ?: 0
-        assumeTrue(count in 1..25)
+        val count = InstrumentationRegistry.getArguments().getString("reopens")?.toIntOrNull() ?: -1
+        assumeTrue(count in 0..25)
         val runner = InstrumentationRegistry.getInstrumentation()
         val marker = File(runner.targetContext.cacheDir, "versions-ready")
         // Hold one accessibility connection across Activity replacement, like a screen reader.
         val automation = runner.uiAutomation
         fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
             .bufferedReader().use { it.readText() }
+        val versions = listOf("sing-box", "Xray").map { Regex("""$it\s+[vV]?\d+\.\d+""") }
         try {
             for (step in 0..count) {
                 if (step > 0) {
                     shell("input keyevent KEYCODE_BACK")
-                    SystemClock.sleep(2000)
-                    check(automation.rootInActiveWindow?.packageName != target) { "Previous window still open" }
+                    val deadline = SystemClock.elapsedRealtime() + 10_000
+                    while (true) {
+                        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                        val owner = automation.rootInActiveWindow?.packageName?.toString()
+                        if (!owner.isNullOrBlank() && owner != target) break
+                        if (SystemClock.elapsedRealtime() >= deadline) fail("Previous window still open")
+                        SystemClock.sleep(200)
+                    }
                 }
                 check(shell("am start -W -n $target/.MainActivity").contains("Status: ok"))
                 val end = SystemClock.elapsedRealtime() + 30_000
                 var nodes = 0
+                var webChildren = -1
+                var focused: Boolean? = null
                 while (true) {
                     if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
                     val root = automation.rootInActiveWindow
                     if (root != null && root.packageName == target) {
-                        val labels = mutableSetOf<String>()
+                        val labels = mutableListOf<String>()
                         nodes = 0
                         fun collect(node: AccessibilityNodeInfo) {
                             if (++nodes > 250 || !node.refresh()) return
-                            if (node.isVisibleToUser) node.text?.let { labels.add(it.toString()) }
+                            if (node.isVisibleToUser) {
+                                (node.text ?: node.contentDescription)?.let { labels.add(it.toString()) }
+                                if (node.className?.toString() == "android.webkit.WebView") {
+                                    webChildren = node.childCount
+                                    // Exercise screen-reader navigation into a newly attached renderer.
+                                    if (focused == null && webChildren == 0) {
+                                        focused = node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                                    }
+                                }
+                            }
                             for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it) }
                         }
                         collect(root)
-                        if (labels.containsAll(listOf("sing-box", "Xray")) && "unknown" !in labels &&
-                            labels.count { it.contains(Regex("\\d+\\.\\d+")) } >= 2) break
+                        val text = labels.joinToString(" ")
+                        if (versions.all { it.containsMatchIn(text) }) break
                     }
-                    if (SystemClock.elapsedRealtime() >= end) fail("Missing engine labels on step $step ($nodes nodes)")
+                    if (SystemClock.elapsedRealtime() >= end) {
+                        fail("Missing versions at step $step (nodes=$nodes, webChildren=$webChildren, focus=$focused)")
+                    }
                     SystemClock.sleep(350)
                 }
                 // The caller records the rendered frame while this Activity stays in front.

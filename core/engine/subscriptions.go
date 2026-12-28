@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/subfetch"
@@ -33,8 +32,8 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 	if err := checkSubscriptionURL(link); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	if e.hasURL(link) {
-		return SubscriptionUpdate{}, jsonrpc.Failed(ReasonDuplicate, "this subscription is already added")
+	if err := e.checkNewSubscription(link); err != nil {
+		return SubscriptionUpdate{}, err
 	}
 	doc, info, failure := e.download(ctx, groupRecord{Kind: GroupSubscription, URL: link})
 	if failure != nil {
@@ -50,8 +49,8 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 		return SubscriptionUpdate{}, subscriptionChanged()
 	}
 	// The same link may have been added while this one downloaded.
-	if e.hasURL(link) {
-		return SubscriptionUpdate{}, jsonrpc.Failed(ReasonDuplicate, "this subscription is already added")
+	if err := e.checkNewSubscription(link); err != nil {
+		return SubscriptionUpdate{}, err
 	}
 	now := e.now().UnixMilli()
 	rec := groupRecord{ID: newID(), Kind: GroupSubscription, URL: link, Name: strings.TrimSpace(req.Name), AddedAt: now}
@@ -59,7 +58,7 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 	if err := e.storeGroup(rec, servers); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	e.announce(rec.ID)
+	e.catalogChanged(rec.ID)
 	return update, nil
 }
 
@@ -107,9 +106,15 @@ func (e *Engine) subscriptionID(link string) (string, error) {
 	return "", nil
 }
 
-func (e *Engine) hasURL(link string) bool {
-	id, _ := e.subscriptionID(link)
-	return id != ""
+func (e *Engine) checkNewSubscription(link string) error {
+	id, err := e.subscriptionID(link)
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		return jsonrpc.Failed(ReasonDuplicate, "this subscription is already added")
+	}
+	return nil
 }
 
 // download fetches and reads a subscription as its group asks. Its errors leave out the URL, which carries the
@@ -195,16 +200,33 @@ func (e *Engine) revealSubscription(p ByID) (SubscriptionLink, error) {
 	return SubscriptionLink{URL: rec.URL}, nil
 }
 
-// subscriptionLock serializes the updates of one subscription.
-func (e *Engine) subscriptionLock(id string) *sync.Mutex {
-	e.updatingMu.Lock()
-	defer e.updatingMu.Unlock()
-	lock, ok := e.updating[id]
-	if !ok {
-		lock = &sync.Mutex{}
-		e.updating[id] = lock
+// Only downloads for the same subscription wait for one another. Closing the
+// slot wakes queued requests without retaining locks for deleted groups.
+func (e *Engine) acquireUpdate(ctx context.Context, id string) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		e.updatingMu.Lock()
+		done := e.updating[id]
+		if done == nil {
+			done = make(chan struct{})
+			e.updating[id] = done
+			e.updatingMu.Unlock()
+			return func() {
+				e.updatingMu.Lock()
+				delete(e.updating, id)
+				close(done)
+				e.updatingMu.Unlock()
+			}, nil
+		}
+		e.updatingMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-done:
+		}
 	}
-	return lock
 }
 
 // UpdateSubscription downloads the subscription again. A failed update keeps the servers and records why.
@@ -214,16 +236,11 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 
 func (e *Engine) updateSubscription(ctx context.Context, id string, scheduled bool) (SubscriptionUpdate, error) {
 	generation := e.profileGeneration.Load()
-	// A lock only for a subscription that exists: the locks are never let go.
-	if _, err := e.subscription(id); err != nil {
+	release, err := e.acquireUpdate(ctx, id)
+	if err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	lock := e.subscriptionLock(id)
-	lock.Lock()
-	defer lock.Unlock()
-	if err := ctx.Err(); err != nil {
-		return SubscriptionUpdate{}, err
-	}
+	defer release()
 	if generation != e.profileGeneration.Load() {
 		return SubscriptionUpdate{}, subscriptionChanged()
 	}
@@ -278,7 +295,7 @@ func (e *Engine) commitSubscription(ctx context.Context, generation uint64, requ
 			return SubscriptionUpdate{}, err
 		}
 		log.Printf("subscription %s: the update failed (%s)", rec.ID, failure.reason)
-		e.announce()
+		e.catalogChanged()
 		return SubscriptionUpdate{}, failure.rpc()
 	}
 

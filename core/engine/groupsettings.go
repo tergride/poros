@@ -161,7 +161,7 @@ func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 		e.routeEdited(func(a *appliedConnection) bool { return ids[a.settings.Server] })
 		e.forgetResults(ids, true)
 	}
-	e.announce(rec.ID)
+	e.catalogChanged(rec.ID)
 	return rec.view(), nil
 }
 

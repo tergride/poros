@@ -121,8 +121,10 @@ func (e *Engine) Groups() ([]Group, error) {
 	return views, nil
 }
 
-// announce tells the interface about the groups and about the servers of each of ids. It runs under writeMu.
-func (e *Engine) announce(ids ...string) {
+// The writer holds writeMu until views of the committed catalog are published.
+// A review includes duplicate counts across all groups, even for one import.
+func (e *Engine) catalogChanged(ids ...string) {
+	e.catalogRevision.Add(1)
 	if list, err := e.Groups(); err == nil {
 		e.notify(EventGroupsChanged, list)
 	}
@@ -158,7 +160,7 @@ func (e *Engine) AddGroup(req AddGroup) (Group, error) {
 	if err := e.storeGroup(rec, []serverRecord{}); err != nil {
 		return Group{}, err
 	}
-	e.announce()
+	e.catalogChanged()
 	return rec.view(), nil
 }
 
@@ -193,7 +195,7 @@ func (e *Engine) RenameGroup(req RenameGroup) (Group, error) {
 	if !found {
 		return Group{}, groupNotFound(req.ID)
 	}
-	e.announce()
+	e.catalogChanged()
 	return rec.view(), nil
 }
 
