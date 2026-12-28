@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.AtomicFile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -68,9 +69,9 @@ class NativeCoreTest {
     @Test
     fun importRequiresConfirmationAndSurvivesReopening() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "mobile").toFile()
+        fun profile() = Files.createTempDirectory(context.cacheDir.toPath(), "mobile").toFile()
         val core = CoreRuntime.shared
-        fun open(): CoreRuntime.Client {
+        fun open(dir: File): CoreRuntime.Client {
             val client = core.Client(dir)
             val ready = ArrayBlockingQueue<String>(1)
             client.info { ready.offer(it) }
@@ -81,11 +82,11 @@ class NativeCoreTest {
             val request = data.put("action", action).toString().toByteArray()
             return JSONObject(String(NativeCore.call(request), Charsets.UTF_8))
         }
-        val first = open()
+        val first = open(profile())
         val id = UUID.randomUUID()
         val password = UUID.randomUUID().toString()
         val link = "vless://$id@edge.example:443?security=tls#Москва"
-        try {
+        val file = try {
             val preview = call("preview", JSONObject().put("kind", "text").put("text", link))
             assertEquals(1, preview.getInt("count"))
             assertTrue(!preview.toString().contains(id.toString()))
@@ -94,18 +95,30 @@ class NativeCoreTest {
             val lib = call("library")
             assertTrue(!lib.toString().contains(id.toString()))
             assertEquals("Москва", lib.getJSONArray("servers").getJSONObject(0).getString("name"))
-            val file = call("backup", JSONObject().put("password", password)).getString("text")
-            assertTrue(!file.contains(id.toString()))
-            val restore = JSONObject().put("kind", "backup").put("text", file)
-            assertEquals("backup_password_wrong", call("preview", restore.put("password", "wrong")).getString("error"))
-            val token = call("preview", restore.put("password", password)).getString("token")
-            call("confirm", JSONObject().put("token", token))
+            call("backup", JSONObject().put("password", password)).getString("text")
         } finally {
             first.close()
         }
-        val again = open()
+        assertTrue(!file.contains(id.toString()))
+        val destination = profile()
+        val target = open(destination)
         try {
-            assertEquals(1, call("library").getJSONArray("servers").length())
+            assertEquals(0, call("library").getJSONArray("servers").length())
+            val restore = JSONObject().put("kind", "backup").put("text", file)
+            assertEquals("backup_password_wrong", call("preview", restore.put("password", "wrong")).getString("error"))
+            assertEquals(0, call("library").getJSONArray("servers").length())
+            val token = call("preview", restore.put("password", password)).getString("token")
+            assertEquals(0, call("library").getJSONArray("servers").length())
+            call("confirm", JSONObject().put("token", token))
+        } finally {
+            target.close()
+        }
+        val again = open(destination)
+        try {
+            val servers = call("library").getJSONArray("servers")
+            assertEquals(1, servers.length())
+            assertEquals("Москва", servers.getJSONObject(0).getString("name"))
+            assertTrue(!servers.toString().contains(id.toString()))
         } finally {
             again.close()
         }

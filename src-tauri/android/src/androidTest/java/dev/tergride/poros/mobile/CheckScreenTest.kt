@@ -45,14 +45,23 @@ class CheckScreenTest {
                 var nodes = 0
                 var webChildren = -1
                 var focused: Boolean? = null
+                val structure = mutableListOf<String>()
                 while (true) {
                     if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
                     val root = automation.rootInActiveWindow
                     if (root != null && root.packageName == target) {
                         val labels = mutableListOf<String>()
                         nodes = 0
+                        structure.clear()
                         fun collect(node: AccessibilityNodeInfo) {
-                            if (++nodes > 250 || !node.refresh()) return
+                            if (++nodes > 250) return
+                            val refreshed = node.refresh()
+                            // Report empty virtual subtrees without recording page content.
+                            if (structure.size < 24) {
+                                val type = node.className?.toString()?.substringAfterLast('.')
+                                structure.add(if (refreshed) "$type:${node.childCount}" else "$type:stale")
+                            }
+                            if (!refreshed) return
                             if (node.isVisibleToUser) {
                                 (node.text ?: node.contentDescription)?.let { labels.add(it.toString()) }
                                 if (node.className?.toString() == "android.webkit.WebView") {
@@ -70,7 +79,7 @@ class CheckScreenTest {
                         if (versions.all { it.containsMatchIn(text) }) break
                     }
                     if (SystemClock.elapsedRealtime() >= end) {
-                        fail("Missing versions at step $step (nodes=$nodes, webChildren=$webChildren, focus=$focused)")
+                        fail("Missing versions at step $step (nodes=$nodes, webChildren=$webChildren, focus=$focused) $structure")
                     }
                     SystemClock.sleep(350)
                 }
