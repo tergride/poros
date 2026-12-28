@@ -11,8 +11,16 @@ import (
 )
 
 func TestPortableProtectionCycle(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, DataFile)
+	root := t.TempDir()
+	dir := filepath.Join(root, "Исходный профиль [1]")
+	move := func(name string) {
+		t.Helper()
+		next := filepath.Join(root, name)
+		if err := os.Rename(dir, next); err != nil {
+			t.Fatal(err)
+		}
+		dir = next
+	}
 	data := []struct{ bucket, key, value []byte }{
 		{bucketSettings, keySettings, []byte(`{"server":"chosen-id","proxyPassword":"poros:sec:1:literal","unknown":1234567890123456789}`)},
 		{bucketSettings, keyDeviceID, []byte("portable-device-id")},
@@ -26,7 +34,7 @@ func TestPortableProtectionCycle(t *testing.T) {
 	}
 	read := func() []byte {
 		t.Helper()
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(filepath.Join(dir, DataFile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,9 +114,11 @@ func TestPortableProtectionCycle(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	move("Открытый профиль [2]")
 	check(ProfileAccess{}, false)
 	reject(ProfileAccess{Action: "migrate", Mode: profilePassword, Password: "different"}, ErrProfileChanged)
 	first := check(ProfileAccess{Action: "change", Mode: profilePassword, Password: "first"}, true)
+	move("Защищённый профиль [3]")
 	reject(ProfileAccess{}, ErrProfileLocked)
 	reject(ProfileAccess{Action: "unlock", Password: "wrong"}, ErrProfilePassword)
 	reject(ProfileAccess{Action: "change", Mode: profilePlain}, ErrProfileLocked)
