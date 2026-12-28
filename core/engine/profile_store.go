@@ -31,6 +31,7 @@ func damaged(err error) bool {
 // transaction uses the same key, including migrations and partial updates.
 type profileDB struct {
 	file      *bbolt.DB
+	lock      *os.File
 	closeOnce sync.Once
 	closeErr  error
 	fields    *secrets.Box
@@ -82,16 +83,31 @@ func openProfileDB(cfg Config) (*profileDB, error) {
 
 func (db *profileDB) initialize(dataDir string) error {
 	return db.Update(func(tx *profileTx) error {
-		if tx.records != nil {
-			return migrateSettings(tx, dataDir)
+		if err := tx.ensureBuckets(); err != nil {
+			return err
 		}
-		for _, name := range [][]byte{bucketMeta, bucketSettings, bucketGroups, bucketServers, bucketPresets, bucketTraffic, bucketOTP, bucketEndpoints} {
-			if _, err := tx.raw.CreateBucketIfNotExists(name); err != nil {
-				return fmt.Errorf("create bucket %s: %w", name, err)
+		if filepath.Base(db.file.Path()) == DataFile {
+			meta := tx.raw.Bucket(bucketMeta)
+			if meta.Get(keyProtection) != nil && meta.Get(keyPending) != nil {
+				if err := meta.Delete(keyPending); err != nil {
+					return err
+				}
 			}
 		}
 		return migrateSettings(tx, dataDir)
 	})
+}
+
+func (tx *profileTx) ensureBuckets() error {
+	if tx.records != nil {
+		return nil
+	}
+	for _, name := range [][]byte{bucketMeta, bucketSettings, bucketGroups, bucketServers, bucketPresets, bucketTraffic, bucketOTP, bucketEndpoints} {
+		if _, err := tx.raw.CreateBucketIfNotExists(name); err != nil {
+			return fmt.Errorf("create bucket %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 func (db *profileDB) View(fn func(*profileTx) error) error {
@@ -125,6 +141,9 @@ func (db *profileDB) transact(raw *bbolt.Tx, fn func(*profileTx) error) error {
 func (db *profileDB) Close() error {
 	db.closeOnce.Do(func() {
 		db.closeErr = db.file.Close()
+		if db.lock != nil {
+			db.closeErr = errors.Join(db.closeErr, db.lock.Close())
+		}
 		db.fields, db.records = nil, nil
 	})
 	return db.closeErr

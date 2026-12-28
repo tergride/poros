@@ -19,11 +19,21 @@ const (
 
 var (
 	keyProtection      = []byte("protection")
+	keyPending         = []byte("profileReplacement")
 	ErrProfileLocked   = errors.New("the profile needs a master password")
 	ErrProfilePassword = errors.New("the profile password was not accepted")
 	ErrProfileChoice   = errors.New("the profile needs a migration choice")
 	ErrProfileChanged  = errors.New("the profile protection has changed")
 )
+
+// ProfileAccess is passed only by the authenticated desktop host during startup.
+// For "change", Session opens the old file and Password belongs to the new one.
+type ProfileAccess struct {
+	Action   string `json:"action,omitempty"`
+	Mode     string `json:"mode,omitempty"`
+	Password string `json:"password,omitempty"`
+	Session  []byte `json:"session,omitempty"`
+}
 
 type profileProtection struct {
 	Version int                     `json:"version"`
