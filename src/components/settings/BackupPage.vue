@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Download, TriangleAlert, Upload, X } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import BackupPassword from '@/components/settings/BackupPassword.vue'
@@ -59,12 +59,27 @@ async function create(): Promise<void> {
 const fileInput = ref<HTMLInputElement | null>(null)
 const reading = ref<{ name: string; text: string; info: BackupInfo | null } | null>(null)
 const dialog = ref(false)
+let request = 0
+function discardFile(): void {
+  request++
+  dialog.value = false
+  reading.value = null
+}
+watch(() => core.generation, discardFile, { flush: 'sync' })
+watch(dialog, (open) => {
+  if (!open) reading.value = null
+}, { flush: 'sync' })
+onBeforeUnmount(discardFile)
+
 async function read(): Promise<void> {
   const file = fileInput.value?.files?.[0]
   if (fileInput.value) fileInput.value.value = ''
   if (!file) return
+  discardFile()
+  const mine = request
   try {
     const text = await file.text()
+    if (mine !== request) return
     // A sealed backup tells what it holds once the dialog has its password.
     const info = await core
       .core()
@@ -73,10 +88,11 @@ async function read(): Promise<void> {
         if (reasonOf(error) === ReasonBackupPassword) return null
         throw error
       })
+    if (mine !== request) return
     reading.value = { name: file.name, text, info }
     dialog.value = true
   } catch (error) {
-    ui.notice = { tone: 'warn', text: failure(error) }
+    if (mine === request) ui.notice = { tone: 'warn', text: failure(error) }
   }
 }
 

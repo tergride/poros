@@ -28,6 +28,7 @@ func (f *updateFailure) rpc() error { return jsonrpc.Failed(f.reason, "%s", f.te
 // AddSubscription downloads the subscription and stores it with its servers; one that does not download, or holds
 // no server Poros can run, is not added.
 func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (SubscriptionUpdate, error) {
+	generation := e.profileGeneration.Load()
 	link := strings.TrimSpace(req.URL)
 	if err := checkSubscriptionURL(link); err != nil {
 		return SubscriptionUpdate{}, err
@@ -44,6 +45,9 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 	defer e.writeMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return SubscriptionUpdate{}, err
+	}
+	if generation != e.profileGeneration.Load() {
+		return SubscriptionUpdate{}, subscriptionChanged()
 	}
 	// The same link may have been added while this one downloaded.
 	if e.hasURL(link) {
@@ -209,6 +213,7 @@ func (e *Engine) UpdateSubscription(ctx context.Context, id string) (Subscriptio
 }
 
 func (e *Engine) updateSubscription(ctx context.Context, id string, scheduled bool) (SubscriptionUpdate, error) {
+	generation := e.profileGeneration.Load()
 	// A lock only for a subscription that exists: the locks are never let go.
 	if _, err := e.subscription(id); err != nil {
 		return SubscriptionUpdate{}, err
@@ -218,6 +223,9 @@ func (e *Engine) updateSubscription(ctx context.Context, id string, scheduled bo
 	defer lock.Unlock()
 	if err := ctx.Err(); err != nil {
 		return SubscriptionUpdate{}, err
+	}
+	if generation != e.profileGeneration.Load() {
+		return SubscriptionUpdate{}, subscriptionChanged()
 	}
 	rec, err := e.subscription(id)
 	if err != nil {
@@ -237,16 +245,23 @@ func (e *Engine) updateSubscription(ctx context.Context, id string, scheduled bo
 	if err := ctx.Err(); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	return e.commitSubscription(ctx, rec, doc, info, failure)
+	return e.commitSubscription(ctx, generation, rec, doc, info, failure)
+}
+
+func subscriptionChanged() error {
+	return jsonrpc.Failed(ReasonSubscriptionChanged, "the subscription changed while it was being updated")
 }
 
 // An edit made during the download can invalidate its result. A new display
 // name is independent of the download and belongs to the current record.
-func (e *Engine) commitSubscription(ctx context.Context, requested groupRecord, doc profile.Document, info subfetch.Info, failure *updateFailure) (SubscriptionUpdate, error) {
+func (e *Engine) commitSubscription(ctx context.Context, generation uint64, requested groupRecord, doc profile.Document, info subfetch.Info, failure *updateFailure) (SubscriptionUpdate, error) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return SubscriptionUpdate{}, err
+	}
+	if generation != e.profileGeneration.Load() {
+		return SubscriptionUpdate{}, subscriptionChanged()
 	}
 	id := requested.ID
 	rec, err := e.subscription(id)
@@ -254,7 +269,7 @@ func (e *Engine) commitSubscription(ctx context.Context, requested groupRecord, 
 		return SubscriptionUpdate{}, err
 	}
 	if rec.URL != requested.URL || rec.Settings != requested.Settings || !slices.Equal(rec.Lost, requested.Lost) {
-		return SubscriptionUpdate{}, jsonrpc.Failed(ReasonSubscriptionChanged, "the subscription changed while it was being updated")
+		return SubscriptionUpdate{}, subscriptionChanged()
 	}
 	now := e.now().UnixMilli()
 	if failure != nil {

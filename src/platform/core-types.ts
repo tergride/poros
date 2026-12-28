@@ -2851,6 +2851,10 @@ export const ReasonInvalidBackup = "invalid_backup";
  */
 export const ReasonBackupChanged = "backup_changed";
 /**
+ * ReasonRestoreInProgress prevents a new connection, install or restore while data is being replaced.
+ */
+export const ReasonRestoreInProgress = "restore_in_progress";
+/**
  * ReasonBackupPassword is a backup sealed with a password, asked for without one; ReasonBackupPasswordWrong one
  * that the password does not open.
  */

@@ -56,6 +56,7 @@ type connection struct {
 	resumeServer string
 	applied      *appliedConnection
 	installing   bool
+	restoring    bool
 	closing      bool
 	cancelStart  context.CancelFunc
 	login        *pendingLogin
@@ -181,12 +182,23 @@ func (e *Engine) StartConnection() (ConnectionState, error) {
 	return e.requestConnection(ConnectionStart{})
 }
 
-func (e *Engine) startConnectionLocked() (ConnectionState, error) {
-	if e.conn.closing {
-		return ConnectionState{}, context.Canceled
+// A start, installer and restore must check the same reservations under conn.mu.
+// Stop stays available so that a restore can drain an active session.
+func (c *connection) reservationError() error {
+	switch {
+	case c.closing:
+		return context.Canceled
+	case c.installing:
+		return jsonrpc.Failed(ReasonUpdateInstalling, "Poros is installing an update")
+	case c.restoring:
+		return jsonrpc.Failed(ReasonRestoreInProgress, "Poros is restoring a backup")
 	}
-	if e.conn.installing {
-		return ConnectionState{}, jsonrpc.Failed(ReasonUpdateInstalling, "Poros is installing an update")
+	return nil
+}
+
+func (e *Engine) startConnectionLocked() (ConnectionState, error) {
+	if err := e.conn.reservationError(); err != nil {
+		return ConnectionState{}, err
 	}
 	serial := e.nextRequest()
 	ctx, cancel := context.WithCancel(context.Background())

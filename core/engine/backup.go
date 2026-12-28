@@ -347,6 +347,10 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 		}
 	}
 	has := func(part string) bool { return slices.Contains(parts, part) }
+	if err = e.reserveRestore(); err != nil {
+		return BackupInfo{}, err
+	}
+	defer e.finishRestore()
 	if err = e.stopForRestore(); err != nil {
 		return BackupInfo{}, err
 	}
@@ -428,6 +432,7 @@ func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
 		return BackupInfo{}, err
 	}
 	if has(BackupProfiles) {
+		e.profileGeneration.Add(1)
 		e.forgetResults(nil, true)
 	}
 	e.settingsChanged(previous, settings)
@@ -450,20 +455,51 @@ func clearBucket(tx *bbolt.Tx, name []byte) error {
 	return err
 }
 
-// stopForRestore stops the connection and waits for it to be down.
-func (e *Engine) stopForRestore() error {
-	if e.ConnectionState().State == ConnectionIdle {
-		return nil
-	}
-	if _, err := e.StopConnection(); err != nil {
+// Reserve before checking idle. Waiting for Stop must not hold writeMu or lifecycle.
+func (e *Engine) reserveRestore() error {
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if err := e.conn.reservationError(); err != nil {
 		return err
 	}
+	e.conn.restoring = true
+	if e.conn.state.State == ConnectionIdle && e.conn.cancelStart != nil {
+		// A canceled login may still have a continuation in the window.
+		e.nextRequest()
+		e.setState(e.conn.state)
+	}
+	return nil
+}
+
+func (e *Engine) finishRestore() {
+	e.conn.mu.Lock()
+	e.conn.restoring = false
+	e.conn.mu.Unlock()
+}
+
+// stopForRestore stops the connection and waits for it to be down.
+func (e *Engine) stopForRestore() error {
+	if e.ConnectionState().State != ConnectionIdle {
+		if _, err := e.StopConnection(); err != nil {
+			return err
+		}
+	}
 	deadline := time.Now().Add(stopWait)
-	for e.ConnectionState().State != ConnectionIdle {
+	for {
+		state := e.ConnectionState()
+		if state.State == ConnectionIdle {
+			if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
+				return jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
+			}
+			switch state.Error {
+			case ReasonStopTimeout, ReasonKillSwitchReleaseFailed:
+				return jsonrpc.Failed(state.Error, "could not confirm that the connection stopped")
+			}
+			return nil
+		}
 		if time.Now().After(deadline) {
 			return jsonrpc.Failed(ReasonStopTimeout, "the connection did not stop for the restore")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return nil
 }

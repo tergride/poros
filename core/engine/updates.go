@@ -497,9 +497,9 @@ func dropOtherArchives(dir, keep string) {
 // Reserve idle before waiting for background work that also uses lifecycle.
 func (e *Engine) reserveInstall() (err error) {
 	e.conn.mu.Lock()
-	if e.conn.installing {
+	if err := e.conn.reservationError(); err != nil {
 		e.conn.mu.Unlock()
-		return jsonrpc.Failed(ReasonUpdateInstalling, "Poros is installing an update")
+		return err
 	}
 	if e.conn.state.State != ConnectionIdle {
 		e.conn.mu.Unlock()

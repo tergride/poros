@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { Download, LockKeyholeOpen } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Checkbox, Dialog, Input } from '@/components/ui'
 import { useFailure } from '@/composables/useReason'
-import { type BackupInfo, MethodAppInfo, MethodBackupInspect, MethodBackupRestore } from '@/platform/core-types'
+import { type BackupInfo, BackupSettings, MethodAppInfo, MethodBackupInspect, MethodBackupRestore } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // What the chosen backup holds, before anything is replaced: the advanced mode picks the parts, the simple one takes
@@ -24,24 +24,45 @@ const busy = ref(false)
 const password = ref('')
 const opened = ref<BackupInfo | null>(null)
 const shown = computed(() => props.info ?? opened.value)
-watch(open, (now) => {
-  if (!now) return
-  chosen.value = [...(props.info?.parts ?? [])]
+let session = 0
+
+function clear(): void {
+  busy.value = false
   error.value = password.value = ''
   opened.value = null
-})
+  chosen.value = [...(props.info?.parts ?? [])]
+}
+function reset(): void {
+  session++
+  clear()
+}
+// The parent drops the file and closes the dialog in one render. Read both changes together.
+watch([open, () => props.file, () => props.text, () => props.info], ([now]) => {
+  if (now) reset()
+  else clear()
+}, { immediate: true })
+watch(() => core.generation, reset, { flush: 'sync' })
+onBeforeUnmount(reset)
+
+function editPassword(value: string): void {
+  if (busy.value) reset()
+  password.value = value
+}
 
 async function unlock(): Promise<void> {
-  if (!password.value || busy.value) return
+  if (!open.value || !password.value || busy.value) return
+  const mine = session
   busy.value = true
   error.value = ''
   try {
-    opened.value = await core.core().call(MethodBackupInspect, { text: props.text, password: password.value })
-    chosen.value = [...opened.value.parts]
+    const info = await core.core().call(MethodBackupInspect, { text: props.text, password: password.value })
+    if (mine !== session || !open.value) return
+    opened.value = info
+    chosen.value = [...info.parts]
   } catch (e) {
-    error.value = failure(e)
+    if (mine === session && open.value) error.value = failure(e)
   } finally {
-    busy.value = false
+    if (mine === session) busy.value = false
   }
 }
 
@@ -67,18 +88,26 @@ function toggle(part: string, on: boolean): void {
 }
 
 async function restore(): Promise<void> {
+  if (!open.value || busy.value) return
+  const mine = session
   busy.value = true
   error.value = ''
   try {
     const parts = props.advanced ? chosen.value : []
     const done = await core.core().call(MethodBackupRestore, opened.value ? { text: props.text, parts, password: password.value } : { text: props.text, parts })
+    if (mine !== session || !open.value) return
     open.value = false
     emit('restored', done)
-    if (done.parts.includes('settings')) core.info = await core.core().call(MethodAppInfo)
+    // The migration notice can arrive after this dialog closes, but belongs to this restore only.
+    if (done.parts.includes(BackupSettings)) {
+      const previous = core.info
+      const info = await core.core().call(MethodAppInfo)
+      if (mine === session && core.info === previous) core.info = info
+    }
   } catch (e) {
-    error.value = failure(e)
+    if (mine === session && open.value) error.value = failure(e)
   } finally {
-    busy.value = false
+    if (mine === session) busy.value = false
   }
 }
 </script>
@@ -90,7 +119,7 @@ async function restore(): Promise<void> {
       <p class="text-t2">{{ t('settings.backup.locked', { file }) }}</p>
       <label class="grid gap-[5px]">
         <span class="text-[12.5px] text-t2">{{ t('settings.backup.password') }}</span>
-        <Input v-model="password" type="password" autocomplete="off" data-testid="restore-password" @keydown.enter="unlock()" />
+        <Input :model-value="password" type="password" autocomplete="off" data-testid="restore-password" @update:model-value="editPassword" @keydown.enter="unlock()" />
       </label>
       <p v-if="error" class="rounded-[10px] border border-line bg-s1 px-3.5 py-2.5 text-[13px] text-warn" data-testid="restore-error">{{ error }}</p>
     </div>

@@ -67,6 +67,8 @@ type Engine struct {
 
 	// Writes that announce themselves hold it, so events leave in the order of the changes.
 	writeMu sync.Mutex
+	// A restored catalog can reuse every ID, URL and setting of an old download.
+	profileGeneration atomic.Uint64
 	// updating holds a lock per subscription, so one is not fetched twice at once.
 	updatingMu sync.Mutex
 	updating   map[string]*sync.Mutex
