@@ -7,9 +7,11 @@ import {
   ConnectionRunning,
   EventConnectionChanged,
   EventConnectionTraffic,
+  EventKillSwitchChanged,
   EventNetworkChanged,
   EventServersTested,
   MethodConnectionState,
+  MethodKillSwitchState,
   MethodNetworkState,
   MethodOTPList,
   MethodServersList,
@@ -20,6 +22,7 @@ import {
   MethodUpdatesState,
   ReasonTestNetworkChanged,
   type ConnectionState,
+  type KillSwitchState,
   type NetworkState,
   type ServersTested,
   type Traffic,
@@ -137,6 +140,81 @@ describe('the core store over a new core', () => {
     expect(core.testing).toBe(false)
     expect(core.servers.every((server, i) => server.latency === (i === 0 ? 0 : 40 + i))).toBe(true)
     expect(core.network.direct.ip).toBe('192.0.2.1')
+  })
+
+  it('resynchronizes an already ready replacement and drops the previous protection claim', async () => {
+    const client = await platform.useCore()
+    const first = { state: 'ready', elevated: false, generation: 1, revision: 2 } as const
+    vi.spyOn(client, 'status').mockResolvedValueOnce(first)
+    const statuses = vi.spyOn(client, 'onStatus')
+    const core = useCoreStore()
+    await core.start()
+    const epoch = core.generation
+    const reads = vi.spyOn(client, 'call')
+    core.connection = { ...core.connection, state: ConnectionRunning, tun: true }
+    core.killSwitch = { ...core.killSwitch, on: true, full: true }
+    statuses.mock.calls[0]![0]({ ...first, generation: 2, revision: 4 })
+    expect(core.generation).toBeGreaterThan(epoch)
+    expect(core.running).toBe(false)
+    expect(core.killSwitch).toMatchObject({ on: false, full: false })
+    expect(reads).toHaveBeenCalledWith(MethodConnectionState)
+    expect(reads).toHaveBeenCalledWith(MethodKillSwitchState)
+    await settle()
+    expect(core.ready).toBe(true)
+  })
+
+  function delaySessionSnapshot(core: ReturnType<typeof useCoreStore>) {
+    const client = core.core()
+    const call = client.call.bind(client)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const reads = vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      const value = await call(method, ...params)
+      if (method === MethodConnectionState || method === MethodKillSwitchState) await gate
+      return value
+    })
+    const loading = core.load()
+    expect(reads).toHaveBeenCalledWith(MethodConnectionState)
+    expect(reads).toHaveBeenCalledWith(MethodKillSwitchState)
+    return { loading, release, reads, call }
+  }
+
+  it('keeps connection and kill switch events that arrived during a snapshot', async () => {
+    const client = await platform.useCore()
+    const events = vi.spyOn(client, 'on')
+    const core = useCoreStore()
+    await core.start()
+    const change = events.mock.calls.find(([event]) => event === EventConnectionChanged)![1] as (value: ConnectionState) => void
+    const guard = events.mock.calls.find(([event]) => event === EventKillSwitchChanged)![1] as (value: KillSwitchState) => void
+    const { loading, release } = delaySessionSnapshot(core)
+    const running = { ...core.connection, state: ConnectionRunning, requestId: 2, since: 10, tun: true }
+    const protectedState = { ...core.killSwitch, on: true }
+    change({ ...running })
+    guard({ ...protectedState })
+    release()
+    await loading
+    expect(core.connection).toEqual(running)
+    expect(core.killSwitch).toEqual(protectedState)
+  })
+
+  it('keeps the replacement core snapshot after late connection and kill switch replies', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const { loading, release, reads, call } = delaySessionSnapshot(core)
+    const running = { ...core.connection, state: ConnectionRunning, requestId: 1, since: 20, tun: true }
+    const protectedState = { ...core.killSwitch, on: true, compatible: true }
+    reads.mockImplementation(async (method, ...params) => {
+      if (method === MethodConnectionState) return { ...running }
+      if (method === MethodKillSwitchState) return { ...protectedState }
+      return call(method, ...params)
+    })
+    await core.restartCore(false)
+    expect(core.connection).toEqual(running)
+    expect(core.killSwitch).toEqual(protectedState)
+    release()
+    await loading
+    expect(core.connection).toEqual(running)
+    expect(core.killSwitch).toEqual(protectedState)
   })
 
   it('keeps a pending network snapshot when the same session requests a restart', async () => {

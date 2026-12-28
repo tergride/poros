@@ -458,7 +458,7 @@ fn apply_settings(app: &AppHandle, settings: &Value) {
 struct WindowSink(AppHandle);
 
 impl Sink for WindowSink {
-    fn event(&self, method: &str, params: Value) {
+    fn event(&self, generation: u64, method: &str, params: Value) {
         match method {
             "settings.changed" => {
                 self.0.state::<Shell>().settings_revision.advance();
@@ -474,7 +474,7 @@ impl Sink for WindowSink {
         let _ = self.0.emit_to(
             "main",
             "core-event",
-            json!({ "method": method, "params": params }),
+            json!({ "generation": generation, "method": method, "params": params }),
         );
     }
 

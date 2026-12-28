@@ -78,6 +78,8 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
 
   function disconnected(): void {
     setConnection({ ...idle })
+    // A surviving system block must be confirmed again by the replacement core.
+    killSwitch.value = { ...noBlock }
     network.value.checking = false
   }
 

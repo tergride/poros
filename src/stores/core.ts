@@ -159,9 +159,11 @@ export const useCoreStore = defineStore('core', () => {
 
   function onStatus(next: CoreStatus): void {
     statusVersion++
-    const wasReady = ready.value
-    if (next.state !== 'ready') {
-      if (next.state !== status.value.state) generation.value++
+    // A replacement may reach Ready before its Starting event reaches the window.
+    const replaced = next.generation !== undefined && status.value.generation !== undefined && next.generation !== status.value.generation
+    const wasReady = ready.value && !replaced
+    if (next.state !== 'ready' || replaced) {
+      if (replaced || next.state !== status.value.state) generation.value++
       // A dead core sends no final connection or network event.
       catalog.cancelRead()
       session.disconnected()
@@ -217,7 +219,8 @@ export const useCoreStore = defineStore('core', () => {
         }
         const initial = await client.value.status()
         if (disposed) return
-        if (version === statusVersion) setStatus(initial)
+        if (initial.revision !== undefined && initial.revision > (status.value.revision ?? -1)) onStatus(initial)
+        else if (version === statusVersion) setStatus(initial)
       } catch (error) {
         if (disposed) return
         if (version === statusVersion) {

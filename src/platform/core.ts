@@ -330,6 +330,9 @@ export type ProfileAccess =
 
 export interface CoreStatus {
   state: 'starting' | 'ready' | 'down'
+  /** Present when the native shell identifies each supervised process. */
+  generation?: number
+  revision?: number
   /** The core runs with administrator rights, which TUN needs. */
   elevated: boolean
   error?: string
@@ -352,7 +355,7 @@ export interface CoreError {
   data?: { reason?: string; problem?: OTPProblem } & Partial<RuleProblem & FakeIPProblem>
 }
 
-/** The local proxy of the core, HTTP and SOCKS5 on one port: DefaultMixedPort of core/engine/connection.go. */
+/** The local proxy of the core, HTTP and SOCKS5 on one port: DefaultMixedPort of core/engine/connection_ports.go. */
 export const localProxyHost = '127.0.0.1'
 export const localProxyPort = 2090
 
@@ -387,15 +390,26 @@ export function isCoreError(value: unknown): value is CoreError {
   return typeof value === 'object' && value !== null && 'code' in value && 'message' in value
 }
 
+interface ShellStatus extends CoreStatus {
+  generation: number
+  revision: number
+}
+
 /** The client of the real core: calls and events go through the Tauri shell. */
 export async function createTauriCore(): Promise<CoreClient> {
   const handlers = new Map<string, Set<(params: never) => void>>()
   const statusHandlers = new Set<(status: CoreStatus) => void>()
+  let latest: ShellStatus | undefined
 
-  await listen<{ method: string; params: never }>('core-event', ({ payload }) => {
+  await listen<{ generation: number; method: string; params: never }>('core-event', ({ payload }) => {
+    if (latest?.state !== 'ready' || payload.generation !== latest.generation) return
     handlers.get(payload.method)?.forEach((handler) => handler(payload.params))
   })
-  await listen<CoreStatus>('core-status', ({ payload }) => statusHandlers.forEach((handler) => handler(payload)))
+  await listen<ShellStatus>('core-status', ({ payload }) => {
+    if (latest && payload.revision <= latest.revision) return
+    latest = payload
+    statusHandlers.forEach((handler) => handler(payload))
+  })
 
   return {
     call: (method, ...params) => invoke('core_call', { method, params: params[0] ?? null }),
@@ -405,7 +419,11 @@ export async function createTauriCore(): Promise<CoreClient> {
       handlers.set(event, set)
       return () => set.delete(handler)
     },
-    status: () => invoke<CoreStatus>('core_status'),
+    async status() {
+      const initial = await invoke<ShellStatus>('core_status')
+      if (!latest || initial.revision > latest.revision) latest = initial
+      return latest
+    },
     onStatus(handler) {
       statusHandlers.add(handler)
       return () => statusHandlers.delete(handler)

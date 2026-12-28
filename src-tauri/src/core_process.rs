@@ -52,16 +52,21 @@ pub const REASON_DATA_DAMAGED: &str = "data_damaged";
 pub const REASON_KEY_UNAVAILABLE: &str = "key_unavailable";
 pub const REASON_NOT_ANSWERING: &str = "not_answering";
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum CoreState {
+    #[default]
     Starting,
     Ready,
     Down,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 pub struct CoreStatus {
+    /// Identifies a core process within this shell, including its startup.
+    pub generation: u64,
+    /// Orders status events and responses to core_status within this shell.
+    pub revision: u64,
     pub state: CoreState,
     /// The core runs with administrator rights.
     pub elevated: bool,
@@ -90,7 +95,7 @@ pub const CODE_UPDATE_FAILED: i64 = -33004;
 
 /// Where the core's events and state changes go: the window in the app, a channel in tests.
 pub trait Sink: Send + Sync + 'static {
-    fn event(&self, method: &str, params: Value);
+    fn event(&self, generation: u64, method: &str, params: Value);
     fn status(&self, status: &CoreStatus);
 }
 
@@ -109,6 +114,8 @@ struct Request {
 struct Shared {
     rpc: Rpc,
     status: Mutex<CoreStatus>,
+    // Order events with handovers without holding the status lock while notifying the shell.
+    delivery: Mutex<()>,
     sink: Box<dyn Sink>,
     stop: watch::Sender<bool>,
     requests: mpsc::UnboundedSender<Request>,
@@ -117,17 +124,22 @@ struct Shared {
 
 impl Shared {
     fn set_status(&self, state: CoreState, elevated: bool, error: Option<String>) {
-        self.report(CoreStatus {
-            state,
-            elevated,
-            error,
-            reason: None,
-        });
+        self.report(state, elevated, error, None);
     }
 
-    fn report(&self, status: CoreStatus) {
-        {
+    fn report(&self, state: CoreState, elevated: bool, error: Option<String>, reason: Option<&'static str>) {
+        let _delivery = self.delivery.lock().unwrap();
+        let status = {
             let mut current = self.status.lock().unwrap();
+            let starting = state == CoreState::Starting && current.state != CoreState::Starting;
+            let status = CoreStatus {
+                generation: current.generation + u64::from(starting),
+                revision: current.revision + 1,
+                state,
+                elevated,
+                error,
+                reason,
+            };
             if current.state != status.state
                 || current.error != status.error
                 || current.reason != status.reason
@@ -135,8 +147,20 @@ impl Shared {
                 crate::applog::write(&describe(&status));
             }
             *current = status.clone();
-        }
+            status
+        };
         self.sink.status(&status);
+    }
+
+    fn event(&self, generation: u64, method: &str, params: Value) {
+        let _delivery = self.delivery.lock().unwrap();
+        let active = {
+            let status = self.status.lock().unwrap();
+            status.state == CoreState::Ready && status.generation == generation
+        };
+        if active {
+            self.sink.event(generation, method, params);
+        }
     }
 }
 
@@ -172,12 +196,8 @@ impl Core {
         let (requests, received) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             rpc: Rpc::new(),
-            status: Mutex::new(CoreStatus {
-                state: CoreState::Starting,
-                elevated: false,
-                error: None,
-                reason: None,
-            }),
+            status: Mutex::new(CoreStatus::default()),
+            delivery: Mutex::new(()),
             sink: Box::new(sink),
             stop: watch::channel(false).0,
             requests,
@@ -388,12 +408,12 @@ async fn supervise(
             if outcome.kind != Some(core_profile::WRITE) {
                 session = ProfileSession::default();
             }
-            shared.report(CoreStatus {
-                state: CoreState::Down,
-                elevated: false,
-                error: (!outcome.reason.is_empty()).then_some(outcome.reason),
-                reason: outcome.kind,
-            });
+            shared.report(
+                CoreState::Down,
+                false,
+                (!outcome.reason.is_empty()).then_some(outcome.reason),
+                outcome.kind,
+            );
             match wait_for_request(&config, &shared, &mut stop, &mut requests).await {
                 Some(prepared) => {
                     restarts = 0;
@@ -413,12 +433,7 @@ async fn supervise(
         } else {
             outcome.reason
         };
-        shared.report(CoreStatus {
-            state: CoreState::Down,
-            elevated: false,
-            error: Some(reason),
-            reason: outcome.kind,
-        });
+        shared.report(CoreState::Down, false, Some(reason), outcome.kind);
         let Some(delay) = restart_delay(&mut restarts, ready_for) else {
             match wait_for_request(&config, &shared, &mut stop, &mut requests).await {
                 Some(prepared) => {
@@ -689,8 +704,9 @@ async fn run_once(
     }
 
     let events = shared.clone();
+    let generation = shared.status.lock().unwrap().generation;
     let (link, mut reader_task, mut writer_task) = Link::open(stream, move |method, params| {
-        events.sink.event(method, params)
+        events.event(generation, method, params)
     });
 
     // A core that cannot read its data exits before it answers the handshake.
@@ -737,12 +753,7 @@ async fn run_once(
                         }
                         misses += 1;
                         if misses == 1 {
-                            shared.report(CoreStatus {
-                                state: CoreState::Ready,
-                                elevated,
-                                error: None,
-                                reason: Some(REASON_NOT_ANSWERING),
-                            });
+                            shared.report(CoreState::Ready, elevated, None, Some(REASON_NOT_ANSWERING));
                         }
                         if misses >= HEARTBEAT_MISSES {
                             break Outcome {
@@ -941,30 +952,48 @@ mod tests {
         assert!(tail.iter().map(String::len).sum::<usize>() <= TAIL_BYTES as usize);
     }
 
-    fn idle_core() -> Core {
-        let (events, _) = mpsc::unbounded_channel();
+    fn idle_core() -> (Core, mpsc::UnboundedReceiver<(String, Value)>) {
+        let (events, received) = mpsc::unbounded_channel();
         let (requests, _) = mpsc::unbounded_channel();
-        Core {
+        let core = Core {
             shared: Arc::new(Shared {
                 rpc: Rpc::new(),
-                status: Mutex::new(CoreStatus {
-                    state: CoreState::Starting,
-                    elevated: false,
-                    error: None,
-                    reason: None,
-                }),
+                status: Mutex::new(CoreStatus::default()),
+                delivery: Mutex::new(()),
                 sink: Box::new(Channel(events)),
                 stop: watch::channel(false).0,
                 requests,
                 supervisor: Mutex::new(None),
             }),
             data_dir: PathBuf::new(),
-        }
+        };
+        (core, received)
+    }
+
+    #[test]
+    fn only_the_current_core_can_publish_events() {
+        let (core, mut events) = idle_core();
+        let shared = &core.shared;
+        shared.set_status(CoreState::Ready, false, None);
+        let first = core.status();
+        shared.set_status(CoreState::Starting, false, None);
+        shared.event(first.generation, "closing", Value::Null);
+        shared.set_status(CoreState::Starting, false, None);
+        shared.set_status(CoreState::Ready, false, None);
+        let current = core.status();
+        assert_eq!(current.generation, first.generation + 1);
+        assert!(current.revision > first.revision);
+        shared.event(first.generation, "stale", Value::Null);
+        shared.event(current.generation, "current", Value::Null);
+        shared.set_status(CoreState::Down, false, None);
+        shared.event(current.generation, "down", Value::Null);
+        assert_eq!(events.try_recv().unwrap().0, "current");
+        assert!(events.try_recv().is_err());
     }
 
     #[tokio::test]
     async fn shutdown_persists_before_the_supervisor_subscribes() {
-        let core = idle_core();
+        let (core, _) = idle_core();
         core.shutdown().await;
         assert!(*core.shared.stop.subscribe().borrow());
     }
@@ -985,7 +1014,7 @@ mod tests {
     }
 
     impl Sink for Channel {
-        fn event(&self, method: &str, params: Value) {
+        fn event(&self, _generation: u64, method: &str, params: Value) {
             let _ = self.0.send((method.to_string(), params));
         }
         fn status(&self, _: &CoreStatus) {}
@@ -1141,8 +1170,12 @@ mod tests {
         assert_eq!(params, next);
 
         // A new core takes over the data folder once the old one has let it go.
+        let previous = core.status();
         core.restart().await.expect("restart");
         wait_ready(&core, false, HANDOVER_TIMEOUT).await;
+        let current = core.status();
+        assert_eq!(current.generation, previous.generation + 1);
+        assert!(current.revision > previous.revision);
         let settings = core
             .call("settings.get", Value::Null)
             .await
