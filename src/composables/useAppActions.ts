@@ -28,7 +28,7 @@ export function useAppActions() {
     startStop: () =>
       attempt(() => {
         const idle = core.connection.state === ConnectionIdle
-        const held = core.killSwitch.on && idle
+        const held = core.protectionActive && idle
         return held || !idle ? connect.stop() : connect.start()
       }),
     reset: () => attempt(connect.resetConnection),

@@ -43,8 +43,13 @@ describe('the core store over a new core', () => {
     core.killSwitch.on = true
     expect(core.helperBlocking).toBe(false)
     core.connection.tun = true
+    expect(core.protectionActive).toBe(false)
+    expect(core.helperBlocking).toBe(false)
+    core.killSwitch.tunnel = true
+    expect(core.protectionActive).toBe(true)
     expect(core.helperBlocking).toBe(true)
     core.connection.tun = false
+    core.killSwitch.tunnel = false
     core.killSwitch.full = true
     expect(core.helperBlocking).toBe(true)
     core.killSwitch.on = false
@@ -188,7 +193,7 @@ describe('the core store over a new core', () => {
     const guard = events.mock.calls.find(([event]) => event === EventKillSwitchChanged)![1] as (value: KillSwitchState) => void
     const { loading, release } = delaySessionSnapshot(core)
     const running = { ...core.connection, state: ConnectionRunning, requestId: 2, since: 10, tun: true }
-    const protectedState = { ...core.killSwitch, on: true }
+    const protectedState = { ...core.killSwitch, on: true, tunnel: true }
     change({ ...running })
     guard({ ...protectedState })
     release()
@@ -202,7 +207,7 @@ describe('the core store over a new core', () => {
     await core.start()
     const { loading, release, reads, call } = delaySessionSnapshot(core)
     const running = { ...core.connection, state: ConnectionRunning, requestId: 1, since: 20, tun: true }
-    const protectedState = { ...core.killSwitch, on: true, compatible: true }
+    const protectedState = { ...core.killSwitch, on: true, tunnel: true, compatible: true }
     reads.mockImplementation(async (method, ...params) => {
       if (method === MethodConnectionState) return { ...running }
       if (method === MethodKillSwitchState) return { ...protectedState }

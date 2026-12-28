@@ -15,7 +15,7 @@ func TestLinuxGuardLossClearsProtection(t *testing.T) {
 	}
 	e := &Engine{guard: linuxGuard{}, notify: func(string, any) {}}
 	e.ks.link = link
-	e.ks.guarding = true
+	e.ks.marked = true
 	e.ks.tun = true
 	g.current().fail("helper stopped")
 	e.watchLink(link)

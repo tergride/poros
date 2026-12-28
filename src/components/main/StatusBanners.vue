@@ -60,8 +60,11 @@ async function installUpdate(): Promise<void> {
   }
 }
 
-// The kill switch has banners of its own; a failed start for its sake is told there, not twice.
-const killSwitchReasons = [ReasonKillSwitchNeedsElevation, ReasonKillSwitchFailed, ReasonKillSwitchTaken, ReasonKillSwitchReleaseFailed]
+// A failed start can release its guard before the connection error arrives.
+const guardBanner = computed(() => core.connection.error === ReasonKillSwitchNeedsElevation
+  ? connect.killSwitchFailed
+  : core.connection.error === core.killSwitch.error &&
+    [ReasonKillSwitchFailed, ReasonKillSwitchTaken, ReasonKillSwitchReleaseFailed].includes(core.connection.error))
 const killSwitchBroken = computed(() => core.killSwitch.error === ReasonKillSwitchFailed)
 // Another Poros on the computer holds the block of Windows: rights would not help, only its own Stop.
 const killSwitchTaken = computed(() => core.killSwitch.error === ReasonKillSwitchTaken)
@@ -70,7 +73,7 @@ const connectionError = computed(
     !!core.connection.error &&
     !connect.tunFailed &&
     !connect.spoofFailed &&
-    !killSwitchReasons.includes(core.connection.error) &&
+    !guardBanner.value &&
     errorClosed.value !== `${core.connection.error}:${core.connection.since}:${core.connection.errorText}`,
 )
 const connectionErrorText = computed(() =>
@@ -130,8 +133,8 @@ const lostGroup = computed(() => {
       </Button>
     </template>
   </Banner>
-  <Banner v-if="killSwitchBroken" data-testid="kill-switch-broken">
-    {{ t(core.info?.helperGuard ? 'helper.guardFailed' : 'killSwitch.broken') }}
+  <Banner v-if="killSwitchBroken" :data-testid="core.protectionActive ? 'kill-switch-degraded' : 'kill-switch-broken'">
+    {{ t(core.protectionActive ? 'killSwitch.degraded' : core.info?.helperGuard ? 'helper.guardFailed' : 'killSwitch.broken') }}
     <template #actions>
       <Button size="sm" @click="ui.logs = true">{{ t('menu.logs') }}</Button>
     </template>

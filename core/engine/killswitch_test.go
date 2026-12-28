@@ -441,7 +441,7 @@ func TestKillSwitchStandbyOnlyBetweenTunConnections(t *testing.T) {
 func restoreHeldConnection(t *testing.T, e *Engine) {
 	t.Helper()
 	setMode(t, e, KillSwitchConnected)
-	e.ks.resume = true
+	e.ks.marked = true
 	e.StartKillSwitch()
 	if !refusing(e) {
 		t.Fatal("the previous connection must be held until Stop")

@@ -170,7 +170,7 @@ func (e *Engine) syncProxyOf(settings Settings) error {
 	if !running.tun {
 		// Keep any previous block through the handshake and the OS proxy change.
 		// On a cold start, nothing protects System until that change is confirmed.
-		e.setGuarding(running.protects(settings), false)
+		e.setGuarding(running.protects(settings), running)
 		if !settings.Tun && (!settings.SystemProxy || err == nil || settings.KillSwitch == KillSwitchOff) {
 			_ = e.disarmBlock()
 		}

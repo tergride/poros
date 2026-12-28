@@ -49,8 +49,14 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
     } else if (!running.value) return undefined
     return wanted.systemProxy ? 'system' : undefined
   })
-  // The helper may be missing or denied. A saved mode alone is not evidence of system protection.
-  const helperBlocking = computed(() => !!info.value?.helperGuard && killSwitch.value.on && (connection.value.tun || killSwitch.value.full))
+  // Connection and guard snapshots can arrive separately. A proxy-only
+  // confirmation from the previous runtime cannot protect a new tunnel.
+  const protectionActive = computed(() => {
+    const guard = killSwitch.value
+    if (!guard.on || pendingProtection.value) return false
+    return !connection.value.tun || !!guard.tunnel || guard.full
+  })
+  const helperBlocking = computed(() => !!info.value?.helperGuard && protectionActive.value && (!!killSwitch.value.tunnel || killSwitch.value.full))
 
   // Keep the direct address across restarts. The exit and DNS results belong to a particular connection.
   function currentNetwork(next: NetworkState): NetworkState {
@@ -84,7 +90,7 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
   }
 
   return {
-    state: { connection, network, killSwitch, traffic, speedHistory, running, pendingProtection, helperBlocking },
+    state: { connection, network, killSwitch, traffic, speedHistory, running, pendingProtection, protectionActive, helperBlocking },
     currentNetwork,
     setConnection,
     recordTraffic,

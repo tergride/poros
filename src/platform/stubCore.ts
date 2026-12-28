@@ -414,6 +414,7 @@ export function createStubCore(): CoreClient {
     if (
       next.on === block.on &&
       next.full === block.full &&
+      next.tunnel === block.tunnel &&
       next.compatible === block.compatible &&
       next.error === block.error &&
       next.errorText === block.errorText
@@ -425,20 +426,20 @@ export function createStubCore(): CoreClient {
   }
   // The rules of core/engine/killswitch.go: the kill switch holds VPN traffic without rights; a core without them
   // misses only the TUN of the refusal and asks for them.
-  const arm = (): boolean => {
-    if (settings.tun && !status.elevated) {
+  const arm = (tun: boolean): boolean => {
+    if (tun && !status.elevated) {
       setBlock({ on: true, full: false, compatible: false, error: ReasonKillSwitchNeedsElevation, errorText: 'the kill switch needs administrator rights' })
       return false
     }
     // The block of Windows is there with TUN alone; a test stands in for the driver of WinDivert with window.porosWinDivert.
-    const compatible = settings.tun && !!(globalThis as { porosWinDivert?: boolean }).porosWinDivert
-    setBlock({ on: true, full: false, compatible, error: '', errorText: '' })
+    const compatible = tun && !!(globalThis as { porosWinDivert?: boolean }).porosWinDivert
+    setBlock({ on: true, full: false, tunnel: tun || undefined, compatible, error: '', errorText: '' })
     return true
   }
   const disarm = () => setBlock({ ...noBlock })
   const syncBlock = () => {
     if (settings.killSwitch === KillSwitchOff) disarm()
-    else if (connection.state === ConnectionRunning || block.on) arm()
+    else if (connection.state === ConnectionRunning || block.on) arm(connection.tun)
   }
   let killSwitchMigrated = false
   const setUpdates = (next: UpdateState) => {
@@ -996,7 +997,7 @@ export function createStubCore(): CoreClient {
           const login = { id: String(serial), gateway: `${host}:${profile.server_port}`, opened: false, beforeBlock }
           return { ...idle, state: ConnectionStarting, preset, login }
         }
-        if (settings.killSwitch !== KillSwitchOff) arm()
+        if (settings.killSwitch !== KillSwitchOff) arm(tun)
         return running
       })
     },
@@ -1082,7 +1083,7 @@ export function createStubCore(): CoreClient {
     },
     async browserLogin(id, allow) {
       if (!afterLogin || connection.login?.id !== id) return
-      if (allow && settings.killSwitch !== KillSwitchOff) arm()
+      if (allow && settings.killSwitch !== KillSwitchOff) arm(afterLogin.tun)
       setConnection(allow ? { ...afterLogin, since: Date.now() } : { ...idle, error: ReasonLoginCancelled })
     },
   }

@@ -180,7 +180,7 @@ func OpenWithProfile(cfg Config, access ProfileAccess) (*Engine, []byte, error) 
 	// Only now, with the data folder locked: the proxy of another core on the folder is not this one's to clear.
 	e.ks.window = cfg.Window
 	if settings, _ := e.Settings(); e.readMark() && settings.KillSwitch != KillSwitchOff {
-		e.ks.resume = true
+		e.ks.marked = true
 		err = e.sysProxy.Adopt()
 	} else {
 		e.writeMark(false)

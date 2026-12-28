@@ -232,6 +232,48 @@ test('the kill switch guards System without rights and releases on Stop', async 
   await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
 })
 
+test('TUN protection follows the surviving block and reports connection errors separately', async ({ page }) => {
+  await throughWizard(page)
+  const show = (on: boolean, error = '', connectionError = '') => page.evaluate(async ({ on, error, connectionError }) => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.connection = {
+      ...core.connection, state: 'running', tun: true, since: core.connection.since || Date.now(), error: connectionError,
+    }
+    core.killSwitch = { ...core.killSwitch, on, tunnel: on, full: false, error }
+  }, { on, error, connectionError })
+  const lock = page.getByTestId('kill-switch-lock')
+  const chip = page.getByTestId('kill-switch-chip')
+  const degraded = page.getByTestId('kill-switch-degraded')
+  const broken = page.getByTestId('kill-switch-broken')
+  const connection = page.getByTestId('connection-error')
+
+  await show(true)
+  await expect(lock).toBeVisible()
+  await expect(chip).toBeVisible()
+  await expect(degraded).toBeHidden()
+  await show(true, 'kill_switch_failed')
+  await expect(degraded).toBeVisible()
+  await expect(lock).toBeVisible()
+  await expect(broken).toBeHidden()
+  await show(false, 'kill_switch_failed')
+  await expect(broken).toBeVisible()
+  await expect(degraded).toBeHidden()
+  await expect(lock).toBeHidden()
+  await expect(chip).toBeHidden()
+  await expect(connection).toBeHidden()
+
+  await show(false, 'kill_switch_failed', 'no_server')
+  await expect(connection).toBeVisible()
+  await expect(connection).toContainText(/сервер не выбран/i)
+  await expect(broken).toBeVisible()
+  await show(false, '', 'kill_switch_failed')
+  await expect(broken).toBeHidden()
+  await expect(connection).toBeVisible()
+  await expect(connection).toContainText('Kill switch')
+})
+
 test('a mark next to the kill switch chip tells its compatible mode', async ({ page }) => {
   await page.addInitScript(() => {
     ;(window as { porosWinDivert?: boolean }).porosWinDivert = true

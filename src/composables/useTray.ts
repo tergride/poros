@@ -90,7 +90,7 @@ export function useTray(): void {
           servers: core.servers,
           presets: core.presets,
           otp: core.otp,
-          blocked: core.killSwitch.on,
+          blocked: core.protectionActive,
           full: core.killSwitch.full,
           coreDown: !core.ready,
         }

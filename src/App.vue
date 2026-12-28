@@ -31,7 +31,7 @@ const ReleaseNotesDialog = defineAsyncComponent(() => import('@/components/shell
 const core = useCoreStore()
 const ui = useUiStore()
 const restart = useRestartNeeded()
-const killSwitchBlocking = computed(() => core.killSwitch.on && core.connection.state === ConnectionIdle)
+const killSwitchBlocking = computed(() => core.protectionActive && core.connection.state === ConnectionIdle)
 const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
@@ -39,6 +39,12 @@ const { t } = useI18n()
 const { conflict } = useAppLifecycle()
 
 const withMenu = computed(() => !core.profileBlocked && ['/main', '/settings', '/preset', '/adv'].some((prefix) => route.path.startsWith(prefix)))
+const showKillSwitch = computed(() => {
+  if (!core.ready || !withMenu.value) return false
+  if (core.helperBlocking || killSwitchBlocking.value) return true
+  const standby = core.connection.state === ConnectionIdle && !core.pendingProtection && !core.killSwitch.error
+  return core.info?.nativeGuard && (standby || core.protectionActive)
+})
 const uiMode = useUiMode()
 
 // The menu's check: on the help page, where its result shows.
@@ -60,7 +66,7 @@ async function addSubscription(): Promise<void> {
       :menu="withMenu"
       :can-update="core.updates.available"
       :elevated="core.status.elevated"
-      :kill-switch="(withMenu && core.info?.nativeGuard && !core.pendingProtection) || core.helperBlocking || killSwitchBlocking ? core.settings?.killSwitch : undefined"
+      :kill-switch="showKillSwitch ? core.settings?.killSwitch : undefined"
       :kill-switch-helper="core.helperBlocking"
       :kill-switch-blocking="killSwitchBlocking"
       :kill-switch-full="core.killSwitch.full"

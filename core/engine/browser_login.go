@@ -188,7 +188,7 @@ func (e *Engine) armBeforeTunnel() error {
 func (e *Engine) loginBlocked(tun bool) bool {
 	e.ks.mu.Lock()
 	blocked := e.ks.link != nil || e.ks.local != nil || e.ks.activating || e.ks.releaseErr != nil
-	held := e.ks.state.On
+	held := e.ks.marked || e.ks.state.On
 	e.ks.mu.Unlock()
 	return blocked || held && (tun || e.sysProxy.Active())
 }

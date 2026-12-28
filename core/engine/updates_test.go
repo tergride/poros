@@ -180,11 +180,11 @@ func TestUpdatesDownloadAndInstall(t *testing.T) {
 	e.conn.mu.Lock()
 	e.conn.state = ConnectionState{State: ConnectionIdle}
 	e.conn.mu.Unlock()
-	e.setGuarding(true, false)
+	e.setGuarding(true, &runningConnection{})
 	if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateDisconnect {
 		t.Fatalf("installation with a held connection: %v", err)
 	}
-	e.setGuarding(false, false)
+	e.setGuarding(false, nil)
 	install, err := e.InstallUpdate()
 	if err != nil || install.Archive != archive {
 		t.Fatalf("install: %+v, %v", install, err)

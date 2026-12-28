@@ -186,7 +186,7 @@ func (e *Engine) publishConnection(r *runningConnection, guarded bool, trackers 
 	e.conn.history.Store(trackers.history)
 	e.conn.onXray.Store(r.xray != nil)
 	if r.tun {
-		e.setGuarding(guarded, true)
+		e.setGuarding(guarded, r)
 	}
 	trafficCtx, cancel := context.WithCancel(context.Background())
 	r.cancelReports = cancel
@@ -228,7 +228,11 @@ func (e *Engine) stopRunning(proxy proxyOnStop) error {
 	e.conn.onXray.Store(false)
 	r.stopTraffic()
 	e.recordHistory(e.conn.history.Swap(nil))
-	return errors.Join(err, r.close(stopTimeout))
+	closeErr := r.close(stopTimeout)
+	if r.tun && closeErr == nil {
+		e.tunnelStopped()
+	}
+	return errors.Join(err, closeErr)
 }
 
 func (r *runningConnection) close(timeout time.Duration) error {

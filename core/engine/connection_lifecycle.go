@@ -22,7 +22,7 @@ func (e *Engine) runStart(ctx context.Context, serial uint64) {
 	if !e.isLatest(serial) {
 		return
 	}
-	held := e.KillSwitchState().On
+	held := e.needsRefusal()
 	var stopErr error
 	if e.conn.running != nil || e.sysProxy.Active() {
 		settings, _ := e.Settings()
@@ -176,7 +176,7 @@ func (e *Engine) watchNetwork(r *runningConnection) {
 	}
 	err := e.stopRunning(restoreSystemProxy)
 	if e.helperGuard() {
-		e.setGuarding(false, false)
+		e.setGuarding(false, nil)
 	}
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()

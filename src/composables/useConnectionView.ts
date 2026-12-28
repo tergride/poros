@@ -29,7 +29,7 @@ export function useConnectionView() {
   const empty = computed(() => core.servers.length === 0)
   // The kill switch keeps the traffic of the server from going out directly; after a lost connection it holds until
   // Stop. Full is Windows blocking everything while Poros's TUN is down.
-  const blocked = computed(() => core.killSwitch.on && !core.pendingProtection)
+  const blocked = computed(() => core.protectionActive)
   const full = computed(() => core.killSwitch.full)
   const held = computed(() => blocked.value && !on.value && !busy.value)
 

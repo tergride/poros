@@ -898,10 +898,13 @@ export interface KillSwitchState {
    */
   activating?: boolean;
   /**
-   * On is the kill switch at work: a connection runs under it, or the traffic of the server is refused, or the
-   * system block is on.
+   * On confirms proxy protection or a live system block. A TUN alone does not count.
    */
   on: boolean;
+  /**
+   * Tunnel confirms a system block covering the running tunnel.
+   */
+  tunnel?: boolean;
   /**
    * Full is the system block while the tunnel is down.
    */
