@@ -3,7 +3,6 @@ import { useRouter } from 'vue-router'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useProfileActions } from '@/composables/useProfileActions'
-import { useResetConnection } from '@/composables/useResetConnection'
 import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
 import { useUpdates } from '@/composables/useUpdates'
 import { ConnectionIdle } from '@/platform/core-types'
@@ -17,7 +16,6 @@ export function useAppActions() {
   const connect = useConnect()
   const profiles = useProfileActions()
   const updates = useUpdates()
-  const { reset } = useResetConnection()
 
   return {
     newProfile: () => {
@@ -33,7 +31,7 @@ export function useAppActions() {
         const held = core.killSwitch.on && idle
         return held || !idle ? connect.stop() : connect.start()
       }),
-    reset: () => attempt(reset),
+    reset: () => attempt(connect.resetConnection),
     checkUpdates: () => attempt(() => updates.check()),
     settings: () => router.push('/adv/settings'),
     logs: () => router.push('/adv/logs'),

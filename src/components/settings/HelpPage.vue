@@ -9,7 +9,7 @@ import SettingsCard from '@/components/settings/SettingsCard.vue'
 import UpdateRows from '@/components/settings/UpdateRows.vue'
 import { Button, Switch } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
-import { useResetConnection } from '@/composables/useResetConnection'
+import { useConnect } from '@/composables/useConnect'
 import { useSetting } from '@/composables/useSetting'
 import { useSettingsPage } from '@/composables/useSettingsBlock'
 import { appControls } from '@/platform'
@@ -24,7 +24,7 @@ const unixDesktop = Boolean(import.meta.env.VITE_POROS_UNIX_VERSION)
 const ui = useUiStore()
 const { t, locale } = useI18n()
 const advanced = useSettingsPage() !== null
-const { reset, resetting } = useResetConnection()
+const connect = useConnect()
 const debugLog = useSetting('debugLog')
 const beta = useSetting('updateBeta')
 const attempt = useAttempt()
@@ -66,7 +66,7 @@ async function copyDebugInfo(): Promise<void> {
       <Switch v-model="debugLog" data-testid="debug-log" />
     </OptionRow>
     <OptionRow :title="t('settings.help.reset')" :hint="t('settings.help.resetHint')">
-      <Button :disabled="resetting" @click="attempt(reset)"><RefreshCw :class="resetting && 'animate-spin'" />{{ t('settings.help.resetButton') }}</Button>
+      <Button :disabled="connect.resetting" @click="attempt(connect.resetConnection)"><RefreshCw :class="connect.resetting && 'animate-spin'" />{{ t('settings.help.resetButton') }}</Button>
     </OptionRow>
     <template v-if="advanced">
       <OptionRow :title="t('settings.help.debugInfo')" :hint="t('settings.help.debugInfoHint')">

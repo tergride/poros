@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 
 import { CodeElevationCancelled, isCoreError } from '@/platform'
 import {
@@ -10,14 +10,14 @@ import {
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
-  MethodNetworkHelper,
   ReasonKillSwitchNeedsElevation,
   ReasonNeedsElevation,
   ReasonSpoofNeedsElevation,
-  ReasonTunUnavailable,
+  type SettingsView,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
-import { useUiStore } from '@/stores/ui'
+
+import { useNetworkHelper } from './useNetworkHelper'
 
 const modesAskedKey = 'poros.modesAsked'
 
@@ -40,78 +40,29 @@ function rememberModesAsked(): void {
 /** What the core needs administrator rights for. */
 export type RightsFor = 'tun' | 'killSwitch' | 'spoof'
 
-/**
- * Start, stop and the two switches, with what goes around them: the question on the first Start, the
- * UAC request for TUN, and the banners when rights are missing. The window keeps no
- * rights of its own: only the core is restarted with them.
- */
+type PendingTun = { start: boolean; systemProxy?: boolean; target?: ConnectionTarget }
+type Choice = { server: string } | { preset: string } | { tun: boolean }
+
+function switchTarget(requestId: number | undefined, settings: SettingsView): ConnectionTarget | undefined {
+  if (requestId === undefined) return
+  const { server, preset, tun } = settings
+  return { requestId, server, preset, tun }
+}
+
+/** All desktop entry points share the same pending command, including tray actions and resets. */
 export const useConnect = defineStore('connect', () => {
   const core = useCoreStore()
+  const { helperBusy, manageHelper, requiresConsent } = useNetworkHelper()
   const modesOpen = ref(false)
-  const pendingTun = ref<{ start: boolean; systemProxy?: boolean } | null>(null)
-  const helperGeneration = ref<number>()
-  const helperBusy = computed(() => helperGeneration.value === core.generation)
+  const pendingTun = ref<PendingTun | null>(null)
+  const resetting = ref(false)
+  let adminTarget: ConnectionTarget | undefined
+  let saving: Promise<SettingsView> | undefined
   // The home screen can take commands before the remaining startup reads and automatic restore finish.
   let command = 0
   let switching: number | undefined
   const picking = ref('')
   const active = () => core.running || core.connection.state === ConnectionStarting
-
-  function nextCommand(): number {
-    switching = undefined
-    pendingTun.value = null
-    adminOpen.value = modesOpen.value = false
-    picking.value = ''
-    return ++command
-  }
-
-  async function manageHelper(action: 'install' | 'remove' | 'check' | 'allowPFReset' | 'denyPFReset'): Promise<boolean> {
-    if (helperBusy.value) return false
-    const generation = core.generation
-    helperGeneration.value = generation
-    const ui = useUiStore()
-    const previous = ui.notice
-    try {
-      const info = await core.core().call(MethodNetworkHelper, { action })
-      if (generation !== core.generation) return false
-      core.info = info
-      if (action === 'allowPFReset' || action === 'denyPFReset') return info.pfReset === (action === 'allowPFReset' ? 'allowed' : 'required')
-      if (info.networkHelper === 'ready' && previous?.reason === ReasonTunUnavailable && ui.notice === previous) {
-        ui.notice = null
-      }
-      if (action === 'remove' && core.settings?.tun) await core.updateSettings({ tun: false })
-      return generation === core.generation && info.networkHelper === 'ready'
-    } catch (error) {
-      if (generation !== core.generation) return false
-      throw error
-    } finally {
-      if (helperGeneration.value === generation) helperGeneration.value = undefined
-    }
-  }
-
-  function needsConsent(start: boolean, systemProxy?: boolean): boolean {
-    const helper = core.info?.networkHelper
-    if (!helper || (helper === 'ready' && (core.info?.helperGuard || core.settings?.killSwitch === KillSwitchOff))) return false
-    pendingTun.value = { start, systemProxy }
-    return true
-  }
-
-  async function confirmTun(): Promise<void> {
-    const request = pendingTun.value
-    if (!request || helperBusy.value) return
-    const before = nextCommand()
-    const generation = core.generation
-    if (!(await manageHelper(core.info?.networkHelper === 'ready' ? 'check' : 'install'))) return
-    if (before !== command || generation !== core.generation) return
-    await core.updateSettings({
-      tun: true,
-      ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
-      ...(request.systemProxy === undefined ? {} : { systemProxy: request.systemProxy }),
-    })
-    if (before !== command || generation !== core.generation) return
-    if (request.systemProxy !== undefined) modesChosen.value = true
-    if (request.start) await connect()
-  }
   const adminOpen = ref(false)
   const tunFailed = ref(false)
   const killSwitchFailed = ref(false)
@@ -120,6 +71,29 @@ export const useConnect = defineStore('connect', () => {
   // The modes were chosen in this run; they count for the next launches once a connection came of them, so that a
   // start that failed does not make the next launch connect on its own.
   const modesChosen = ref(false)
+
+  function clearPending(): void {
+    switching = undefined
+    adminTarget = undefined
+    pendingTun.value = null
+    adminOpen.value = modesOpen.value = false
+    picking.value = ''
+  }
+
+  // A reset or elevation may itself replace the core. Only that command may continue
+  // across the new generation, and only until the next action (including Stop).
+  function nextCommand() {
+    clearPending()
+    const id = ++command
+    const generation = core.generation
+    const owns = () => command === id
+    return { owns, current: () => owns() && generation === core.generation }
+  }
+
+  watch(() => core.generation, () => {
+    clearPending()
+    saving = undefined
+  }, { flush: 'sync' })
 
   watch(
     () => core.connection,
@@ -150,6 +124,40 @@ export const useConnect = defineStore('connect', () => {
     return settings.tun ? 'tun' : null
   }
 
+  function needsConsent(request: PendingTun): boolean {
+    if (!requiresConsent()) return false
+    pendingTun.value = request
+    return true
+  }
+
+  function sameRoute(target?: ConnectionTarget): boolean {
+    return !target || (target.server === core.settings?.server && target.preset === core.settings?.preset)
+  }
+
+  function canContinue(target?: ConnectionTarget): boolean {
+    return sameRoute(target) && (!target || target.requestId === (core.connection.requestId ?? 0))
+  }
+
+  async function confirmTun(): Promise<void> {
+    const request = pendingTun.value
+    if (!request || helperBusy.value) return
+    const { current } = nextCommand()
+    if (!canContinue(request.target)) return
+    const acceptedWithoutGuard = !core.info?.helperGuard && core.settings?.killSwitch !== KillSwitchOff
+    if (!(await manageHelper(core.info?.networkHelper === 'ready' ? 'check' : 'install'))) return
+    if (!current() || !canContinue(request.target)) return
+    // A changed guard capability can require a different warning.
+    if (!acceptedWithoutGuard && needsConsent(request)) return
+    await core.updateSettings({
+      tun: true,
+      ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
+      ...(request.systemProxy === undefined ? {} : { systemProxy: request.systemProxy }),
+    })
+    if (!current() || !canContinue(request.target)) return
+    if (request.systemProxy !== undefined) modesChosen.value = true
+    if (request.start) await launch('switch', request.target)
+  }
+
   async function requestStart(target?: ConnectionTarget): Promise<void> {
     const before = command
     const generation = core.generation
@@ -167,27 +175,34 @@ export const useConnect = defineStore('connect', () => {
     }
   }
 
-  async function connect(): Promise<void> {
-    nextCommand()
-    if (core.settings?.tun && needsConsent(true)) return
-    await requestStart()
-  }
-
-  /** The Start button: asks what to turn on the first time, then for rights when TUN needs them. */
-  async function start(): Promise<void> {
+  async function launch(source: 'manual' | 'switch' | 'resume', target?: ConnectionTarget): Promise<void> {
     const settings = core.settings
-    if (!settings) return
-    nextCommand()
-    if (!settings.tun && !settings.systemProxy && !modesChosen.value && !modesAsked()) {
+    if (!settings || !canContinue(target)) return
+    if (source === 'manual' && !settings.tun && !settings.systemProxy && !modesChosen.value && !modesAsked()) {
       modesOpen.value = true
       return
     }
-    const reason = rightsNeeded()
-    if (reason) {
+    if (settings.tun && needsConsent({ start: true, target })) return
+    if (source !== 'resume' && rightsNeeded()) {
+      adminTarget = target
       adminOpen.value = true
       return
     }
-    await connect()
+    await requestStart(target)
+  }
+
+  async function begin(source: 'manual' | 'resume'): Promise<void> {
+    const { current } = nextCommand()
+    if (saving) await saving
+    if (current()) await launch(source)
+  }
+
+  function start(): Promise<void> {
+    return begin('manual')
+  }
+
+  function connect(): Promise<void> {
+    return begin('resume')
   }
 
   /** Only a clean exit with this server running can request a connection. */
@@ -208,17 +223,29 @@ export const useConnect = defineStore('connect', () => {
     await core.core().call(MethodConnectionStop)
   }
 
+  async function resetConnection(): Promise<void> {
+    if (resetting.value) return
+    const { owns } = nextCommand()
+    const wasRunning = core.running
+    resetting.value = true
+    try {
+      await core.restartCore(core.status.elevated)
+      if (owns() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch')
+    } finally {
+      resetting.value = false
+    }
+  }
+
   async function chooseModes(tun: boolean, systemProxy: boolean): Promise<void> {
     if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
-    const before = nextCommand()
-    const generation = core.generation
-    if (tun && needsConsent(true, systemProxy)) return
+    const { current } = nextCommand()
+    if (tun && needsConsent({ start: true, systemProxy })) return
     if (tun && core.info?.networkHelper && !(await manageHelper('check'))) return
-    if (before !== command || generation !== core.generation) return
+    if (!current() || (tun && needsConsent({ start: true, systemProxy }))) return
     await core.updateSettings({ tun, systemProxy })
-    if (before !== command || generation !== core.generation) return
+    if (!current()) return
     modesChosen.value = true
-    await start()
+    await launch('manual')
   }
 
   /** Restarts the core with rights after the UAC prompt; false when the user declined, and the old core runs on. */
@@ -246,26 +273,28 @@ export const useConnect = defineStore('connect', () => {
    * Restarts the core with rights after the UAC prompt and connects if asked to. A refusal leaves the banner of
    * what needed them; rights that were only wanted, `reason` null, leave a connection that runs without them.
    */
-  async function elevate(thenConnect: boolean, reason: RightsFor | null): Promise<void> {
-    const before = nextCommand()
+  async function elevate(thenConnect: boolean, reason: RightsFor | null, target?: ConnectionTarget): Promise<void> {
+    const { owns } = nextCommand()
+    if (!canContinue(target)) return
     let gained: boolean
     try {
       gained = await gainRights()
     } catch (error) {
-      if (before === command) failedWithout(reason)
+      if (!owns()) return
+      failedWithout(reason)
       throw error
     }
-    if (before !== command) return
+    if (!owns()) return
     if (!gained) {
       failedWithout(reason)
       if (reason) return
     }
-    if (thenConnect) await connect()
+    // A replacement process has its own request IDs.
+    if (thenConnect && sameRoute(target) && (!target || target.tun === core.settings?.tun)) await launch('resume')
   }
 
-  /** The admin dialog's restart: the rights it was opened for, then the connection it was waiting for. */
   async function elevateFromDialog(): Promise<void> {
-    await elevate(true, 'tun')
+    if (adminOpen.value) await elevate(true, 'tun', adminTarget)
   }
 
   /** The TUN banner's restart: rights, then the connection. */
@@ -284,39 +313,38 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function tryWithoutRights(): Promise<void> {
-    adminOpen.value = false
-    await connect()
+    if (!adminOpen.value) return
+    const target = adminTarget
+    nextCommand()
+    await launch('resume', target)
   }
 
   /** System works without rights: TUN goes off and the connection starts again with System. */
   async function useSystemInstead(): Promise<void> {
-    const before = nextCommand()
-    const generation = core.generation
+    const { current } = nextCommand()
     tunFailed.value = false
     await core.updateSettings({ tun: false, systemProxy: true })
-    if (before === command && generation === core.generation) await connect()
+    if (current()) await launch('resume')
   }
-
-  type Choice = { server: string } | { preset: string } | { tun: boolean }
-  let saving: ReturnType<typeof core.updateSettings> | undefined
 
   // Saving a choice can cancel a browser login and deliver idle before the save replies.
   // Keep the original request through that transition. The engine validates it against Stop.
   async function select(choice: Choice, startIfIdle = false): Promise<void> {
     const requestId = active() ? core.connection.requestId ?? 0 : switching
-    const generation = core.generation
-    const request = nextCommand()
-    const current = () => request === command && generation === core.generation
+    const { current, owns } = nextCommand()
     switching = requestId
     if ('server' in choice) picking.value = choice.server
     try {
-      if ('tun' in choice && choice.tun) {
-        if (needsConsent(requestId !== undefined)) return
-        if (core.info?.networkHelper && !(await manageHelper('check'))) return
-      }
       // Wait for a previous write even if the UI still displays the value just reselected.
       if (saving) await saving.catch(() => undefined)
       if (!current() || !core.settings) return
+      if ('tun' in choice && choice.tun && core.info?.networkHelper) {
+        const target = switchTarget(requestId, core.settings)
+        if (target) target.tun = true
+        const request = { start: !!target, target }
+        if (needsConsent(request) || !(await manageHelper('check'))) return
+        if (!current() || !canContinue(target) || needsConsent(request)) return
+      }
       let settings = core.settings
       const changed = 'server' in choice ? settings.server !== choice.server
         : 'preset' in choice ? settings.preset !== choice.preset : settings.tun !== choice.tun
@@ -332,18 +360,12 @@ export const useConnect = defineStore('connect', () => {
       if (!current()) return
       if ('tun' in choice && !choice.tun) tunFailed.value = false
       if (requestId === undefined) {
-        if (startIfIdle && core.connection.state === ConnectionIdle) await start()
+        if (startIfIdle && core.connection.state === ConnectionIdle) await launch('manual')
         return
       }
-      if (settings.tun && needsConsent(true)) return
-      if (settings.tun && rightsNeeded()) {
-        adminOpen.value = true
-        return
-      }
-      const { server, preset, tun } = settings
-      await requestStart({ requestId, server, preset, tun })
+      await launch('switch', switchTarget(requestId, settings))
     } finally {
-      if (request === command) {
+      if (owns()) {
         picking.value = ''
         switching = undefined
       }
@@ -382,6 +404,8 @@ export const useConnect = defineStore('connect', () => {
     start,
     autoStart,
     stop,
+    resetConnection,
+    resetting,
     chooseModes,
     elevateFromDialog,
     elevateAndConnect,

@@ -12,6 +12,7 @@ import {
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
+  MethodNetworkHelper,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
   ReasonLoginCancelled,
@@ -24,7 +25,6 @@ import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
 import { useConnect } from './useConnect'
-import { useResetConnection } from './useResetConnection'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -165,6 +165,27 @@ describe('desktop capabilities', () => {
     expect(core.status.elevated).toBe(false)
   })
 
+  it('asks again if the newly installed helper cannot keep the selected protection', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
+    const connect = useConnect()
+    await connect.setTun(true)
+    const call = vi.spyOn(core.core(), 'call')
+      .mockResolvedValueOnce({ ...core.info, networkHelper: 'ready', helperGuard: false })
+    try {
+      await connect.confirmTun()
+      expect(connect.pendingTun).not.toBeNull()
+      expect(core.settings).toMatchObject({ tun: false, killSwitch: KillSwitchConnected })
+      expect(call.mock.calls).toEqual([[MethodNetworkHelper, { action: 'install' }]])
+      call.mockResolvedValueOnce(core.info)
+      await connect.confirmTun()
+      expect(core.settings).toMatchObject({ tun: true, killSwitch: KillSwitchOff })
+      expect(connect.pendingTun).toBeNull()
+    } finally {
+      call.mockRestore()
+    }
+  })
+
   it('respects Stop while waiting for the network helper', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
@@ -297,22 +318,30 @@ describe('TLS spoofing', () => {
 describe('changing an active connection', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  async function selectTunOverProxy() {
+  async function runningProxy() {
     const core = await prepare({})
     const connect = useConnect()
     await connect.connect()
     await vi.waitFor(() => expect(core.running).toBe(true))
-    await connect.setTun(true)
-    expect(connect.adminOpen).toBe(true)
-    return { core, connect }
+    expect(core.connection.requestId).toBeGreaterThan(0)
+    const { server, preset } = core.settings!
+    return { core, connect, target: { requestId: core.connection.requestId, server, preset, tun: true } }
+  }
+
+  async function selectTunOverProxy() {
+    const proxy = await runningProxy()
+    await proxy.connect.setTun(true)
+    expect(proxy.connect.adminOpen).toBe(true)
+    return proxy
   }
 
   it('offers rights over the running proxy and passes other TUN failures to the caller', async () => {
-    const { core, connect } = await selectTunOverProxy()
+    const { core, connect, target } = await selectTunOverProxy()
     const proxy = core.connection
     const call = vi.spyOn(core.core(), 'call')
     try {
       await connect.tryWithoutRights()
+      expect(call.mock.calls).toEqual([[MethodConnectionStart, { target }]])
       expect(connect.adminOpen).toBe(false)
       expect(connect.tunFailed).toBe(true)
       expect(core.connection).toEqual(proxy)
@@ -321,6 +350,56 @@ describe('changing an active connection', () => {
       call.mockRejectedValueOnce(taken)
       await expect(connect.connect()).rejects.toBe(taken)
       expect(connect.tunFailed).toBe(false)
+    } finally {
+      call.mockRestore()
+      await connect.stop()
+    }
+  })
+
+  it.each([
+    { action: 'Stop', reply: 'tryWithoutRights' },
+    { action: 'Stop', reply: 'elevateFromDialog' },
+    { action: 'core replacement', reply: 'tryWithoutRights' },
+    { action: 'core replacement', reply: 'elevateFromDialog' },
+  ] as const)('closes the TUN prompt on $action and ignores a late $reply', async ({ action, reply }) => {
+    const { core, connect } = await selectTunOverProxy()
+    if (action === 'Stop') await connect.stop()
+    else await core.restartCore(false)
+    const call = vi.spyOn(core.core(), 'call')
+    const elevate = vi.spyOn(core.core(), 'elevate')
+    try {
+      expect(connect.adminOpen).toBe(false)
+      await connect[reply]()
+      expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(0)
+      expect(elevate).not.toHaveBeenCalled()
+      expect(connect.adminOpen).toBe(false)
+    } finally {
+      call.mockRestore()
+      elevate.mockRestore()
+    }
+  })
+
+  it('keeps the original proxy request when installing the TUN helper', async () => {
+    const { core, connect, target } = await runningProxy()
+    core.info = { ...core.info!, canElevate: false, tunRequiresElevation: false, networkHelper: 'missing', helperGuard: true }
+    const ready = { ...core.info, networkHelper: 'ready' }
+    const client = core.core()
+    const invoke = client.call.bind(client)
+    const call = vi.spyOn(client, 'call')
+      .mockResolvedValueOnce(ready)
+      .mockImplementationOnce(invoke)
+      .mockResolvedValueOnce(core.connection)
+    try {
+      await connect.setTun(true)
+      expect(connect.pendingTun).not.toBeNull()
+      expect(call).not.toHaveBeenCalled()
+      await connect.confirmTun()
+      expect(core.settings?.tun).toBe(true)
+      expect(call.mock.calls).toEqual([
+        [MethodNetworkHelper, { action: 'install' }],
+        [MethodSettingsSet, { tun: true }],
+        [MethodConnectionStart, { target }],
+      ])
     } finally {
       call.mockRestore()
       await connect.stop()
@@ -376,6 +455,36 @@ describe('changing an active connection', () => {
       }
     } finally {
       save.mockRestore()
+      await connect.stop()
+    }
+  })
+
+  it.each([false, true])('waits for the selected server before Start, stopped=%s', async (stop) => {
+    const core = await prepare({})
+    const connect = useConnect()
+    const other = core.servers.find((s) => s.id !== core.settings!.server)!
+    const update = core.updateSettings
+    const save = vi.spyOn(core, 'updateSettings').mockImplementationOnce(async (patch) => {
+      await nextTick()
+      return update(patch)
+    })
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      const selecting = connect.chooseServer(other.id)
+      const starting = connect.start()
+      if (stop) await connect.stop()
+      await Promise.all([selecting, starting])
+      expect(core.settings?.server).toBe(other.id)
+      const methods = call.mock.calls.map(([method]) => method)
+      if (stop) {
+        expect(methods).not.toContain(MethodConnectionStart)
+      } else {
+        expect(methods.indexOf(MethodConnectionStart)).toBeGreaterThan(methods.indexOf(MethodSettingsSet))
+        await vi.waitFor(() => expect(core.connection.serverId).toBe(other.id))
+      }
+    } finally {
+      save.mockRestore()
+      call.mockRestore()
       await connect.stop()
     }
   })
@@ -487,16 +596,37 @@ describe('restoring the last session', () => {
     await settle()
     expect(core.running).toBe(true)
     const restart = vi.spyOn(core, 'restartCore')
-    const { reset, resetting } = useResetConnection()
     try {
-      await Promise.all([reset(), reset()])
+      await Promise.all([connect.resetConnection(), useConnect().resetConnection()])
       await settle()
       expect(restart).toHaveBeenCalledOnce()
-      expect(resetting.value).toBe(false)
+      expect(connect.resetting).toBe(false)
       expect(connect.modesOpen).toBe(false)
       expect(core.running).toBe(true)
     } finally {
       restart.mockRestore()
+    }
+  })
+
+  it('respects Stop while a reset is replacing the core', async () => {
+    const core = await prepare({})
+    const connect = useConnect()
+    await connect.connect()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    const restart = core.restartCore
+    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async (elevated) => {
+      await restart(elevated)
+      await connect.stop()
+    })
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      await connect.resetConnection()
+      expect(call).toHaveBeenCalledWith(MethodConnectionStop)
+      expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(0)
+      expect(connect.resetting).toBe(false)
+    } finally {
+      call.mockRestore()
+      replacing.mockRestore()
     }
   })
 

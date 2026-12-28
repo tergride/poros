@@ -52,6 +52,27 @@ describe('restart prompt', () => {
     expect(restart.needed).toBe(false)
   })
 
+  it.each(['Cancel', 'Stop', 'a new request in the same tick'])('ignores a late Apply after %s', async (action) => {
+    const core = useCoreStore()
+    const restart = useRestartNeeded()
+    const connect = vi.spyOn(useConnect(), 'connect').mockResolvedValue()
+    const idle = core.connection
+    const pending = { ...idle, state: ConnectionRunning, restartRequired: true }
+    core.connection = pending
+    restart.dialogOpen = true
+
+    if (action === 'Cancel') {
+      restart.dialogOpen = false
+    } else {
+      core.connection = { ...idle, state: ConnectionStopping }
+      if (action !== 'Stop') core.connection = pending
+    }
+    expect(restart.dialogOpen).toBe(false)
+    expect(restart.needed).toBe(action !== 'Stop')
+    await restart.apply()
+    expect(connect).not.toHaveBeenCalled()
+  })
+
   it('tracks the preset through startup and closes the dialog when the connection stops', () => {
     const core = useCoreStore()
     const restart = useRestartNeeded()

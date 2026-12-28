@@ -21,6 +21,7 @@ export const useRestartNeeded = defineStore('restartNeeded', () => {
   )
 
   async function apply(): Promise<void> {
+    if (!dialogOpen.value || !needed.value || !core.running) return
     dialogOpen.value = false
     await connect.connect()
   }
