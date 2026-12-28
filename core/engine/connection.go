@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math/rand/v2"
 	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,27 +14,18 @@ import (
 
 	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing/common/control"
-	"github.com/xtls/xray-core/core"
 
 	"PorosCore/config"
 	"PorosCore/internal/boxbox"
 	"PorosCore/internal/jsonrpc"
-	"PorosCore/internal/marker"
 	"PorosCore/profile"
 
 	// Xray's protocols and transports register themselves.
 	_ "PorosCore/internal/distro/all"
 )
 
-// DefaultMixedPort is the port of the local proxy.
-const DefaultMixedPort = 2090
-
-const (
-	// stopTimeout bounds the close of a connection; a TUN that does not let go in this time needs the core to exit.
-	stopTimeout = 10 * time.Second
-	// resolveTimeout bounds the lookup of the addresses Xray dials.
-	resolveTimeout = 10 * time.Second
-)
+// resolveTimeout bounds the lookup of addresses Xray dials.
+const resolveTimeout = 10 * time.Second
 
 // singBoxLogLevel keeps the log to warnings and errors; the debug log adds every connection.
 func singBoxLogLevel(debug bool) string {
@@ -70,81 +59,6 @@ type connection struct {
 	onXray atomic.Bool
 	// history counts the traffic of the connection for the history while it is kept.
 	history atomic.Pointer[historyTracker]
-}
-
-type runningConnection struct {
-	network interface {
-		Close() error
-		Lost() <-chan struct{}
-	}
-	box    *boxbox.Box
-	cancel context.CancelFunc
-	xray   *core.Instance
-	// iface is the interface Xray's sockets are bound to.
-	iface string
-	tun   bool
-	// A recovery file may already exist after a partial or unconfirmed proxy change.
-	systemProxy bool
-	// refusing is the refusal of the kill switch, which has no server.
-	refusing      bool
-	cancelReports context.CancelFunc
-	reports       sync.WaitGroup
-	// marks tell another Poros on the computer that the port of the local proxy, and the TUN, are taken.
-	marks marks
-	// port is that of the local proxy, systemPort that of the system proxy while the local one asks for a
-	// password, else 0.
-	port, systemPort uint16
-}
-
-// systemProxyPort is the port the system proxy of Windows points at.
-func (r *runningConnection) systemProxyPort() uint16 {
-	if r.systemPort != 0 {
-		return r.systemPort
-	}
-	return r.port
-}
-
-type marks []*marker.Marker
-
-func (m marks) release() {
-	for _, held := range m {
-		held.Release()
-	}
-}
-
-// holdMarks takes the markers of what a sing-box holds for the whole computer: the port of the local proxy and the TUN.
-func holdMarks(port uint16, tun bool) (marks, error) {
-	held, err := marker.Hold(marker.Port(port))
-	if errors.Is(err, marker.ErrTaken) {
-		return nil, failure(ReasonPortPoros, "port %d is taken by another Poros on this computer", port)
-	}
-	if err != nil {
-		return nil, err
-	}
-	m := marks{held}
-	if tun {
-		if held, err = marker.Hold(marker.Tun); err != nil {
-			m.release()
-			if errors.Is(err, marker.ErrTaken) {
-				return nil, tunTaken()
-			}
-			return nil, err
-		}
-		m = append(m, held)
-	}
-	return m, nil
-}
-
-func tunTaken() error {
-	return failure(ReasonTunTaken, "another Poros on this computer, as of another Windows user, has its TUN on")
-}
-
-// portBusy tells another Poros from another program on the port of the local proxy.
-func portBusy(port uint16) error {
-	if marker.Taken(marker.Port(port)) {
-		return failure(ReasonPortPoros, "port %d is taken by another Poros on this computer", port)
-	}
-	return failure(ReasonPortBusy, "port %d is taken by another program", port)
 }
 
 // connError is a failed start: a reason for the interface and the details.
@@ -242,139 +156,6 @@ func (e *Engine) StopConnection() (ConnectionState, error) {
 	return state, nil
 }
 
-func (e *Engine) runStart(ctx context.Context, serial uint64) {
-	e.conn.lifecycle.Lock()
-	defer e.conn.lifecycle.Unlock()
-	if !e.isLatest(serial) {
-		return
-	}
-	// The kill switch keeps the system proxy through a reconnect: in between, programs are refused, not let out.
-	held := e.KillSwitchState().On
-	var stopErr error
-	if e.conn.running != nil || e.sysProxy.Active() {
-		settings, _ := e.Settings()
-		stopErr = e.stopRunning(settings.KillSwitch == KillSwitchConnected)
-	}
-	began := time.Now()
-	state, err := e.startRunning(ctx)
-	took := time.Since(began).Round(time.Millisecond)
-	if err == nil {
-		if stopErr != nil {
-			state.Error, state.ErrorText = ReasonStopTimeout, stopErr.Error()
-		}
-		if err = e.publishStart(ctx, serial, state); err == nil {
-			log.Printf("connection: running in %s", took)
-			return
-		}
-		_ = e.stopRunning(true)
-	}
-	if ctx.Err() != nil {
-		log.Printf("connection: the start was cancelled after %s", took)
-	} else {
-		log.Printf("connection: the start failed after %s: %v", took, err)
-	}
-	state = ConnectionState{State: ConnectionIdle, Error: ReasonStartFailed, ErrorText: err.Error()}
-	var failed connError
-	if errors.As(err, &failed) {
-		state.Error = failed.reason
-	}
-	if e.helperGuard() && state.Error == ReasonKillSwitchFailed && ctx.Err() == nil {
-		// A refused prompt must stay visible and must not trigger another one.
-		_ = e.releaseKillSwitch()
-		e.failKillSwitch(state.Error, err)
-	} else {
-		e.afterFailedStart(held, ctx.Err() != nil)
-	}
-	_ = e.publishStart(ctx, serial, state)
-}
-
-// The selection can change while the OS applies the proxy. Recheck under the same lock as publication.
-func (e *Engine) publishStart(ctx context.Context, serial uint64, state ConnectionState) error {
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	if serial != e.conn.serial {
-		return context.Canceled
-	}
-	if state.State == ConnectionRunning {
-		if err := e.conn.checkIntent(ctx); err != nil {
-			return err
-		}
-	}
-	e.setState(state)
-	go e.requestNetworkCheck()
-	return nil
-}
-
-func (e *Engine) runStop(serial uint64, changesNetwork bool) {
-	e.conn.lifecycle.Lock()
-	defer e.conn.lifecycle.Unlock()
-	if !e.isLatest(serial) {
-		return
-	}
-	state := ConnectionState{State: ConnectionIdle}
-	settings, _ := e.Settings()
-	err := e.releaseKillSwitch()
-	e.syncStandby(settings)
-	if err != nil {
-		state.Error, state.ErrorText = ReasonStopTimeout, err.Error()
-		if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
-			state.Error = ReasonKillSwitchReleaseFailed
-		}
-		log.Printf("connection: stop: %v", err)
-	}
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	if serial == e.conn.serial {
-		e.setState(state)
-		if changesNetwork {
-			go e.requestNetworkCheck()
-		}
-	}
-}
-
-func (e *Engine) isLatest(serial uint64) bool {
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	return serial == e.conn.serial
-}
-
-// startRunning brings a connection up; the caller holds the lifecycle and nothing runs. Cancelling ctx stops it at
-// the next step: sing-box opening the TUN cannot be interrupted, so what it opened is closed again.
-func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
-	plan, err := e.prepareConnection(ctx)
-	if err != nil {
-		return ConnectionState{}, err
-	}
-	settings := plan.settings
-	gateways := config.F5Gateways(plan.route.server, plan.route.links, plan.endpoints)
-	logins, err := e.prepareLogins(ctx, settings, gateways)
-	if err != nil {
-		return ConnectionState{}, err
-	}
-	if err = e.checkStartIntent(ctx); err != nil {
-		return ConnectionState{}, err
-	}
-	port, systemPort, err := e.prepareNetwork(ctx, plan)
-	if err != nil {
-		return ConnectionState{}, err
-	}
-	built, err := e.buildConnection(ctx, plan, port, systemPort, logins)
-	if err != nil {
-		return ConnectionState{}, err
-	}
-	if err = e.checkStartIntent(ctx); err != nil {
-		return ConnectionState{}, err
-	}
-	if plan.pfGuarded() {
-		clearPending, err := e.permitServers(built.input)
-		if err != nil {
-			return ConnectionState{}, err
-		}
-		defer clearPending()
-	}
-	return e.launchConnection(ctx, plan, built, logins)
-}
-
 // syncProxyOf points the system proxy at Poros when the settings ask for it and gives it back otherwise. Apply may
 // set some connections before failing on others, and Clear still sees them. The caller holds the lifecycle.
 func (e *Engine) syncProxyOf(settings Settings) error {
@@ -399,64 +180,6 @@ func (e *Engine) syncProxyOf(settings Settings) error {
 
 func (r *runningConnection) protects(settings Settings) bool {
 	return settings.KillSwitch == KillSwitchConnected && (r.tun || !settings.SystemProxy || r.systemProxy)
-}
-
-// stopRunning brings the connection or the refusal down, the system proxy first: nothing may lead to a closed
-// port, unless keepProxy asks for it, as the kill switch does while the next one comes. The caller holds the
-// lifecycle.
-func (e *Engine) stopRunning(keepProxy bool) error {
-	var errs []error
-	if !keepProxy {
-		errs = append(errs, e.sysProxy.Clear())
-	}
-	running := e.conn.running
-	if running == nil {
-		return errors.Join(errs...)
-	}
-	e.replaceRunning(nil)
-	e.conn.box.Store(nil)
-	e.conn.tracker.Store(nil)
-	running.stopTraffic()
-	e.recordHistory(e.conn.history.Swap(nil))
-	done := make(chan struct{})
-	go func() {
-		running.cancel()
-		running.box.Close()
-		if running.xray != nil {
-			running.xray.Close()
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(stopTimeout):
-		errs = append(errs, errors.New("the connection did not close in time"))
-	}
-	if running.network != nil {
-		errs = append(errs, running.network.Close())
-	}
-	// Even a box that has not closed lets go: the next start of this core must not take its own marks for another
-	// Poros's, and a TUN still there is waited for as an earlier one.
-	running.marks.release()
-	return errors.Join(errs...)
-}
-
-func (e *Engine) watchNetwork(r *runningConnection) {
-	<-r.network.Lost()
-	e.conn.lifecycle.Lock()
-	defer e.conn.lifecycle.Unlock()
-	if e.conn.running != r {
-		return
-	}
-	_ = e.stopRunning(false)
-	if e.helperGuard() {
-		e.setGuarding(false, false)
-	}
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	if e.conn.state.State == ConnectionRunning {
-		e.setState(ConnectionState{State: ConnectionIdle, Error: ReasonTunUnavailable, ErrorText: "network helper stopped"})
-	}
 }
 
 // syncSystemProxy sets or clears the system proxy of a running connection or refusal after the setting changed.
@@ -591,24 +314,6 @@ func (e *Engine) takeResumeServer() error {
 	})
 }
 
-func (e *Engine) closeConnection() error {
-	state := e.ConnectionState()
-	e.conn.lifecycle.Lock()
-	defer e.conn.lifecycle.Unlock()
-	handover := e.ks.handover.Load()
-	var err error
-	if !handover && e.conn.running != nil && !e.conn.running.refusing && state.State == ConnectionRunning && state.ServerID != "" {
-		err = e.db.Update(func(tx *profileTx) error {
-			settings, err := readSettings(tx)
-			if err != nil || !settings.AutoConnect || settings.Server != state.ServerID {
-				return err
-			}
-			return tx.put(bucketMeta, keyResumeServer, []byte(state.ServerID))
-		})
-	}
-	return errors.Join(err, e.stopRunning(handover))
-}
-
 func (e *Engine) serverProfile(id string) (p profile.Profile, found bool, err error) {
 	err = e.db.View(func(tx *profileTx) error {
 		place, err := findServer(tx, id)
@@ -618,42 +323,6 @@ func (e *Engine) serverProfile(id string) (p profile.Profile, found bool, err er
 		return err
 	})
 	return p, found, err
-}
-
-func portFree(address string) bool {
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		return false
-	}
-	listener.Close()
-	return true
-}
-
-// The ports of the bridge to Xray: below the ranges outgoing connections take their ports from (49152 and up on
-// Windows, 32768 and up on Linux), so that another core's connection cannot take the port between this check and
-// Xray's start. They are handed out in turn, from a random place: a test of many servers takes hundreds at once.
-const (
-	bridgePortLow  = 20000
-	bridgePortHigh = 32000
-)
-
-var nextBridgePort = func() *atomic.Uint32 {
-	var next atomic.Uint32
-	next.Store(rand.Uint32N(bridgePortHigh - bridgePortLow))
-	return &next
-}()
-
-func newBridge() (config.Bridge, error) {
-	for range 50 {
-		port := bridgePortLow + int(nextBridgePort.Add(1)%(bridgePortHigh-bridgePortLow))
-		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err != nil {
-			continue
-		}
-		listener.Close()
-		return config.Bridge{Port: uint16(port), Username: newID(), Password: newID() + newID()}, nil
-	}
-	return config.Bridge{}, errors.New("no free port for the bridge to Xray")
 }
 
 // resolveHosts looks up transport addresses before the tunnel starts, preferring IPv4.

@@ -277,10 +277,27 @@ func testConnectionThroughXray(t *testing.T, mux bool) {
 	if body, err := fetchThrough(e, page); err != nil || body != "through the server" {
 		t.Fatalf("second request through Poros: %q, %v", body, err)
 	}
-	e.StopConnection()
-	if state := waitState(t, states); state.State != ConnectionIdle {
+	checkRuntime := func(active bool) {
+		t.Helper()
+		e.conn.lifecycle.Lock()
+		running := e.conn.running != nil
+		hasXray := running && e.conn.running.xray != nil
+		onXray := e.conn.onXray.Load()
+		box, tracker, history := e.conn.box.Load() != nil, e.conn.tracker.Load() != nil, e.conn.history.Load() != nil
+		e.conn.lifecycle.Unlock()
+		if running != active || hasXray != active || onXray != active || box != active || tracker != active || history != active {
+			t.Fatalf("expected active=%t, got running=%t xray=%t onXray=%t box=%t tracker=%t history=%t",
+				active, running, hasXray, onXray, box, tracker, history)
+		}
+	}
+	checkRuntime(true)
+	if _, err := e.StopConnection(); err != nil {
+		t.Fatal(err)
+	}
+	if state := waitState(t, states); state.State != ConnectionIdle || state.Error != "" {
 		t.Fatalf("stop: %+v", state)
 	}
+	checkRuntime(false)
 }
 
 // Stop during a start that hangs, here on the lookup of the server, ends it at once instead of after the timeout.

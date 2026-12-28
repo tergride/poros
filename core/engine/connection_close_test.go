@@ -1,0 +1,143 @@
+package engine
+
+import (
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"PorosCore/internal/boxmain"
+)
+
+type failingCloseNetwork struct {
+	err  error
+	lost <-chan struct{}
+}
+
+func (n failingCloseNetwork) Close() error          { return n.err }
+func (n failingCloseNetwork) Lost() <-chan struct{} { return n.lost }
+
+func TestRunningConnectionCloseTimeout(t *testing.T) {
+	port := freePort(t)
+	held, err := holdMarks(port, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.release()
+	box, cancel, err := boxmain.Create([]byte(`{"outbounds":[{"type":"direct","tag":"direct"}]}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	networkErr := errors.New("test network close failed")
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		// Release only after checking the marker. synctest waits for the close goroutine to finish.
+		defer close(release)
+		r := &runningConnection{
+			box:     box,
+			marks:   held,
+			network: failingCloseNetwork{err: networkErr},
+			cancel: func() {
+				<-release
+				cancel()
+			},
+		}
+		result := make(chan error, 1)
+		start := time.Now()
+		go func() { result <- r.close(time.Second) }()
+		select {
+		case err := <-result:
+			if elapsed := time.Since(start); elapsed != time.Second {
+				t.Errorf("close took %v, want one second", elapsed)
+			}
+			if !errors.Is(err, networkErr) || !strings.Contains(err.Error(), "the connection did not close in time") {
+				t.Errorf("expected both timeout and network close errors, got %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("close waited for the blocked cancellation past its timeout")
+		}
+		again, err := holdMarks(port, false)
+		if err != nil {
+			t.Fatalf("the blocked connection kept the port marker: %v", err)
+		}
+		again.release()
+	})
+	if box.Context().Err() == nil {
+		cancel()
+		box.Close()
+		t.Fatal("the blocked cancellation did not finish")
+	}
+}
+
+func TestStopBeforeRunningPublication(t *testing.T) {
+	guarded := make(chan struct{})
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	e, states := openConnectionTestWith(t, func(method string, data any) {
+		if method == EventKillSwitchChanged && data.(KillSwitchState).On {
+			// The engines are live when protection is announced, before Running.
+			close(guarded)
+			<-release
+		}
+	})
+	defer resume()
+	useServer(t, e, "trojan://secret@127.0.0.1:1?security=none#local")
+	setMode(t, e, KillSwitchConnected)
+	start, err := e.StartConnection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-guarded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection did not reach the guard")
+	}
+	if e.conn.box.Load() == nil || e.ConnectionState().State != ConnectionStarting {
+		t.Fatal("expected a pending start with live engines")
+	}
+	stopping, err := e.StopConnection()
+	resume()
+	if err != nil || stopping.State != ConnectionStopping || stopping.RequestID <= start.RequestID {
+		t.Fatalf("stop: %+v, %v", stopping, err)
+	}
+	if s := waitState(t, states); s.State != ConnectionIdle || s.Error != "" || s.RequestID != stopping.RequestID {
+		t.Fatalf("the old start outlived Stop: %+v", s)
+	}
+	if e.conn.box.Load() != nil || e.KillSwitchState().On {
+		t.Fatal("Stop left a runtime or protection behind")
+	}
+}
+
+func TestNetworkLossBelongsToOneConnection(t *testing.T) {
+	k := openKillSwitchTest(t, nil, tempDir(t), KillSwitchOff)
+	start := func() ConnectionState {
+		t.Helper()
+		if _, err := k.StartConnection(); err != nil {
+			t.Fatal(err)
+		}
+		s := waitState(t, k.states)
+		if s.State != ConnectionRunning || s.Error != "" {
+			t.Fatalf("start: %+v", s)
+		}
+		return s
+	}
+	first := start()
+	lost := make(chan struct{})
+	close(lost)
+	k.conn.lifecycle.Lock()
+	r := k.conn.running
+	r.network = failingCloseNetwork{err: errors.New("test close failed"), lost: lost}
+	k.conn.lifecycle.Unlock()
+	k.watchNetwork(r)
+	if s := waitState(t, k.states); s.State != ConnectionIdle || s.RequestID != first.RequestID ||
+		s.Error != ReasonTunUnavailable || !strings.Contains(s.ErrorText, "test close failed") {
+		t.Fatalf("network loss: %+v", s)
+	}
+	next := start()
+	k.watchNetwork(r)
+	if s := k.ConnectionState(); s.State != ConnectionRunning || s.RequestID != next.RequestID || len(k.states) != 0 {
+		t.Fatalf("an old network notification affected the new connection: %+v", s)
+	}
+}

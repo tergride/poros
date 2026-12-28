@@ -1,0 +1,208 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"log"
+	"time"
+
+	"PorosCore/config"
+)
+
+type proxyOnStop uint8
+
+const (
+	restoreSystemProxy proxyOnStop = iota
+	keepSystemProxy
+)
+
+func (e *Engine) runStart(ctx context.Context, serial uint64) {
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	if !e.isLatest(serial) {
+		return
+	}
+	held := e.KillSwitchState().On
+	var stopErr error
+	if e.conn.running != nil || e.sysProxy.Active() {
+		settings, _ := e.Settings()
+		proxy := restoreSystemProxy
+		if settings.KillSwitch == KillSwitchConnected {
+			proxy = keepSystemProxy
+		}
+		stopErr = e.stopRunning(proxy)
+	}
+
+	began := time.Now()
+	state, err := e.startRunning(ctx)
+	took := time.Since(began).Round(time.Millisecond)
+	if err == nil {
+		if stopErr != nil {
+			state.Error, state.ErrorText = ReasonStopTimeout, stopErr.Error()
+		}
+		if err = e.publishStart(ctx, serial, state); err == nil {
+			log.Printf("connection: running in %s", took)
+			return
+		}
+	}
+	state = e.failedStart(ctx, held, errors.Join(err, stopErr))
+	if ctx.Err() != nil {
+		log.Printf("connection: the start was cancelled after %s", took)
+	} else {
+		log.Printf("connection: the start failed after %s: %s", took, state.ErrorText)
+	}
+	_ = e.publishStart(ctx, serial, state)
+}
+
+// Before adoption startEngines owns partial resources. Afterwards every
+// failure, including a superseded publication, rolls back here under lifecycle.
+func (e *Engine) failedStart(ctx context.Context, held bool, err error) ConnectionState {
+	state := ConnectionState{State: ConnectionIdle, Error: ReasonStartFailed}
+	var failed connError
+	if errors.As(err, &failed) {
+		state.Error = failed.reason
+	}
+	if e.conn.running != nil {
+		proxy := keepSystemProxy
+		if state.Error == ReasonSystemProxyFailed {
+			proxy = restoreSystemProxy
+		}
+		err = errors.Join(err, e.stopRunning(proxy))
+	}
+	state.ErrorText = err.Error()
+	if e.helperGuard() && state.Error == ReasonKillSwitchFailed && ctx.Err() == nil {
+		// A refused prompt must stay visible and must not trigger another one.
+		_ = e.releaseKillSwitch()
+		e.failKillSwitch(state.Error, err)
+	} else {
+		e.afterFailedStart(held, ctx.Err() != nil)
+	}
+	return state
+}
+
+// The selection can change while the OS applies the proxy. Recheck under the same lock as publication.
+func (e *Engine) publishStart(ctx context.Context, serial uint64, state ConnectionState) error {
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if serial != e.conn.serial {
+		return context.Canceled
+	}
+	if state.State == ConnectionRunning {
+		if err := e.conn.checkIntent(ctx); err != nil {
+			return err
+		}
+	}
+	e.setState(state)
+	go e.requestNetworkCheck()
+	return nil
+}
+
+func (e *Engine) runStop(serial uint64, changesNetwork bool) {
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	if !e.isLatest(serial) {
+		return
+	}
+	state := ConnectionState{State: ConnectionIdle}
+	settings, _ := e.Settings()
+	err := e.releaseKillSwitch()
+	e.syncStandby(settings)
+	if err != nil {
+		state.Error, state.ErrorText = ReasonStopTimeout, err.Error()
+		if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
+			state.Error = ReasonKillSwitchReleaseFailed
+		}
+		log.Printf("connection: stop: %v", err)
+	}
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if serial == e.conn.serial {
+		e.setState(state)
+		if changesNetwork {
+			go e.requestNetworkCheck()
+		}
+	}
+}
+
+func (e *Engine) isLatest(serial uint64) bool {
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	return serial == e.conn.serial
+}
+
+// startRunning brings a connection up; the caller holds the lifecycle and nothing runs. Cancelling ctx stops it at
+// the next step: sing-box opening the TUN cannot be interrupted, so what it opened is closed again.
+func (e *Engine) startRunning(ctx context.Context) (ConnectionState, error) {
+	plan, err := e.prepareConnection(ctx)
+	if err != nil {
+		return ConnectionState{}, err
+	}
+	settings := plan.settings
+	gateways := config.F5Gateways(plan.route.server, plan.route.links, plan.endpoints)
+	logins, err := e.prepareLogins(ctx, settings, gateways)
+	if err != nil {
+		return ConnectionState{}, err
+	}
+	if err = e.checkStartIntent(ctx); err != nil {
+		return ConnectionState{}, err
+	}
+	port, systemPort, err := e.prepareNetwork(ctx, plan)
+	if err != nil {
+		return ConnectionState{}, err
+	}
+	built, err := e.buildConnection(ctx, plan, port, systemPort, logins)
+	if err != nil {
+		return ConnectionState{}, err
+	}
+	if err = e.checkStartIntent(ctx); err != nil {
+		return ConnectionState{}, err
+	}
+	if plan.pfGuarded() {
+		clearPending, err := e.permitServers(built.input)
+		if err != nil {
+			return ConnectionState{}, err
+		}
+		defer clearPending()
+	}
+	return e.launchConnection(ctx, plan, built, logins)
+}
+
+func (e *Engine) watchNetwork(r *runningConnection) {
+	<-r.network.Lost()
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	if e.conn.running != r {
+		return
+	}
+	err := e.stopRunning(restoreSystemProxy)
+	if e.helperGuard() {
+		e.setGuarding(false, false)
+	}
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if e.conn.state.State == ConnectionRunning {
+		e.setState(ConnectionState{State: ConnectionIdle, Error: ReasonTunUnavailable, ErrorText: errors.Join(errors.New("network helper stopped"), err).Error()})
+	}
+}
+
+func (e *Engine) closeConnection() error {
+	state := e.ConnectionState()
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	handover := e.ks.handover.Load()
+	var err error
+	if !handover && e.conn.running != nil && !e.conn.running.refusing && state.State == ConnectionRunning && state.ServerID != "" {
+		err = e.db.Update(func(tx *profileTx) error {
+			settings, err := readSettings(tx)
+			if err != nil || !settings.AutoConnect || settings.Server != state.ServerID {
+				return err
+			}
+			return tx.put(bucketMeta, keyResumeServer, []byte(state.ServerID))
+		})
+	}
+	proxy := restoreSystemProxy
+	if handover {
+		proxy = keepSystemProxy
+	}
+	return errors.Join(err, e.stopRunning(proxy))
+}

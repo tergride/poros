@@ -5,8 +5,11 @@ import (
 	"errors"
 	"log"
 	"runtime"
+	"sync"
+	"time"
 
 	"github.com/sagernet/sing-box/common/trafficcontrol"
+	"github.com/xtls/xray-core/core"
 
 	"PorosCore/config"
 	"PorosCore/internal/boxbox"
@@ -15,6 +18,41 @@ import (
 	"PorosCore/internal/xray"
 	"PorosCore/profile"
 )
+
+// stopTimeout bounds the close of the engines. A stalled TUN may require a core restart.
+const stopTimeout = 10 * time.Second
+
+type runningConnection struct {
+	network interface {
+		Close() error
+		Lost() <-chan struct{}
+	}
+	box    *boxbox.Box
+	cancel context.CancelFunc
+	xray   *core.Instance
+	// iface is the interface Xray's sockets are bound to.
+	iface string
+	tun   bool
+	// A recovery file may already exist after a partial or unconfirmed proxy change.
+	systemProxy bool
+	// refusing is the refusal of the kill switch, which has no server.
+	refusing      bool
+	cancelReports context.CancelFunc
+	reports       sync.WaitGroup
+	// marks tell another Poros on the computer that the port of the local proxy, and the TUN, are taken.
+	marks marks
+	// port is that of the local proxy, systemPort that of the system proxy while the local one asks for a
+	// password, else 0.
+	port, systemPort uint16
+}
+
+// systemProxyPort is the port the system proxy of Windows points at.
+func (r *runningConnection) systemProxyPort() uint16 {
+	if r.systemPort != 0 {
+		return r.systemPort
+	}
+	return r.port
+}
 
 func (e *Engine) launchConnection(ctx context.Context, plan *connectionPlan, built *connectionConfig, logins f5Logins) (ConnectionState, error) {
 	settings := plan.settings
@@ -32,19 +70,16 @@ func (e *Engine) launchConnection(ctx context.Context, plan *connectionPlan, bui
 	// Once sing-box has started, even a canceled start goes through stopRunning.
 	trafficCtx := e.publishConnection(running, guarded, trackers)
 	if err := running.awaitReady(ctx, plan.endpoints, e.handleF5(logins, settings.Tun)); err != nil {
-		_ = e.stopRunning(true)
 		return ConnectionState{}, err
 	}
 	if err := e.checkStartIntent(ctx); err != nil {
-		_ = e.stopRunning(true)
 		return ConnectionState{}, err
 	}
 	state := ConnectionState{State: ConnectionRunning, ServerID: settings.Server, Tun: settings.Tun, Servers: plan.route.ids,
 		Endpoints: plan.preset.Endpoints, Preset: settings.Preset}
 	if err := e.syncProxyOf(settings); err != nil {
 		if settings.SystemProxy && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
-			stopErr := e.stopRunning(false)
-			return ConnectionState{}, failure(ReasonSystemProxyFailed, "%v", errors.Join(err, stopErr))
+			return ConnectionState{}, failure(ReasonSystemProxyFailed, "%v", err)
 		}
 		state.Error, state.ErrorText = ReasonSystemProxyFailed, err.Error()
 		log.Printf("connection: system proxy: %v", err)
@@ -90,7 +125,7 @@ func (r *runningConnection) startEngines(ctx context.Context, built *connectionC
 	} else {
 		r.box, r.cancel, err = boxmain.Create(built.singBox, trackTraffic)
 	}
-	if err != nil && r.tun && windowsTun && tunFailed(err) && ctx.Err() == nil {
+	if err != nil && r.tun && windowsTun && !r.refusing && tunFailed(err) && ctx.Err() == nil {
 		// Wintun removes the stalled adapter on failure. A second try makes a new one.
 		log.Printf("connection: the TUN did not open, trying once more: %v", err)
 		if waitTunGone(ctx, tunGoneTimeout) && ctx.Err() == nil {
@@ -133,7 +168,8 @@ func (t *connectionTrackers) attach(settings Settings) func(*boxbox.Box) {
 	}
 }
 
-func (e *Engine) publishConnection(r *runningConnection, guarded bool, trackers connectionTrackers) context.Context {
+// Both a real connection and a kill switch refusal own a runtime.
+func (e *Engine) adoptRunning(r *runningConnection) {
 	e.replaceRunning(r)
 	if r.network != nil {
 		go e.watchNetwork(r)
@@ -141,6 +177,10 @@ func (e *Engine) publishConnection(r *runningConnection, guarded bool, trackers 
 	if r.tun {
 		e.noteTun()
 	}
+}
+
+func (e *Engine) publishConnection(r *runningConnection, guarded bool, trackers connectionTrackers) context.Context {
+	e.adoptRunning(r)
 	e.conn.box.Store(r.box)
 	e.conn.tracker.Store(trackers.tracker)
 	e.conn.history.Store(trackers.history)
@@ -169,6 +209,51 @@ func (r *runningConnection) stopTraffic() {
 		r.cancelReports()
 	}
 	r.reports.Wait()
+}
+
+// The caller holds lifecycle. Once the proxy has been restored or deliberately
+// handed over, no new work should reach the connection through the engine.
+func (e *Engine) stopRunning(proxy proxyOnStop) error {
+	var err error
+	if proxy == restoreSystemProxy {
+		err = e.sysProxy.Clear()
+	}
+	r := e.conn.running
+	if r == nil {
+		return err
+	}
+	e.replaceRunning(nil)
+	e.conn.box.Store(nil)
+	e.conn.tracker.Store(nil)
+	e.conn.onXray.Store(false)
+	r.stopTraffic()
+	e.recordHistory(e.conn.history.Swap(nil))
+	return errors.Join(err, r.close(stopTimeout))
+}
+
+func (r *runningConnection) close(timeout time.Duration) error {
+	done := make(chan error, 1)
+	go func() {
+		r.cancel()
+		err := r.box.Close()
+		if r.xray != nil {
+			err = errors.Join(err, r.xray.Close())
+		}
+		done <- err
+	}()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(timeout):
+		err = errors.New("the connection did not close in time")
+	}
+	if r.network != nil {
+		err = errors.Join(err, r.network.Close())
+	}
+	// A later start must not mistake our own marks for another Poros instance.
+	// A TUN still present after the timeout is handled by prepareTun.
+	r.marks.release()
+	return err
 }
 
 // OpenVPN and OpenConnect refuse connections until their handshake is done.

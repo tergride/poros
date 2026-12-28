@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"PorosCore/config"
-	"PorosCore/internal/boxmain"
 	"PorosCore/internal/marker"
 )
 
@@ -415,7 +414,7 @@ func (e *Engine) disarmBlock() error {
 // releaseKillSwitch lets everything go: the connection or refusal, the system proxy, the block, the failure. The
 // caller holds the lifecycle.
 func (e *Engine) releaseKillSwitch() error {
-	err := e.stopRunning(false)
+	err := e.stopRunning(restoreSystemProxy)
 	e.clearFailure()
 	err = errors.Join(err, e.disarmBlock())
 	e.setGuarding(false, false)
@@ -577,38 +576,21 @@ func (e *Engine) startRefusal(settings Settings) {
 		singBox, err = configs.SingBoxJSON()
 	}
 	running := &runningConnection{tun: tun, refusing: true, port: port, systemPort: systemPort}
-	if err == nil {
-		running.marks, err = holdMarks(port, tun)
+	if err == nil && tun && runtime.GOOS == "darwin" {
+		var clearPending func()
+		clearPending, err = e.permitServers(in)
+		if err == nil {
+			defer clearPending()
+		}
 	}
 	if err == nil {
-		if tun && !windowsTun {
-			if runtime.GOOS == "darwin" {
-				var clearPending func()
-				if clearPending, err = e.permitServers(in); err == nil {
-					defer clearPending()
-				}
-			}
-			if err == nil {
-				err = running.openTunnel(context.Background(), singBox, true, nil)
-			}
-		} else {
-			running.box, running.cancel, err = boxmain.Create(singBox, nil)
-		}
-		if err != nil {
-			running.marks.release()
-		}
+		err = running.startEngines(context.Background(), &connectionConfig{singBox: singBox}, true, nil)
 	}
 	if err != nil {
 		e.refusalFailed(settings, fmt.Errorf("sing-box: %w", err))
 		return
 	}
-	e.replaceRunning(running)
-	if running.network != nil {
-		go e.watchNetwork(running)
-	}
-	if tun {
-		e.noteTun()
-	}
+	e.adoptRunning(running)
 	log.Printf("kill switch: refusing the traffic of the server, TUN %t, System %t", tun, settings.SystemProxy)
 	if tun {
 		e.setGuarding(true, true)
@@ -631,7 +613,7 @@ func (e *Engine) restartRefusal() {
 		e.syncStandby(settings)
 		return
 	}
-	_ = e.stopRunning(true)
+	_ = e.stopRunning(keepSystemProxy)
 	e.startRefusal(settings)
 }
 
