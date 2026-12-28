@@ -12,7 +12,10 @@ import {
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
+  MethodGroupsAdd,
+  MethodGroupsRemove,
   MethodNetworkHelper,
+  MethodServersSave,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
   ReasonLoginCancelled,
@@ -426,15 +429,24 @@ describe('changing an active connection', () => {
   it.each(['server', 'preset', 'TUN', 'Stop'])('honors %s when F5 reports idle before the settings reply', async (action) => {
     const core = await prepare({})
     const connect = useConnect()
-    const idle = core.connection
-    const server = core.servers.find((s) => s.id !== core.settings!.server)!
+    const client = core.core()
+    const server = core.servers[0]!
     const preset = core.presets.find((p) => p.id !== core.settings!.preset)!
-    const login = { id: 'login', gateway: 'vpn.example.org', opened: true }
-    core.connection = { ...idle, state: ConnectionStarting, preset: core.settings!.preset, login }
+    const group = await client.call(MethodGroupsAdd, { name: 'F5' })
+    const gateway = await client.call(MethodServersSave, {
+      id: '',
+      groupId: group.id,
+      profile: { type: 'openconnect', server: 'vpn.example.org', server_port: 443, openconnect: { flavor: 'f5', saml: true } },
+    })
+    await core.load()
+    await core.updateSettings({ server: gateway.id })
+    await connect.start()
+    await vi.waitFor(() => expect(core.connection.login).toBeDefined())
+    const requestId = core.connection.requestId
     const update = core.updateSettings
     const save = vi.spyOn(core, 'updateSettings').mockImplementationOnce(async (patch) => {
       const saved = await update(patch)
-      core.connection = { ...idle, error: ReasonLoginCancelled }
+      expect(core.connection).toMatchObject({ state: ConnectionIdle, error: ReasonLoginCancelled, requestId })
       if (action === 'Stop') await connect.stop()
       return saved
     })
@@ -449,6 +461,10 @@ describe('changing an active connection', () => {
       } else if (action === 'TUN') {
         expect(connect.adminOpen).toBe(true)
       } else {
+        if (action === 'preset') {
+          await vi.waitFor(() => expect(core.connection.login).toBeDefined())
+          await client.browserLogin(core.connection.login!.id, true)
+        }
         await vi.waitFor(() => expect(core.running).toBe(true))
         if (action === 'preset') expect(core.connection.preset).toBe(preset.id)
         else expect(core.connection.serverId).toBe(server.id)
@@ -456,6 +472,7 @@ describe('changing an active connection', () => {
     } finally {
       save.mockRestore()
       await connect.stop()
+      await client.call(MethodGroupsRemove, { id: group.id })
     }
   })
 
@@ -565,7 +582,8 @@ describe('restoring the last session', () => {
     const connect = useConnect()
     const other = core.servers.find((s) => s.id !== core.settings!.server)!
     const preset = core.presets.find((p) => p.id !== core.settings!.preset)!
-    core.connection = { ...core.connection, state: ConnectionStarting, preset: core.settings!.preset }
+    await connect.start()
+    expect(core.connection.state).toBe(ConnectionStarting)
     const call = vi.spyOn(core.core(), 'call')
     try {
       await connect.chooseServer(other.id)

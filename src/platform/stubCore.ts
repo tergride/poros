@@ -1,14 +1,10 @@
 import type {
-  ConnectionState,
   Group,
-  KillSwitchState,
-  NetworkState,
   Preset,
   PresetCopy,
   Server,
   SkipReason,
   SubscriptionUpdate,
-  UpdateState,
   CleanupItem,
 } from './core-types'
 import {
@@ -22,23 +18,15 @@ import {
   ConnectionRunning,
   WARPModeMASQUE,
   WARPModeWireGuard,
-  ConnectionStarting,
-  ConnectionStopping,
   CoreSingBox,
-  EventConnectionChanged,
-  EventConnectionTraffic,
-  EventKillSwitchChanged,
-  EventNetworkChanged,
   EventPresetsChanged,
   EventServersChanged,
   EventGroupsChanged,
   EventSettingsChanged,
-  EventUpdatesChanged,
   EventOTPChanged,
   EventEndpointsChanged,
   GroupManual,
   GroupSubscription,
-  LeakNone,
   MethodAppDebugInfo,
   MethodAppInfo,
   MethodAppAcknowledgeKillSwitch,
@@ -52,17 +40,11 @@ import {
   MethodEndpointsMove,
   MethodEndpointsRemove,
   MethodEndpointsSave,
-  MethodConnectionStart,
-  MethodConnectionState,
-  MethodConnectionStop,
   MethodGroupsAdd,
   MethodGroupsConfigure,
   MethodGroupsList,
   MethodGroupsRemove,
   MethodGroupsRename,
-  MethodKillSwitchState,
-  MethodNetworkCheck,
-  MethodNetworkState,
   MethodOTPCode,
   MethodOTPGet,
   MethodOTPImport,
@@ -114,21 +96,12 @@ import {
   MethodSubscriptionsAdd,
   MethodSubscriptionsReveal,
   MethodSubscriptionsUpdate,
-  MethodUpdatesCheck,
-  MethodUpdatesState,
-  ReasonCheckOff,
   ReasonDuplicate,
   LinkSubscription,
   ReasonInvalidURL,
   ReasonInvalidValue,
   KillSwitchConnected,
   KillSwitchOff,
-  ReasonKillSwitchNeedsElevation,
-  ReasonLoginBlocked,
-  ReasonLoginCancelled,
-  ReasonNeedsElevation,
-  ReasonSpoofNeedsElevation,
-  ReasonNoServer,
   ReasonNoServers,
   ReasonNotFound,
   ReasonNotManual,
@@ -143,16 +116,12 @@ import {
   ReasonPresetNameTaken,
   ReasonAdvancedOnly,
   ReasonUnknownPreset,
-  ReasonUpdateUnavailable,
-  UpdateChecking,
-  UpdateDownloading,
-  UpdateIdle,
-  UpdateReady,
 } from './core-types'
 import type { CoreClient, CoreMethods, CoreStatus } from './core'
 import type { Profile } from './profile-types'
 import { createStubBackup, type StoredGroup, type StubBackup } from './stubBackup'
 import { checkDnsObject, checkDnsSettings } from './stubDns'
+import { createStubConnection } from './stubConnection'
 import { createStubEndpoints, partKey, readOpenVPN } from './stubEndpoints'
 import { builtins, foundation, noGroupSettings, standardPreset, stubServers } from './stubExamples'
 import { createStubMeasurements } from './stubMeasurements'
@@ -163,49 +132,10 @@ import {
   presetJSON, readShareLink, serverOf, stillLost, writeShareLink,
 } from './stubProfiles'
 import { stubQrEncode, stubQrRead, stubQrScan } from './stubQr'
-import { failed, type StubEmit, type StubMethods } from './stubRpc'
+import { createStubTimer, failed, type StubEmit, type StubMethods } from './stubRpc'
 import { debugSettings, defaultSettings, noWarpDevice, patchSettings, settingsView } from './stubSettings'
 import { createStubStats } from './stubStats'
-
-const idle: ConnectionState = {
-  state: ConnectionIdle,
-  serverId: '',
-  tun: false,
-  systemProxy: false,
-  since: 0,
-  error: '',
-  errorText: '',
-}
-
-const noAddress = { ip: '', ipv6: '', countryCode: '', city: '', isp: '', asn: 0 }
-
-const noBlock: KillSwitchState = { on: false, full: false, compatible: false, error: '', errorText: '' }
-
-/** A release build of 0.1.0, with 0.1.1 out: a check finds it and downloads it. */
-const stubUpdates: UpdateState = {
-  available: true,
-  current: '0.1.0',
-  state: UpdateIdle,
-  version: '',
-  checkedAt: 0,
-  error: '',
-  errorText: '',
-  installError: '',
-  installVersion: '',
-}
-const stubRelease = '0.1.1'
-const stubNotes = '- **sing-box** `1.14.0` → `1.14.1`'
-
-const noCheck: NetworkState = {
-  checking: false,
-  direct: noAddress,
-  proxy: noAddress,
-  dns: [],
-  leak: '',
-  checkedAt: 0,
-  error: '',
-  errorText: '',
-}
+import { createStubUpdates } from './stubUpdates'
 
 /**
  * A core in memory for the interface alone: Vite in a browser, Vitest and Playwright.
@@ -219,19 +149,12 @@ export function createStubCore(): CoreClient {
   // The whole profile of each server, for servers.get; subscriptions bring theirs from stubServers.
   const profiles = new Map<string, Profile>()
   let copies: PresetCopy[] = []
-  let connection = { ...idle }
-  let afterLogin: ConnectionState | undefined
-  let network = { ...noCheck }
-  // The block outlives a core, as the guard process does: a new core of the stub keeps it.
-  let block = { ...noBlock }
-  let updates = { ...stubUpdates }
   // What a Poros leaves outside its folder: a shortcut of the archive and the network of a TUN that ran.
   let traces: CleanupItem[] = [
     { kind: CleanupShortcuts, count: 1 },
     { kind: CleanupNetworks, count: 1, rights: true },
   ]
   let status: CoreStatus = { state: 'ready', elevated: false }
-  let traffic: ReturnType<typeof setInterval> | undefined
   let nextId = 1
   const handlers = new Map<string, Set<(params: never) => void>>()
   const statusHandlers = new Set<(status: CoreStatus) => void>()
@@ -254,7 +177,6 @@ export function createStubCore(): CoreClient {
     for (const groupId of ids) emit(EventServersChanged, { groupId })
   }
   const measurements = createStubMeasurements(() => servers, changed, emit)
-  const stats = createStubStats(() => connection, () => settings.stats, () => servers)
   const find = (id: string) => {
     const group = groups.find((g) => g.id === id)
     if (!group) throw failed(ReasonNotFound, `there is no group "${id}"`)
@@ -312,154 +234,32 @@ export function createStubCore(): CoreClient {
     status = next
     statusHandlers.forEach((handler) => handler({ ...status }))
   }
-  // Only the settings exercised by the UI tests. The engine owns the full comparison.
-  const startInputs = () => {
-    const { server, preset, tun, systemProxy, killSwitch, tunMtu, allowLan, debugLog } = settings
-    const groupId = chosenGroup()
-    const group = groups.find((g) => g.id === groupId)?.settings
-    return {
-      active: {
-        serverId: server,
-        preset,
-        tun,
-        servers: [server, ...(profiles.get(server)?.chain?.servers ?? []), group?.frontProxy ?? '', group?.landingProxy ?? ''].filter(Boolean),
-        endpoints: endpoints.on().map((e) => e.id),
-      },
-      systemProxy,
-      killSwitch,
-      tunMtu,
-      allowLan,
-      debugLog,
-      edited: false,
-    }
-  }
-  let applied = startInputs()
-  const sameSelection = () => {
-    const { serverId, preset, tun } = applied.active
-    return serverId === settings.server && preset === settings.preset && tun === settings.tun
-  }
-  const runningState = (state: ConnectionState): ConnectionState => {
-    const { active, tunMtu, allowLan, debugLog, edited } = applied
-    const required =
-      edited || active.preset !== settings.preset || active.tun !== settings.tun ||
-      tunMtu !== settings.tunMtu || allowLan !== settings.allowLan || debugLog !== settings.debugLog
-    return { ...state, restartRequired: required || undefined, systemProxy: settings.systemProxy }
-  }
-  // Canceling a login invalidates pending callbacks without consuming a Start or Stop request ID.
-  let requestId = 0
-  let lastStart: number | undefined
-  let serial = 0
-  const setConnection = (next: ConnectionState, announce = true) => {
-    const mine = ++serial
-    if (!next.login) afterLogin = undefined
-    connection = { ...(next.state === ConnectionRunning ? runningState(next) : next), requestId: requestId || undefined }
-    clearInterval(traffic)
-    traffic = undefined
-    if (next.state === ConnectionRunning) {
-      let total = 0
-      let tick = 0
-      traffic = setInterval(() => {
-        const download = Math.round(1_300_000 * (1 + 0.4 * Math.sin(tick++ / 2)))
-        total += download
-        emit(EventConnectionTraffic, { upload: Math.round(download / 11), download, totalUpload: total / 10, totalDownload: total })
-      }, 1000)
-    }
-    if (announce) emit(EventConnectionChanged, { ...connection })
-    return mine
-  }
-  const refreshConnection = (edited = false) => {
-    if (connection.state !== ConnectionStarting && connection.state !== ConnectionRunning) return
-    applied.edited ||= edited
-    if (connection.state === ConnectionStarting) {
-      const login = connection.login || profiles.get(applied.active.serverId)?.openconnect?.saml
-      if (login && (!sameSelection() || applied.systemProxy !== settings.systemProxy || applied.killSwitch !== settings.killSwitch)) {
-        setConnection({ ...idle, error: ReasonLoginCancelled })
-      }
-      return
-    }
-    const next = runningState(connection)
-    if (connection.restartRequired === next.restartRequired && connection.systemProxy === next.systemProxy) return
-    connection = next
-    emit(EventConnectionChanged, { ...connection })
-  }
-  // Like the engine: a check after each start and stop while the user keeps it on.
-  const checkNetwork = (): NetworkState => {
-    network = { ...network, checking: true }
-    emit(EventNetworkChanged, { ...network })
-    setTimeout(() => {
-      const connected = connection.state === ConnectionRunning
-      // Documentation addresses: the stub asks no outside service.
-      network = {
-        ...noCheck,
-        direct: { ip: '203.0.113.5', ipv6: '', countryCode: 'RU', city: 'Moscow', isp: 'Home Telecom', asn: 64500 },
-        proxy: connected
-          ? {
-              ip: '198.51.100.24',
-              ipv6: settings.ipv6 ? '2001:db8:4000:5f:580:44c1:19ff:fe43' : '',
-              countryCode: 'DE',
-              city: 'Frankfurt am Main',
-              isp: 'Example Hosting',
-              asn: 64501,
-            }
-          : noAddress,
-        dns: connected ? [{ ip: '192.0.2.53', countryCode: 'DE', city: '', isp: 'Example DNS', asn: 64510, home: false }] : [],
-        leak: connected ? LeakNone : '',
-        checkedAt: Date.now(),
-      }
-      emit(EventNetworkChanged, { ...network })
-    }, 0)
-    return { ...network }
-  }
-  const setBlock = (next: KillSwitchState) => {
-    if (
-      next.on === block.on &&
-      next.full === block.full &&
-      next.tunnel === block.tunnel &&
-      next.compatible === block.compatible &&
-      next.error === block.error &&
-      next.errorText === block.errorText
-    ) {
-      return
-    }
-    block = { ...next }
-    emit(EventKillSwitchChanged, { ...block })
-  }
-  // The rules of core/engine/killswitch.go: the kill switch holds VPN traffic without rights; a core without them
-  // misses only the TUN of the refusal and asks for them.
-  const arm = (tun: boolean): boolean => {
-    if (tun && !status.elevated) {
-      setBlock({ on: true, full: false, compatible: false, error: ReasonKillSwitchNeedsElevation, errorText: 'the kill switch needs administrator rights' })
-      return false
-    }
-    // The block of Windows is there with TUN alone; a test stands in for the driver of WinDivert with window.porosWinDivert.
-    const compatible = tun && !!(globalThis as { porosWinDivert?: boolean }).porosWinDivert
-    setBlock({ on: true, full: false, tunnel: tun || undefined, compatible, error: '', errorText: '' })
-    return true
-  }
-  const disarm = () => setBlock({ ...noBlock })
-  const syncBlock = () => {
-    if (settings.killSwitch === KillSwitchOff) disarm()
-    else if (connection.state === ConnectionRunning || block.on) arm(connection.tun)
+  const session = createStubConnection({
+    get settings() { return settings },
+    get elevated() { return status.elevated },
+    get servers() { return servers },
+    profiles,
+    get group() {
+      const groupId = chosenGroup()
+      return groups.find((group) => group.id === groupId)?.settings
+    },
+    get endpointIds() { return endpoints.on().map((entry) => entry.id) },
+  }, emit)
+  const stats = createStubStats(() => session.connection, () => settings.stats, () => servers)
+  const updates = createStubUpdates(emit)
+  const ready = createStubTimer()
+  function replaceCore(elevated: boolean) {
+    measurements.stop()
+    updates.restart()
+    const starting: CoreStatus = { state: 'starting', elevated }
+    ready.schedule(() => {
+      session.syncBlock()
+      if (status === starting) setStatus({ state: 'ready', elevated })
+    })
+    setStatus(starting)
+    if (status === starting) session.restart()
   }
   let killSwitchMigrated = false
-  const setUpdates = (next: UpdateState) => {
-    updates = next
-    emit(EventUpdatesChanged, { ...updates })
-  }
-  // Like the engine, a start or stop answers at once and settles a moment later; the latest request wins.
-  const requestConnection = (initial: ConnectionState, next: () => ConnectionState) => {
-    requestId++
-    if (initial.state === ConnectionStarting) lastStart = requestId
-    const mine = setConnection(initial, initial.state !== ConnectionIdle)
-    setTimeout(() => {
-      if (mine !== serial) return
-      const state = next()
-      if (mine !== serial) return
-      setConnection(state)
-      if (settings.checkIp) checkNetwork()
-    }, 0)
-    return { ...connection }
-  }
   const noChanges = (group: StoredGroup): SubscriptionUpdate => ({
     group: groupView(group),
     added: 0,
@@ -486,7 +286,7 @@ export function createStubCore(): CoreClient {
     const next = servers.find((s) => s.groupId === groupId) ?? [...servers].sort((a, b) => order.indexOf(a.groupId) - order.indexOf(b.groupId))[0]
     settings = { ...settings, server: next?.id ?? '' }
     emit(EventSettingsChanged, settingsView(settings))
-    refreshConnection()
+    session.refresh()
   }
   const checkCopy = (draft: PresetCopy) => {
     if (draft.builtin) throw failed(ReasonInvalidValue, 'a built-in preset does not change')
@@ -518,7 +318,7 @@ export function createStubCore(): CoreClient {
     }
     copies = draft.id ? copies.map((c) => (c.id === draft.id ? copy : c)) : [...copies, copy]
     emit(EventPresetsChanged, presetList())
-    refreshConnection(copy.id === applied.active.preset)
+    session.refresh(copy.id === session.active.preset)
     return presetList().find((p) => p.id === copy.id)!
   }
   const copyOf = (id: string): PresetCopy => {
@@ -563,10 +363,7 @@ export function createStubCore(): CoreClient {
   }
 
   function restore(file: StubBackup, chosen: string[]): void {
-    if (connection.state !== ConnectionIdle) {
-      requestId++
-      setConnection(idle)
-    }
+    if (session.connection.state !== ConnectionIdle) session.stop()
     if (chosen.includes('profiles')) {
       groups = file.groups ?? []
       servers = (file.servers ?? []).map((x) => x.server)
@@ -594,6 +391,8 @@ export function createStubCore(): CoreClient {
   }
 
   const methods: StubMethods = {
+    ...session.methods,
+    ...updates.methods,
     ...measurements.methods,
     ...stats,
     ...createStubBackup(() => ({ groups, servers, profiles, presets: copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
@@ -629,11 +428,10 @@ export function createStubCore(): CoreClient {
         throw failed(ReasonInvalidValue, `killSwitch must be off or connected, not "${next.killSwitch}"`)
       }
       checkDnsSettings(next)
-      const previous = settings.killSwitch
+      const previous = settings
       settings = { ...next }
       emit(EventSettingsChanged, settingsView(settings))
-      refreshConnection()
-      if (settings.killSwitch !== previous) setTimeout(syncBlock, 0)
+      session.settingsChanged(previous)
       return settingsView(settings)
     },
     [MethodGroupsList]: () => groupList(),
@@ -675,7 +473,7 @@ export function createStubCore(): CoreClient {
       changed(id)
       const before = group.settings
       if (settings.serverAddress !== before.serverAddress || settings.frontProxy !== before.frontProxy || settings.landingProxy !== before.landingProxy) {
-        refreshConnection(servers.some((s) => s.groupId === id && applied.active.servers.includes(s.id)))
+        session.refresh(servers.some((s) => s.groupId === id && session.active.servers.includes(s.id)))
       }
       return groupList().find((g) => g.id === id)!
     },
@@ -771,7 +569,7 @@ export function createStubCore(): CoreClient {
         servers = servers.map((s) => (s.id === id ? saved : s))
       } else saved = addServer(profile, manual(groupId).id)
       changed(saved.groupId)
-      refreshConnection(applied.active.servers.includes(saved.id))
+      session.refresh(session.active.servers.includes(saved.id))
       keepServerChosen(before)
       return { ...saved }
     },
@@ -849,7 +647,7 @@ export function createStubCore(): CoreClient {
       if (settings.preset === id) {
         settings = { ...settings, preset: copy.basedOn || standardPreset }
         emit(EventSettingsChanged, settingsView(settings))
-        refreshConnection()
+        session.refresh()
       }
       return null
     },
@@ -923,7 +721,7 @@ export function createStubCore(): CoreClient {
     [MethodQRScan]: () => stubQrScan(),
     [MethodQRRead]: ({ image }) => stubQrRead(image),
     [MethodCleanupScan]: () => ({
-      items: [...(connection.state === ConnectionRunning && connection.systemProxy ? [{ kind: CleanupSystemProxy, count: 1 }] : []), ...traces],
+      items: [...(session.connection.state === ConnectionRunning && session.connection.systemProxy ? [{ kind: CleanupSystemProxy, count: 1 }] : []), ...traces],
     }),
     // As core/engine/cleanup.go: the start with Windows goes off, everything stops, what takes rights waits for them.
     [MethodCleanupRun]: () => {
@@ -931,9 +729,7 @@ export function createStubCore(): CoreClient {
         settings = { ...settings, autostart: false }
         emit(EventSettingsChanged, settingsView(settings))
       }
-      requestId++
-      setConnection(idle)
-      disarm()
+      session.stop()
       traces = traces.filter((trace) => trace.rights && !status.elevated)
       return { items: traces.map((trace) => ({ ...trace })) }
     },
@@ -941,93 +737,21 @@ export function createStubCore(): CoreClient {
     [MethodEndpointsGet]: ({ id }) => endpoints.get(id),
     [MethodEndpointsSave]: (entry) => {
       const saved = endpoints.save(entry)
-      refreshConnection(saved.on || applied.active.endpoints.includes(saved.id))
+      session.refresh(saved.on || session.active.endpoints.includes(saved.id))
       return saved
     },
     [MethodEndpointsRemove]: ({ id }) => {
       endpoints.remove(id)
-      refreshConnection(applied.active.endpoints.includes(id))
+      session.refresh(session.active.endpoints.includes(id))
       return null
     },
     [MethodEndpointsMove]: (move) => {
       endpoints.move(move)
-      refreshConnection(applied.active.endpoints.includes(move.id))
+      session.refresh(session.active.endpoints.includes(move.id))
       return null
     },
     [MethodEndpointsExport]: (p) => endpoints.exportFile(p),
     [MethodEndpointsImport]: (p) => endpoints.importFile(p),
-    [MethodConnectionStart]: (params) => {
-      const target = params?.target
-      if (target) {
-        if (target.requestId !== requestId || lastStart !== requestId) return { ...connection }
-        if (target.server !== settings.server || target.preset !== settings.preset || target.tun !== settings.tun) return { ...connection }
-        if ((connection.state === ConnectionStarting || connection.state === ConnectionRunning) && sameSelection()) return { ...connection }
-      }
-      if (connection.state === ConnectionRunning && !connection.tun && settings.tun && !status.elevated) {
-        throw failed(ReasonNeedsElevation, 'TUN needs administrator rights')
-      }
-      applied = startInputs()
-      const { active } = applied
-      const { serverId, preset, tun } = active
-      return requestConnection({ ...idle, state: ConnectionStarting, preset }, () => {
-        const chosen = servers.find((s) => s.id === serverId)
-        if (!chosen) return { ...idle, error: ReasonNoServer, errorText: 'no server is chosen' }
-        if (chosen.need?.length) return { ...idle, error: ReasonSecretsLost, errorText: lostSecrets(chosen).message }
-        if (tun && !status.elevated) {
-          return { ...idle, error: ReasonNeedsElevation, errorText: 'TUN needs administrator rights' }
-        }
-        // The core asks only where a server takes the forged handshake; every stub server does.
-        if (settings.spoofDefault && !status.elevated) {
-          return { ...idle, error: ReasonSpoofNeedsElevation, errorText: 'a forged TLS handshake needs administrator rights' }
-        }
-        const running: ConnectionState = {
-          ...idle,
-          ...active,
-          state: ConnectionRunning,
-          since: Date.now(),
-        }
-        const profile = profiles.get(serverId)
-        if (profile?.openconnect?.saml) {
-          if (tun && block.on) {
-            return { ...idle, error: ReasonLoginBlocked }
-          }
-          afterLogin = running
-          const host = profile.server.includes(':') ? `[${profile.server}]` : profile.server
-          const beforeBlock = tun && settings.killSwitch === KillSwitchConnected
-          const login = { id: String(serial), gateway: `${host}:${profile.server_port}`, opened: false, beforeBlock }
-          return { ...idle, state: ConnectionStarting, preset, login }
-        }
-        if (settings.killSwitch !== KillSwitchOff) arm(tun)
-        return running
-      })
-    },
-    [MethodConnectionStop]: () => {
-      const initial = connection.state === ConnectionIdle
-        ? connection
-        : { ...connection, state: ConnectionStopping, login: undefined, restartRequired: undefined }
-      return requestConnection(initial, () => {
-        disarm()
-        return idle
-      })
-    },
-    [MethodConnectionState]: () => ({ ...connection }),
-    [MethodNetworkCheck]: () => {
-      if (!settings.checkIp) throw failed(ReasonCheckOff, 'the IP and DNS check is turned off')
-      return checkNetwork()
-    },
-    [MethodNetworkState]: () => ({ ...network }),
-    [MethodKillSwitchState]: () => ({ ...block }),
-    [MethodUpdatesState]: () => ({ ...updates }),
-    [MethodUpdatesCheck]: () => {
-      if (!updates.available) throw failed(ReasonUpdateUnavailable, 'this build does not update itself')
-      if (updates.state === UpdateIdle) {
-        setUpdates({ ...updates, state: UpdateChecking, error: '', errorText: '' })
-        setTimeout(() => setUpdates({ ...updates, state: UpdateDownloading, version: stubRelease }), 0)
-        const notes = { ru: stubNotes, en: stubNotes }
-        setTimeout(() => setUpdates({ ...updates, state: UpdateReady, version: stubRelease, notes, checkedAt: Date.now() }), 50)
-      }
-      return { ...updates }
-    },
   }
 
   return {
@@ -1046,37 +770,16 @@ export function createStubCore(): CoreClient {
       statusHandlers.add(handler)
       return () => statusHandlers.delete(handler)
     },
-    // A new core comes up without a connection, as the real one does.
     async elevate() {
-      measurements.stop()
-      setStatus({ state: 'starting', elevated: true })
-      requestId = 0
-      lastStart = 0
-      setConnection(idle)
-      // As in the core, the block is settled before the new core answers.
-      setTimeout(() => {
-        syncBlock()
-        setStatus({ state: 'ready', elevated: true })
-      }, 0)
+      replaceCore(true)
     },
     async restart() {
-      measurements.stop()
-      setStatus({ state: 'starting', elevated: false })
-      requestId = 0
-      lastStart = 0
-      setConnection(idle)
-      // As in the core, the block is settled before the new core answers.
-      setTimeout(() => {
-        syncBlock()
-        setStatus({ state: 'ready', elevated: false })
-      }, 0)
+      replaceCore(false)
     },
     async profileAccess(request) {
       if (request.action === 'change') {
-        if (!request.stop && (connection.state !== ConnectionIdle || block.on || block.activating)) {
-          throw failed(ReasonProfileBusy, 'the connection is active')
-        }
-        if (request.stop) disarm()
+        if (!request.stop && session.needsStop) throw failed(ReasonProfileBusy, 'the connection is active')
+        if (request.stop) session.disarm()
       }
       profileProtection = request.action === 'unlock' ? 'password' : request.mode
       await this.restart()
@@ -1085,9 +788,7 @@ export function createStubCore(): CoreClient {
       await this.restart()
     },
     async browserLogin(id, allow) {
-      if (!afterLogin || connection.login?.id !== id) return
-      if (allow && settings.killSwitch !== KillSwitchOff) arm(afterLogin.tun)
-      setConnection(allow ? { ...afterLogin, since: Date.now() } : { ...idle, error: ReasonLoginCancelled })
+      session.browserLogin(id, allow)
     },
   }
 }
