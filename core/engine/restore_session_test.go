@@ -3,7 +3,38 @@ package engine
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 )
+
+func TestDataChangeWaitsForLatestIdleStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &Engine{}
+		first, last := make(chan struct{}), make(chan struct{})
+		e.conn.state.State = ConnectionIdle
+		e.conn.stopDone = first
+		result := make(chan error, 1)
+		go func() { result <- e.stopForDataChange(false) }()
+		synctest.Wait()
+		e.conn.mu.Lock()
+		e.conn.stopDone = last
+		close(first)
+		e.conn.mu.Unlock()
+		synctest.Wait()
+		select {
+		case <-result:
+			t.Fatal("data change completed before the second Stop")
+		default:
+		}
+		e.conn.mu.Lock()
+		e.conn.state.ProxyReleaseFailed = true
+		e.conn.stopDone = nil
+		close(last)
+		e.conn.mu.Unlock()
+		if err := <-result; reason(err) != ReasonSystemProxyReleaseFailed {
+			t.Fatalf("missed the second Stop result: %v", err)
+		}
+	})
+}
 
 func TestRestoreReservesConnectionUntilLastNotification(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))

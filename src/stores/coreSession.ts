@@ -2,7 +2,14 @@ import { computed, ref, type Ref } from 'vue'
 
 import { speedSeconds } from '@/lib/speedChart'
 import type { AppInfo, ConnectionState, KillSwitchState, NetworkState, SettingsView, Traffic } from '@/platform/core-types'
-import { ConnectionIdle, ConnectionRunning, ConnectionStarting, KillSwitchConnected, ReasonSystemProxyReleaseFailed } from '@/platform/core-types'
+import {
+  ConnectionIdle,
+  ConnectionRunning,
+  ConnectionStarting,
+  KillSwitchConnected,
+  ReasonKillSwitchReleaseFailed,
+  ReasonSystemProxyReleaseFailed,
+} from '@/platform/core-types'
 
 const idle: ConnectionState = {
   state: ConnectionIdle,
@@ -38,6 +45,10 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
   const speedHistory = ref<Traffic[]>([])
   const running = computed(() => connection.value.state === ConnectionRunning)
   const proxyRecoveryPending = computed(() => !!connection.value.proxyReleaseFailed || connection.value.error === ReasonSystemProxyReleaseFailed)
+  const needsStop = computed(() =>
+    connection.value.state !== ConnectionIdle || proxyRecoveryPending.value || killSwitch.value.on ||
+    !!killSwitch.value.activating || killSwitch.value.error === ReasonKillSwitchReleaseFailed,
+  )
   const pendingProtection = computed(() => {
     const active = connection.value
     const guard = killSwitch.value
@@ -91,7 +102,10 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
   }
 
   return {
-    state: { connection, network, killSwitch, traffic, speedHistory, running, proxyRecoveryPending, pendingProtection, protectionActive, helperBlocking },
+    state: {
+      connection, network, killSwitch, traffic, speedHistory, running, needsStop,
+      proxyRecoveryPending, pendingProtection, protectionActive, helperBlocking,
+    },
     currentNetwork,
     setConnection,
     recordTraffic,

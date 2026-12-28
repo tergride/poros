@@ -1072,8 +1072,11 @@ export function createStubCore(): CoreClient {
       }, 0)
     },
     async profileAccess(request) {
-      if (request.action === 'change' && !request.stop && connection.state !== ConnectionIdle) {
-        throw failed(ReasonProfileBusy, 'the connection is active')
+      if (request.action === 'change') {
+        if (!request.stop && (connection.state !== ConnectionIdle || block.on || block.activating)) {
+          throw failed(ReasonProfileBusy, 'the connection is active')
+        }
+        if (request.stop) disarm()
       }
       profileProtection = request.action === 'unlock' ? 'password' : request.mode
       await this.restart()

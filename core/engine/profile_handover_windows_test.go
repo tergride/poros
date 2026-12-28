@@ -74,3 +74,63 @@ func TestProfileHandoverRejectsUnconfirmedStop(t *testing.T) {
 	}
 	checkProfileHandoverReleased(t, e)
 }
+
+func TestProfileHandoverRequiresConsentForIdleRefusal(t *testing.T) {
+	k := openKillSwitchTest(t, &fakeGuard{}, tempDir(t), KillSwitchConnected)
+	restoreHeldConnection(t, k.Engine)
+	handover := k.Handlers()[MethodAppHandOver]
+	if _, err := handover(t.Context(), []byte(`{"protection":"prepare","stop":false}`)); reason(err) != ReasonProfileBusy {
+		t.Fatalf("prepare without permission to stop the refusal: %v", err)
+	}
+	if k.ConnectionState().State != ConnectionIdle || !k.KillSwitchState().On || !refusing(k.Engine) {
+		t.Fatal("declining the stop must leave the idle refusal in place")
+	}
+	checkProfileHandoverReleased(t, k.Engine)
+	confirmIdleProfileHandover(t, k.Engine)
+}
+
+func TestProfileHandoverRetriesIdleBlockRemoval(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	k.conn.lifecycle.Lock()
+	err := k.armBlock()
+	k.conn.lifecycle.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.failDisarm.Store(true)
+	handover := k.Handlers()[MethodAppHandOver]
+	if _, err := handover(t.Context(), []byte(`{"protection":"prepare","stop":true}`)); reason(err) != ReasonKillSwitchReleaseFailed {
+		t.Fatalf("prepare without confirmed block removal: %v", err)
+	}
+	if !g.on() || k.KillSwitchState().Error != ReasonKillSwitchReleaseFailed {
+		t.Fatal("the failed removal must stay visible")
+	}
+	checkProfileHandoverReleased(t, k.Engine)
+	g.failDisarm.Store(false)
+	confirmIdleProfileHandover(t, k.Engine)
+	if g.on() {
+		t.Fatal("the retry left the guard active")
+	}
+}
+
+func confirmIdleProfileHandover(t *testing.T, e *Engine) {
+	t.Helper()
+	handover := e.Handlers()[MethodAppHandOver]
+	if _, err := handover(t.Context(), []byte(`{"protection":"prepare","stop":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if state := e.ConnectionState(); state.State != ConnectionIdle || state.Error != "" {
+		t.Fatalf("prepare returned without a confirmed stop: %+v", state)
+	}
+	if block := e.KillSwitchState(); block.On || block.Activating || block.Error != "" || refusing(e) {
+		t.Fatalf("prepare returned before idle protection stopped: %+v", block)
+	}
+	if err := e.reserveInstall(); reason(err) != ReasonProfileBusy {
+		t.Fatalf("install during profile handover: %v", err)
+	}
+	if _, err := handover(t.Context(), []byte(`{"protection":"cancel"}`)); err != nil {
+		t.Fatal(err)
+	}
+	checkProfileHandoverReleased(t, e)
+}

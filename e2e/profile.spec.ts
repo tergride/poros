@@ -39,6 +39,35 @@ test('simple mode keeps the connection running until profile protection is confi
   await expect(portal).toHaveAttribute('data-state', 'idle')
 })
 
+test('changing protection requires consent to release an idle kill switch', async ({ page }) => {
+  await throughWizard(page)
+  await page.getByTestId('portal-settings').click()
+  await page.locator('a[href="#/settings/backup"]').click()
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.killSwitch = { ...core.killSwitch, on: true, full: true }
+    const change = core.changeProtection
+    core.changeProtection = (mode, stop) => {
+      if (!stop) throw new Error('Missing consent to release the held connection')
+      return change(mode, stop)
+    }
+  })
+  const chip = page.getByTestId('kill-switch-chip')
+  const manage = page.getByTestId('profile-manage')
+  await manage.click()
+  await expect(page.getByTestId('profile-stop')).toContainText('снимет блокировку Kill switch')
+  await shot(page, 'profile-stop-held')
+  await page.getByTestId('profile-cancel').click()
+  await expect(chip).toHaveAttribute('data-blocking', 'held')
+  await manage.click()
+  await fillPassword(page, 'temporary profile password')
+  await page.getByTestId('profile-confirm').click()
+  await expect(page.getByTestId('profile-disable')).toBeVisible()
+  await expect(chip).not.toHaveAttribute('data-blocking')
+})
+
 test('advanced mode changes the profile password and confirms removing protection', async ({ page }) => {
   await toAdvanced(page)
   await page.keyboard.press('Control+KeyK')

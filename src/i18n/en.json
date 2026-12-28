@@ -313,6 +313,8 @@
     "protectedHint": "Poros encrypts profiles and settings, including names and addresses. Logs and history are separate. If you forget the master password, you cannot recover access.",
     "backups": "Backups have their own password setting.",
     "stop": "Poros needs to stop the connection to change protection. You can reconnect afterward.",
+    "stopHeld": "Stopping will release the kill switch. Traffic may then go directly until you reconnect.",
+    "finishStop": "Poros needs to finish stopping the connection and restoring network settings before changing protection.",
     "stopAndApply": "Stop and apply",
     "password": "Master password",
     "newPassword": "New master password",

@@ -514,17 +514,11 @@ func (e *Engine) reserveInstall() (err error) {
 	}()
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
-	block := e.KillSwitchState()
-	if block.Error == ReasonKillSwitchReleaseFailed {
-		return jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
-	}
 	state := e.ConnectionState()
-	if state.ProxyReleaseFailed || state.Error == ReasonSystemProxyReleaseFailed {
-		return jsonrpc.Failed(ReasonSystemProxyReleaseFailed, "system proxy recovery is not confirmed")
+	if err := e.checkShutdown(state); err != nil {
+		return err
 	}
-	if state.Error == ReasonStopTimeout || state.Error == ReasonStopFailed {
-		return jsonrpc.Failed(state.Error, "reset the connection before installing")
-	}
+	block := e.KillSwitchState()
 	if state.State != ConnectionIdle || e.conn.running != nil || block.On || block.Activating || e.sysProxy.Active() {
 		return jsonrpc.Failed(ReasonUpdateDisconnect, "stop the connection before installing")
 	}

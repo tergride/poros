@@ -31,7 +31,7 @@ func (e *Engine) prepareHandover(req handoverRequest) (any, error) {
 		if err := e.reserveDataChange(ReasonProfileBusy, req.Stop); err != nil {
 			return nil, err
 		}
-		if err := e.stopForDataChange(); err != nil {
+		if err := e.stopForDataChange(req.Stop); err != nil {
 			e.finishDataChange(ReasonProfileBusy)
 			return nil, err
 		}
@@ -76,32 +76,46 @@ func (e *Engine) finishDataChange(reason string) {
 	e.conn.mu.Unlock()
 }
 
-// stopForDataChange stops the connection and waits for it to be down.
-func (e *Engine) stopForDataChange() error {
-	if e.ConnectionState().State != ConnectionIdle {
+// A failed connection may still have a refusal in place. Only an explicit
+// Stop may release that protection when changing the profile password.
+func (e *Engine) stopForDataChange(releaseHeld bool) error {
+	if releaseHeld || e.ConnectionState().State != ConnectionIdle {
 		if _, err := e.StopConnection(); err != nil {
 			return err
 		}
 	}
-	deadline := time.Now().Add(stopWait)
+	// Stop can start and finish in idle. Wait for the latest request itself,
+	// including a repeated Stop that superseded the one we issued.
+	timer := time.NewTimer(stopWait)
+	defer timer.Stop()
 	for {
-		state := e.ConnectionState()
-		if state.State == ConnectionIdle {
-			if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
-				return jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
+		e.conn.mu.Lock()
+		done, state := e.conn.stopDone, e.conn.state
+		e.conn.mu.Unlock()
+		if done == nil {
+			if state.State != ConnectionIdle {
+				return jsonrpc.Failed(ReasonStopFailed, "the connection did not stop before the data change")
 			}
-			if state.ProxyReleaseFailed {
-				return jsonrpc.Failed(ReasonSystemProxyReleaseFailed, "system proxy recovery is not confirmed")
-			}
-			switch state.Error {
-			case ReasonStopFailed, ReasonStopTimeout, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed:
-				return jsonrpc.Failed(state.Error, "could not confirm that the connection stopped")
-			}
-			return nil
+			return e.checkShutdown(state)
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-done:
+		case <-timer.C:
 			return jsonrpc.Failed(ReasonStopTimeout, "the connection did not stop before the data change")
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+func (e *Engine) checkShutdown(state ConnectionState) error {
+	if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
+		return jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
+	}
+	if state.ProxyReleaseFailed {
+		return jsonrpc.Failed(ReasonSystemProxyReleaseFailed, "system proxy recovery is not confirmed")
+	}
+	switch state.Error {
+	case ReasonStopFailed, ReasonStopTimeout, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed:
+		return jsonrpc.Failed(state.Error, "could not confirm that the connection stopped")
+	}
+	return nil
 }

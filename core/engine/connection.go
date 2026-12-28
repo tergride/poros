@@ -46,6 +46,7 @@ type connection struct {
 	dataChange   string
 	closing      bool
 	cancelStart  context.CancelFunc
+	stopDone     chan struct{}
 	login        *pendingLogin
 	// lifecycle runs one start or stop at a time and guards running.
 	lifecycle sync.Mutex
@@ -143,6 +144,8 @@ func (e *Engine) StopConnection() (ConnectionState, error) {
 		return ConnectionState{}, context.Canceled
 	}
 	serial := e.nextRequest()
+	done := make(chan struct{})
+	e.conn.stopDone = done
 	active := e.conn.state.State != ConnectionIdle
 	e.conn.state.RequestID = serial
 	if active {
@@ -153,8 +156,16 @@ func (e *Engine) StopConnection() (ConnectionState, error) {
 	}
 	state := e.conn.state
 	e.conn.mu.Unlock()
-	// A Stop with nothing up changes no address: no need to ask the services again.
-	go e.runStop(serial, active || e.KillSwitchState().On)
+	go func() {
+		// A Stop with nothing up changes no address.
+		e.runStop(serial, active || e.KillSwitchState().On)
+		e.conn.mu.Lock()
+		if e.conn.stopDone == done {
+			e.conn.stopDone = nil
+		}
+		close(done)
+		e.conn.mu.Unlock()
+	}()
 	return state, nil
 }
 

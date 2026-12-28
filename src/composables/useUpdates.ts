@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { appControls } from '@/platform'
-import { ConnectionIdle, MethodUpdatesCheck, ReasonKillSwitchReleaseFailed, UpdateReady } from '@/platform/core-types'
+import { MethodUpdatesCheck, UpdateReady } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 /**
@@ -17,14 +17,7 @@ export const useUpdates = defineStore('updates', () => {
   const checkedByHand = ref(false)
   const notesOpen = ref(false)
   const disconnectOpen = ref(false)
-  const mustDisconnect = computed(
-    () =>
-      core.connection.state !== ConnectionIdle ||
-      core.proxyRecoveryPending ||
-      core.killSwitch.on ||
-      !!core.killSwitch.activating ||
-      core.killSwitch.error === ReasonKillSwitchReleaseFailed,
-  )
+  const mustDisconnect = computed(() => core.needsStop)
 
   const offer = computed(() => core.updates.state === UpdateReady && later.value !== core.updates.version)
   const failure = computed(() => !!core.updates.installError && !failureClosed.value)

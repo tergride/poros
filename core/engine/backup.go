@@ -354,7 +354,7 @@ func (e *Engine) restoreFile(file backupFile, parts []string, reviewed *uint64) 
 		return BackupInfo{}, err
 	}
 	defer e.finishDataChange(ReasonRestoreInProgress)
-	if err := e.stopForDataChange(); err != nil {
+	if err := e.stopForDataChange(false); err != nil {
 		return BackupInfo{}, err
 	}
 

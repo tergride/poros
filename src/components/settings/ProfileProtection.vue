@@ -24,7 +24,13 @@ const reason = useReason()
 const stopFailures = [ReasonProfileBusy, ReasonStopFailed, ReasonStopTimeout, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed]
 const { t } = useI18n()
 const enabled = computed(() => core.info?.profileProtection === 'password')
-const active = computed(() => core.connection.state !== ConnectionIdle)
+const stopRequired = ref(false)
+const active = computed(() => core.needsStop || stopRequired.value)
+const stopNotice = computed(() => {
+  if (core.connection.state !== ConnectionIdle) return t('profile.stop')
+  if (core.killSwitch.on || core.killSwitch.activating || core.killSwitch.error === ReasonKillSwitchReleaseFailed) return t('profile.stopHeld')
+  return t('profile.finishStop')
+})
 const mode = ref<ProtectionMode['mode']>()
 const password = ref('')
 const repeat = ref('')
@@ -36,6 +42,7 @@ const ready = computed(() => !busy.value && core.ready && (
 
 function close(): void {
   mode.value = undefined
+  stopRequired.value = false
   password.value = repeat.value = error.value = ''
 }
 
@@ -52,7 +59,9 @@ async function apply(stop: boolean): Promise<void> {
     await core.changeProtection(mode.value === 'plain' ? { mode: 'plain' } : { mode: 'password', password: password.value }, stop)
     close()
   } catch (cause) {
-    error.value = stopFailures.includes(reasonOf(cause)) ? reason(cause) : t('profile.failed')
+    const failure = reasonOf(cause)
+    if (failure === ReasonProfileBusy && !stop) stopRequired.value = true
+    error.value = stopFailures.includes(failure) ? reason(cause) : t('profile.failed')
   } finally {
     password.value = repeat.value = ''
     busy.value = false
@@ -80,7 +89,7 @@ async function apply(stop: boolean): Promise<void> {
       <p class="text-t2">{{ mode === 'plain' ? t('profile.plainHint') : t('profile.protectedHint') }}</p>
       <ProfilePassword v-if="mode === 'password'" v-model:password="password" v-model:repeat="repeat" :busy="busy" />
       <p class="text-xs text-t3">{{ t('profile.backups') }}</p>
-      <p v-if="active" class="text-warn" data-testid="profile-stop">{{ t('profile.stop') }}</p>
+      <p v-if="active" class="text-warn" data-testid="profile-stop">{{ stopNotice }}</p>
       <p v-if="error" class="text-warn" role="alert">{{ error }}</p>
     </div>
     <template #footer>

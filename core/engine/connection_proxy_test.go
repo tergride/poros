@@ -100,7 +100,7 @@ func TestStopRetriesSystemProxyRelease(t *testing.T) {
 				if err := k.reserveInstall(); reason(err) != ReasonSystemProxyReleaseFailed {
 					t.Fatalf("installation must wait for proxy recovery: %v", err)
 				}
-				if err := k.stopForDataChange(); reason(err) != ReasonSystemProxyReleaseFailed {
+				if err := k.stopForDataChange(false); reason(err) != ReasonSystemProxyReleaseFailed {
 					t.Fatalf("data changes must wait for proxy recovery: %v", err)
 				}
 			}
