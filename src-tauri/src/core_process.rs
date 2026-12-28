@@ -17,11 +17,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::core_launch::{self, Arguments, ElevationError, Process};
+use crate::core_profile::{self, ProfileRequest, ProfileSession};
 pub(crate) use crate::core_rpc::CODE_TIMEOUT;
 pub use crate::core_rpc::CoreError;
 use crate::core_rpc::{CODE_NOT_RUNNING, Link, Rpc};
@@ -70,6 +71,15 @@ pub struct CoreStatus {
     pub reason: Option<&'static str>,
 }
 
+impl CoreStatus {
+    pub fn needs_input(&self) -> bool {
+        matches!(
+            self.reason,
+            Some(REASON_DATA_DAMAGED | REASON_KEY_UNAVAILABLE)
+        ) || core_profile::needs_input(self.reason)
+    }
+}
+
 /// The user declined the UAC prompt; the running core stays.
 #[cfg(windows)]
 pub const CODE_ELEVATION_CANCELLED: i64 = -33002;
@@ -92,6 +102,7 @@ pub struct CoreConfig {
 /// A request to replace the core: with rights for TUN, or without them.
 struct Request {
     elevated: bool,
+    profile: Option<ProfileRequest>,
     reply: oneshot::Sender<Result<(), CoreError>>,
 }
 
@@ -195,12 +206,12 @@ impl Core {
     /// declines, the error has `CODE_ELEVATION_CANCELLED` and the running core stays. The status tells when the
     /// new core is ready.
     pub async fn elevate(&self) -> Result<(), CoreError> {
-        self.replace(true).await
+        self.replace(true, None).await
     }
 
     /// Replaces the core with one without rights; it also brings back a core that gave up after failing.
     pub async fn restart(&self) -> Result<(), CoreError> {
-        self.replace(false).await
+        self.replace(false, None).await
     }
 
     /// Puts a data file the core cannot read aside, as poros.db.damaged-<seconds>, and starts a core on clean data.
@@ -227,9 +238,28 @@ impl Core {
         self.restart().await
     }
 
-    async fn replace(&self, elevated: bool) -> Result<(), CoreError> {
+    pub async fn open_profile(&self, request: ProfileRequest) -> Result<(), CoreError> {
+        let state = self.status();
+        if !request.allowed(state.state == CoreState::Ready, state.reason) {
+            return Err(CoreError::local(
+                CODE_START_FAILED,
+                "unexpected profile request",
+            ));
+        }
+        self.replace(false, Some(request)).await
+    }
+
+    async fn replace(
+        &self,
+        elevated: bool,
+        profile: Option<ProfileRequest>,
+    ) -> Result<(), CoreError> {
         let (reply, answer) = oneshot::channel();
-        let request = Request { elevated, reply };
+        let request = Request {
+            elevated,
+            profile,
+            reply,
+        };
         if *self.shared.stop.borrow() || self.shared.requests.send(request).is_err() {
             return Err(CoreError::local(CODE_NOT_RUNNING, "the core is stopped"));
         }
@@ -263,6 +293,7 @@ struct Prepared {
     stderr: Tail,
     /// It replaces a running core and connects only once that one has exited.
     handover: bool,
+    profile: Option<ProfileRequest>,
 }
 
 /// How a core's run ended: why, what kind of end it was, and the core that takes over, if one was asked for.
@@ -287,10 +318,15 @@ fn exited(exit: core_launch::Exit, stderr: &Mutex<VecDeque<String>>, data_dir: &
     let kind = match exit.code {
         Some(EXIT_DATA_DAMAGED) => Some(REASON_DATA_DAMAGED),
         Some(EXIT_KEY_UNAVAILABLE) => Some(REASON_KEY_UNAVAILABLE),
+        Some(code) => core_profile::exit_reason(code),
         _ => None,
     };
     Outcome {
-        reason: with_tail(exit.text, stderr, data_dir),
+        reason: if core_profile::needs_input(kind) {
+            String::new()
+        } else {
+            with_tail(exit.text, stderr, data_dir)
+        },
         kind,
         next: None,
     }
@@ -304,6 +340,7 @@ async fn supervise(
     let mut stop = shared.stop.subscribe();
     let mut restarts = 0;
     let mut next: Option<Prepared> = None;
+    let mut session = ProfileSession::default();
     loop {
         if *stop.borrow() && next.is_none() {
             shared.set_status(CoreState::Down, false, None);
@@ -324,8 +361,15 @@ async fn supervise(
         };
         let via_uac = prepared.process.via_uac();
         shared.set_status(CoreState::Starting, via_uac, None);
-        let (outcome, ready_for) =
-            run_once(&config, &shared, &mut stop, &mut requests, prepared).await;
+        let (outcome, ready_for) = run_once(
+            &config,
+            &shared,
+            &mut stop,
+            &mut requests,
+            prepared,
+            &mut session,
+        )
+        .await;
         if *stop.borrow() {
             shared.set_status(CoreState::Down, false, None);
             return;
@@ -335,15 +379,19 @@ async fn supervise(
             restarts = 0;
             continue;
         }
-        // A locked key store needs user action. Only a damaged file can be reset.
-        if matches!(
-            outcome.kind,
-            Some(REASON_DATA_DAMAGED | REASON_KEY_UNAVAILABLE)
-        ) {
+        if core_profile::needs_input(outcome.kind)
+            || matches!(
+                outcome.kind,
+                Some(REASON_DATA_DAMAGED | REASON_KEY_UNAVAILABLE)
+            )
+        {
+            if outcome.kind != Some(core_profile::WRITE) {
+                session = ProfileSession::default();
+            }
             shared.report(CoreStatus {
                 state: CoreState::Down,
                 elevated: false,
-                error: Some(outcome.reason),
+                error: (!outcome.reason.is_empty()).then_some(outcome.reason),
                 reason: outcome.kind,
             });
             match wait_for_request(&config, &shared, &mut stop, &mut requests).await {
@@ -428,8 +476,21 @@ async fn answer(config: &CoreConfig, request: Request) -> Option<Prepared> {
     if request.reply.is_closed() {
         return None;
     }
+    if request
+        .profile
+        .as_ref()
+        .and_then(ProfileRequest::change)
+        .is_some()
+    {
+        let _ = request.reply.send(Err(CoreError::local(
+            CODE_NOT_RUNNING,
+            "open the profile first",
+        )));
+        return None;
+    }
     match prepare(config, request.elevated, None).await {
-        Ok(prepared) => {
+        Ok(mut prepared) => {
+            prepared.profile = request.profile;
             let _ = request.reply.send(Ok(()));
             Some(prepared)
         }
@@ -514,7 +575,64 @@ async fn prepare(
         process,
         stderr,
         handover: replaces.is_some(),
+        profile: None,
     })
+}
+
+async fn replace_running(
+    config: &CoreConfig,
+    shared: &Shared,
+    link: &Link,
+    pid: Option<u32>,
+    request: Request,
+) -> Option<Prepared> {
+    if request.reply.is_closed() {
+        return None;
+    }
+    let change = request.profile.as_ref().and_then(ProfileRequest::change);
+    if let Some(stop) = change {
+        let reserve = json!({"protection":"prepare", "stop":stop});
+        if let Err(error) = shared.rpc.call("app.handOver", reserve).await {
+            if error.code == CODE_TIMEOUT {
+                let _ = shared
+                    .rpc
+                    .call("app.handOver", json!({"protection":"cancel"}))
+                    .await;
+            }
+            let _ = request.reply.send(Err(error));
+            return None;
+        }
+    } else if request.profile.is_some() {
+        let _ = request.reply.send(Err(CoreError::local(
+            CODE_START_FAILED,
+            "the profile is already open",
+        )));
+        return None;
+    }
+
+    match prepare(config, request.elevated, pid).await {
+        Ok(mut next) => {
+            if change.is_none() {
+                // An ordinary handover leaves the proxy and the guard to the next core.
+                let _ = shared.rpc.ask(link, "app.handOver").await;
+            }
+            next.profile = request.profile;
+            shared.rpc.detach();
+            shared.set_status(CoreState::Starting, next.process.via_uac(), None);
+            let _ = request.reply.send(Ok(()));
+            Some(next)
+        }
+        Err(err) => {
+            if change.is_some() {
+                let _ = shared
+                    .rpc
+                    .call("app.handOver", json!({"protection":"cancel"}))
+                    .await;
+            }
+            let _ = request.reply.send(Err(err));
+            None
+        }
+    }
 }
 
 /// Returns why the core ended and how long it was ready, excluding startup and shutdown.
@@ -524,6 +642,7 @@ async fn run_once(
     stop: &mut watch::Receiver<bool>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
     prepared: Prepared,
+    session: &mut ProfileSession,
 ) -> (Outcome, Duration) {
     let Prepared {
         listener,
@@ -531,6 +650,7 @@ async fn run_once(
         mut process,
         stderr,
         handover,
+        profile,
     } = prepared;
     let connect_timeout = if handover {
         HANDOVER_TIMEOUT
@@ -574,8 +694,9 @@ async fn run_once(
     });
 
     // A core that cannot read its data exits before it answers the handshake.
+    let params = session.hello(&token, profile);
     let handshake: Result<Option<bool>, Outcome> = tokio::select! {
-        reply = shared.rpc.handshake(&link, &token) => reply.map_err(Outcome::from),
+        reply = shared.rpc.handshake(&link, params, session) => reply.map_err(Outcome::from),
         exit = process.wait() => Err(exited(exit, &stderr, &config.data_dir)),
         _ = stopped(stop) => Err("stopped".to_string().into()),
     };
@@ -598,23 +719,8 @@ async fn run_once(
                     _ = &mut writer_task => break "cannot write to the core channel".to_string().into(),
                     _ = stopped(stop) => break "stopped".to_string().into(),
                     Some(request) = requests.recv() => {
-                        if request.reply.is_closed() {
-                            continue;
-                        }
-                        match prepare(config, request.elevated, process.pid()).await {
-                            Ok(next) => {
-                                // The old core leaves the system proxy and what the kill switch holds to the new
-                                // one: nothing goes out directly in between.
-                                let _ = shared.rpc.ask(&link, "app.handOver").await;
-                                // Calls wait for the new core from here on; the status says so before the reply.
-                                shared.rpc.detach();
-                                shared.set_status(CoreState::Starting, next.process.via_uac(), None);
-                                let _ = request.reply.send(Ok(()));
-                                break Outcome { reason: "replaced".to_string(), kind: None, next: Some(next) };
-                            }
-                            Err(err) => {
-                                let _ = request.reply.send(Err(err));
-                            }
+                        if let Some(next) = replace_running(config, shared, &link, process.pid(), request).await {
+                            break Outcome { reason: "replaced".to_string(), kind: None, next: Some(next) };
                         }
                     }
                     _ = heartbeat.tick() => {
@@ -1065,6 +1171,95 @@ mod tests {
             .expect_err("a stopped core");
         assert_eq!(error.code, CODE_NOT_RUNNING);
         std::fs::remove_dir_all(&data_dir).expect("the stopped core must release its data folder");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn protected_profile_lasts_only_until_shell_exit() {
+        use crate::core_profile::{LOCKED, Mode, PASSWORD};
+
+        async fn wait_for_input(core: &Core, reason: &str) {
+            let deadline = Instant::now() + CONNECT_TIMEOUT;
+            while core.status().reason != Some(reason) {
+                assert!(Instant::now() < deadline, "missing profile prompt");
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+            assert!(core.status().error.is_none());
+            assert!(core.call("app.info", Value::Null).await.is_err());
+            assert!(core.reset_data().await.is_err());
+        }
+
+        let Some(program) = std::env::var_os("POROS_TEST_CORE") else {
+            return;
+        };
+        let (core, data_dir, _events) = start_test_core(program);
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        let info = core.call("app.info", Value::Null).await.unwrap();
+        assert_eq!(info["profileProtection"], "plain");
+        let password = random_hex(16).unwrap();
+        core.call("settings.set", json!({"proxyUsername":"portable-user"}))
+            .await
+            .unwrap();
+        core.open_profile(ProfileRequest::Change {
+            mode: Mode::Password,
+            password: password.clone(),
+            stop: false,
+        })
+        .await
+        .unwrap();
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        core.restart().await.unwrap();
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        let info = core.call("app.info", Value::Null).await.unwrap();
+        assert_eq!(info["profileProtection"], "password");
+        assert!(info.get("session").is_none());
+        assert_eq!(
+            core.call("settings.get", Value::Null).await.unwrap()["proxyUsername"],
+            "portable-user"
+        );
+        core.shutdown().await;
+
+        let path = data_dir.join(DATA_FILE);
+        let before = std::fs::read(&path).unwrap();
+        let (core, _, _events) = start_test_core_in(data_dir.clone());
+        wait_for_input(&core, LOCKED).await;
+        core.open_profile(ProfileRequest::Unlock {
+            password: "wrong".into(),
+        })
+        .await
+        .unwrap();
+        wait_for_input(&core, PASSWORD).await;
+        assert!(std::fs::read(&path).unwrap() == before);
+        core.open_profile(ProfileRequest::Unlock {
+            password: password.clone(),
+        })
+        .await
+        .unwrap();
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        core.open_profile(ProfileRequest::Change {
+            mode: Mode::Plain,
+            password: String::new(),
+            stop: false,
+        })
+        .await
+        .unwrap();
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        assert_eq!(
+            core.call("app.info", Value::Null).await.unwrap()["profileProtection"],
+            "plain"
+        );
+        core.shutdown().await;
+        let (core, _, _events) = start_test_core_in(data_dir.clone());
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        assert_eq!(
+            core.call("settings.get", Value::Null).await.unwrap()["proxyUsername"],
+            "portable-user"
+        );
+        core.shutdown().await;
+
+        let log = std::fs::read_to_string(data_dir.join("logs/core.log")).unwrap();
+        assert!(!log.contains(&password));
+        std::fs::remove_dir_all(&data_dir).unwrap();
     }
 
     /// Goes through UAC, so it runs only in the test machine with POROS_TEST_ELEVATE=1, where the prompt is

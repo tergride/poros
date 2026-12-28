@@ -13,6 +13,10 @@ export interface AppInfo {
   xray: string;
   dataDir: string;
   /**
+   * Only portable Windows profiles can switch between plain and password protection.
+   */
+  profileProtection?: 'plain' | 'password';
+  /**
    * ResumeServer is available only on launch, before the first connection request.
    */
   resumeServer?: string;
@@ -2134,8 +2138,8 @@ export const MethodNetworkHelper = "network.helper";
  */
 export const MethodAppDebugInfo = "app.debugInfo";
 /**
- * MethodAppHandOver tells the core that the shell replaces it with another core: it leaves the system proxy
- * and what the kill switch holds to the next one.
+ * MethodAppHandOver preserves the connection guard for an ordinary replacement.
+ * A protection change requires a separate reservation with a confirmed stop.
  */
 export const MethodAppHandOver = "app.handOver";
 /**
@@ -2854,6 +2858,10 @@ export const ReasonBackupChanged = "backup_changed";
  * ReasonRestoreInProgress prevents a new connection, install or restore while data is being replaced.
  */
 export const ReasonRestoreInProgress = "restore_in_progress";
+/**
+ * ReasonProfileBusy prevents a protection change from racing an active connection.
+ */
+export const ReasonProfileBusy = "profile_busy";
 /**
  * ReasonBackupPassword is a backup sealed with a password, asked for without one; ReasonBackupPasswordWrong one
  * that the password does not open.

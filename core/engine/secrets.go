@@ -3,11 +3,8 @@ package engine
 import (
 	"encoding/json"
 	"errors"
-	"log"
 	"slices"
 	"strings"
-
-	"github.com/sagernet/bbolt"
 
 	"PorosCore/internal/secrets"
 	"PorosCore/profile"
@@ -19,49 +16,6 @@ var (
 )
 
 var ErrKeyUnavailable = errors.New("the profile key is unavailable")
-
-// Windows supports importing a foreign DPAPI file with missing credentials. On
-// Unix an unavailable key must never be treated as a request for a new one.
-func openDataKey(db *bbolt.DB) (*secrets.Box, error) {
-	if secrets.RequiresKeyring {
-		return keyringDataKey(db, profileKeys)
-	}
-	var box *secrets.Box
-	err := db.Update(func(tx *bbolt.Tx) error {
-		bucket, err := tx.CreateBucketIfNotExists(bucketMeta)
-		if err != nil {
-			return err
-		}
-		stored := bucket.Get(keyDataKey)
-		if stored != nil {
-			key, err := secrets.Unprotect(stored)
-			if err == nil {
-				defer clear(key)
-				box, err = secrets.New(key)
-				return err
-			}
-			if secrets.KeyringReference(stored) {
-				return ErrKeyUnavailable
-			}
-			log.Printf("secrets: the data key is of another computer (%v), so the secrets saved there stay unread", err)
-		}
-		key, err := secrets.NewKey()
-		if err != nil {
-			return err
-		}
-		defer clear(key)
-		sealed, err := secrets.Protect(key)
-		if err != nil {
-			return err
-		}
-		if err := bucket.Put(keyDataKey, sealed); err != nil {
-			return err
-		}
-		box, err = secrets.New(key)
-		return err
-	})
-	return box, err
-}
 
 const customSecret = "custom.json"
 

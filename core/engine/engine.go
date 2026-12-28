@@ -104,17 +104,25 @@ const fetchTimeout = 20 * time.Second
 
 // Open opens or creates the data in cfg.DataDir.
 func Open(cfg Config) (*Engine, error) {
+	e, key, err := OpenWithProfile(cfg, ProfileAccess{})
+	clear(key)
+	return e, err
+}
+
+// OpenWithProfile returns the key only to the authenticated shell. The caller
+// clears it after sending the startup response.
+func OpenWithProfile(cfg Config, access ProfileAccess) (*Engine, []byte, error) {
 	notify := cfg.Notify
 	if notify == nil {
 		notify = func(string, any) {}
 	}
 	presets, err := builtinPresets()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	db, err := openProfileDB(cfg)
+	db, key, err := openPlatformProfile(cfg, access)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	userAgent := "Poros"
 	if cfg.Version != "" {
@@ -160,7 +168,8 @@ func Open(cfg Config) (*Engine, error) {
 	}
 	if err != nil {
 		db.Close()
-		return nil, err
+		clear(key)
+		return nil, nil, err
 	}
 	e.latencyURL = latencyURL
 	e.net.state = NetworkState{DNS: []DNSServer{}}
@@ -183,7 +192,7 @@ func Open(cfg Config) (*Engine, error) {
 	if monitor := netmon.Monitor(); monitor != nil {
 		e.netCallback = monitor.RegisterCallback(e.onDefaultInterface)
 	}
-	return e, nil
+	return e, key, nil
 }
 
 // Close stops the schedule and the connection, gives the system proxy back, waits for an update in flight and

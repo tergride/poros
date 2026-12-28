@@ -21,7 +21,16 @@ type portableLegacySettings struct {
 func writePortableLegacyProfile(t *testing.T, dir string, unused, foreign bool) portableLegacySettings {
 	t.Helper()
 	file := profileTestFile(t, dir)
-	box, err := openDataKey(file)
+	key, err := secrets.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	wrapped, err := secrets.Protect(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := secrets.New(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +52,9 @@ func writePortableLegacyProfile(t *testing.T, dir string, unused, foreign bool) 
 	stored.WARPWireGuard.PrivateKey = box.Seal(want.WARPWireGuard.PrivateKey)
 	data := []byte(jsonText(t, stored))
 	if err := db.Update(func(tx *profileTx) error {
+		if err := tx.put(bucketMeta, keyDataKey, wrapped); err != nil {
+			return err
+		}
 		return tx.put(bucketSettings, keySettings, data)
 	}); err != nil {
 		t.Fatal(err)

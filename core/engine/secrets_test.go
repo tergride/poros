@@ -126,10 +126,10 @@ func rawData(t *testing.T, dir string) string {
 	return all.String()
 }
 
-func reopenSecretsTest(t *testing.T, dir string) (*Engine, chan ConnectionState) {
+func openSecretsTest(t *testing.T, dir string, ring profileTestKeyring) (*Engine, chan ConnectionState) {
 	t.Helper()
 	states := make(chan ConnectionState, 64)
-	e, err := Open(Config{DataDir: dir, MixedPort: freePort(t), Notify: func(method string, params any) {
+	e, err := Open(Config{DataDir: dir, Keyring: ring, MixedPort: freePort(t), Notify: func(method string, params any) {
 		if method == EventConnectionChanged {
 			states <- params.(ConnectionState)
 		}
@@ -141,10 +141,11 @@ func reopenSecretsTest(t *testing.T, dir string) (*Engine, chan ConnectionState)
 	return e, states
 }
 
-// The data file keeps every secret sealed and the rest of its records open, and the core gives them open.
+// With a keyring, only the secret fields are sealed on disk.
 func TestSecretsAreSealedInTheDataFile(t *testing.T) {
 	dir := tempDir(t)
-	e, _ := openTest(t, dir)
+	ring := profileTestKeyring{}
+	e, _ := openSecretsTest(t, dir, ring)
 	f := fillSecrets(t, e)
 	e.Close()
 
@@ -160,7 +161,7 @@ func TestSecretsAreSealedInTheDataFile(t *testing.T) {
 		}
 	}
 
-	e, _ = reopenSecretsTest(t, dir)
+	e, _ = openSecretsTest(t, dir, ring)
 	if server, err := e.Server(ByID{ID: f.server}); err != nil || server.Profile.Trojan.Password != mineSecret || len(server.Server.Need) != 0 {
 		t.Errorf("a server: %+v, %v", server, err)
 	}
@@ -197,7 +198,7 @@ func TestSecretsAreSealedInTheDataFile(t *testing.T) {
 	}
 }
 
-// A data file written before the secrets were sealed reads as it is, and a save seals what it writes.
+// Saving legacy plaintext records follows the platform's default protection mode.
 func TestPlainDataIsRead(t *testing.T) {
 	dir := tempDir(t)
 	e, _ := openTest(t, dir)
@@ -218,7 +219,7 @@ func TestPlainDataIsRead(t *testing.T) {
 		t.Fatal("the old data file is not plain")
 	}
 
-	e, _ = reopenSecretsTest(t, dir)
+	e, _ = openTest(t, dir)
 	server, err := e.Server(ByID{ID: "s1"})
 	if err != nil || server.Profile.Trojan.Password != mineSecret || len(server.Server.Need) != 0 {
 		t.Fatalf("an old server: %+v, %v", server, err)
@@ -237,7 +238,12 @@ func TestPlainDataIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Close()
-	if data := rawData(t, dir); strings.Contains(data, mineSecret) || strings.Contains(data, proxySecret) || !strings.Contains(data, otpSecret) {
+	data := rawData(t, dir)
+	if runtime.GOOS == "windows" {
+		if !strings.Contains(data, mineSecret) || !strings.Contains(data, proxySecret) || !strings.Contains(data, otpSecret) || strings.Contains(data, secrets.Prefix) {
+			t.Error("the plain profile should keep saved and untouched credentials in plaintext")
+		}
+	} else if strings.Contains(data, mineSecret) || strings.Contains(data, proxySecret) || !strings.Contains(data, otpSecret) {
 		t.Error("a save leaves its secrets open, or what was not saved changed")
 	}
 }
@@ -277,23 +283,29 @@ func TestMissingTunnelSecrets(t *testing.T) {
 	}
 }
 
-// A data folder brought from another computer: its data key does not open, so its secrets are lost and their
-// records wait for them, the start and the updates refuse with secrets_lost, and what is typed in again works.
-func TestSecretsOfAnotherComputer(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("only Windows opens a foreign DPAPI profile with missing secrets")
-	}
-	dir := tempDir(t)
-	e, _ := openTest(t, dir)
+// The referenced key is available, but the existing fields were sealed with a different key.
+func fillSecretsWithOldKey(t *testing.T, dir string, ring profileTestKeyring) filled {
+	t.Helper()
+	e, _ := openSecretsTest(t, dir, ring)
 	f := fillSecrets(t, e)
 	e.Close()
+	ref, err := secrets.StoreKey(ring, bytes.Repeat([]byte{0x5a}, secrets.KeySize))
+	if err != nil {
+		t.Fatal(err)
+	}
 	changeData(t, dir, func(tx *profileTx) error {
-		// A key DPAPI sealed on another computer: this one cannot open it.
-		return tx.raw.Bucket(bucketMeta).Put(keyDataKey, append([]byte{1}, bytes.Repeat([]byte{0x5a}, 230)...))
+		return tx.raw.Bucket(bucketMeta).Put(keyDataKey, ref)
 	})
+	return f
+}
+
+func TestRepairSecretsSealedWithAnotherKey(t *testing.T) {
+	dir := tempDir(t)
+	ring := profileTestKeyring{}
+	f := fillSecretsWithOldKey(t, dir, ring)
 	requests := f.provider.requests()
 
-	e, states := reopenSecretsTest(t, dir)
+	e, states := openSecretsTest(t, dir, ring)
 	servers, err := e.Servers(ServersQuery{GroupID: f.mine})
 	if err != nil || len(servers) != 2 || !slices.Equal(servers[0].Need, []string{"trojan.password"}) || !slices.Equal(servers[1].Need, []string{customSecret}) {
 		t.Fatalf("the servers wait for their secrets: %+v, %v", servers, err)
@@ -411,9 +423,9 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 		t.Errorf("a code of OTP with its secret: %+v, %v", codes, err)
 	}
 
-	// The new data key of this computer opens what was saved under it.
+	// Re-entered credentials remain readable with the current key after a restart.
 	e.Close()
-	e, _ = reopenSecretsTest(t, dir)
+	e, _ = openSecretsTest(t, dir, ring)
 	if server, err := e.Server(ByID{ID: f.server}); err != nil || server.Profile.Trojan.Password != mineSecret || len(server.Server.Need) != 0 {
 		t.Errorf("a secret typed in again, after a restart: %+v, %v", server, err)
 	}
@@ -423,19 +435,12 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 	checkSubscriptionReveal(t, e, f.sub, f.provider.url, "")
 }
 
-// A backup made where secrets were lost restores with their records still waiting for them.
-func TestBackupKeepsLostSecrets(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("only Windows opens a foreign DPAPI profile with missing secrets")
-	}
+// Restoring the backup must preserve the list of missing credentials for each record.
+func TestBackupPreservesMissingFieldsFromAnotherKey(t *testing.T) {
 	dir := tempDir(t)
-	e, _ := openTest(t, dir)
-	f := fillSecrets(t, e)
-	e.Close()
-	changeData(t, dir, func(tx *profileTx) error {
-		return tx.raw.Bucket(bucketMeta).Put(keyDataKey, append([]byte{1}, bytes.Repeat([]byte{0x5a}, 230)...))
-	})
-	e, _ = reopenSecretsTest(t, dir)
+	ring := profileTestKeyring{}
+	f := fillSecretsWithOldKey(t, dir, ring)
+	e, _ := openSecretsTest(t, dir, ring)
 	file, err := e.CreateBackup(BackupParts{Parts: []string{BackupProfiles, BackupRouting, BackupOTP}})
 	if err != nil {
 		t.Fatal(err)

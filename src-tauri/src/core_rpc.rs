@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::core_profile::ProfileSession;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::async_runtime::JoinHandle;
@@ -135,15 +136,23 @@ impl Rpc {
         }
     }
 
-    pub(crate) async fn handshake(&self, link: &Link, token: &str) -> Result<Option<bool>, String> {
+    pub(crate) async fn handshake(
+        &self,
+        link: &Link,
+        params: Value,
+        session: &mut ProfileSession,
+    ) -> Result<Option<bool>, String> {
         let mut hello = PendingCall::new(&link.pending, 0);
-        let _ = hello.send(&link.tx, "hello", json!({ "token": token }));
+        let _ = hello.send(&link.tx, "hello", params);
         match tokio::time::timeout(CALL_TIMEOUT, &mut hello.reply).await {
             // The core knows its actual token, including rights inherited from an elevated shell.
-            Ok(Ok(Ok(_))) => Ok(self
-                .ask(link, "app.info")
-                .await
-                .and_then(|info| info["elevated"].as_bool())),
+            Ok(Ok(Ok(result))) => {
+                session.accept(result)?;
+                Ok(self
+                    .ask(link, "app.info")
+                    .await
+                    .and_then(|info| info["elevated"].as_bool()))
+            }
             Ok(Ok(Err(err))) => Err(format!("the core refused the handshake: {}", err.message)),
             _ => Err("the core did not answer the handshake".to_string()),
         }
@@ -207,7 +216,7 @@ async fn write_lines(
 async fn read_lines(reader: impl AsyncRead + Unpin, pending: Pending, event: impl Fn(&str, Value)) {
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+        let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         if let Some(id) = message.get("id").and_then(Value::as_u64) {
@@ -224,7 +233,10 @@ async fn read_lines(reader: impl AsyncRead + Unpin, pending: Pending, event: imp
                         .to_string(),
                     data: error.get("data").cloned(),
                 }),
-                None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+                None => Ok(message
+                    .get_mut("result")
+                    .map(Value::take)
+                    .unwrap_or(Value::Null)),
             };
             let _ = waiter.send(reply);
         } else if let Some(method) = message.get("method").and_then(Value::as_str) {

@@ -231,7 +231,7 @@ func contractMethods() map[string]contractMethod {
 		MethodAppInfo:                  none,
 		MethodAppAcknowledgeKillSwitch: none,
 		MethodNetworkHelper:            {params: NetworkAction{}, base: func(*contractFuzz) any { return NetworkAction{Action: "check"} }},
-		MethodAppHandOver:              none,
+		MethodAppHandOver:              {params: handoverRequest{}, base: func(*contractFuzz) any { return handoverRequest{} }},
 		MethodAppDebugInfo:             none,
 		MethodSettingsGet:              none,
 		MethodSettingsReveal: {params: SettingsReveal{}, base: func(f *contractFuzz) any {

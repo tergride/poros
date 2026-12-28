@@ -314,6 +314,20 @@ export interface CoreEvents {
 export type CoreMethod = keyof CoreMethods
 export type CoreEvent = keyof CoreEvents
 
+export type ProfileIssue =
+  | 'profile_choice' | 'profile_locked' | 'profile_password'
+  | 'profile_unavailable' | 'profile_changed' | 'profile_write'
+
+export function isProfileIssue(reason?: CoreStatus['reason']): reason is ProfileIssue {
+  return reason?.startsWith('profile_') === true
+}
+
+export type ProtectionMode = { mode: 'plain' } | { mode: 'password'; password: string }
+export type ProfileAccess =
+  | { action: 'unlock'; password: string }
+  | ({ action: 'migrate' } & ProtectionMode)
+  | ({ action: 'change'; stop: boolean } & ProtectionMode)
+
 export interface CoreStatus {
   state: 'starting' | 'ready' | 'down'
   /** The core runs with administrator rights, which TUN needs. */
@@ -323,7 +337,7 @@ export interface CoreStatus {
    * data_damaged: the core cannot read its data file and waits for the user; not_answering: a ready core stopped
    * answering, and the shell starts it again if it stays so.
    */
-  reason?: typeof StatusDataDamaged | typeof StatusKeyUnavailable | typeof StatusNotAnswering
+  reason?: typeof StatusDataDamaged | typeof StatusKeyUnavailable | typeof StatusNotAnswering | ProfileIssue
 }
 
 export const StatusDataDamaged = 'data_damaged'
@@ -363,6 +377,8 @@ export interface CoreClient {
   restart(): Promise<void>
   /** Puts a damaged data file aside and starts a core on clean data; the user asked for it. */
   resetData(): Promise<void>
+  /** The native shell handles the profile session. The window never receives its key. */
+  profileAccess(request: ProfileAccess): Promise<void>
   /** Approves or declines a pending login. Only the native shell receives the session. */
   browserLogin(id: string, allow: boolean): Promise<void>
 }
@@ -397,6 +413,7 @@ export async function createTauriCore(): Promise<CoreClient> {
     elevate: () => invoke('core_elevate'),
     restart: () => invoke('core_restart'),
     resetData: () => invoke('core_reset_data'),
+    profileAccess: (request) => invoke('core_profile_access', { request }),
     browserLogin: (id, allow) => invoke('app_browser_login', { id, allow }),
   }
 }

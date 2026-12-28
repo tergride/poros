@@ -246,6 +246,57 @@ describe('the core store over a new core', () => {
     expect(listen).toHaveBeenCalledOnce()
   })
 
+  it('waits for a full snapshot after unlocking a profile at startup', async () => {
+    const client = await platform.useCore()
+    const statuses = vi.spyOn(client, 'onStatus')
+    vi.spyOn(client, 'status').mockResolvedValueOnce({ state: 'down', elevated: false, reason: 'profile_locked' })
+    const call = client.call.bind(client)
+    const reads = vi.spyOn(client, 'call')
+    const core = useCoreStore()
+    await core.start()
+    const status = statuses.mock.calls[0]![0]
+    expect(core.profileBlocked).toBe(true)
+    status({ state: 'starting', elevated: false })
+    expect(core.profileBlocked).toBe(true)
+    expect(reads).not.toHaveBeenCalled()
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    reads.mockImplementation(async (method, ...params) => {
+      if (method === MethodUpdatesState) await gate
+      return call(method, ...params)
+    })
+    status({ state: 'ready', elevated: false })
+    await vi.waitFor(() => expect(core.homeReady).toBe(true))
+    expect(core.profileBlocked).toBe(true)
+    expect(core.loaded).toBe(false)
+    release()
+    await vi.waitFor(() => expect(core.loaded).toBe(true))
+    expect(core.profileBlocked).toBe(false)
+  })
+
+  it('hides the previous profile when a replacement core reports a changed file', async () => {
+    const client = await platform.useCore()
+    const statuses = vi.spyOn(client, 'onStatus')
+    const core = useCoreStore()
+    await core.start()
+    expect(core.homeReady).toBe(true)
+    const status = statuses.mock.calls[0]![0]
+    vi.spyOn(client, 'profileAccess').mockImplementation(async () => {
+      status({ state: 'starting', elevated: false })
+      status({ state: 'down', elevated: false, reason: 'profile_changed', error: 'profile changed' })
+    })
+    await expect(core.changeProtection({ mode: 'password', password: 'new test password' }, false)).rejects.toThrow('profile changed')
+    expect(core).toMatchObject({ profileBlocked: true, loaded: false, homeReady: false, info: null, settings: null })
+    status({ state: 'starting', elevated: false })
+    expect(core.profileBlocked).toBe(true)
+    status({ state: 'ready', elevated: false })
+    await vi.waitFor(() => expect(core.profileBlocked).toBe(false))
+    expect(core.homeReady).toBe(true)
+    expect(core.info).not.toBeNull()
+    expect(core.settings).not.toBeNull()
+  })
+
   it('makes the home screen available while background status is pending', async () => {
     const client = await platform.useCore()
     const call = client.call.bind(client)

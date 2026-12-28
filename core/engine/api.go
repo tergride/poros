@@ -10,6 +10,8 @@ type AppInfo struct {
 	SingBox string `json:"singBox"`
 	Xray    string `json:"xray"`
 	DataDir string `json:"dataDir"`
+	// Only portable Windows profiles can switch between plain and password protection.
+	ProfileProtection string `json:"profileProtection,omitempty" tstype:"'plain' | 'password'"`
 	// ResumeServer is available only on launch, before the first connection request.
 	ResumeServer       string `json:"resumeServer,omitempty"`
 	KillSwitchMigrated bool   `json:"killSwitchMigrated,omitempty"`
@@ -1471,8 +1473,8 @@ const (
 	// MethodAppDebugInfo gives the versions, the system and the settings as text for a report, without links,
 	// keys and the user's addresses.
 	MethodAppDebugInfo = "app.debugInfo"
-	// MethodAppHandOver tells the core that the shell replaces it with another core: it leaves the system proxy
-	// and what the kill switch holds to the next one.
+	// MethodAppHandOver preserves the connection guard for an ordinary replacement.
+	// A protection change requires a separate reservation with a confirmed stop.
 	MethodAppHandOver = "app.handOver"
 	MethodSettingsGet = "settings.get"
 	// MethodSettingsReveal returns one saved credential for an explicit user action.
@@ -1782,6 +1784,8 @@ const (
 	ReasonBackupChanged = "backup_changed"
 	// ReasonRestoreInProgress prevents a new connection, install or restore while data is being replaced.
 	ReasonRestoreInProgress = "restore_in_progress"
+	// ReasonProfileBusy prevents a protection change from racing an active connection.
+	ReasonProfileBusy = "profile_busy"
 	// ReasonBackupPassword is a backup sealed with a password, asked for without one; ReasonBackupPasswordWrong one
 	// that the password does not open.
 	ReasonBackupPassword      = "backup_password"

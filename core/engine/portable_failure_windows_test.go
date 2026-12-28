@@ -125,3 +125,63 @@ func TestPortableInterruptedReplacement(t *testing.T) {
 		t.Fatal("recovery touched an unrelated database")
 	}
 }
+
+func TestPortableRejectsMissingRecordOnOpen(t *testing.T) {
+	dir := t.TempDir()
+	if err := newRecoveryProfile(t, dir).Close(); err != nil {
+		t.Fatal("could not initialize the test profile")
+	}
+	db, session, err := openPortableDB(dir, ProfileAccess{Action: "change", Mode: profilePassword, Password: "test"})
+	defer clear(session)
+	if err != nil || db == nil {
+		t.Fatal("could not protect the test profile")
+	}
+	t.Cleanup(func() { db.Close() })
+	if db.records == nil || len(session) == 0 {
+		t.Fatal("expected a password-protected test profile")
+	}
+	var slot []byte
+	if err := db.Update(func(tx *profileTx) error {
+		group := groupRecord{ID: newID(), Kind: GroupManual, Name: "Test"}
+		if err := storeGroup(tx, &group, []serverRecord{}); err != nil {
+			return err
+		}
+		slot = recordSlot(tx.records.index[string(bucketServers)][group.ID])
+		return nil
+	}); err != nil {
+		t.Fatal("could not store the test group")
+	}
+	err = db.file.Update(func(tx *bbolt.Tx) error {
+		records := tx.Bucket(bucketProtected)
+		if records.Get(slot) == nil {
+			return errors.New("missing test record")
+		}
+		return records.Delete(slot)
+	})
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal("could not remove the test record")
+	}
+	name := filepath.Join(dir, DataFile)
+	original, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for method, access := range map[string]ProfileAccess{
+		"password": {Action: "unlock", Password: "test"},
+		"session":  {Session: session},
+	} {
+		t.Run(method, func(t *testing.T) {
+			opened, key, err := openPortableDB(dir, access)
+			defer clear(key)
+			if opened != nil {
+				opened.Close()
+			}
+			if !errors.Is(err, ErrKeyUnavailable) || opened != nil || len(key) != 0 {
+				t.Error("expected a missing record to prevent opening the profile")
+			}
+			if data, err := os.ReadFile(name); err != nil || !bytes.Equal(original, data) {
+				t.Error("opening a damaged profile changed its contents")
+			}
+		})
+	}
+}

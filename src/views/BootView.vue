@@ -5,10 +5,11 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
 import mark from '@/assets/img/mark.png'
+import ProfilePrompt from '@/components/shell/ProfilePrompt.vue'
 import { Button } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useFailure } from '@/composables/useReason'
-import { StatusDataDamaged, StatusKeyUnavailable, appControls } from '@/platform'
+import { StatusDataDamaged, StatusKeyUnavailable, appControls, isProfileIssue } from '@/platform'
 import { useCoreStore } from '@/stores/core'
 
 const WizardView = defineAsyncComponent(() => import('./WizardView.vue'))
@@ -22,9 +23,10 @@ const busy = ref(false)
 const failed = ref('')
 
 watchEffect(() => {
-  if (core.homeReady && core.settings?.onboardingDone) void router.replace('/main')
+  if (!core.profileBlocked && core.homeReady && core.settings?.onboardingDone) void router.replace('/main')
 })
 
+const issue = computed(() => isProfileIssue(core.status.reason) ? core.status.reason : undefined)
 const damaged = computed(() => core.status.reason === StatusDataDamaged)
 const quit = () => attempt(() => appControls.exit())
 
@@ -43,10 +45,11 @@ async function run(action: () => Promise<unknown>): Promise<void> {
 
 <template>
   <WizardView v-if="core.loaded && core.settings && !core.settings.onboardingDone" />
-  <section v-else class="grid flex-1 place-items-center p-8">
+  <section v-else class="grid flex-1 place-items-center overflow-auto p-8">
     <div class="flex max-w-xl flex-col items-center gap-4 text-center">
       <img :src="mark" alt="" class="h-16 w-auto opacity-90" />
-      <template v-if="core.loadFailed && core.status.state !== 'down'">
+      <ProfilePrompt v-if="issue" :key="issue" :issue="issue" @quit="quit" />
+      <template v-else-if="core.loadFailed && core.status.state !== 'down'">
         <p class="text-t2" data-testid="boot-state">{{ t('boot.loadFailed') }}</p>
         <div class="flex flex-wrap justify-center gap-2">
           <Button :disabled="busy" data-testid="retry-load" @click="run(() => core.start())"><RefreshCw />{{ t('boot.retry') }}</Button>

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { type Ref, computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
-import { type CoreClient, type CoreStatus, StatusDataDamaged, StatusKeyUnavailable, useCore } from '@/platform'
+import { type CoreClient, type CoreStatus, type ProtectionMode, isProfileIssue, StatusDataDamaged, StatusKeyUnavailable, useCore } from '@/platform'
 import { type SettingsPatch, localProxyPort } from '@/platform/core'
 import type { AppInfo, SettingsView, UpdateState } from '@/platform/core-types'
 import {
@@ -61,6 +61,7 @@ export const useCoreStore = defineStore('core', () => {
   const settings = ref<SettingsView | null>(null)
   const updates = ref<UpdateState>({ ...noUpdates })
   const homeReady = ref(false)
+  const profileBlocked = ref(false)
   const loaded = ref(false)
   const synchronized = ref(false)
   const generation = ref(0)
@@ -120,6 +121,7 @@ export const useCoreStore = defineStore('core', () => {
       read(updates, c.call(MethodUpdatesState)),
     ])
     if (!current()) return
+    profileBlocked.value = false
     loaded.value = true
     synchronized.value = true
   }
@@ -145,6 +147,16 @@ export const useCoreStore = defineStore('core', () => {
     return read
   }
 
+  function setStatus(next: CoreStatus): void {
+    if (isProfileIssue(next.reason)) {
+      profileBlocked.value = true
+      loaded.value = homeReady.value = false
+      settings.value = null
+      info.value = null
+    }
+    status.value = next
+  }
+
   function onStatus(next: CoreStatus): void {
     statusVersion++
     const wasReady = ready.value
@@ -157,7 +169,7 @@ export const useCoreStore = defineStore('core', () => {
       loadFailed.value = false
       synchronized.value = false
     }
-    status.value = next
+    setStatus(next)
     if (ready.value && !wasReady && !synchronized.value) void synchronize().catch(() => undefined)
   }
 
@@ -205,7 +217,7 @@ export const useCoreStore = defineStore('core', () => {
         }
         const initial = await client.value.status()
         if (disposed) return
-        if (version === statusVersion) status.value = initial
+        if (version === statusVersion) setStatus(initial)
       } catch (error) {
         if (disposed) return
         if (version === statusVersion) {
@@ -230,13 +242,13 @@ export const useCoreStore = defineStore('core', () => {
     return next
   }
 
-  async function restartCore(elevated: boolean): Promise<void> {
+  async function replaceCore(command: (client: CoreClient) => Promise<void>): Promise<void> {
     const epoch = generation.value
-    const client = core()
-    await (elevated ? client.elevate() : client.restart())
+    await command(core())
     // A locked key store or damaged data needs a separate user action. Do not resume this command on a later retry.
     const settled = () => generation.value !== epoch && (
       (ready.value && synchronized.value) || status.value.reason === StatusDataDamaged || status.value.reason === StatusKeyUnavailable
+      || isProfileIssue(status.value.reason)
     )
     if (!settled()) {
       await new Promise<void>((resolve, reject) => {
@@ -253,6 +265,15 @@ export const useCoreStore = defineStore('core', () => {
       })
     }
     if (!ready.value) throw new Error(status.value.error || 'the core failed to start')
+  }
+
+  async function changeProtection(mode: ProtectionMode, stop: boolean): Promise<void> {
+    await replaceCore((client) => client.profileAccess({ action: 'change', ...mode, stop }))
+    if (info.value?.profileProtection !== mode.mode) throw new Error('the profile protection did not change')
+  }
+
+  async function restartCore(elevated: boolean): Promise<void> {
+    await replaceCore((client) => elevated ? client.elevate() : client.restart())
     // A regular restart may inherit rights. After a crash, an elevated core can come back without them.
     if (elevated && !status.value.elevated) throw new Error('the restarted core has no administrator rights')
   }
@@ -269,6 +290,7 @@ export const useCoreStore = defineStore('core', () => {
     ...tests.state,
     updates,
     homeReady,
+    profileBlocked,
     loaded,
     loadFailed,
     ready,
@@ -277,5 +299,6 @@ export const useCoreStore = defineStore('core', () => {
     load,
     updateSettings,
     restartCore,
+    changeProtection,
   }
 })

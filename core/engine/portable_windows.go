@@ -13,6 +13,13 @@ import (
 	"PorosCore/internal/secrets"
 )
 
+func openPlatformProfile(cfg Config, access ProfileAccess) (*profileDB, []byte, error) {
+	if cfg.Keyring != nil {
+		return openSystemProfile(cfg, access)
+	}
+	return openPortableDB(cfg.DataDir, access)
+}
+
 // The profile file must be closed briefly for a replacement on Windows.
 // Keep the folder locked across that gap and for the life of the engine.
 func openPortableDB(dir string, access ProfileAccess) (*profileDB, []byte, error) {
@@ -91,10 +98,6 @@ func preparePortableFile(name string, access ProfileAccess) ([]byte, error) {
 	return current.openPortable(source, access)
 }
 
-func (a ProfileAccess) automatic() bool {
-	return a.Action == "" && a.Mode == "" && a.Password == "" && len(a.Session) == 0
-}
-
 func (p profileProtection) openPortable(source *profileDB, access ProfileAccess) ([]byte, error) {
 	var password string
 	switch access.Action {
@@ -152,6 +155,15 @@ func resumePortableFile(name string, key []byte) (*profileDB, error) {
 	}
 	if err == nil && key != nil {
 		db.records, err = secrets.New(key)
+	}
+	if err == nil && db.records != nil {
+		// Check every referenced value before migrations can write any defaults.
+		err = db.View(func(tx *profileTx) error {
+			return tx.eachRecord(func(_, _, value []byte) error {
+				clear(value)
+				return nil
+			})
+		})
 	}
 	if err == nil {
 		err = db.initialize(filepath.Dir(name))

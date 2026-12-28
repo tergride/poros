@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -130,8 +131,14 @@ const (
 	exitDeadline = 15 * time.Second
 	logFile      = "core.log"
 	// exitDataDamaged tells the shell that the data file cannot be read: no restart helps, the user decides.
-	exitDataDamaged    = 4
-	exitKeyUnavailable = 5
+	exitDataDamaged        = 4
+	exitKeyUnavailable     = 5
+	exitProfileChoice      = 6
+	exitProfileLocked      = 7
+	exitProfilePassword    = 8
+	exitProfileChanged     = 9
+	exitProfileUnavailable = 10
+	exitProfileWrite       = 11
 )
 
 // openLog appends to the log in the logs folder of the data folder: a core after a crash or a UAC prompt keeps what
@@ -256,6 +263,30 @@ func runRestoreProxy(args []string) {
 	os.Exit(0)
 }
 
+func profileExit(err error, change bool) int {
+	switch {
+	case errors.Is(err, engine.ErrDataDamaged):
+		return exitDataDamaged
+	case errors.Is(err, engine.ErrProfileChoice):
+		return exitProfileChoice
+	case errors.Is(err, engine.ErrProfileLocked):
+		return exitProfileLocked
+	case errors.Is(err, engine.ErrProfilePassword):
+		return exitProfilePassword
+	case errors.Is(err, engine.ErrProfileChanged):
+		return exitProfileChanged
+	case errors.Is(err, engine.ErrKeyUnavailable):
+		if runtime.GOOS == "windows" {
+			return exitProfileUnavailable
+		}
+		return exitKeyUnavailable
+	case change:
+		return exitProfileWrite
+	default:
+		return 1
+	}
+}
+
 // serve serves the shell over its channel and exits when the shell goes away: the channel is the core's lifetime.
 func serve(opts options, conn net.Conn) {
 	boxmain.DisableColor()
@@ -274,24 +305,11 @@ func serve(opts options, conn net.Conn) {
 	if runtime.GOOS != "windows" {
 		opts.version = ""
 	}
-	eng, err := engine.Open(engine.Config{
+	cfg := engine.Config{
 		DataDir: opts.dataDir, Version: opts.version, Notify: peer.Notify, ForeignUser: foreignUser,
 		Guard:  engine.NewGuard(opts.hostPID, opts.hostUser, opts.dataDir),
 		Window: opts.hostPID, UpdateFeed: opts.updateFeed,
-	})
-	if err != nil {
-		log.Printf("open the data folder: %v", err)
-		if errors.Is(err, engine.ErrDataDamaged) {
-			os.Exit(exitDataDamaged)
-		}
-		if errors.Is(err, engine.ErrKeyUnavailable) {
-			os.Exit(exitKeyUnavailable)
-		}
-		os.Exit(1)
 	}
-	eng.StartSchedule()
-	eng.StartNetworkChecks()
-	eng.StartKillSwitch()
 	if opts.hostPID != 0 {
 		// A shell that is killed may leave the channel open for a while; its process is the surer sign.
 		gone := host.Watch(opts.hostPID)
@@ -302,7 +320,36 @@ func serve(opts options, conn net.Conn) {
 			conn.Close()
 		}()
 	}
-	err = peer.Serve(context.Background(), opts.token, eng.Handlers())
+	var eng *engine.Engine
+	var change bool
+	err := peer.ServeWithOpen(context.Background(), opts.token, func(raw json.RawMessage) (map[string]jsonrpc.Handler, any, error) {
+		var access engine.ProfileAccess
+		if len(raw) > 64<<10 || jsonrpc.DecodeParams(raw, &access) != nil {
+			return nil, nil, engine.ErrProfileChanged
+		}
+		defer clear(access.Session)
+		change = access.Action == "migrate" || access.Action == "change"
+		opened, key, err := engine.OpenWithProfile(cfg, access)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer clear(key)
+		eng = opened
+		eng.StartSchedule()
+		eng.StartNetworkChecks()
+		eng.StartKillSwitch()
+		reply, err := json.Marshal(struct {
+			Session []byte `json:"session,omitempty"`
+		}{Session: key})
+		return eng.Handlers(), json.RawMessage(reply), err
+	})
+	if eng == nil {
+		exit := profileExit(err, change)
+		if exit == 1 {
+			log.Printf("open the data folder: %v", err)
+		}
+		os.Exit(exit)
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		log.Printf("shell connection: %v", err)
 	}

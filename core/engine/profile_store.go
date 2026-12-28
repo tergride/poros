@@ -44,6 +44,14 @@ type profileTx struct {
 	records *profileRecords
 }
 
+func openSystemProfile(cfg Config, access ProfileAccess) (*profileDB, []byte, error) {
+	if !access.automatic() {
+		return nil, nil, ErrProfileChanged
+	}
+	db, err := openProfileDB(cfg)
+	return db, nil, err
+}
+
 func openProfileDB(cfg Config) (*profileDB, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
@@ -56,12 +64,11 @@ func openProfileDB(cfg Config) (*profileDB, error) {
 		}
 		return nil, fmt.Errorf("open %s: %w", DataFile, err)
 	}
-	var box *secrets.Box
-	if cfg.Keyring != nil {
-		box, err = keyringDataKey(db, cfg.Keyring)
-	} else {
-		box, err = openDataKey(db)
+	ring := cfg.Keyring
+	if ring == nil {
+		ring = profileKeys
 	}
+	box, err := keyringDataKey(db, ring)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("the data key: %w", err)

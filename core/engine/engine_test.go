@@ -238,8 +238,8 @@ func TestKillSwitchMigration(t *testing.T) {
 	}
 	if err := e.db.View(func(tx *profileTx) error {
 		data := tx.raw.Bucket(bucketSettings).Get(keySettings)
-		if !bytes.Contains(data, []byte(`"kept":true`)) || bytes.Contains(data, []byte(want.ProxyPassword)) {
-			t.Error("missing unknown field or unsealed proxy secret")
+		if !bytes.Contains(data, []byte(`"kept":true`)) || bytes.Contains(data, []byte(want.ProxyPassword)) != (tx.fields == nil) {
+			t.Error("migration lost an unknown field or changed the protection mode")
 		}
 		return nil
 	}); err != nil {
@@ -263,8 +263,8 @@ func TestKillSwitchMigration(t *testing.T) {
 	}
 }
 
-// Earlier versions stored rights at sign-in: the setting goes from the data, the other settings stay with their
-// secrets sealed, and a task of the setting that may be there is marked for removal.
+// Earlier versions stored rights at sign-in: the setting goes from the data, other settings keep their
+// protection mode, and a task of the setting that may be there is marked for removal.
 func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		dir := tempDir(t)
@@ -297,8 +297,8 @@ func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
 		}
 		err = reopened.db.View(func(tx *profileTx) error {
 			data := tx.raw.Bucket(bucketSettings).Get(keySettings)
-			if bytes.Contains(data, []byte("adminAutostart")) || bytes.Contains(data, []byte("secret-of-proxy")) {
-				t.Errorf("adminAutostart %t: stored %s", on, data)
+			if bytes.Contains(data, []byte("adminAutostart")) || bytes.Contains(data, []byte(want.ProxyPassword)) != (tx.fields == nil) {
+				t.Errorf("adminAutostart %t: migration left the old flag or changed credential protection", on)
 			}
 			return nil
 		})

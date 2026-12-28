@@ -3,6 +3,7 @@ mod browser_login;
 mod clipboard;
 mod core_launch;
 mod core_process;
+mod core_profile;
 mod core_rpc;
 mod data_dir;
 mod fatal;
@@ -286,7 +287,7 @@ fn check_window_method(method: &str) -> Result<(), CoreError> {
     if method.starts_with("vpn.browser")
         || matches!(
             method,
-            "updates.install" | "updates.cancelInstall" | "app.handOver"
+            "hello" | "updates.install" | "updates.cancelInstall" | "app.handOver"
         )
     {
         return Err(CoreError::local(-32601, "unknown method"));
@@ -317,6 +318,14 @@ async fn core_elevate(core: tauri::State<'_, Core>) -> Result<(), CoreError> {
 #[tauri::command]
 async fn core_restart(core: tauri::State<'_, Core>) -> Result<(), CoreError> {
     core.restart().await
+}
+
+#[tauri::command]
+async fn core_profile_access(
+    core: tauri::State<'_, Core>,
+    request: core_profile::ProfileRequest,
+) -> Result<(), CoreError> {
+    core.open_profile(request).await
 }
 
 /// Puts the data file the core cannot read aside and starts a core on clean data; the user asked for it.
@@ -498,12 +507,11 @@ impl Sink for WindowSink {
         } else if status.state != CoreState::Ready {
             browser_login::sync(&self.0, &Value::Null);
             tray::set_look(&self.0, tray::Look::Off);
-            if status.reason == Some(core_process::REASON_KEY_UNAVAILABLE) {
+            if status.needs_input() {
                 let app = self.0.clone();
                 let _ = self.0.run_on_main_thread(move || {
                     if !app.state::<Shell>().exiting.load(Ordering::Relaxed)
-                        && app.state::<Core>().status().reason
-                            == Some(core_process::REASON_KEY_UNAVAILABLE)
+                        && app.state::<Core>().status().needs_input()
                     {
                         show_window(&app);
                     }
@@ -600,6 +608,7 @@ pub fn run() {
         core_status,
         core_elevate,
         core_restart,
+        core_profile_access,
         core_reset_data
     ];
     let app = tauri::Builder::default()
@@ -725,8 +734,8 @@ pub fn run() {
             let window = builder.build()?;
             if !minimized {
                 startup::observe(window);
-            } else if app.state::<Core>().status().reason == Some(core_process::REASON_KEY_UNAVAILABLE) {
-                // The keyring failure can precede the creation of a hidden login window.
+            } else if app.state::<Core>().status().needs_input() {
+                // A profile prompt can precede the creation of a hidden login window.
                 show_window(app.handle());
             }
             watch_page(app.handle().clone());
@@ -777,6 +786,7 @@ mod tests {
     #[test]
     fn the_window_cannot_call_shell_only_methods() {
         for method in [
+            "hello",
             "app.handOver",
             "vpn.browserLogin",
             "vpn.browserResult",

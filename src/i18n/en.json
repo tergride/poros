@@ -297,6 +297,35 @@
     "otp": "OTP codes",
     "otpHint": "A click copies the code"
   },
+  "profile": {
+    "title": "Profile and settings protection",
+    "off": "Unencrypted. Anyone with access to the Poros folder can read its contents.",
+    "on": "Encrypted. Enter the master password once each time you start Poros.",
+    "enable": "Set master password",
+    "change": "Change master password",
+    "disable": "Disable",
+    "remove": "Disable master password protection?",
+    "choose": "How should Poros store profiles and settings?",
+    "migration": "An earlier version used Windows to encrypt your data. Choose how to move it to the new format. Afterward, use the new version of Poros to open this folder.",
+    "plain": "No encryption",
+    "protected": "Master password",
+    "plainHint": "Anyone with access to the Poros folder will be able to read profiles and settings, including passwords, subscription links and keys.",
+    "protectedHint": "Poros encrypts profiles and settings, including names and addresses. Logs and history are separate. If you forget the master password, you cannot recover access.",
+    "backups": "Backups have their own password setting.",
+    "stop": "Poros needs to stop the connection to change protection. You can reconnect afterward.",
+    "stopAndApply": "Stop and apply",
+    "password": "Master password",
+    "newPassword": "New master password",
+    "unlock": "Profiles and settings are locked",
+    "open": "Unlock",
+    "convert": "Migrate data",
+    "wrong": "The master password was not accepted. Try again.",
+    "failed": "Could not update protection or open the data. Try again.",
+    "unavailable": "Could not open data",
+    "profile_unavailable": "Poros cannot read the protected data. If an earlier version encrypted it, migrate it on the original computer. Keep the original folder.",
+    "profile_changed": "Data protection changed during startup. Open the folder again.",
+    "profile_write": "Could not write the new file. Check free disk space and access to the Poros folder, then try again."
+  },
   "boot": {
     "loadFailed": "Could not load data from the core.",
     "retry": "Retry",
@@ -1396,6 +1425,7 @@
     }
   },
   "reason": {
+    "profile_busy": "the connection is active. Confirm that Poros can stop it to change protection",
     "login_cancelled": "F5 sign-in canceled",
     "login_failed": "F5 sign-in failed. Check the gateway address and certificate",
     "login_blocked": "the active kill switch blocks the F5 sign-in window. Protection remains on",

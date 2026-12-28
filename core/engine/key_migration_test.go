@@ -94,18 +94,18 @@ func TestDesktopKeyMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = openDataKey(db); !errors.Is(err, ErrKeyUnavailable) {
+	if _, err = keyringDataKey(db, profileKeys); !errors.Is(err, ErrKeyUnavailable) {
 		t.Fatal("locked store accepted")
 	}
 	check(true)
 	ring.locked = false
 	ring.wrong = true
-	if _, err = openDataKey(db); !errors.Is(err, ErrKeyUnavailable) {
+	if _, err = keyringDataKey(db, profileKeys); !errors.Is(err, ErrKeyUnavailable) {
 		t.Fatal("wrong key accepted")
 	}
 	check(true)
 	ring.wrong = false
-	if _, err = openDataKey(db); err != nil {
+	if _, err = keyringDataKey(db, profileKeys); err != nil {
 		t.Fatal(err)
 	}
 	check(false)
@@ -118,12 +118,12 @@ func TestDesktopKeyMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	ring.locked = true
-	if _, err = openDataKey(db); !errors.Is(err, ErrKeyUnavailable) {
+	if _, err = keyringDataKey(db, profileKeys); !errors.Is(err, ErrKeyUnavailable) {
 		t.Fatal("locked key was replaced")
 	}
 	check(false)
 	ring.locked = false
-	box, err := openDataKey(db)
+	box, err := keyringDataKey(db, profileKeys)
 	if err != nil {
 		t.Fatal(err)
 	}

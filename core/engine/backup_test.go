@@ -10,6 +10,12 @@ import (
 func backupSource(t *testing.T) (*Engine, string, string, string) {
 	t.Helper()
 	e, _ := openTest(t, tempDir(t))
+	server, preset, code := fillBackupSource(t, e)
+	return e, server, preset, code
+}
+
+func fillBackupSource(t *testing.T, e *Engine) (string, string, string) {
+	t.Helper()
 	added, err := e.AddServers(AddServers{NewGroup: "Mine", Text: "trojan://pw@trojan.example.com:443?sni=example.com#Home"})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +34,7 @@ func backupSource(t *testing.T) (*Engine, string, string, string) {
 	if _, err = e.SetSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	return e, added.IDs[0], preset.ID, code.ID
+	return added.IDs[0], preset.ID, code.ID
 }
 
 func TestRestoreDiscardsResultsOnlyForProfileRestore(t *testing.T) {

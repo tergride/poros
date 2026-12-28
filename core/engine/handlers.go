@@ -51,12 +51,18 @@ func (e *Engine) Info() AppInfo {
 	resume := e.conn.resumeServer
 	e.conn.mu.Unlock()
 	var migrated bool
+	var protection string
 	_ = e.db.View(func(tx *profileTx) error {
 		migrated = tx.flag(keyKillSwitchNotice)
+		if tx.records != nil {
+			protection = profilePassword
+		} else if tx.fields == nil {
+			protection = profilePlain
+		}
 		return nil
 	})
 	return AppInfo{
-		ResumeServer: resume, KillSwitchMigrated: migrated,
+		ResumeServer: resume, KillSwitchMigrated: migrated, ProfileProtection: protection,
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
 		TunSupported: windowsTun || helper != "", NetworkHelper: helper,
@@ -275,7 +281,7 @@ func (e *Engine) dataHandlers() map[string]jsonrpc.Handler {
 // Only the native shell can complete a login, hand over the core or install an update.
 func (e *Engine) shellHandlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
-		MethodAppHandOver:          noParams(func() (any, error) { e.HandOver(); return nil, nil }),
+		MethodAppHandOver:          withParams(e.prepareHandover),
 		MethodBrowserLogin:         withParams(e.claimBrowserLogin),
 		MethodBrowserResult:        withParams(e.finishBrowserLogin),
 		MethodUpdatesInstall:       noParams(e.InstallUpdate),

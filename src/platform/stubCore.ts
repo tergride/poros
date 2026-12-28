@@ -139,6 +139,7 @@ import {
   SignInCA,
   SignInCert,
   SignInKey,
+  ReasonProfileBusy,
   ReasonPresetNameTaken,
   ReasonAdvancedOnly,
   ReasonUnknownPreset,
@@ -212,6 +213,7 @@ const noCheck: NetworkState = {
  */
 export function createStubCore(): CoreClient {
   let settings = { ...defaultSettings }
+  let profileProtection: 'plain' | 'password' = 'plain'
   let groups: StoredGroup[] = []
   let servers: Server[] = []
   // The whole profile of each server, for servers.get; subscriptions bring theirs from stubServers.
@@ -595,7 +597,7 @@ export function createStubCore(): CoreClient {
     ...stats,
     ...createStubBackup(() => ({ groups, servers, profiles, presets: copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
     [MethodAppInfo]: () => ({
-      killSwitchMigrated,
+      killSwitchMigrated, profileProtection,
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated,
       canElevate: true, tunSupported: true, tunRequiresElevation: true, tunStrictRouteSupported: true,
       nativeGuard: true, helperGuard: false, networkHelper: '', systemProxySupported: true,
@@ -1067,6 +1069,13 @@ export function createStubCore(): CoreClient {
         syncBlock()
         setStatus({ state: 'ready', elevated: false })
       }, 0)
+    },
+    async profileAccess(request) {
+      if (request.action === 'change' && !request.stop && connection.state !== ConnectionIdle) {
+        throw failed(ReasonProfileBusy, 'the connection is active')
+      }
+      profileProtection = request.action === 'unlock' ? 'password' : request.mode
+      await this.restart()
     },
     async resetData() {
       await this.restart()

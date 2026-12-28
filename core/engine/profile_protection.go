@@ -35,6 +35,10 @@ type ProfileAccess struct {
 	Session  []byte `json:"session,omitempty"`
 }
 
+func (a ProfileAccess) automatic() bool {
+	return a.Action == "" && a.Mode == "" && a.Password == "" && len(a.Session) == 0
+}
+
 type profileProtection struct {
 	Version int                     `json:"version"`
 	Mode    string                  `json:"mode"`

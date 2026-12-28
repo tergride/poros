@@ -6,7 +6,7 @@ import (
 )
 
 func TestMobileSelectionPreservesStoredSettings(t *testing.T) {
-	e, _ := openTest(t, tempDir(t))
+	e, _ := openSecretsTest(t, tempDir(t), profileTestKeyring{})
 	want := installUnreadableSettings(t, e)
 	preview, err := e.PreviewMobile(t.Context(), "text", vless("a.example", "A")+"\n"+vless("b.example", "B"), "", "", "")
 	if err != nil {

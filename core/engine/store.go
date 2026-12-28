@@ -40,7 +40,8 @@ func decodeStoredJSON(tx *profileTx, bucket, key []byte, v any) (bool, error) {
 	return true, nil
 }
 
-// putJSON stores the value with its secrets sealed; the caller's value stays as it was.
+// putJSON prepares field-level protection on systems that use it. The
+// transaction handles whole-record protection without changing the caller's value.
 func putJSON(tx *profileTx, bucket, key []byte, v any) error {
 	if box := tx.fields; box != nil {
 		var err error

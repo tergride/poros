@@ -26,6 +26,7 @@ import { ConnectionIdle } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
+const BootView = defineAsyncComponent(() => import('@/views/BootView.vue'))
 const ReleaseNotesDialog = defineAsyncComponent(() => import('@/components/shell/ReleaseNotesDialog.vue'))
 const core = useCoreStore()
 const ui = useUiStore()
@@ -37,7 +38,7 @@ const attempt = useAttempt()
 const { t } = useI18n()
 const { conflict } = useAppLifecycle()
 
-const withMenu = computed(() => ['/main', '/settings', '/preset', '/adv'].some((prefix) => route.path.startsWith(prefix)))
+const withMenu = computed(() => !core.profileBlocked && ['/main', '/settings', '/preset', '/adv'].some((prefix) => route.path.startsWith(prefix)))
 const uiMode = useUiMode()
 
 // The menu's check: on the help page, where its result shows.
@@ -64,7 +65,7 @@ async function addSubscription(): Promise<void> {
       :kill-switch-blocking="killSwitchBlocking"
       :kill-switch-full="core.killSwitch.full"
       :kill-switch-compatible="core.killSwitch.compatible"
-      :restart-needed="restart.needed"
+      :restart-needed="!core.profileBlocked && restart.needed"
       :mode="uiMode.mode.value"
       @mode-chip="ui.modeDialog = true"
       @switch-mode="(next) => attempt(() => uiMode.switchTo(next))"
@@ -75,43 +76,48 @@ async function addSubscription(): Promise<void> {
       @proxy="ui.proxy = true"
       @check-updates="checkUpdates"
     />
-    <div
-      v-if="core.pendingProtection && (!core.connection.login || core.connection.login.opened)"
-      role="status"
-      class="bg-s2 px-4 py-2 text-center text-sm text-warn"
-      :data-testid="core.pendingProtection === 'system' ? 'system-unconfirmed' : 'guard-activating'"
-    >
-      <template v-if="core.pendingProtection === 'system'">{{ t('modes.systemUnconfirmed') }}</template>
-      <template v-else-if="core.connection.login?.beforeBlock">{{ t('browserLogin.beforeBlock') }}</template>
-      <template v-else>{{ t('helper.pfActivating') }}</template>
+    <div v-if="core.profileBlocked" class="flex min-h-0 flex-1">
+      <BootView />
     </div>
-    <div class="flex min-h-0 flex-1">
-      <RouterView />
-    </div>
-    <ModesDialog />
-    <AdminDialog />
-    <LogsDialog v-model:open="ui.logs" />
-    <ProxyDialog v-model:open="ui.proxy" />
-    <AddSubscriptionDialog v-model:open="ui.addSubscription" />
-    <KnownSubscriptionDialog />
-    <LinkAgainDialog />
-    <LinkPresetDialog />
-    <RestartDialog />
-    <ModeDialog />
-    <UpdateDialog />
-    <ConnectionDialogs />
-    <Dialog v-if="conflict" :open="true" :title="t('dataConflict.title')" @update:open="conflict = null">
-      <div class="grid gap-2 text-t2">
-        <p>{{ t('dataConflict.current') }}</p>
-        <code class="select-text break-all text-t1">{{ conflict.current }}</code>
-        <p>{{ t('dataConflict.previous') }}</p>
-        <code class="select-text break-all text-t1">{{ conflict.previous }}</code>
+    <template v-else>
+      <div
+        v-if="core.pendingProtection && (!core.connection.login || core.connection.login.opened)"
+        role="status"
+        class="bg-s2 px-4 py-2 text-center text-sm text-warn"
+        :data-testid="core.pendingProtection === 'system' ? 'system-unconfirmed' : 'guard-activating'"
+      >
+        <template v-if="core.pendingProtection === 'system'">{{ t('modes.systemUnconfirmed') }}</template>
+        <template v-else-if="core.connection.login?.beforeBlock">{{ t('browserLogin.beforeBlock') }}</template>
+        <template v-else>{{ t('helper.pfActivating') }}</template>
       </div>
-      <template #footer>
-        <Button variant="primary" @click="conflict = null">{{ t('common.close') }}</Button>
-      </template>
-    </Dialog>
-    <ReleaseNotesDialog v-if="updates.notesOpen" v-model:open="updates.notesOpen" />
-    <TooltipHost />
+      <div class="flex min-h-0 flex-1">
+        <RouterView />
+      </div>
+      <ModesDialog />
+      <AdminDialog />
+      <LogsDialog v-model:open="ui.logs" />
+      <ProxyDialog v-model:open="ui.proxy" />
+      <AddSubscriptionDialog v-model:open="ui.addSubscription" />
+      <KnownSubscriptionDialog />
+      <LinkAgainDialog />
+      <LinkPresetDialog />
+      <RestartDialog />
+      <ModeDialog />
+      <UpdateDialog />
+      <ConnectionDialogs />
+      <Dialog v-if="conflict" :open="true" :title="t('dataConflict.title')" @update:open="conflict = null">
+        <div class="grid gap-2 text-t2">
+          <p>{{ t('dataConflict.current') }}</p>
+          <code class="select-text break-all text-t1">{{ conflict.current }}</code>
+          <p>{{ t('dataConflict.previous') }}</p>
+          <code class="select-text break-all text-t1">{{ conflict.previous }}</code>
+        </div>
+        <template #footer>
+          <Button variant="primary" @click="conflict = null">{{ t('common.close') }}</Button>
+        </template>
+      </Dialog>
+      <ReleaseNotesDialog v-if="updates.notesOpen" v-model:open="updates.notesOpen" />
+      <TooltipHost />
+    </template>
   </div>
 </template>

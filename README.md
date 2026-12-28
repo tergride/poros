@@ -72,7 +72,11 @@ On the first launch, choose the interface mode and startup options. On Windows, 
 
 Poros has no installer. Its data, the WebView2 profile included, stays in `config` next to `Poros.exe`. To remove Poros, press **Remove traces** in the Help settings, then delete the folder. This removes what Poros added to Windows outside its folder: the start with Windows, `poros://` links, the Task Scheduler task for rights at sign-in, its shortcuts, Windows firewall rules for its programs, the network of its TUN in the network list. Administrator rights are asked for only when something needs them. The folder stays as it is, and Poros exits. If the folder is read-only, Poros says so and exits. One Poros runs per Windows user.
 
-Passwords, keys, subscription links and OTP secrets in `config` are encrypted for this computer with Windows DPAPI. A copy of the folder on another computer opens without them: servers wait for their secrets until you enter them again. To move everything, make a backup in the settings; with a password it is encrypted whole.
+**New Windows profiles are unencrypted by default.** Anyone with access to the folder can read server credentials, subscription links, keys and OTP secrets. To encrypt profiles and settings, including names and addresses, go to **Settings → Backup → Set master password**. Poros asks for this password once each time it starts. Keep it safe. There is no password recovery. Logs and traffic history are separate, and backups have their own password setting.
+
+To move a profile to another Windows account or PC, exit Poros and copy the folder. The new account needs write access to the folder and the master password if you set one. Only one instance can use the same folder at a time.
+
+If an older version protected credentials with Windows DPAPI, open the folder on the original PC first. Poros asks you to choose a storage mode before migrating those credentials. If they cannot be read, Poros leaves the data file unchanged. Keep a password-protected backup before upgrading. Older versions do not support the new format.
 
 ## Updates
 

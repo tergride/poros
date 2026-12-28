@@ -75,6 +75,10 @@ const settingItems = computed<Item[]>(() => {
     for (const page of pages) {
       const title = t(`settings.nav.${page}`)
       items.push({ key: `page:${page}`, group: 'settings', icon: Settings, title, hint: t(`adv.settings.${group}`), run: () => go(`/adv/settings/${page}`) })
+      if (page === 'backup' && core.info?.profileProtection) {
+        const label = t('profile.title')
+        items.push({ key: 'setting:backup:protection', group: 'settings', icon: Settings, title: label, hint: title, words: t('profile.password'), run: () => find(page, label) })
+      }
       for (const label of [...settingLabels(messages.settings?.[page]), ...(literals[page] ?? [])]) {
         if (label !== title) items.push({ key: `setting:${page}:${label}`, group: 'settings', icon: Settings, title: label, hint: title, run: () => find(page, label) })
       }

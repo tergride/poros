@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import BackupPassword from '@/components/settings/BackupPassword.vue'
 import OptionRow from '@/components/settings/OptionRow.vue'
+import ProfileProtection from '@/components/settings/ProfileProtection.vue'
 import RestoreDialog from '@/components/settings/RestoreDialog.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Banner, Button, Switch } from '@/components/ui'
@@ -142,6 +143,7 @@ function done(info: BackupInfo): void {
       <Button :disabled="!core.ready" data-testid="backup-choose" @click="fileInput?.click()"><Download />{{ t('settings.backup.choose') }}</Button>
     </OptionRow>
   </SettingsCard>
+  <ProfileProtection v-if="core.info?.profileProtection" />
   <input ref="fileInput" type="file" class="hidden" accept=".json" data-testid="backup-file" @change="read" />
   <RestoreDialog
     v-model:open="dialog"

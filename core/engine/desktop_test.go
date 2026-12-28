@@ -57,7 +57,7 @@ func TestUnavailableKeyIsNotReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if box, err := openDataKey(db); box != nil || !errors.Is(err, ErrKeyUnavailable) {
+	if box, err := keyringDataKey(db, profileKeys); box != nil || !errors.Is(err, ErrKeyUnavailable) {
 		t.Fatalf("unexpected result for an unavailable key: %v", err)
 	}
 	if err := db.View(func(tx *bbolt.Tx) error {

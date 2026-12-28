@@ -82,7 +82,8 @@ type notification struct {
 }
 
 type helloParams struct {
-	Token string `json:"token"`
+	Token   string          `json:"token"`
+	Profile json.RawMessage `json:"profile,omitempty"`
 }
 
 // Conn is one peer. Writes are serialized, so handlers and Notify can run at the same time.
@@ -117,6 +118,18 @@ func (c *Conn) write(v any) error {
 // Serve answers requests until the peer closes the stream, then closes it and returns io.EOF.
 // Nothing but hello with the right token is answered first; anything else ends the connection.
 func (c *Conn) Serve(ctx context.Context, token string, handlers map[string]Handler) error {
+	return c.ServeWithOpen(ctx, token, func(profile json.RawMessage) (map[string]Handler, any, error) {
+		if len(profile) != 0 {
+			return nil, nil, errors.New("jsonrpc: unexpected profile")
+		}
+		return handlers, struct{}{}, nil
+	})
+}
+
+// ServeWithOpen authenticates the host before opening data. Startup material
+// is exchanged once, before the ordinary handlers become reachable.
+func (c *Conn) ServeWithOpen(ctx context.Context, token string, open func(json.RawMessage) (map[string]Handler, any, error)) error {
+	var handlers map[string]Handler
 	ctx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
 	defer func() {
@@ -159,8 +172,16 @@ func (c *Conn) Serve(ctx context.Context, token string, handlers map[string]Hand
 				c.reply(req.ID, nil, &Error{Code: CodeInvalidRequest, Message: "hello with the token must come first"})
 				return errors.New("jsonrpc: peer did not authenticate")
 			}
+			clear(line)
+			clear(req.Params)
+			ready, result, err := open(hello.Profile)
+			clear(hello.Profile)
+			if err != nil {
+				return err
+			}
+			handlers = ready
 			authenticated = true
-			c.reply(req.ID, struct{}{}, nil)
+			c.reply(req.ID, result, nil)
 			continue
 		}
 

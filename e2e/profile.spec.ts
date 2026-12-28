@@ -1,0 +1,75 @@
+import { type Page, expect, test } from '@playwright/test'
+
+import { shot, toAdvanced } from './desktopHelpers'
+import { throughWizard } from './firstStart'
+
+async function fillPassword(page: Page, password: string): Promise<void> {
+  await page.getByTestId('profile-password').fill(password)
+  await page.getByTestId('profile-repeat').fill(password)
+}
+
+test('simple mode keeps the connection running until profile protection is confirmed', async ({ page }) => {
+  await throughWizard(page)
+  await page.getByTestId('start').click()
+  await page.getByTestId('modes-none').click()
+  const portal = page.getByTestId('portal')
+  const openBackup = async () => {
+    await expect(portal).toHaveAttribute('data-state', 'running')
+    await page.getByTestId('portal-settings').click()
+    await page.locator('a[href="#/settings/backup"]').click()
+  }
+  await openBackup()
+  await page.getByTestId('profile-manage').scrollIntoViewIfNeeded()
+  await shot(page, 'profile-simple')
+  await page.getByTestId('profile-manage').click()
+  await expect(page.getByTestId('profile-stop')).toBeVisible()
+  await shot(page, 'profile-stop')
+  await fillPassword(page, 'canceled password')
+  await page.getByTestId('profile-cancel').click()
+  await expect(page.getByTestId('profile-disable')).toHaveCount(0)
+  await page.getByRole('link', { name: 'К серверам' }).click()
+
+  await openBackup()
+  await page.getByTestId('profile-manage').click()
+  await expect(page.getByTestId('profile-stop')).toBeVisible()
+  await fillPassword(page, 'simple profile password')
+  await page.getByTestId('profile-confirm').click()
+  await expect(page.getByTestId('profile-disable')).toBeVisible()
+  await page.getByRole('link', { name: 'К серверам' }).click()
+  await expect(portal).toHaveAttribute('data-state', 'idle')
+})
+
+test('advanced mode changes the profile password and confirms removing protection', async ({ page }) => {
+  await toAdvanced(page)
+  await page.keyboard.press('Control+KeyK')
+  await page.getByTestId('palette-input').fill('мастер-пароль')
+  await expect(page.getByTestId('palette-item').first()).toContainText('Защита профилей и настроек')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/#\/adv\/settings\/backup$/)
+  const manage = page.getByTestId('profile-manage')
+  const disable = page.getByTestId('profile-disable')
+  const confirm = page.getByTestId('profile-confirm')
+  await manage.scrollIntoViewIfNeeded()
+  await shot(page, 'profile-advanced')
+  await manage.click()
+  await fillPassword(page, 'first profile password')
+  await confirm.click()
+  await expect(disable).toBeVisible()
+
+  await manage.click()
+  await expect(page.getByTestId('profile-password')).toHaveValue('')
+  await expect(page.getByTestId('profile-repeat')).toHaveValue('')
+  await expect(page.getByTestId('profile-stop')).toHaveCount(0)
+  await shot(page, 'profile-change')
+  await fillPassword(page, 'second profile password')
+  await confirm.click()
+  await expect(confirm).toBeHidden()
+  await disable.click()
+  await expect(confirm).toBeVisible()
+  await expect(page.getByTestId('profile-password')).toHaveCount(0)
+  await shot(page, 'profile-disable')
+  await confirm.click()
+  await expect(confirm).toBeHidden()
+  await expect(disable).toHaveCount(0)
+  await expect(manage).toBeEnabled()
+})

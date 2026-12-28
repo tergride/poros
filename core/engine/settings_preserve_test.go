@@ -47,7 +47,7 @@ func settingsOnDisk(t *testing.T, e *Engine) Settings {
 }
 
 func TestSettingsEditsPreserveUnreadableSecrets(t *testing.T) {
-	e, _ := openTest(t, tempDir(t))
+	e, _ := openSecretsTest(t, tempDir(t), profileTestKeyring{})
 	want := installUnreadableSettings(t, e)
 	set := e.Handlers()[MethodSettingsSet]
 	patch := func(text string) Settings {
@@ -92,7 +92,8 @@ func TestPartialRestorePreservesUnreadableSettingsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, _, _, _ := backupSource(t)
+	e, _ := openSecretsTest(t, tempDir(t), profileTestKeyring{})
+	fillBackupSource(t, e)
 	want := installUnreadableSettings(t, e)
 	if _, err := e.RestoreBackup(BackupRestore{Text: file.Text, Parts: []string{BackupProfiles, BackupRouting}}); err != nil {
 		t.Fatal(err)
