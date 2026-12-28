@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+<!-- ru -->
+- **Переносимые профили Windows.** Новые профили и настройки хранятся без шифрования. Любой, у кого есть доступ к папке, может прочитать пароли и ключи. Для защиты задайте мастер-пароль в разделе «Настройки → Резервная копия». Poros запросит его один раз при запуске. Пароль копии задаётся отдельно.
+- **Перед обновлением** сохраните резервную копию с паролем. Если прежняя версия шифровала данные через Windows, откройте их на исходном компьютере и выберите способ хранения. После этого папку можно перенести вместе с Poros. Возврат к прежнему формату не поддерживается.
+
+<!-- en -->
+- **Portable Windows profiles.** New profiles and settings are unencrypted. Anyone with access to the folder can read passwords and keys. To encrypt the data, set a master password in **Settings → Backup**. Poros asks for it once per launch. Backups have their own password setting.
+- **Before upgrading**, make a password-protected backup. If an earlier version used Windows to encrypt your data, open the folder on the original PC and choose a storage mode. You can then move the folder with Poros. Downgrading the data format is unsupported.
+
 ## 0.13.1
 
 <!-- ru -->
