@@ -34,7 +34,7 @@ func TestPermitPorosByItsPathInLowerCase(t *testing.T) {
 		given := blobText(appID)
 		var pin runtime.Pinner
 		var permitted []string
-		for _, c := range baseRules(&config{}, appID, &pin)[0].conditions {
+		for _, c := range baseRules(&config{}, appPermit{id: appID}, &pin)[0].conditions {
 			permitted = append(permitted, blobText(*(**fwpByteBlob)(unsafe.Pointer(&c.conditionValue.value))))
 		}
 		if !slices.Contains(permitted, strings.ToLower(given)) {
@@ -60,7 +60,7 @@ func TestInvalidAppIDCannotArmFilters(t *testing.T) {
 	var backend wfpBackend
 	var data [4]byte
 	for _, invalid := range []*fwpByteBlob{nil, {size: 4}, {size: 0, data: &data[0]}, {size: 2, data: &data[0]}, {size: 3, data: &data[0]}} {
-		if err := backend.armForApp(&config{}, nil, invalid); err == nil {
+		if err := backend.armForApp(&config{}, nil, appPermit{id: invalid}); err == nil {
 			t.Fatal("accepted a missing or incomplete app ID")
 		}
 	}
@@ -87,7 +87,7 @@ func TestAppAndTunnelPermitsAreSeparate(t *testing.T) {
 
 	var pin runtime.Pinner
 	defer pin.Unpin()
-	app := baseRules(&config{}, first, &pin)[0]
+	app := baseRules(&config{}, appPermit{id: first}, &pin)[0]
 	if app.action != fwpActionPermit || !slices.Equal(app.layers, aleLayers) || len(app.conditions) == 0 {
 		t.Fatalf("expected a conditional app permit: %+v", app)
 	}

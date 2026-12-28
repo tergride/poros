@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/netip"
-	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -164,12 +163,13 @@ func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
 		return err
 	}
 	defer fwpmFreeMemory0(unsafe.Pointer(&appID))
-	return b.armForApp(cfg, events, appID)
+	return b.armForApp(cfg, events, appPermit{id: appID})
 }
 
 // The caller owns the WFP application ID until the transaction completes.
 // The public guard configuration cannot select an executable.
-func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, appID *fwpByteBlob) error {
+func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, app appPermit) error {
+	appID := app.id
 	if appID == nil || appID.data == nil || appID.size < 4 || appID.size%2 != 0 {
 		return fmt.Errorf("invalid WFP application ID")
 	}
@@ -181,7 +181,7 @@ func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, appID *fwpByteB
 			return err
 		}
 	}
-	if err := b.arm(cfg, tuns, appID); err != nil {
+	if err := b.arm(cfg, tuns, app); err != nil {
 		return err
 	}
 	if len(b.divertFilters) > 0 {
@@ -202,7 +202,7 @@ func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, appID *fwpByteB
 	return nil
 }
 
-func (b *wfpBackend) arm(cfg *config, tuns []tunAdapter, appID *fwpByteBlob) error {
+func (b *wfpBackend) arm(cfg *config, tuns []tunAdapter, app appPermit) error {
 	b.access.Lock()
 	defer b.access.Unlock()
 	b.tuns = tuns
@@ -216,7 +216,7 @@ func (b *wfpBackend) arm(cfg *config, tuns []tunAdapter, appID *fwpByteBlob) err
 		if err = b.addSublayer(); err != nil {
 			return err
 		}
-		if _, err = b.install(baseRules(cfg, appID, &pin)); err != nil {
+		if _, err = b.install(baseRules(cfg, app, &pin)); err != nil {
 			return err
 		}
 		if b.blockAll, err = b.install(blockRules()); err != nil {
@@ -457,53 +457,6 @@ func (b *wfpBackend) verify() error {
 	return nil
 }
 
-func selfAppID() (*fwpByteBlob, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("locate the PorosCore executable: %w", err)
-	}
-	appID, err := appIDFromFile(self)
-	if err != nil {
-		return nil, fmt.Errorf("resolve the app ID of %s: %w", self, err)
-	}
-	return appID, nil
-}
-
-func appIDFromFile(path string) (*fwpByteBlob, error) {
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, err
-	}
-	var appID *fwpByteBlob
-	if err = fwpmGetAppIdFromFileName0(name, &appID); err != nil {
-		return nil, err
-	}
-	return appID, nil
-}
-
-var procRtlDowncaseUnicodeChar = windows.NewLazySystemDLL("ntdll.dll").NewProc("RtlDowncaseUnicodeChar")
-
-// appConditions match PorosCore by its app ID. That is the path in lower case, and FwpmGetAppIdFromFileName0 lowers
-// ASCII alone: a folder such as "Мои программы" keeps its capitals. So the ID Windows gave goes along with the one
-// lowered by the case table of NTFS and the kernel; both name the same file.
-func appConditions(appID *fwpByteBlob, pin *runtime.Pinner) []fwpmFilterCondition0 {
-	given := unsafe.Slice((*uint16)(unsafe.Pointer(appID.data)), appID.size/2)
-	lower := make([]uint16, len(given))
-	for i, unit := range given {
-		r1, _, _ := procRtlDowncaseUnicodeChar.Call(uintptr(unit))
-		lower[i] = uint16(r1)
-	}
-	conditions := []fwpmFilterCondition0{condition(conditionALEAppID, fwpMatchEqual, fwpByteBlobType, uintptr(unsafe.Pointer(appID)))}
-	if slices.Equal(given, lower) {
-		return conditions
-	}
-	pin.Pin(&lower[0])
-	blob := &fwpByteBlob{size: appID.size, data: (*uint8)(unsafe.Pointer(&lower[0]))}
-	pin.Pin(blob)
-	// Conditions on one field match when any of them does.
-	return append(conditions, condition(conditionALEAppID, fwpMatchEqual, fwpByteBlobType, uintptr(unsafe.Pointer(blob))))
-}
-
 // Matched by alias only: matching the tun's address would also permit a LAN that reuses its range.
 func findTuns(name string) ([]tunAdapter, error) {
 	rows, err := winipcfg.GetIfTable2Ex(winipcfg.MibIfEntryNormal)
@@ -533,9 +486,9 @@ func isTunAlias(alias, name string) bool {
 	return ok && err == nil
 }
 
-func baseRules(cfg *config, appID *fwpByteBlob, pin *runtime.Pinner) []wfpRule {
+func baseRules(cfg *config, app appPermit, pin *runtime.Pinner) []wfpRule {
 	rules := []wfpRule{
-		{"permit Poros", aleLayers, weightApp, fwpActionPermit, appConditions(appID, pin)},
+		{"permit Poros", aleLayers, weightApp, fwpActionPermit, app.conditions(pin)},
 		{"permit loopback", aleLayers, weightLoopback, fwpActionPermit, []fwpmFilterCondition0{
 			condition(conditionFlags, fwpMatchFlagsAllSet, fwpUint32, fwpConditionFlagIsLoopback),
 		}},

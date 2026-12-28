@@ -21,6 +21,7 @@ var (
 	layerIPForwardV6         = windows.GUID{Data1: 0x7b964818, Data2: 0x19c7, Data3: 0x493a, Data4: [8]byte{0xb7, 0x1f, 0x83, 0x2c, 0x36, 0x84, 0xd2, 0x8c}}
 
 	conditionALEAppID                  = windows.GUID{Data1: 0xd78e1e87, Data2: 0x8644, Data3: 0x4ea5, Data4: [8]byte{0x94, 0x37, 0xd8, 0x09, 0xec, 0xef, 0xc9, 0x71}}
+	conditionALEUserID                 = windows.GUID{Data1: 0xaf043a0a, Data2: 0xb34d, Data3: 0x4f86, Data4: [8]byte{0x97, 0x9c, 0xc9, 0x03, 0x71, 0xaf, 0x6e, 0x66}}
 	conditionFlags                     = windows.GUID{Data1: 0x632ce23b, Data2: 0x5167, Data3: 0x435c, Data4: [8]byte{0x86, 0xd7, 0xe9, 0x03, 0x68, 0x4a, 0xa8, 0x0c}}
 	conditionIPLocalInterface          = windows.GUID{Data1: 0x4cd62a49, Data2: 0x59c3, Data3: 0x4969, Data4: [8]byte{0xb7, 0xf3, 0xbd, 0xa5, 0xd3, 0x28, 0x90, 0xa4}}
 	conditionIPLocalAddress            = windows.GUID{Data1: 0xd9ee00de, Data2: 0xc1ef, Data3: 0x4617, Data4: [8]byte{0xbf, 0xe3, 0xff, 0xd8, 0xf5, 0xa0, 0x89, 0x57}}
@@ -39,14 +40,15 @@ var (
 )
 
 const (
-	fwpUint8           = 1
-	fwpUint16          = 2
-	fwpUint32          = 3
-	fwpUint64          = 4
-	fwpByteArray16Type = 11
-	fwpByteBlobType    = 12
-	fwpV4AddrMask      = 0x100
-	fwpV6AddrMask      = 0x101
+	fwpUint8                  = 1
+	fwpUint16                 = 2
+	fwpUint32                 = 3
+	fwpUint64                 = 4
+	fwpByteArray16Type        = 11
+	fwpByteBlobType           = 12
+	fwpSecurityDescriptorType = 14
+	fwpV4AddrMask             = 0x100
+	fwpV6AddrMask             = 0x101
 
 	fwpMatchEqual       = 0
 	fwpMatchFlagsAllSet = 6
