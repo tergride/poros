@@ -3,8 +3,6 @@ package engine
 import (
 	"slices"
 	"testing"
-
-	"github.com/sagernet/bbolt"
 )
 
 func selectPresetCopy(t *testing.T, e *Engine) Preset {
@@ -51,7 +49,7 @@ func TestPresetRemovalPublishesCommittedChoice(t *testing.T) {
 func TestPresetRemovalRollsBackOnSettingsReadFailure(t *testing.T) {
 	e, events := openTest(t, tempDir(t))
 	saved := selectPresetCopy(t, e)
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
+	if err := e.db.Update(func(tx *profileTx) error {
 		return putJSON(tx, bucketSettings, keySettings, map[string]string{"preset": saved.ID, "logLines": "invalid"})
 	}); err != nil {
 		t.Fatal(err)

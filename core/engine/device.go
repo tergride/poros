@@ -9,8 +9,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 )
 
@@ -90,9 +88,12 @@ func parseDeviceData(text string) (deviceData, error) {
 func (e *Engine) deviceID() (id string, err error) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	err = e.db.Update(func(tx *bbolt.Tx) error {
-		bucket := tx.Bucket(bucketSettings)
-		if stored := bucket.Get(keyDeviceID); stored != nil {
+	err = e.db.Update(func(tx *profileTx) error {
+		stored, err := tx.get(bucketSettings, keyDeviceID)
+		if err != nil {
+			return err
+		}
+		if stored != nil {
 			id = string(stored)
 			return nil
 		}
@@ -101,7 +102,7 @@ func (e *Engine) deviceID() (id string, err error) {
 			return err
 		}
 		id = hex.EncodeToString(b[:])
-		return bucket.Put(keyDeviceID, []byte(id))
+		return tx.put(bucketSettings, keyDeviceID, []byte(id))
 	})
 	return id, err
 }

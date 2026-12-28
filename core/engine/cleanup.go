@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/sagernet/bbolt"
 )
 
 // The cleanup removes what this copy of Poros left in Windows outside its folder, so that deleting the folder
@@ -97,12 +95,8 @@ func (e *Engine) noteTun() {
 	if e.tunNoted.Load() {
 		return
 	}
-	err := e.db.Update(func(tx *bbolt.Tx) error {
-		bucket := tx.Bucket(bucketMeta)
-		if bucket == nil {
-			return errors.New("no meta bucket")
-		}
-		return bucket.Put(keyTunRan, []byte{1})
+	err := e.db.Update(func(tx *profileTx) error {
+		return tx.mark(keyTunRan, true)
 	})
 	if err != nil {
 		log.Printf("cleanup: the mark of the TUN: %v", err)
@@ -114,21 +108,16 @@ func (e *Engine) noteTun() {
 // tunRan tells whether a TUN came up since the last removal of the traces.
 func (e *Engine) tunRan() bool {
 	ran := false
-	_ = e.db.View(func(tx *bbolt.Tx) error {
-		if bucket := tx.Bucket(bucketMeta); bucket != nil {
-			ran = bucket.Get(keyTunRan) != nil
-		}
+	_ = e.db.View(func(tx *profileTx) error {
+		ran = tx.flag(keyTunRan)
 		return nil
 	})
 	return ran
 }
 
 func (e *Engine) forgetTun() {
-	err := e.db.Update(func(tx *bbolt.Tx) error {
-		if bucket := tx.Bucket(bucketMeta); bucket != nil {
-			return bucket.Delete(keyTunRan)
-		}
-		return nil
+	err := e.db.Update(func(tx *profileTx) error {
+		return tx.mark(keyTunRan, false)
 	})
 	if err != nil {
 		log.Printf("cleanup: the mark of the TUN: %v", err)

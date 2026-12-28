@@ -6,7 +6,6 @@ import (
 	"log"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/sagernet/bbolt"
 
@@ -18,16 +17,6 @@ var (
 	bucketMeta = []byte("meta")
 	keyDataKey = []byte("dataKey")
 )
-
-// boxes are the data keys of the open data files by their database: getJSON and putJSON have the transaction alone.
-var boxes sync.Map
-
-func boxOf(tx *bbolt.Tx) *secrets.Box {
-	if box, ok := boxes.Load(tx.DB()); ok {
-		return box.(*secrets.Box)
-	}
-	return nil
-}
 
 var ErrKeyUnavailable = errors.New("the profile key is unavailable")
 

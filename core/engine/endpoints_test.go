@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/stb/stbkey"
 	"PorosCore/internal/stb/stbtest"
@@ -378,7 +376,7 @@ func TestConnectionPresetHasTheEndpointsOn(t *testing.T) {
 		}
 		if need != nil {
 			// What a file left out keeps an endpoint out of the connection even when something set it on.
-			_ = e.db.Update(func(tx *bbolt.Tx) error {
+			_ = e.db.Update(func(tx *profileTx) error {
 				records, _ := loadEndpoints(tx)
 				records[len(records)-1].Need = need
 				return putJSON(tx, bucketEndpoints, keyEndpoints, records)

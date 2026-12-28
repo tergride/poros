@@ -17,8 +17,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/sagernet/bbolt"
 )
 
 // The robustness tests hit the engine with random input, many callers at once, long runs and killed writers. They
@@ -106,7 +104,7 @@ func openRobust(t *testing.T, dir, page string, allowed ...string) (e *Engine, c
 		t.Fatalf("Open: %v", err)
 	}
 	// Commits do not wait for the disk: these tests are about the logic, and they make more changes so.
-	e.db.NoSync = true
+	e.db.file.NoSync = true
 	e.latencyURL = page
 	e.client = loopbackClient(allowed...)
 	var once sync.Once
@@ -178,8 +176,8 @@ func robustCheckData(t *testing.T, e *Engine) {
 	} else if err = e.validateSettings(settings); err != nil {
 		t.Errorf("the stored settings fail their own check: %v (server %q, preset %q)", err, settings.Server, settings.Preset)
 	}
-	err = e.db.View(func(tx *bbolt.Tx) error {
-		for err := range tx.Check() {
+	err = e.db.View(func(tx *profileTx) error {
+		for err := range tx.raw.Check() {
 			t.Errorf("bbolt: %v", err)
 		}
 		store, err := loadServers(tx)
@@ -203,7 +201,7 @@ func robustCheckData(t *testing.T, e *Engine) {
 		for _, group := range store.groups {
 			groups[group.ID] = true
 		}
-		return tx.Bucket(bucketServers).ForEach(func(key, _ []byte) error {
+		return tx.raw.Bucket(bucketServers).ForEach(func(key, _ []byte) error {
 			if !groups[string(key)] {
 				t.Errorf("servers are left of the group %s, which is gone", key)
 			}

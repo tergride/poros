@@ -7,8 +7,6 @@ import (
 	"net"
 	"strconv"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/marker"
 	"PorosCore/internal/netmon"
@@ -142,7 +140,7 @@ func (e *Engine) loadConnectionPlan(settings Settings) (*connectionPlan, error) 
 		return nil, failure(ReasonNoServer, "no server is chosen")
 	}
 	plan := &connectionPlan{settings: settings}
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		records, err := loadEndpoints(tx)
 		if err != nil {
 			return err

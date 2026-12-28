@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/profile"
 )
@@ -22,7 +20,7 @@ type serverPlace struct {
 func (p serverPlace) found() bool { return p.index >= 0 }
 
 // findServer looks for a server in every group.
-func findServer(tx *bbolt.Tx, id string) (serverPlace, error) {
+func findServer(tx *profileTx, id string) (serverPlace, error) {
 	list, err := groups(tx)
 	if err != nil {
 		return serverPlace{index: -1}, err
@@ -46,7 +44,7 @@ func serverNotFound(id string) error {
 // Server gives a server with its whole profile.
 func (e *Engine) Server(req ByID) (ServerProfile, error) {
 	var place serverPlace
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		var err error
 		place, err = findServer(tx, req.ID)
 		return err

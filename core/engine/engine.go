@@ -1,4 +1,4 @@
-// Package engine is the client logic of Poros. The desktop host reaches it over JSON-RPC, a mobile build will bind it directly.
+// Package engine is the client logic of Poros. The desktop host reaches it over JSON-RPC, the mobile bridge calls it directly.
 package engine
 
 import (
@@ -6,16 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/sagernet/bbolt"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/x/list"
 
@@ -59,7 +56,7 @@ type Engine struct {
 	started   time.Time
 	history   trafficHistory
 	userAgent string
-	db        *bbolt.DB
+	db        *profileDB
 	notify    Notify
 	presets   []presetRecord
 	now       func() time.Time
@@ -106,18 +103,6 @@ type Engine struct {
 const fetchTimeout = 20 * time.Second
 
 // Open opens or creates the data in cfg.DataDir.
-// DataFile holds the settings, subscriptions and presets in the data folder.
-const DataFile = "poros.db"
-
-// ErrDataDamaged is a data file Poros cannot read, as a power cut may leave it: starting again changes nothing, so the
-// shell asks the user whether to start with clean data instead.
-var ErrDataDamaged = errors.New("the data file is damaged")
-
-func damaged(err error) bool {
-	return errors.Is(err, bbolt.ErrInvalid) || errors.Is(err, bbolt.ErrChecksum) ||
-		errors.Is(err, bbolt.ErrVersionMismatch) || strings.Contains(err.Error(), "file size too small")
-}
-
 func Open(cfg Config) (*Engine, error) {
 	notify := cfg.Notify
 	if notify == nil {
@@ -127,43 +112,10 @@ func Open(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		return nil, err
-	}
-	// A second core on the same folder would wait here; a second of that means another Poros holds the data.
-	db, err := bbolt.Open(filepath.Join(cfg.DataDir, DataFile), 0o600, &bbolt.Options{Timeout: time.Second})
+	db, err := openProfileDB(cfg)
 	if err != nil {
-		if damaged(err) {
-			err = fmt.Errorf("%w: %w", ErrDataDamaged, err)
-		}
-		return nil, fmt.Errorf("open %s: %w", DataFile, err)
-	}
-	var box *secrets.Box
-	if cfg.Keyring != nil {
-		box, err = keyringDataKey(db, cfg.Keyring)
-	} else {
-		box, err = openDataKey(db)
-	}
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("the data key: %w", err)
-	}
-	if secrets.Desktop || cfg.Keyring != nil {
-		db, err = compactProfile(db)
-		if err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
-	if err = createBuckets(db); err != nil {
-		db.Close()
 		return nil, err
 	}
-	if err = migrateSettings(db, cfg.DataDir); err != nil {
-		db.Close()
-		return nil, err
-	}
-	boxes.Store(db, box)
 	userAgent := "Poros"
 	if cfg.Version != "" {
 		userAgent += "/" + cfg.Version
@@ -207,7 +159,6 @@ func Open(cfg Config) (*Engine, error) {
 		err = e.takeResumeServer()
 	}
 	if err != nil {
-		boxes.Delete(db)
 		db.Close()
 		return nil, err
 	}
@@ -256,7 +207,6 @@ func (e *Engine) Close() error {
 	e.closeKillSwitch()
 	e.saveTraffic()
 	err = errors.Join(err, e.closeHistory(), e.db.Close())
-	boxes.Delete(e.db)
 	return err
 }
 

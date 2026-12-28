@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/secrets"
 )
 
@@ -26,8 +24,8 @@ func installUnreadableSettings(t *testing.T, e *Engine) Settings {
 	stored.SettingsFields = current.SettingsFields
 	stored.Autostart = true
 	data := []byte(jsonText(t, stored))
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketSettings).Put(keySettings, data)
+	if err := e.db.Update(func(tx *profileTx) error {
+		return tx.raw.Bucket(bucketSettings).Put(keySettings, data)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +38,8 @@ func installUnreadableSettings(t *testing.T, e *Engine) Settings {
 func settingsOnDisk(t *testing.T, e *Engine) Settings {
 	t.Helper()
 	var stored Settings
-	if err := e.db.View(func(tx *bbolt.Tx) error {
-		return json.Unmarshal(tx.Bucket(bucketSettings).Get(keySettings), &stored)
+	if err := e.db.View(func(tx *profileTx) error {
+		return json.Unmarshal(tx.raw.Bucket(bucketSettings).Get(keySettings), &stored)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,8 +110,8 @@ func TestRestoreAbortsWhenSelectedPresetUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, server, preset, _ := backupSource(t)
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketPresets).Put([]byte(preset), []byte("{"))
+	if err := e.db.Update(func(tx *profileTx) error {
+		return tx.raw.Bucket(bucketPresets).Put([]byte(preset), []byte("{"))
 	}); err != nil {
 		t.Fatal(err)
 	}

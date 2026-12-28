@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/boxmain"
 )
 
@@ -110,7 +108,7 @@ func TestLogsGiveTheLastLines(t *testing.T) {
 		t.Fatalf("100 lines: %d, %v", len(chunk.Lines), err)
 	}
 	for _, invalid := range []int{-1, maxLogLines + 1} {
-		if err := e.db.Update(func(tx *bbolt.Tx) error {
+		if err := e.db.Update(func(tx *profileTx) error {
 			return putJSON(tx, bucketSettings, keySettings, map[string]int{"logLines": invalid})
 		}); err != nil {
 			t.Fatal(err)

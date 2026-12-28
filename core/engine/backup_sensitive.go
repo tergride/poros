@@ -2,10 +2,7 @@ package engine
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/url"
-
-	"github.com/sagernet/bbolt"
 )
 
 type backupMetadata struct {
@@ -69,27 +66,40 @@ func backupListPresent(data []byte) bool {
 // Sealing preserves empty strings, so only the presence of a value matters here.
 func (e *Engine) BackupSensitiveParts() ([]string, error) {
 	var m backupMetadata
-	err := e.db.View(func(tx *bbolt.Tx) error {
-		if data := tx.Bucket(bucketSettings).Get(keySettings); data != nil {
-			m.settings = &Settings{}
-			if err := json.Unmarshal(data, m.settings); err != nil {
-				return err
-			}
+	err := e.db.View(func(tx *profileTx) error {
+		var settings Settings
+		if found, err := decodeStoredJSON(tx, bucketSettings, keySettings, &settings); err != nil {
+			return err
+		} else if found {
+			m.settings = &settings
 		}
-		m.endpoints = backupListPresent(tx.Bucket(bucketEndpoints).Get(keyEndpoints))
-		m.otp = backupListPresent(tx.Bucket(bucketOTP).Get(keyOTP))
-		cursor := tx.Bucket(bucketGroups).Cursor()
-		for key, data := cursor.First(); key != nil && !m.profiles; key, data = cursor.Next() {
+		endpoints, err := tx.get(bucketEndpoints, keyEndpoints)
+		if err != nil {
+			return err
+		}
+		codes, err := tx.get(bucketOTP, keyOTP)
+		if err != nil {
+			return err
+		}
+		m.endpoints, m.otp = backupListPresent(endpoints), backupListPresent(codes)
+		for key := range tx.keys(bucketGroups) {
 			var group struct {
 				URL     string `json:"url"`
 				Servers int    `json:"servers"`
 			}
-			if err := json.Unmarshal(data, &group); err != nil {
+			if _, err := decodeStoredJSON(tx, bucketGroups, key, &group); err != nil {
 				return err
 			}
 			m.addGroup(group.URL, group.Servers)
 			if !m.profiles {
-				m.profiles = backupListPresent(tx.Bucket(bucketServers).Get(key))
+				servers, err := tx.get(bucketServers, key)
+				if err != nil {
+					return err
+				}
+				m.profiles = backupListPresent(servers)
+			}
+			if m.profiles {
+				break
 			}
 		}
 		return nil

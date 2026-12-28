@@ -6,8 +6,6 @@ import (
 	"net/netip"
 	"sync"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/boxbox"
 	"PorosCore/internal/boxmain"
@@ -20,7 +18,7 @@ import (
 // testServersOf picks the servers of a query with what they connect with, as resolveServer gives it.
 func (e *Engine) testServersOf(query ServersQuery) ([]config.TestServer, error) {
 	var servers []config.TestServer
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		store, err := loadServers(tx)
 		if err != nil {
 			return err

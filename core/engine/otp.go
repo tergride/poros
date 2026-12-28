@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/otp"
 	"PorosCore/profile"
@@ -22,7 +20,7 @@ var (
 // otpPlaceholder in the user name or password of an OpenVPN or OpenConnect profile stands for its code of OTP.
 const otpPlaceholder = "{otp}"
 
-func loadOTP(tx *bbolt.Tx) ([]OTPEntry, error) {
+func loadOTP(tx *profileTx) ([]OTPEntry, error) {
 	var entries []OTPEntry
 	if _, err := getJSON(tx, bucketOTP, keyOTP, &entries); err != nil {
 		return nil, err
@@ -56,7 +54,7 @@ func (e OTPEntry) code(now time.Time) OTPCode {
 
 func (e *Engine) OTPCodes() ([]OTPCode, error) {
 	var entries []OTPEntry
-	err := e.db.View(func(tx *bbolt.Tx) (err error) {
+	err := e.db.View(func(tx *profileTx) (err error) {
 		entries, err = loadOTP(tx)
 		return err
 	})
@@ -80,7 +78,7 @@ func (e *Engine) announceOTP() {
 func (e *Engine) OTPEntry(id string) (OTPEntry, error) {
 	var entry OTPEntry
 	var found bool
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		entries, err := loadOTP(tx)
 		if i := slices.IndexFunc(entries, func(x OTPEntry) bool { return x.ID == id }); i >= 0 {
 			entry, found = entries[i], true
@@ -116,7 +114,7 @@ func (e *Engine) ImportOTP(p OTPText) (OTPImported, error) {
 	parsed, _ := e.ParseOTP(p)
 	result := OTPImported{Problems: parsed.Problems}
 	e.writeMu.Lock()
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		entries, err := loadOTP(tx)
 		if err != nil {
 			return err
@@ -168,7 +166,7 @@ func (e *Engine) SaveOTP(entry OTPEntry) (OTPEntry, error) {
 	// The check took a secret: one lost on another computer is typed in again.
 	entry.Lost = false
 	e.writeMu.Lock()
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		entries, err := loadOTP(tx)
 		if err != nil {
 			return err
@@ -209,7 +207,7 @@ func (e *Engine) MoveOTP(p OTPMove) error {
 
 func (e *Engine) changeOTP(id string, change func([]OTPEntry, int) []OTPEntry) error {
 	e.writeMu.Lock()
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		entries, err := loadOTP(tx)
 		if err != nil {
 			return err
@@ -232,7 +230,7 @@ func (e *Engine) OTPCodeNow(id string) (OTPCode, error) {
 	var code OTPCode
 	var spent bool
 	e.writeMu.Lock()
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		entries, err := loadOTP(tx)
 		if err != nil {
 			return err
@@ -354,7 +352,7 @@ func (e *Engine) fillOTP(ctx context.Context, profiles ...[]profile.Profile) err
 		return err
 	}
 	var spent bool
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		entries, err := loadOTP(tx)
 		if err != nil {
 			return err

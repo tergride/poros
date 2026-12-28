@@ -4,8 +4,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 )
 
@@ -18,7 +16,7 @@ type serverStore struct {
 	removed []string
 }
 
-func loadServers(tx *bbolt.Tx) (*serverStore, error) {
+func loadServers(tx *profileTx) (*serverStore, error) {
 	list, err := groups(tx)
 	if err != nil {
 		return nil, err
@@ -67,12 +65,12 @@ func (s *serverStore) changedIDs() []string {
 	return ids
 }
 
-func (s *serverStore) save(tx *bbolt.Tx) error {
+func (s *serverStore) save(tx *profileTx) error {
 	for _, id := range s.removed {
-		if err := tx.Bucket(bucketServers).Delete([]byte(id)); err != nil {
+		if err := tx.remove(bucketServers, []byte(id)); err != nil {
 			return err
 		}
-		if err := tx.Bucket(bucketGroups).Delete([]byte(id)); err != nil {
+		if err := tx.remove(bucketGroups, []byte(id)); err != nil {
 			return err
 		}
 	}
@@ -136,7 +134,7 @@ func (e *Engine) changeServersLocked(change func(*serverStore) error) error {
 	var store *serverStore
 	var before, after Settings
 	var changed []string
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		var err error
 		if before, err = readSettings(tx); err != nil {
 			return err

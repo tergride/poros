@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/profile"
 )
 
@@ -63,7 +61,7 @@ func (r serverRecord) view(groupID string) Server {
 }
 
 func (e *Engine) serverRecords(groupID string) (list []serverRecord, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		_, err = getJSON(tx, bucketServers, []byte(groupID), &list)
 		return err
 	})
@@ -73,7 +71,7 @@ func (e *Engine) serverRecords(groupID string) (list []serverRecord, err error) 
 // Servers lists the servers of one group, or of all in the order of the groups.
 func (e *Engine) Servers(query ServersQuery) ([]Server, error) {
 	servers := []Server{}
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		list, err := groups(tx)
 		if err != nil {
 			return err

@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/profile"
 )
@@ -110,7 +108,7 @@ func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 	var rec groupRecord
 	var previous GroupSettings
 	var store *serverStore
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		var err error
 		store, err = loadServers(tx)
 		if err != nil {

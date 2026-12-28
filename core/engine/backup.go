@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/secrets"
 )
@@ -76,7 +74,7 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 		}
 	}
 	has := func(part string) bool { return slices.Contains(file.Parts, part) }
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		if has(BackupSettings) {
 			settings, err := readSettings(tx)
 			if err != nil {
@@ -93,13 +91,12 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 		}
 		if has(BackupRouting) {
 			file.Presets = []copyRecord{}
-			if err := tx.Bucket(bucketPresets).ForEach(func(key, _ []byte) error {
+			for key := range tx.keys(bucketPresets) {
 				var record copyRecord
-				_, err := getJSON(tx, bucketPresets, key, &record)
+				if _, err := getJSON(tx, bucketPresets, key, &record); err != nil {
+					return err
+				}
 				file.Presets = append(file.Presets, record)
-				return err
-			}); err != nil {
-				return err
 			}
 			endpoints, err := loadEndpoints(tx)
 			if err != nil {
@@ -370,7 +367,7 @@ func (e *Engine) restoreFile(file backupFile, parts []string, reviewed *uint64) 
 		return BackupInfo{}, previewExpired()
 	}
 	var previous, settings Settings
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		var err error
 		if previous, err = readSettings(tx); err != nil {
 			return err
@@ -412,7 +409,7 @@ func (e *Engine) restoreFile(file backupFile, parts []string, reviewed *uint64) 
 			settings.OnboardingDone = previous.OnboardingDone || settings.OnboardingDone
 			if settings.KillSwitch == legacyKillSwitch {
 				settings.KillSwitch = KillSwitchConnected
-				if err := tx.Bucket(bucketMeta).Put(keyKillSwitchNotice, []byte{1}); err != nil {
+				if err := tx.mark(keyKillSwitchNotice, true); err != nil {
 					return err
 				}
 			}
@@ -457,14 +454,6 @@ func (e *Engine) restoreFile(file backupFile, parts []string, reviewed *uint64) 
 	e.announceOTP()
 	log.Printf("backup: restored %s from a backup of %s", strings.Join(parts, ", "), time.UnixMilli(file.Created).Format(time.DateTime))
 	return backupInfo(file), nil
-}
-
-func clearBucket(tx *bbolt.Tx, name []byte) error {
-	if err := tx.DeleteBucket(name); err != nil && !errors.Is(err, bbolt.ErrBucketNotFound) {
-		return err
-	}
-	_, err := tx.CreateBucket(name)
-	return err
 }
 
 // Reserve before checking idle. Waiting for Stop must not hold writeMu or lifecycle.

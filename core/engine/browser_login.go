@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sagernet/bbolt"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
 
@@ -156,15 +155,17 @@ type f5Logins struct {
 	sessions map[string]browserResult
 }
 
-// Most starts can arm the system block before decoding any subscriptions.
-// The flag is stored in clear JSON even when credentials are sealed. A hit
-// only asks for local profile resolution, never authorizes browser access.
+// Check the stored record before resolving the complete route. A match asks
+// for local profile resolution only, never for permission to open a browser.
 func (e *Engine) mayNeedBrowserLogin() bool {
 	var found bool
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		for _, name := range [][]byte{bucketServers, bucketEndpoints} {
-			cursor := tx.Bucket(name).Cursor()
-			for key, data := cursor.First(); key != nil; key, data = cursor.Next() {
+			for key := range tx.keys(name) {
+				data, err := tx.get(name, key)
+				if err != nil {
+					return err
+				}
 				if bytes.Contains(data, []byte(`"saml":true`)) {
 					found = true
 					return nil

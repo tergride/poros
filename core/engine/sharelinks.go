@@ -3,8 +3,6 @@ package engine
 import (
 	"errors"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/profile"
@@ -13,7 +11,7 @@ import (
 // profilesOf reads the profiles of servers in the order of the IDs.
 func (e *Engine) profilesOf(ids []string) ([]profile.Profile, error) {
 	profiles := make([]profile.Profile, 0, len(ids))
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		store, err := loadServers(tx)
 		if err != nil {
 			return err

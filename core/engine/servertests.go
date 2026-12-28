@@ -5,8 +5,6 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/probe"
 	"PorosCore/profile"
@@ -178,7 +176,7 @@ func (e *Engine) resolveServers(parent context.Context, query ServersQuery) (Ser
 	}
 	var hosts []string
 	requested := map[string]string{}
-	if err = e.db.View(func(tx *bbolt.Tx) error {
+	if err = e.db.View(func(tx *profileTx) error {
 		store, err := loadServers(tx)
 		if err != nil {
 			return err
@@ -249,7 +247,7 @@ func (e *Engine) ClearResults(query ServersQuery) error {
 // queryGroups lists the servers a query names by their groups.
 func (e *Engine) queryGroups(query ServersQuery) (map[string][]string, error) {
 	groups := map[string][]string{}
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		store, err := loadServers(tx)
 		if err != nil {
 			return err

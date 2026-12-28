@@ -16,7 +16,6 @@ import (
 	"PorosCore/profile"
 
 	mDNS "github.com/miekg/dns"
-	"github.com/sagernet/bbolt"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service"
@@ -88,7 +87,7 @@ func TestFakeIPExceptionSettings(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	current := DefaultSettings()
 	current.FakeIP = true
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
+	if err := e.db.Update(func(tx *profileTx) error {
 		return putJSON(tx, bucketSettings, keySettings, map[string]bool{"fakeIp": true})
 	}); err != nil {
 		t.Fatal(err)

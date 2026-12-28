@@ -3,8 +3,6 @@ package engine
 import (
 	"log"
 	"sync"
-
-	"github.com/sagernet/bbolt"
 )
 
 // bucketTraffic holds the bytes that went through each server, by its ID.
@@ -27,15 +25,15 @@ type serverTraffic struct {
 
 func (e *Engine) loadTraffic() error {
 	e.traffic.totals, e.traffic.dirty = map[string]trafficTotal{}, map[string]bool{}
-	return e.db.View(func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketTraffic).ForEach(func(key, _ []byte) error {
+	return e.db.View(func(tx *profileTx) error {
+		for key := range tx.keys(bucketTraffic) {
 			var total trafficTotal
 			if _, err := getJSON(tx, bucketTraffic, key, &total); err != nil {
 				return err
 			}
 			e.traffic.totals[string(key)] = total
-			return nil
-		})
+		}
+		return nil
 	})
 }
 
@@ -78,10 +76,10 @@ func (e *Engine) saveTraffic() {
 	if len(changed) == 0 {
 		return
 	}
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		for id, total := range changed {
 			if total == (trafficTotal{}) {
-				if err := tx.Bucket(bucketTraffic).Delete([]byte(id)); err != nil {
+				if err := tx.remove(bucketTraffic, []byte(id)); err != nil {
 					return err
 				}
 				continue

@@ -98,14 +98,14 @@ func fillSecrets(t *testing.T, e *Engine) filled {
 }
 
 // changeData opens the data file of a closed engine as it lies on the disk.
-func changeData(t *testing.T, dir string, change func(tx *bbolt.Tx) error) {
+func changeData(t *testing.T, dir string, change func(tx *profileTx) error) {
 	t.Helper()
 	db, err := bbolt.Open(filepath.Join(dir, DataFile), 0o600, &bbolt.Options{Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = db.Update(change); err != nil {
+	if err = (&profileDB{file: db}).Update(change); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -114,8 +114,8 @@ func changeData(t *testing.T, dir string, change func(tx *bbolt.Tx) error) {
 func rawData(t *testing.T, dir string) string {
 	t.Helper()
 	var all bytes.Buffer
-	changeData(t, dir, func(tx *bbolt.Tx) error {
-		return tx.ForEach(func(_ []byte, bucket *bbolt.Bucket) error {
+	changeData(t, dir, func(tx *profileTx) error {
+		return tx.raw.ForEach(func(_ []byte, bucket *bbolt.Bucket) error {
 			return bucket.ForEach(func(_, value []byte) error {
 				all.Write(value)
 				all.WriteByte('\n')
@@ -202,8 +202,8 @@ func TestPlainDataIsRead(t *testing.T) {
 	dir := tempDir(t)
 	e, _ := openTest(t, dir)
 	e.Close()
-	changeData(t, dir, func(tx *bbolt.Tx) error {
-		if err := tx.DeleteBucket(bucketMeta); err != nil {
+	changeData(t, dir, func(tx *profileTx) error {
+		if err := tx.raw.DeleteBucket(bucketMeta); err != nil {
 			return err
 		}
 		group := groupRecord{ID: "old", Kind: GroupManual, Name: "Old", AddedAt: 1}
@@ -287,9 +287,9 @@ func TestSecretsOfAnotherComputer(t *testing.T) {
 	e, _ := openTest(t, dir)
 	f := fillSecrets(t, e)
 	e.Close()
-	changeData(t, dir, func(tx *bbolt.Tx) error {
+	changeData(t, dir, func(tx *profileTx) error {
 		// A key DPAPI sealed on another computer: this one cannot open it.
-		return tx.Bucket(bucketMeta).Put(keyDataKey, append([]byte{1}, bytes.Repeat([]byte{0x5a}, 230)...))
+		return tx.raw.Bucket(bucketMeta).Put(keyDataKey, append([]byte{1}, bytes.Repeat([]byte{0x5a}, 230)...))
 	})
 	requests := f.provider.requests()
 
@@ -432,8 +432,8 @@ func TestBackupKeepsLostSecrets(t *testing.T) {
 	e, _ := openTest(t, dir)
 	f := fillSecrets(t, e)
 	e.Close()
-	changeData(t, dir, func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketMeta).Put(keyDataKey, append([]byte{1}, bytes.Repeat([]byte{0x5a}, 230)...))
+	changeData(t, dir, func(tx *profileTx) error {
+		return tx.raw.Bucket(bucketMeta).Put(keyDataKey, append([]byte{1}, bytes.Repeat([]byte{0x5a}, 230)...))
 	})
 	e, _ = reopenSecretsTest(t, dir)
 	file, err := e.CreateBackup(BackupParts{Parts: []string{BackupProfiles, BackupRouting, BackupOTP}})

@@ -3,8 +3,6 @@ package engine
 import (
 	"errors"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/boxmain"
 	"PorosCore/internal/xray"
@@ -46,7 +44,7 @@ func (e *Engine) chainLinks(id string, p profile.Profile) ([]profile.Profile, er
 		return nil, nil
 	}
 	var links []profile.Profile
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		store, err := loadServers(tx)
 		if err != nil {
 			return err

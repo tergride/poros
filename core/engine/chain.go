@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/profile"
 )
@@ -29,7 +27,7 @@ type serverRoute struct {
 }
 
 func (e *Engine) serverWithLinks(id string) (route serverRoute, found bool, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		route, found, err = readServerRoute(tx, id)
 		return err
 	})
@@ -37,7 +35,7 @@ func (e *Engine) serverWithLinks(id string) (route serverRoute, found bool, err 
 }
 
 // Keep the IDs from the same catalog as the profiles. The chain can change while a login is pending.
-func readServerRoute(tx *bbolt.Tx, id string) (route serverRoute, found bool, err error) {
+func readServerRoute(tx *profileTx, id string) (route serverRoute, found bool, err error) {
 	store, err := loadServers(tx)
 	if err != nil {
 		return route, false, err

@@ -4,8 +4,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-
-	"github.com/sagernet/bbolt"
 )
 
 // fakeTrace is a trace of a test: count of it are there until remove takes them, or fails with err.
@@ -121,7 +119,7 @@ func TestCleanupTurnsOffTheStartAndStopsTheKillSwitch(t *testing.T) {
 	k.traces = tracesOf(shortcuts)
 	settings, _ := k.Settings()
 	settings.Autostart = true
-	if err := k.db.Update(func(tx *bbolt.Tx) error { return putJSON(tx, bucketSettings, keySettings, settings) }); err != nil {
+	if err := k.db.Update(func(tx *profileTx) error { return putJSON(tx, bucketSettings, keySettings, settings) }); err != nil {
 		t.Fatal(err)
 	}
 	restoreHeldConnection(t, k.Engine)

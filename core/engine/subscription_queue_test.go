@@ -7,14 +7,12 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/sagernet/bbolt"
 )
 
 func TestSubscriptionAdditionRequiresReadableCatalog(t *testing.T) {
 	e, events := openTest(t, tempDir(t))
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketGroups).Put([]byte("broken"), []byte("{"))
+	if err := e.db.Update(func(tx *profileTx) error {
+		return tx.raw.Bucket(bucketGroups).Put([]byte("broken"), []byte("{"))
 	}); err != nil {
 		t.Fatal(err)
 	}

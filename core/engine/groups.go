@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/subfetch"
 )
@@ -72,24 +70,23 @@ func (r groupRecord) view() Group {
 }
 
 // groups lists the stored groups: subscriptions first, each kind in the order it was added.
-func groups(tx *bbolt.Tx) ([]groupRecord, error) {
+func groups(tx *profileTx) ([]groupRecord, error) {
 	list := []groupRecord{}
-	err := tx.Bucket(bucketGroups).ForEach(func(key, _ []byte) error {
+	for key := range tx.keys(bucketGroups) {
 		var rec groupRecord
 		if _, err := getJSON(tx, bucketGroups, key, &rec); err != nil {
-			return err
+			return nil, err
 		}
 		list = append(list, rec)
-		return nil
-	})
+	}
 	slices.SortStableFunc(list, func(a, b groupRecord) int {
 		return cmp.Or(cmp.Compare(boolRank(a.manual()), boolRank(b.manual())), cmp.Compare(a.AddedAt, b.AddedAt))
 	})
-	return list, err
+	return list, nil
 }
 
 func (e *Engine) groups() (list []groupRecord, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		list, err = groups(tx)
 		return err
 	})
@@ -97,7 +94,7 @@ func (e *Engine) groups() (list []groupRecord, err error) {
 }
 
 func (e *Engine) group(id string) (rec groupRecord, found bool, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		found, err = getJSON(tx, bucketGroups, []byte(id), &rec)
 		return err
 	})
@@ -134,7 +131,7 @@ func (e *Engine) catalogChanged(ids ...string) {
 }
 
 // storeGroup writes the group and, unless servers is nil, its servers, which it counts.
-func storeGroup(tx *bbolt.Tx, rec *groupRecord, servers []serverRecord) error {
+func storeGroup(tx *profileTx, rec *groupRecord, servers []serverRecord) error {
 	if servers != nil {
 		rec.Servers = len(servers)
 		if err := putJSON(tx, bucketServers, []byte(rec.ID), servers); err != nil {
@@ -145,7 +142,7 @@ func storeGroup(tx *bbolt.Tx, rec *groupRecord, servers []serverRecord) error {
 }
 
 func (e *Engine) storeGroup(rec groupRecord, servers []serverRecord) error {
-	return e.db.Update(func(tx *bbolt.Tx) error { return storeGroup(tx, &rec, servers) })
+	return e.db.Update(func(tx *profileTx) error { return storeGroup(tx, &rec, servers) })
 }
 
 // AddGroup creates a group of the user's, empty.
@@ -179,7 +176,7 @@ func (e *Engine) RenameGroup(req RenameGroup) (Group, error) {
 	defer e.writeMu.Unlock()
 	var rec groupRecord
 	var found bool
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		var err error
 		if found, err = getJSON(tx, bucketGroups, []byte(req.ID), &rec); err != nil || !found {
 			return err

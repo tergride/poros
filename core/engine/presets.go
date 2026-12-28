@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/jsonrpc"
 )
@@ -87,31 +85,30 @@ func (e *Engine) builtin(id string) (presetRecord, bool) {
 }
 
 func (e *Engine) copies() (list []copyRecord, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		list, err = presetCopies(tx)
 		return err
 	})
 	return list, err
 }
 
-func presetCopies(tx *bbolt.Tx) ([]copyRecord, error) {
+func presetCopies(tx *profileTx) ([]copyRecord, error) {
 	var list []copyRecord
-	err := tx.Bucket(bucketPresets).ForEach(func(key, _ []byte) error {
+	for key := range tx.keys(bucketPresets) {
 		var record copyRecord
 		if _, err := getJSON(tx, bucketPresets, key, &record); err != nil {
-			return err
+			return nil, err
 		}
 		list = append(list, record)
-		return nil
-	})
+	}
 	slices.SortStableFunc(list, func(a, b copyRecord) int { return cmp.Compare(a.AddedAt, b.AddedAt) })
-	return list, err
+	return list, nil
 }
 
 func (e *Engine) copyRecord(id string) (copyRecord, bool, error) {
 	var record copyRecord
 	var found bool
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		var err error
 		found, err = getJSON(tx, bucketPresets, []byte(id), &record)
 		return err
@@ -121,14 +118,14 @@ func (e *Engine) copyRecord(id string) (copyRecord, bool, error) {
 
 // Presets lists the built-in presets, then the user's copies in the order they were made.
 func (e *Engine) Presets() (list []Preset, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		list, err = e.presetsTx(tx)
 		return err
 	})
 	return list, err
 }
 
-func (e *Engine) presetsTx(tx *bbolt.Tx) ([]Preset, error) {
+func (e *Engine) presetsTx(tx *profileTx) ([]Preset, error) {
 	copies, err := presetCopies(tx)
 	if err != nil {
 		return nil, err
@@ -147,7 +144,7 @@ func (e *Engine) presetsTx(tx *bbolt.Tx) ([]Preset, error) {
 func (e *Engine) preset(id string) (config.Preset, bool, error) {
 	var preset config.Preset
 	var found bool
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		var err error
 		preset, found, err = e.presetTx(tx, id)
 		return err
@@ -155,7 +152,7 @@ func (e *Engine) preset(id string) (config.Preset, bool, error) {
 	return preset, found, err
 }
 
-func (e *Engine) presetTx(tx *bbolt.Tx, id string) (config.Preset, bool, error) {
+func (e *Engine) presetTx(tx *profileTx, id string) (config.Preset, bool, error) {
 	if record, ok := e.builtin(id); ok {
 		return record.Preset, true, nil
 	}
@@ -306,20 +303,16 @@ func (e *Engine) storeCopy(record copyRecord) (Preset, error) {
 	} else if taken {
 		return Preset{}, jsonrpc.Failed(ReasonPresetNameTaken, "there is a preset named %q already", record.Name)
 	}
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
+	if err := e.db.Update(func(tx *profileTx) error {
 		if record.ID == "" {
 			// The list goes by AddedAt: a preset made within the same millisecond as the last one still comes after it.
 			record.ID, record.AddedAt = newID(), e.now().UnixMilli()
-			err := tx.Bucket(bucketPresets).ForEach(func(key, _ []byte) error {
+			for key := range tx.keys(bucketPresets) {
 				var other copyRecord
 				if _, err := getJSON(tx, bucketPresets, key, &other); err != nil {
 					return err
 				}
 				record.AddedAt = max(record.AddedAt, other.AddedAt+1)
-				return nil
-			})
-			if err != nil {
-				return err
 			}
 			return putJSON(tx, bucketPresets, []byte(record.ID), record)
 		}
@@ -350,7 +343,7 @@ func (e *Engine) RemovePreset(id string) error {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	var before, after Settings
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		var record copyRecord
 		if found, err := getJSON(tx, bucketPresets, []byte(id), &record); err != nil {
 			return err
@@ -361,7 +354,7 @@ func (e *Engine) RemovePreset(id string) error {
 		if before, err = readSettings(tx); err != nil {
 			return err
 		}
-		if err := tx.Bucket(bucketPresets).Delete([]byte(id)); err != nil {
+		if err := tx.remove(bucketPresets, []byte(id)); err != nil {
 			return err
 		}
 		after = before

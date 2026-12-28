@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/logontask"
 )
@@ -169,8 +167,8 @@ func TestHandlersDecodeParamsStrictly(t *testing.T) {
 func TestFirstRunShortcutMigration(t *testing.T) {
 	dir := tempDir(t)
 	e, _ := openTest(t, dir)
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketSettings).Put(keySettings, []byte(`{
+	if err := e.db.Update(func(tx *profileTx) error {
+		return tx.raw.Bucket(bucketSettings).Put(keySettings, []byte(`{
 			"onboardingDone":true,"uiMode":"advanced",
 			"menuKeys":{"wizard":"F6","logs":"F7","other":"F8"}
 		}`))
@@ -183,8 +181,8 @@ func TestFirstRunShortcutMigration(t *testing.T) {
 	if err != nil || !got.OnboardingDone || got.UIMode != "advanced" || got.MenuKeys.Logs != "F7" || e.Info().KillSwitchMigrated {
 		t.Fatal("removing the shortcut changed other settings or repeated first run")
 	}
-	if err := e.db.View(func(tx *bbolt.Tx) error {
-		raw := tx.Bucket(bucketSettings).Get(keySettings)
+	if err := e.db.View(func(tx *profileTx) error {
+		raw := tx.raw.Bucket(bucketSettings).Get(keySettings)
 		if bytes.Contains(raw, []byte(`"wizard"`)) || !bytes.Contains(raw, []byte(`"other":"F8"`)) {
 			t.Error("only the obsolete shortcut should be removed")
 		}
@@ -217,8 +215,8 @@ func TestKillSwitchMigration(t *testing.T) {
 	if _, err := e.SetSettings(want); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
-		bucket := tx.Bucket(bucketSettings)
+	if err := e.db.Update(func(tx *profileTx) error {
+		bucket := tx.raw.Bucket(bucketSettings)
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(bucket.Get(keySettings), &fields); err != nil {
 			return err
@@ -238,8 +236,8 @@ func TestKillSwitchMigration(t *testing.T) {
 	if got, err := e.Settings(); err != nil || got != want || got.KillSwitch != KillSwitchConnected {
 		t.Fatal("migration changed unrelated settings or secrets")
 	}
-	if err := e.db.View(func(tx *bbolt.Tx) error {
-		data := tx.Bucket(bucketSettings).Get(keySettings)
+	if err := e.db.View(func(tx *profileTx) error {
+		data := tx.raw.Bucket(bucketSettings).Get(keySettings)
 		if !bytes.Contains(data, []byte(`"kept":true`)) || bytes.Contains(data, []byte(want.ProxyPassword)) {
 			t.Error("missing unknown field or unsealed proxy secret")
 		}
@@ -276,9 +274,9 @@ func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
 		if _, err := e.SetSettings(want); err != nil {
 			t.Fatal(err)
 		}
-		err := e.db.Update(func(tx *bbolt.Tx) error {
+		err := e.db.Update(func(tx *profileTx) error {
 			var fields map[string]json.RawMessage
-			if err := json.Unmarshal(tx.Bucket(bucketSettings).Get(keySettings), &fields); err != nil {
+			if err := json.Unmarshal(tx.raw.Bucket(bucketSettings).Get(keySettings), &fields); err != nil {
 				return err
 			}
 			fields["adminAutostart"] = json.RawMessage(strconv.FormatBool(on))
@@ -286,7 +284,7 @@ func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return tx.Bucket(bucketSettings).Put(keySettings, data)
+			return tx.raw.Bucket(bucketSettings).Put(keySettings, data)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -297,8 +295,8 @@ func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
 		if got, err := reopened.Settings(); err != nil || got != want {
 			t.Fatalf("adminAutostart %t: the settings after the migration %+v, %v", on, got, err)
 		}
-		err = reopened.db.View(func(tx *bbolt.Tx) error {
-			data := tx.Bucket(bucketSettings).Get(keySettings)
+		err = reopened.db.View(func(tx *profileTx) error {
+			data := tx.raw.Bucket(bucketSettings).Get(keySettings)
 			if bytes.Contains(data, []byte("adminAutostart")) || bytes.Contains(data, []byte("secret-of-proxy")) {
 				t.Errorf("adminAutostart %t: stored %s", on, data)
 			}

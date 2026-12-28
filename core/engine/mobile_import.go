@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/profile"
 )
@@ -98,7 +96,7 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 	}
 	revision := e.catalogRevision.Load()
 	known := map[string]bool{}
-	if err := e.db.View(func(tx *bbolt.Tx) error {
+	if err := e.db.View(func(tx *profileTx) error {
 		list, err := groups(tx)
 		if err != nil {
 			return err
@@ -281,7 +279,7 @@ func (e *Engine) commitMobileGroup(g groupRecord, rows []serverRecord, revision 
 		return previewExpired()
 	}
 	var previous, settings Settings
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		var err error
 		previous, err = readSettings(tx)
 		if err != nil {

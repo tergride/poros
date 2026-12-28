@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/sagernet/bbolt"
 )
 
 type auditTransport func(*http.Request) (*http.Response, error)
@@ -114,7 +112,7 @@ func TestRestoreRollbackOnSettingsValidationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	target, own, _, _ := backupSource(t)
-	if err := target.db.Update(func(tx *bbolt.Tx) error {
+	if err := target.db.Update(func(tx *profileTx) error {
 		settings, err := readSettings(tx)
 		if err != nil {
 			return err

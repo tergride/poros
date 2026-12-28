@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"runtime"
 
-	"github.com/sagernet/bbolt"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/xtls/xray-core/core"
 
@@ -52,8 +51,8 @@ func (e *Engine) Info() AppInfo {
 	resume := e.conn.resumeServer
 	e.conn.mu.Unlock()
 	var migrated bool
-	_ = e.db.View(func(tx *bbolt.Tx) error {
-		migrated = tx.Bucket(bucketMeta).Get(keyKillSwitchNotice) != nil
+	_ = e.db.View(func(tx *profileTx) error {
+		migrated = tx.flag(keyKillSwitchNotice)
 		return nil
 	})
 	return AppInfo{
@@ -150,8 +149,8 @@ func (e *Engine) appHandlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
 		MethodAppInfo: noParams(func() (AppInfo, error) { return e.Info(), nil }),
 		MethodAppAcknowledgeKillSwitch: noParams(func() (any, error) {
-			return nil, e.db.Update(func(tx *bbolt.Tx) error {
-				return tx.Bucket(bucketMeta).Delete(keyKillSwitchNotice)
+			return nil, e.db.Update(func(tx *profileTx) error {
+				return tx.mark(keyKillSwitchNotice, false)
 			})
 		}),
 		MethodNetworkHelper:  withContext(e.networkHelper),

@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/profile"
@@ -39,7 +37,7 @@ func (r endpointRecord) entry() EndpointEntry {
 	return EndpointEntry{ID: r.ID, On: r.On, Profile: r.Profile, Rules: nonNil(r.Rules), Need: nonNil(r.Need)}
 }
 
-func loadEndpoints(tx *bbolt.Tx) ([]endpointRecord, error) {
+func loadEndpoints(tx *profileTx) ([]endpointRecord, error) {
 	var records []endpointRecord
 	if _, err := getJSON(tx, bucketEndpoints, keyEndpoints, &records); err != nil {
 		return nil, err
@@ -48,7 +46,7 @@ func loadEndpoints(tx *bbolt.Tx) ([]endpointRecord, error) {
 }
 
 func (e *Engine) endpointRecords() (records []endpointRecord, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		records, err = loadEndpoints(tx)
 		return err
 	})
@@ -223,7 +221,7 @@ func (e *Engine) SaveEndpoint(entry EndpointEntry) (Endpoint, error) {
 		return Endpoint{}, err
 	}
 	e.writeMu.Lock()
-	err = e.db.Update(func(tx *bbolt.Tx) error {
+	err = e.db.Update(func(tx *profileTx) error {
 		records, err := loadEndpoints(tx)
 		if err != nil {
 			return err
@@ -269,7 +267,7 @@ func (e *Engine) MoveEndpoint(p EndpointMove) error {
 
 func (e *Engine) changeEndpoints(id string, change func([]endpointRecord, int) []endpointRecord) error {
 	e.writeMu.Lock()
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		records, err := loadEndpoints(tx)
 		if err != nil {
 			return err

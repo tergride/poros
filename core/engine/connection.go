@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sagernet/bbolt"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
 	"github.com/sagernet/sing/common/control"
 	"github.com/xtls/xray-core/core"
@@ -582,10 +581,13 @@ func coreName(onXray bool) string {
 // A clean exit can restore one launch. A failed start, a crash or a later
 // manual stop must never reuse the previous session's intent.
 func (e *Engine) takeResumeServer() error {
-	return e.db.Update(func(tx *bbolt.Tx) error {
-		meta := tx.Bucket(bucketMeta)
-		e.conn.resumeServer = string(meta.Get(keyResumeServer))
-		return meta.Delete(keyResumeServer)
+	return e.db.Update(func(tx *profileTx) error {
+		value, err := tx.get(bucketMeta, keyResumeServer)
+		if err != nil {
+			return err
+		}
+		e.conn.resumeServer = string(value)
+		return tx.remove(bucketMeta, keyResumeServer)
 	})
 }
 
@@ -596,19 +598,19 @@ func (e *Engine) closeConnection() error {
 	handover := e.ks.handover.Load()
 	var err error
 	if !handover && e.conn.running != nil && !e.conn.running.refusing && state.State == ConnectionRunning && state.ServerID != "" {
-		err = e.db.Update(func(tx *bbolt.Tx) error {
+		err = e.db.Update(func(tx *profileTx) error {
 			settings, err := readSettings(tx)
 			if err != nil || !settings.AutoConnect || settings.Server != state.ServerID {
 				return err
 			}
-			return tx.Bucket(bucketMeta).Put(keyResumeServer, []byte(state.ServerID))
+			return tx.put(bucketMeta, keyResumeServer, []byte(state.ServerID))
 		})
 	}
 	return errors.Join(err, e.stopRunning(handover))
 }
 
 func (e *Engine) serverProfile(id string) (p profile.Profile, found bool, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		place, err := findServer(tx, id)
 		if place.found() {
 			p, found = place.servers[place.index].Profile, true

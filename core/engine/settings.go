@@ -6,8 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/logontask"
@@ -63,7 +61,7 @@ const maxUpdateHours = 7 * 24
 
 func (e *Engine) Settings() (Settings, error) {
 	var settings Settings
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		var err error
 		settings, err = readSettings(tx)
 		return err
@@ -71,7 +69,7 @@ func (e *Engine) Settings() (Settings, error) {
 	return settings, err
 }
 
-func readSettings(tx *bbolt.Tx) (Settings, error) {
+func readSettings(tx *profileTx) (Settings, error) {
 	settings := DefaultSettings()
 	_, err := getJSON(tx, bucketSettings, keySettings, &settings)
 	return settings, err
@@ -100,13 +98,13 @@ func (e *Engine) patchSettings(_ context.Context, raw json.RawMessage) (any, err
 // The caller holds writeMu until the committed view has been published.
 func (e *Engine) editSettingsLocked(edit func(*Settings) error) (Settings, error) {
 	var previous, settings Settings
-	if err := e.db.Update(func(tx *bbolt.Tx) error {
+	if err := e.db.Update(func(tx *profileTx) error {
 		stored := DefaultSettings()
 		if _, err := decodeStoredJSON(tx, bucketSettings, keySettings, &stored); err != nil {
 			return err
 		}
 		previous = stored
-		if box := boxOf(tx); box != nil {
+		if box := tx.fields; box != nil {
 			openValue(box, &previous)
 		}
 		record := stored
@@ -143,7 +141,7 @@ func (e *Engine) editSettingsLocked(edit func(*Settings) error) (Settings, error
 	return settings, nil
 }
 
-func (e *Engine) writeSettings(tx *bbolt.Tx, settings Settings) error {
+func (e *Engine) writeSettings(tx *profileTx, settings Settings) error {
 	if err := e.validateSettingsTx(tx, settings); err != nil {
 		return err
 	}
@@ -188,59 +186,56 @@ var (
 const legacyKillSwitch = "always"
 
 // Work on the encoded fields so that secrets stay sealed and unknown settings survive.
-func migrateSettings(db *bbolt.DB, dataDir string) error {
-	return db.Update(func(tx *bbolt.Tx) error {
-		bucket := tx.Bucket(bucketSettings)
-		data := bucket.Get(keySettings)
-		if data == nil {
-			return nil
-		}
-		var fields map[string]json.RawMessage
-		// Settings that do not decode are told by Settings.
-		if json.Unmarshal(data, &fields) != nil {
-			return nil
-		}
-		on, found := fields["adminAutostart"]
-		var mode string
-		migrate := json.Unmarshal(fields["killSwitch"], &mode) == nil && mode == legacyKillSwitch
-		var keys map[string]json.RawMessage
-		removeWizard := json.Unmarshal(fields["menuKeys"], &keys) == nil && keys["wizard"] != nil
-		if !found && !migrate && !removeWizard {
-			return nil
-		}
-		if removeWizard {
-			delete(keys, "wizard")
-			raw, err := json.Marshal(keys)
-			if err != nil {
-				return err
-			}
-			fields["menuKeys"] = raw
-		}
-		if migrate {
-			fields["killSwitch"], _ = json.Marshal(KillSwitchConnected)
-			if err := tx.Bucket(bucketMeta).Put(keyKillSwitchNotice, []byte{1}); err != nil {
-				return err
-			}
-		}
-		if string(on) == "true" {
-			if err := logontask.MarkRemoval(dataDir); err != nil {
-				return err
-			}
-		}
-		delete(fields, "adminAutostart")
-		data, err := json.Marshal(fields)
+func migrateSettings(tx *profileTx, dataDir string) error {
+	data, err := tx.get(bucketSettings, keySettings)
+	if err != nil || data == nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	// Settings that do not decode are told by Settings.
+	if json.Unmarshal(data, &fields) != nil {
+		return nil
+	}
+	on, found := fields["adminAutostart"]
+	var mode string
+	migrate := json.Unmarshal(fields["killSwitch"], &mode) == nil && mode == legacyKillSwitch
+	var keys map[string]json.RawMessage
+	removeWizard := json.Unmarshal(fields["menuKeys"], &keys) == nil && keys["wizard"] != nil
+	if !found && !migrate && !removeWizard {
+		return nil
+	}
+	if removeWizard {
+		delete(keys, "wizard")
+		raw, err := json.Marshal(keys)
 		if err != nil {
 			return err
 		}
-		return bucket.Put(keySettings, data)
-	})
+		fields["menuKeys"] = raw
+	}
+	if migrate {
+		fields["killSwitch"], _ = json.Marshal(KillSwitchConnected)
+		if err := tx.mark(keyKillSwitchNotice, true); err != nil {
+			return err
+		}
+	}
+	if string(on) == "true" {
+		if err := logontask.MarkRemoval(dataDir); err != nil {
+			return err
+		}
+	}
+	delete(fields, "adminAutostart")
+	data, err = json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return tx.put(bucketSettings, keySettings, data)
 }
 
 func (e *Engine) validateSettings(settings Settings) error {
-	return e.db.View(func(tx *bbolt.Tx) error { return e.validateSettingsTx(tx, settings) })
+	return e.db.View(func(tx *profileTx) error { return e.validateSettingsTx(tx, settings) })
 }
 
-func (e *Engine) validateSettingsTx(tx *bbolt.Tx, settings Settings) error {
+func (e *Engine) validateSettingsTx(tx *profileTx, settings Settings) error {
 	if !slices.Contains([]string{"simple", "advanced"}, settings.UIMode) {
 		return jsonrpc.Failed(ReasonInvalidValue, "uiMode must be simple or advanced, not %q", settings.UIMode)
 	}

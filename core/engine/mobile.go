@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/config"
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/profile"
@@ -67,14 +65,14 @@ type MobileLibrary struct {
 }
 
 func (e *Engine) MobileLibrary() (lib MobileLibrary, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		lib, err = e.mobileLibrary(tx)
 		return err
 	})
 	return lib, err
 }
 
-func (e *Engine) mobileLibrary(tx *bbolt.Tx) (MobileLibrary, error) {
+func (e *Engine) mobileLibrary(tx *profileTx) (MobileLibrary, error) {
 	lib := MobileLibrary{Groups: []MobileGroup{}, Servers: []MobileServer{}}
 	settings, err := readSettings(tx)
 	if err != nil {
@@ -125,7 +123,7 @@ func (e *Engine) ChooseMobile(server, preset string) error {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
 	var before, after Settings
-	err := e.db.Update(func(tx *bbolt.Tx) error {
+	err := e.db.Update(func(tx *profileTx) error {
 		var err error
 		before, err = readSettings(tx)
 		if err != nil {
@@ -156,14 +154,14 @@ func (e *Engine) ChooseMobile(server, preset string) error {
 }
 
 func (e *Engine) MobileProfile(id string) (p profile.Profile, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		p, err = mobileProfile(tx, id)
 		return err
 	})
 	return p, err
 }
 
-func mobileProfile(tx *bbolt.Tx, id string) (profile.Profile, error) {
+func mobileProfile(tx *profileTx, id string) (profile.Profile, error) {
 	place, err := findServer(tx, id)
 	if err != nil {
 		return profile.Profile{}, err
@@ -179,14 +177,14 @@ func mobileProfile(tx *bbolt.Tx, id string) (profile.Profile, error) {
 }
 
 func (e *Engine) MobileConnection(approvedServer string) (p profile.Profile, route config.Preset, err error) {
-	err = e.db.View(func(tx *bbolt.Tx) error {
+	err = e.db.View(func(tx *profileTx) error {
 		p, route, err = e.mobileConnection(tx, approvedServer)
 		return err
 	})
 	return p, route, err
 }
 
-func (e *Engine) mobileConnection(tx *bbolt.Tx, approvedServer string) (profile.Profile, config.Preset, error) {
+func (e *Engine) mobileConnection(tx *profileTx, approvedServer string) (profile.Profile, config.Preset, error) {
 	s, err := readSettings(tx)
 	if err != nil {
 		return profile.Profile{}, config.Preset{}, err

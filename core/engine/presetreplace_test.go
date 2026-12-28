@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/sagernet/bbolt"
 )
 
 // An import under a name of the user's preset offers both: to take its place, with its ID, choice and place in the
@@ -128,7 +126,7 @@ func TestReplacePresetChecksTheNameAsItWrites(t *testing.T) {
 	}()
 	// Long enough for the replacement to come to the lock.
 	time.Sleep(100 * time.Millisecond)
-	err = e.db.Update(func(tx *bbolt.Tx) error {
+	err = e.db.Update(func(tx *profileTx) error {
 		var record copyRecord
 		if _, err := getJSON(tx, bucketPresets, []byte(saved.ID), &record); err != nil {
 			return err

@@ -6,8 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sagernet/bbolt"
-
 	"PorosCore/profile"
 )
 
@@ -109,8 +107,8 @@ func TestCatalogChangeOnlyRewritesSelection(t *testing.T) {
 	otherFields := func() map[string]json.RawMessage {
 		t.Helper()
 		var data map[string]json.RawMessage
-		if err := e.db.View(func(tx *bbolt.Tx) error {
-			return json.Unmarshal(tx.Bucket(bucketSettings).Get(keySettings), &data)
+		if err := e.db.View(func(tx *profileTx) error {
+			return json.Unmarshal(tx.raw.Bucket(bucketSettings).Get(keySettings), &data)
 		}); err != nil {
 			t.Fatal(err)
 		}

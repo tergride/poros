@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/sagernet/bbolt"
 )
 
 const (
@@ -24,7 +22,7 @@ func (e *Engine) logLimit() int {
 	var options struct {
 		Lines int `json:"logLines"`
 	}
-	err := e.db.View(func(tx *bbolt.Tx) error {
+	err := e.db.View(func(tx *profileTx) error {
 		_, err := decodeStoredJSON(tx, bucketSettings, keySettings, &options)
 		return err
 	})
