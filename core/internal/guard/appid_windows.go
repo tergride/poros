@@ -15,7 +15,17 @@ type appPermit struct {
 	user *windows.SECURITY_DESCRIPTOR
 }
 
+func validateAppID(appID *fwpByteBlob) error {
+	if appID == nil || appID.data == nil || appID.size < 4 || appID.size%2 != 0 {
+		return fmt.Errorf("invalid WFP application ID")
+	}
+	return nil
+}
+
 func appPermitForUser(id *fwpByteBlob, user *windows.SID) (appPermit, error) {
+	if err := validateAppID(id); err != nil {
+		return appPermit{}, err
+	}
 	if user == nil || !user.IsValid() {
 		return appPermit{}, fmt.Errorf("invalid WFP user SID")
 	}

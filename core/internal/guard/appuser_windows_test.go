@@ -3,19 +3,20 @@ package guard
 import (
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-func appPermitTestID() *fwpByteBlob {
-	path := windows.StringToUTF16(`\device\harddiskvolume1\poroscore.exe`)
+func appPermitTestID(folder string) *fwpByteBlob {
+	path := windows.StringToUTF16(`\device\harddiskvolume1\` + folder + `\poroscore.exe`)
 	return &fwpByteBlob{size: uint32(len(path) * 2), data: (*byte)(unsafe.Pointer(&path[0]))}
 }
 
 func TestAppPermitRejectsMissingOrInvalidUser(t *testing.T) {
-	id := appPermitTestID()
+	id := appPermitTestID("poros")
 	var empty [3]uint32
 	for _, user := range []*windows.SID{nil, (*windows.SID)(unsafe.Pointer(&empty))} {
 		if _, err := appPermitForUser(id, user); err == nil {
@@ -25,11 +26,18 @@ func TestAppPermitRejectsMissingOrInvalidUser(t *testing.T) {
 }
 
 func TestAppPermitCombinesPathAndUser(t *testing.T) {
+	for _, folder := range []string{"program files", "Программы"} {
+		t.Run(folder, func(t *testing.T) { checkAppUserPermit(t, folder) })
+	}
+}
+
+func checkAppUserPermit(t *testing.T, folder string) {
+	t.Helper()
 	user, err := windows.StringToSid("S-1-5-21-111-222-333-1001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := appPermitTestID()
+	id := appPermitTestID(folder)
 	app, err := appPermitForUser(id, user)
 	if err != nil {
 		t.Fatal(err)
@@ -55,15 +63,20 @@ func TestAppPermitCombinesPathAndUser(t *testing.T) {
 	defer pin.Unpin()
 	pin.Pin(id)
 	pin.Pin(id.data)
+	wantPaths := []string{blobText(id)}
+	if lower := strings.ToLower(wantPaths[0]); lower != wantPaths[0] {
+		wantPaths = append(wantPaths, lower)
+	}
 	check := func(permit appPermit, wantUsers int) {
 		t.Helper()
-		index, paths, users := -1, 0, 0
+		var paths []string
+		index, users := -1, 0
 		for i, rule := range baseRules(&config{}, permit, &pin) {
 			for _, c := range rule.conditions {
 				if c.fieldKey != conditionALEAppID && c.fieldKey != conditionALEUserID {
 					continue
 				}
-				if (index != -1 && index != i) || len(rule.conditions) != 1+wantUsers {
+				if (index != -1 && index != i) || len(rule.conditions) != len(wantPaths)+wantUsers {
 					t.Fatal("the app path and user must share one ALE permit")
 				}
 				index = i
@@ -72,10 +85,10 @@ func TestAppPermitCombinesPathAndUser(t *testing.T) {
 				}
 				blob := *(**fwpByteBlob)(unsafe.Pointer(&c.conditionValue.value))
 				if c.fieldKey == conditionALEAppID {
-					paths++
-					if c.conditionValue.typ != fwpByteBlobType || blob == nil || blobText(blob) != blobText(id) {
+					if c.conditionValue.typ != fwpByteBlobType || blob == nil || blob.data == nil {
 						t.Fatal("the app permit lost its executable path")
 					}
+					paths = append(paths, blobText(blob))
 				} else {
 					users++
 					want := unsafe.Slice((*byte)(unsafe.Pointer(app.user)), app.user.Length())
@@ -86,8 +99,8 @@ func TestAppPermitCombinesPathAndUser(t *testing.T) {
 				}
 			}
 		}
-		if paths != 1 || users != wantUsers {
-			t.Fatalf("got %d path and %d user conditions, want 1 and %d", paths, users, wantUsers)
+		if !slices.Equal(paths, wantPaths) || users != wantUsers {
+			t.Fatalf("got %q and %d users, want %q and %d users", paths, users, wantPaths, wantUsers)
 		}
 	}
 	check(app, 1)

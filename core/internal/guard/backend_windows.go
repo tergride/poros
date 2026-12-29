@@ -169,9 +169,8 @@ func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
 // The caller owns the WFP application ID until the transaction completes.
 // The public guard configuration cannot select an executable.
 func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, app appPermit) error {
-	appID := app.id
-	if appID == nil || appID.data == nil || appID.size < 4 || appID.size%2 != 0 {
-		return fmt.Errorf("invalid WFP application ID")
+	if err := validateAppID(app.id); err != nil {
+		return err
 	}
 	var tuns []tunAdapter
 	b.tunName = cfg.TunName
