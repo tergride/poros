@@ -217,8 +217,7 @@ func (e *Engine) Close() error {
 	e.closeLatencyTests()
 	err := e.closeConnection()
 	e.closeKillSwitch()
-	e.saveTraffic()
-	err = errors.Join(err, e.closeHistory(), e.db.Close())
+	err = errors.Join(err, e.saveTraffic(), e.closeHistory(), e.db.Close())
 	return err
 }
 

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"log"
 	"net"
 	"sync/atomic"
 	"time"
@@ -74,7 +75,9 @@ func (e *Engine) reportTraffic(ctx context.Context, counter *trafficCounter) {
 	ticks := 0
 	save := func(final bool) {
 		e.traffic.collect(counter, final)
-		e.saveTraffic()
+		if err := e.saveTraffic(); err != nil {
+			log.Printf("traffic of the servers: %v", err)
+		}
 		if groups, err := e.queryGroups(ServersQuery{IDs: []string{counter.serverID}}); err == nil {
 			for groupID := range groups {
 				e.notify(EventServersChanged, ServersChanged{GroupID: groupID})
