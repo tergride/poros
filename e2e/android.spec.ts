@@ -22,7 +22,7 @@ for (const language of ['ru', 'en']) {
           server: 'test', preset: 'all',
         }
         const invoke = (_: string, args: { method: string, params?: { action: string } }) => {
-          if (args.method === 'vpn.state') return Promise.resolve({ phase: 'OFF', checkMode: false, mode: 'all' })
+          if (args.method === 'vpn.state') return Promise.resolve({ phase: 'OFF', available: false, remote: false, seconds: 0, checkMode: false, mode: 'all' })
           if (args.params?.action === 'journal') return Promise.resolve({
             entries: Array.from({ length: 50 }, (_, i) => ({ time: Date.now() - i * 1000, phase: i % 2 ? 'DENIED' : 'OFFLINE' })),
           })

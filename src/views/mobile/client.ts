@@ -57,7 +57,8 @@ export interface Preview {
   routing: boolean
   backup?: BackupInfo
 }
-export type VpnPhase = 'ON' | 'OFF' | 'DENIED' | 'PERMISSION' | 'STARTING' | 'STOPPING' | 'OFFLINE' | 'RETRYING' | 'FAILED'
+const vpnPhases = ['OFF', 'PERMISSION', 'STARTING', 'ON', 'OFFLINE', 'RETRYING', 'STOPPING', 'DENIED', 'FAILED'] as const
+export type VpnPhase = typeof vpnPhases[number]
 export interface VpnEvent {
   time: number
   phase: VpnPhase
@@ -71,6 +72,8 @@ export interface AppList {
 }
 export interface VpnState {
   phase: VpnPhase
+  available: boolean
+  remote: boolean
   pendingImport?: string
   pendingTile?: string
   seconds: number
@@ -113,6 +116,13 @@ export function startVpn(approvedServer?: string) {
 
 export function native<T = void>(method: 'vpn.stop' | 'vpn.state' | 'app.info' | 'vpn.diagnose') {
   return invoke<T>('core_call', { method, params: null })
+}
+
+export async function readVpnState() {
+  const state = await native<VpnState>('vpn.state')
+  if (!state || !vpnPhases.includes(state.phase) || typeof state.available !== 'boolean' || typeof state.remote !== 'boolean'
+    || !Number.isSafeInteger(state.seconds) || state.seconds < 0) throw new Error('Invalid VPN state')
+  return state
 }
 
 export function elapsed(seconds: number) {

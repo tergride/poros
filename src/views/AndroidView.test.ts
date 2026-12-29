@@ -33,6 +33,59 @@ it.each([
   view.unmount()
 })
 
+it.each(['app.info', 'vpn.start'])('does not resume polling after %s completes on a closed screen', async method => {
+  vi.useFakeTimers()
+  const request = vi.mocked(invoke)
+  const versions = { singBox: '1.2.3', xray: '4.5.6' }
+  const state = { phase: 'OFF', available: true, remote: false, seconds: 0 }
+  let finish!: () => void
+  if (method === 'vpn.start') request.mockResolvedValueOnce(versions).mockResolvedValueOnce(state)
+  request.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve(method === 'app.info' ? versions : null)
+  })).mockResolvedValue(state)
+  const view = mount(AndroidView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    if (method === 'vpn.start') await view.get('button').trigger('click')
+    expect(request).toHaveBeenLastCalledWith('core_call', { method, params: null })
+    view.unmount()
+    request.mockClear()
+    finish()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2100)
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    request.mockReset()
+    vi.useRealTimers()
+  }
+})
+
+it('pauses version screen polling in the background and refreshes it once on return', async () => {
+  vi.useFakeTimers()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const request = vi.mocked(invoke).mockResolvedValueOnce({ singBox: '1.2.3', xray: '4.5.6' })
+    .mockResolvedValue({ phase: 'OFF', available: true, remote: false, seconds: 0 })
+  const view = mount(AndroidView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    request.mockClear()
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(request).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'vpn.state', params: null })
+  } finally {
+    view.unmount()
+    hidden.mockRestore()
+    request.mockReset()
+    vi.useRealTimers()
+  }
+})
+
 it('restores the service clock, stops, and offers a retry after denial', async () => {
   const request = vi.mocked(invoke)
     .mockResolvedValueOnce({ singBox: '1.2.3', xray: '4.5.6' })

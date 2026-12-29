@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { CircleCheck, CircleAlert, LoaderCircle, Power, RefreshCw } from '@lucide/vue'
-import { invoke } from '@tauri-apps/api/core'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -8,59 +7,33 @@ import mark from '@/assets/img/mark.png'
 import portal from '@/assets/img/portal.jpg'
 import wordmark from '@/assets/img/wordmark.png'
 import { isCoreError } from '@/platform/core'
-import { MethodAppInfo, type AppInfo } from '@/platform/core-types'
+import type { AppInfo } from '@/platform/core-types'
+
+import { elapsed, native, startVpn } from './mobile/client'
+import { useVpnStatus } from './mobile/useVpnStatus'
 
 const { t } = useI18n()
 const info = ref<AppInfo>()
 const loading = ref(false)
 const message = ref('android.loading')
-const phases = ['OFF', 'PERMISSION', 'STARTING', 'ON', 'OFFLINE', 'RETRYING', 'STOPPING', 'DENIED', 'FAILED'] as const
-type Phase = typeof phases[number]
-interface VpnState { phase: Phase, seconds: number, available: boolean, remote: boolean }
-const vpn = ref<VpnState>()
+const { vpn, phase, active, waiting, unavailable, sync, reset } = useVpnStatus()
 const sending = ref(false)
 const starting = ref(false)
-const unavailable = ref(false)
-const recovering = computed(() => vpn.value?.phase === 'OFFLINE' || vpn.value?.phase === 'RETRYING')
-const active = computed(() => recovering.value || vpn.value?.phase === 'ON' || vpn.value?.phase === 'STARTING')
-const uptime = computed(() => {
-  const total = vpn.value?.seconds ?? 0
-  return [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
-    .map(part => String(part).padStart(2, '0')).join(':')
-})
-let timer: number | undefined
+const recovering = computed(() => phase.value === 'OFFLINE' || phase.value === 'RETRYING')
 let tapTimer: number | undefined
-let revision = 0
-
-async function syncVpn() {
-  const current = ++revision
-  window.clearTimeout(timer)
-  try {
-    const state = await invoke<VpnState>('core_call', { method: 'vpn.state', params: null })
-    if (!state || !phases.includes(state.phase) || typeof state.available !== 'boolean' || typeof state.remote !== 'boolean'
-      || !Number.isSafeInteger(state.seconds) || state.seconds < 0) throw new Error('Invalid VPN state')
-    if (current !== revision) return
-    vpn.value = state
-    unavailable.value = false
-  } catch {
-    if (current === revision) unavailable.value = true
-  } finally {
-    if (current === revision && !document.hidden) timer = window.setTimeout(syncVpn, 1000)
-  }
-}
 
 async function toggleVpn() {
   if (sending.value || starting.value) return
   sending.value = true
   try {
-    const method = active.value ? 'vpn.stop' : 'vpn.start'
-    if (method === 'vpn.start') {
+    if (active.value) await native('vpn.stop')
+    else {
       // A quick start can turn the second tap into an unintended cancellation.
       starting.value = true
       tapTimer = window.setTimeout(() => { starting.value = false }, 500)
+      await startVpn()
     }
-    await invoke('core_call', { method, params: null })
-    await syncVpn()
+    await sync()
   } catch {
     unavailable.value = true
   } finally {
@@ -68,21 +41,18 @@ async function toggleVpn() {
   }
 }
 
-function visibility() {
-  if (!document.hidden && info.value) void syncVpn()
-}
-
 async function check() {
   if (loading.value) return
   loading.value = true
+  reset()
   info.value = undefined
   message.value = 'android.loading'
   try {
-    const result = await invoke<AppInfo>('core_call', { method: MethodAppInfo, params: null })
+    const result = await native<AppInfo>('app.info')
     if (!result.singBox || !result.xray) throw new Error('Missing core versions')
     info.value = result
     message.value = 'android.ready'
-    void syncVpn()
+    void sync()
   } catch (error) {
     const reason = isCoreError(error) ? error.message : ''
     message.value = reason === 'key_unavailable' ? 'android.key'
@@ -93,16 +63,8 @@ async function check() {
   }
 }
 
-onMounted(() => {
-  document.addEventListener('visibilitychange', visibility)
-  void check()
-})
-onUnmounted(() => {
-  document.removeEventListener('visibilitychange', visibility)
-  ++revision
-  window.clearTimeout(timer)
-  window.clearTimeout(tapTimer)
-})
+onMounted(check)
+onUnmounted(() => window.clearTimeout(tapTimer))
 </script>
 
 <template>
@@ -131,12 +93,12 @@ onUnmounted(() => {
           <div aria-live="polite">
             <div class="state" :class="{ ok: vpn.phase === 'ON' }">
               {{ t(`android.phase.${vpn.phase}`) }}
-              <span v-if="vpn.phase === 'ON'">{{ uptime }}</span>
+              <span v-if="vpn.phase === 'ON'">{{ elapsed(vpn.seconds) }}</span>
             </div>
             <p>{{ t(vpn.remote ? 'android.remote' : 'android.scope') }}</p>
             <p v-if="recovering" class="warn">{{ t('android.risk') }}</p>
           </div>
-          <button :disabled="sending || starting || vpn.phase === 'PERMISSION' || vpn.phase === 'STOPPING'" @click="toggleVpn">
+          <button :disabled="sending || starting || waiting" @click="toggleVpn">
             <Power :size="20" />
             {{ t(vpn.phase === 'STARTING' ? 'android.cancel' : active ? 'android.disconnect' : 'android.connect') }}
           </button>

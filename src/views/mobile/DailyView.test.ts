@@ -16,6 +16,7 @@ afterEach(() => {
   history.replaceState(null, '')
 })
 
+const off = { phase: 'OFF', available: false, remote: false, seconds: 0 }
 const library: Library = {
   groups: [{ id: 'group', name: 'North', kind: 'subscription', total: 0, used: 0, expire: 0 }],
   servers: ['Amber', 'Blue'].map(id => ({
@@ -26,6 +27,7 @@ const library: Library = {
 
 it.each(['ready', 'expired', 'online', 'share'] as const)('handles a tile press only in the foreground (%s)', async mode => {
   const state = {
+    ...off,
     phase: mode === 'online' ? 'ON' : 'OFF',
     pendingTile: 'test-tile',
     pendingImport: mode === 'share' ? 'incoming' : undefined,
@@ -50,7 +52,7 @@ it.each(['ready', 'expired', 'online', 'share'] as const)('handles a tile press 
 })
 
 it('keeps the mode across views and reads or clears VPN events only on demand', async () => {
-  const state = { phase: 'ON', seconds: 62, rx: 4194304, tx: 4096 }
+  const state = { ...off, phase: 'ON', seconds: 62, rx: 4194304, tx: 4096 }
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
     .mockResolvedValueOnce(state).mockResolvedValueOnce({}).mockResolvedValueOnce(library).mockResolvedValueOnce(state)
     .mockResolvedValueOnce({ entries: [{ phase: 'OFFLINE', time: 1738000000000 }] }).mockResolvedValueOnce({ entries: [] })
@@ -92,7 +94,7 @@ it('keeps the mode across views and reads or clears VPN events only on demand', 
 it.each(['subscription', 'server'] as const)('uses the chosen %s action for the same HTTPS address', async kind => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({})
     .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
     .mockResolvedValueOnce({ kind: 'text', count: 1, names: ['Sample'], token: 'new', skipped: 0, duplicates: 0 })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
@@ -112,7 +114,7 @@ it.each(['subscription', 'server'] as const)('uses the chosen %s action for the 
 
 it.each(['dismiss', 'preview', 'locked'])('requires consent before handling a shared link (%s)', async action => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
-    .mockResolvedValueOnce({ phase: action === 'locked' ? 'ON' : 'OFF', pendingImport: 'external' })
+    .mockResolvedValueOnce({ ...off, phase: action === 'locked' ? 'ON' : 'OFF', pendingImport: 'external' })
     .mockResolvedValueOnce({ kind: 'link', token: 'choice', count: 0, names: [] })
     .mockResolvedValueOnce({ kind: 'text', token: 'preview', count: 1, names: ['Local'] })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
@@ -143,7 +145,7 @@ it.each(['dismiss', 'preview', 'locked'])('requires consent before handling a sh
 it('opens the camera only on request and keeps image import available after denial', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({})
     .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
     .mockRejectedValueOnce({ code: -33003, message: 'camera_permission' })
     .mockResolvedValueOnce({ kind: 'text', token: 'qr', count: 1, names: ['Sample'] })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
@@ -173,7 +175,7 @@ it('intersects favorite servers with search by name, group or protocol', () => {
 it('skips UDP endpoints in TCP latency checks even when they can connect', async () => {
   const servers = library.servers.map(s => s.id === 'Blue' ? { ...s, protocol: 'tuic', tcpLatency: false } : s)
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
-    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce({ ms: 15 })
+    .mockResolvedValueOnce(off).mockResolvedValueOnce({ ms: 15 })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['en'])] } })
   try {
     await flushPromises()
@@ -189,7 +191,7 @@ it('skips UDP endpoints in TCP latency checks even when they can connect', async
 
 it.each(['en', 'ru'])('cannot start the VPN until consent in %s', async language => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
   const view = mount(DailyView, { global: { plugins: [createAppI18n([language])] } })
   try {
     await flushPromises()
@@ -205,7 +207,7 @@ it.each(['en', 'ru'])('cannot start the VPN until consent in %s', async language
 it.each([false, true])('explains TCP-only servers and checks the preset DNS (udp=%s)', async udp => {
   const servers = library.servers.map(s => ({ ...s, protocol: 'ssh', tcpOnly: true }))
   vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers, udpDns: [udp ? 'all' : 'custom'] })
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
     await flushPromises()
@@ -219,7 +221,7 @@ it.each([false, true])('explains TCP-only servers and checks the preset DNS (udp
 it('clears consent to an unencrypted first hop when the sheet is dismissed', async () => {
   const servers = library.servers.map(s => ({ ...s, unencrypted: true }))
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
-    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'STARTING' })
+    .mockResolvedValueOnce(off).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...off, phase: 'STARTING' })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
     await flushPromises()
@@ -241,10 +243,10 @@ it('clears consent to an unencrypted first hop when the sheet is dismissed', asy
 it.each([false, true])('confirms the destination before switching servers (unencrypted=%s)', async unencrypted => {
   const servers = library.servers.map(s => s.id === 'Blue' ? { ...s, unencrypted } : s)
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers })
-    .mockResolvedValueOnce({ phase: 'ON' })
-    .mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce({ ...off, phase: 'ON' })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce(off)
     .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...library, servers, server: 'Blue' })
-    .mockResolvedValueOnce({}).mockResolvedValueOnce({ phase: 'STARTING' })
+    .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...off, phase: 'STARTING' })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
     await flushPromises()
@@ -280,7 +282,7 @@ function presetView(copy = base): PresetView {
 
 it('retains the draft on line errors and saves a builtin as an unselected copy', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
-    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(presetView())
+    .mockResolvedValueOnce(off).mockResolvedValueOnce(presetView())
     .mockResolvedValueOnce({ problem: { action: 'direct', line: 2, reason: 'duplicate' } })
     .mockResolvedValueOnce({ saved: personal }).mockResolvedValueOnce(routes)
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['en'])] } })
@@ -316,7 +318,7 @@ it('retains the draft on line errors and saves a builtin as an unselected copy',
 
 it('keeps edits after canceling deletion and requires confirmation to remove a preset', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
-    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(presetView(personal))
+    .mockResolvedValueOnce(off).mockResolvedValueOnce(presetView(personal))
     .mockResolvedValueOnce({}).mockResolvedValueOnce({ ...routes, presets: [base] })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
@@ -340,7 +342,7 @@ it('keeps edits after canceling deletion and requires confirmation to remove a p
 
 it('keeps preset and DNS read-only while the VPN is running', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(routes)
-    .mockResolvedValueOnce({ phase: 'ON' }).mockResolvedValueOnce(presetView())
+    .mockResolvedValueOnce({ ...off, phase: 'ON' }).mockResolvedValueOnce(presetView())
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
     await flushPromises()
@@ -362,7 +364,7 @@ it.each([
   let finish!: () => void
   const result = action === 'applications' ? { mode: 'all', packages: [], apps: [] } : { entries: [] }
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
     .mockImplementationOnce(() => new Promise((resolve, reject) => {
       finish = () => change === 'failure' ? reject(new Error('late')) : resolve(result)
     }))
@@ -394,13 +396,57 @@ it.each([
   }
 })
 
+it.each([{ phase: 'UNKNOWN' }, { seconds: -1 }, { remote: 'false' }, { available: null }])(
+  'keeps the active VPN controls when a status field is malformed (%o)', async invalid => {
+    const active = { ...off, phase: 'ON', seconds: 5 }
+    vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+      .mockResolvedValueOnce(active).mockResolvedValueOnce({ ...off, ...invalid })
+    const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+    try {
+      await flushPromises()
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(view.get('.status').text()).toContain(ru.android.phase.ON)
+      expect(view.get('aside').text()).toBe(ru.android.stateError)
+    } finally { view.unmount() }
+  },
+)
+
+it('ignores a stale foreground state if the app was hidden during the read', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  let finish!: () => void
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce(off)
+    .mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ ...off, phase: 'ON', seconds: 42 })
+    })).mockResolvedValueOnce(off)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'vpn.state', params: null })
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    finish()
+    await flushPromises()
+    expect(view.get('.status').text()).toBe(ru.android.phase.OFF)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(5)
+  } finally {
+    view.unmount()
+    hidden.mockRestore()
+  }
+})
+
 it('does not reuse a diagnosis after the VPN has disconnected', async () => {
   let complete!: () => void
-  const active = { phase: 'ON' }
+  const active = { ...off, phase: 'ON' }
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
     .mockResolvedValueOnce(active)
     .mockImplementationOnce(() => new Promise(resolve => { complete = () => resolve({ ip: '192.0.2.3', ms: 73 }) }))
-    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(active)
+    .mockResolvedValueOnce(off).mockResolvedValueOnce(active)
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
     await flushPromises()
@@ -419,7 +465,7 @@ it('does not reuse a diagnosis after the VPN has disconnected', async () => {
 })
 
 it('requires a new confirmation after lockdown changes during app selection', async () => {
-  const active = { phase: 'ON', mode: 'all', alwaysOn: true, lockdown: true }
+  const active = { ...off, phase: 'ON', mode: 'all', alwaysOn: true, lockdown: true }
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
     .mockResolvedValueOnce(active).mockResolvedValueOnce({
       mode: 'all', packages: [], apps: [{ name: 'Maps', id: 'app.maps' }], invalid: false,
@@ -446,7 +492,7 @@ it('requires a new confirmation after lockdown changes during app selection', as
 })
 
 it('cannot save a missing or empty allowlist and requires a separate lockdown confirmation', async () => {
-  const active = { phase: 'ON', mode: 'only', count: 1, alwaysOn: true, lockdown: true }
+  const active = { ...off, phase: 'ON', mode: 'only', count: 1, alwaysOn: true, lockdown: true }
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
     .mockResolvedValueOnce(active).mockResolvedValueOnce({
       mode: 'only', packages: ['app.gone'], apps: [{ name: 'Maps', id: 'app.maps' }], invalid: false,
@@ -479,7 +525,7 @@ it('cannot save a missing or empty allowlist and requires a separate lockdown co
 
 it('keeps the active tunnel when an unchanged selection is confirmed', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
-    .mockResolvedValueOnce({ phase: 'ON', mode: 'only', count: 1 }).mockResolvedValueOnce({
+    .mockResolvedValueOnce({ ...off, phase: 'ON', mode: 'only', count: 1 }).mockResolvedValueOnce({
       apps: [{ name: 'Maps', id: 'app.maps' }], mode: 'only', packages: ['app.maps'], invalid: false,
     })
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
@@ -496,7 +542,7 @@ it('keeps the active tunnel when an unchanged selection is confirmed', async () 
 
 it('shows unknown system state while stopped and opens Android settings on request', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
-    .mockResolvedValueOnce({ phase: 'OFF', alwaysOn: null, lockdown: null }).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...off, phase: 'OFF', alwaysOn: null, lockdown: null }).mockResolvedValueOnce({})
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
     await flushPromises()
@@ -518,7 +564,7 @@ it.each(['profiles', 'routes', 'incompatible'])('requires consent before restori
   if (mode === 'incompatible') preview.routing = false
   const request = vi.mocked(invoke).mockResolvedValueOnce({})
     .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
     .mockResolvedValueOnce(preview)
     .mockResolvedValueOnce({})
     .mockResolvedValueOnce(library)
@@ -553,7 +599,7 @@ it.each(['profiles', 'routes', 'incompatible'])('requires consent before restori
 it('discards an unconfirmed preview and removes the entered text', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({})
     .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
     .mockResolvedValueOnce(previewSample('text'))
     .mockResolvedValueOnce({})
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
@@ -577,7 +623,7 @@ it.each(['visible', 'reading'] as const)('discards only the current preview when
   let complete!: (preview: Preview) => void
   const request = vi.mocked(invoke).mockResolvedValueOnce({})
     .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
-    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(off)
     .mockImplementationOnce(() => new Promise<Preview>(resolve => { complete = resolve }))
     .mockResolvedValueOnce({})
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
