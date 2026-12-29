@@ -6,6 +6,38 @@ import ru from '../src/i18n/ru.json' with { type: 'json' }
 for (const language of ['ru', 'en']) {
   test.describe(language, () => {
     test.use({ locale: language === 'ru' ? 'ru-RU' : 'en-US' })
+    test('Android keeps the VPN off when the selected server has changed', async ({ page }) => {
+      const t = language === 'ru' ? ru : en
+      await page.setViewportSize({ width: 360, height: 780 })
+      await page.addInitScript(() => {
+        let phase = 'ON'
+        const invoke = async (_: string, args: { method: string, params?: { action: string } }) => {
+          if (args.method === 'app.info') return { singBox: '1', xray: '2' }
+          if (args.method === 'vpn.state') return { phase, seconds: 0, remote: false, available: false, checkMode: false, mode: 'all' }
+          if (args.method === 'vpn.stop') { phase = 'OFF'; return }
+          if (args.method === 'vpn.start') { phase = 'ON'; return }
+          if (args.params?.action === 'library') return {
+            groups: [{ id: 'group', name: 'North', kind: 'manual' }],
+            servers: ['Oslo', 'Helsinki'].map(name => ({
+              id: name, name, group: 'group', protocol: 'vless', supported: true, unencrypted: false, country: '',
+            })),
+            server: 'Oslo', preset: 'all', presets: [{ id: 'all', name: 'All traffic', builtin: true }],
+          }
+          if (args.params?.action === 'select') return {}
+          throw new Error('Unrecognized Android call')
+        }
+        Object.defineProperty(window, '__TAURI_INTERNALS__', { value: { invoke } })
+      })
+      await page.goto('/android.html')
+      await page.getByRole('button', { name: 'Oslo' }).click()
+      await page.getByRole('button', { name: /Helsinki/ }).click()
+      await page.getByRole('dialog').getByRole('button', { name: t.daily.continue }).click()
+      await expect(page.getByText(t.daily.errors.selection_changed)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Oslo' })).toBeVisible()
+      await expect(page.getByRole('button', { name: t.android.connect, exact: true })).toBeEnabled()
+      await page.screenshot({ path: `test-results/shots/android-selection-${language}.png`, animations: 'disabled' })
+    })
+
     test('Android layout, long names, orientation, keyboard and large text', async ({ page }) => {
       const t = language === 'ru' ? ru.daily : en.daily
       const problems: string[] = []

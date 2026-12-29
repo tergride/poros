@@ -272,6 +272,79 @@ it.each([false, true])('confirms the destination before switching servers (unenc
   } finally { view.unmount() }
 })
 
+it.each(['select', 'library'] as const)('does not continue a VPN switch after closing during %s', async pending => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ ...off, phase: 'ON' }).mockResolvedValueOnce({}).mockResolvedValueOnce(off)
+  const updated = { ...library, server: 'Blue' }
+  let finish!: () => void
+  if (pending === 'library') request.mockResolvedValueOnce({})
+  request.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve(pending === 'select' ? {} : updated)
+  }))
+  if (pending === 'select') request.mockResolvedValueOnce(updated)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  await flushPromises()
+  await view.get('.choice').trigger('click')
+  await view.get('.item:not(.chosen) .row').trigger('click')
+  await view.get('.sheet .primary').trigger('click')
+  await flushPromises()
+  const params = pending === 'select' ? { action: pending, id: 'Blue' } : { action: pending }
+  expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params })
+  view.unmount()
+  request.mockClear()
+  finish()
+  await flushPromises()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it.each(['lost', 'alwaysOn'] as const)('does not select a server without a confirmed manual stop (%s)', async failure => {
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ ...off, phase: 'ON' }).mockResolvedValueOnce({})
+  if (failure === 'lost') request.mockRejectedValueOnce(new Error('offline'))
+  else request.mockResolvedValueOnce({ ...off, alwaysOn: true })
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.choice').trigger('click')
+    await view.get('.item:not(.chosen) .row').trigger('click')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenCalledTimes(5)
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'vpn.state', params: null })
+    expect(view.get('.sheet [role="alert"]').text()).toBe(
+      failure === 'lost' ? ru.android.stateError : ru.daily.errors.always_on,
+    )
+  } finally { view.unmount() }
+})
+
+it.each(['server', 'preset', 'unencrypted', 'unsupported', 'dns'] as const)(
+  'does not reconnect when the confirmed selection changes (%s)', async changed => {
+    const next = {
+      ...library,
+      server: changed === 'server' ? 'Amber' : 'Blue',
+      preset: changed === 'preset' ? 'other' : library.preset,
+      udpDns: changed === 'dns' ? ['all'] : [],
+      servers: library.servers.map(server => server.id !== 'Blue' ? server : {
+        ...server, unencrypted: changed === 'unencrypted', supported: changed !== 'unsupported', tcpOnly: changed === 'dns',
+      }),
+    }
+    const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+      .mockResolvedValueOnce({ ...off, phase: 'ON' }).mockResolvedValueOnce({}).mockResolvedValueOnce(off)
+      .mockResolvedValueOnce({}).mockResolvedValueOnce(next)
+    const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+    try {
+      await flushPromises()
+      await view.get('.choice').trigger('click')
+      await view.get('.item:not(.chosen) .row').trigger('click')
+      await view.get('.sheet .primary').trigger('click')
+      await flushPromises()
+      expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'library' } })
+      expect(request).not.toHaveBeenCalledWith('core_call', { method: 'vpn.start', params: null })
+      expect(view.get('aside').text()).toContain(ru.daily.errors.selection_changed)
+    } finally { view.unmount() }
+  },
+)
+
 const base = { id: 'all', builtin: true, name: 'All traffic', basedOn: '', rules: 2, advanced: false }
 const personal = { ...base, id: 'other', name: 'Custom', basedOn: 'all', builtin: false }
 const routes: Library = { ...library, presets: [base, personal] }

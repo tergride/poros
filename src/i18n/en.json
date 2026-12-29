@@ -183,6 +183,7 @@
       "camera_timeout": "No single QR code was detected. Try again with the entire code in view.",
       "https_required": "Use an HTTPS subscription link.",
       "disconnect_first": "Disconnect the VPN first.",
+      "selection_changed": "The VPN did not restart. Check the server and preset before connecting.",
       "preview_expired": "Open the preview again.",
       "share_expired": "This request expired or was replaced. Close this window and share the link again if needed.",
       "preset_name_taken": "This preset name is already in use.",

@@ -14,10 +14,11 @@ import { isCoreError } from '@/platform/core'
 import type { AppInfo } from '@/platform/core-types'
 
 import { elapsed, favorites, filterGroups, mobile, native, startVpn } from './client'
-import type { Library, MobileGroup, MobileServer, PresetResult, PresetView, PreviewRequest, RouteAction } from './client'
+import type { Library, MobileGroup, MobileServer, PresetResult, PresetView, PreviewRequest, RouteAction, Selection } from './client'
 import { useMobileApps } from './useMobileApps'
 import { useMobileImport } from './useMobileImport'
 import { type Panel, useMobilePanel } from './useMobilePanel'
+import { useMobileSelection } from './useMobileSelection'
 import { useMobileVpn } from './useMobileVpn'
 
 const { t, te, locale } = useI18n()
@@ -45,22 +46,12 @@ const onlyStarred = ref(false)
 const stars = ref(favorites())
 const notice = ref('')
 const target = ref<MobileGroup>()
-const change = ref<{ id?: string, preset?: string }>()
 const latency = ref<Record<string, number>>({})
 const screen = ref<HTMLElement>()
 const first = computed(() => library.value && !library.value.groups.length)
 const systemStatus = (value?: boolean | null) => t('daily.' + (value == null ? 'unknown' : value ? 'on' : 'off'))
-const selected = computed(() => library.value?.servers.find(s => s.id === library.value?.server))
-const pendingServer = computed(() => panel.value === 'change' && change.value?.id
-  ? library.value?.servers.find(s => s.id === change.value?.id) : selected.value)
-const acceptedRisk = ref(false)
-const incompatibleDns = computed(() => {
-  const id = panel.value === 'change' ? change.value?.preset : undefined
-  return pendingServer.value?.tcpOnly && library.value?.udpDns?.includes(id || library.value.preset)
-})
-const canStart = computed(() => pendingServer.value?.supported && !incompatibleDns.value &&
-  (!pendingServer.value.unencrypted || acceptedRisk.value))
-watch([panel, pendingServer], () => { acceptedRisk.value = false })
+const selection = useMobileSelection(library, sheets, connection)
+const { selected, pendingServer, change, acceptedRisk, incompatibleDns, canStart } = selection
 const groups = computed(() => library.value ? filterGroups(library.value, search.value, stars.value, onlyStarred.value) : [])
 const preset = computed(() => library.value?.presets.find(p => p.id === library.value?.preset))
 const presetName = (id: string, label: string) => ['all', 'hardened'].includes(id) ? t('daily.' + id) : label
@@ -244,7 +235,7 @@ function toggle() {
 }
 function start() {
   if (!canStart.value) return
-  const approval = pendingServer.value?.unencrypted ? pendingServer.value.id : undefined
+  const approval = selection.approval.value
   return run(async () => {
     show('')
     lastToggle = performance.now()
@@ -252,7 +243,7 @@ function start() {
     await sync()
   })
 }
-function choose(next: { id?: string, preset?: string }) {
+function choose(next: Selection) {
   if (next.id && next.id === selected.value?.id) { navigate('home'); return }
   if (next.preset && next.preset === preset.value?.id) return
   if (vpn.value?.alwaysOn) { show('protection'); return }
@@ -261,28 +252,14 @@ function choose(next: { id?: string, preset?: string }) {
   else void switchTo()
 }
 function switchTo() {
-  const next = change.value
-  const restart = active.value
-  if (!next || (restart && (panel.value !== 'change' || !canStart.value))) return
-  const approval = pendingServer.value?.unencrypted ? pendingServer.value.id : undefined
   return run(async () => {
-    if (restart) {
-      await native('vpn.stop')
-      for (let n = 0; n < 40; ++n) {
-        await sync()
-        if (phase.value === 'OFF') break
-        await new Promise(resolve => window.setTimeout(resolve, 200))
-      }
-      if (phase.value !== 'OFF') { problem.value = t('daily.errors.disconnect_first'); return }
+    const result = await selection.apply()
+    if (!result || stopped) return
+    if (result === 'selected' || result === 'selection_changed') {
+      show('')
+      if (change.value?.id) navigate('home')
     }
-    await mobile({ action: 'select', ...next })
-    await refresh()
-    show('')
-    if (next.id) navigate('home')
-    if (restart) {
-      await startVpn(approval)
-      await sync()
-    }
+    if (result !== 'selected') problem.value = t('daily.errors.' + result)
   })
 }
 const testing = ref(false)

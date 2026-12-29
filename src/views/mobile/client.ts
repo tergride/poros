@@ -94,6 +94,8 @@ export type PreviewRequest =
   | { action: 'resolveLink', kind: 'server' | 'subscription', token: string }
   | { action: 'reviewShare', token: string }
 
+export type Selection = { id: string, preset?: never } | { preset: string, id?: never }
+
 type Request =
   | PreviewRequest
   | { action: 'library' | 'paste' | 'applications' | 'vpnSettings' | 'journal' | 'clearJournal' }
@@ -103,7 +105,7 @@ type Request =
   | { action: 'discard' | 'discardShare' | 'claimTile', token: string }
   | { action: 'preset' | 'removePreset', id: string }
   | { action: 'savePreset', edit: PresetEdit }
-  | { action: 'select', id?: string, preset?: string }
+  | ({ action: 'select' } & Selection)
   | { action: 'remove' | 'latency', id: string }
 
 export function mobile<T = void>(params: Request): Promise<T> {
