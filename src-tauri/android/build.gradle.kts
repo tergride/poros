@@ -31,6 +31,7 @@ extensions.configure<com.android.build.api.dsl.LibraryExtension> {
         consumerProguardFiles("consumer-rules.pro")
     }
     sourceSets.getByName("main").jniLibs.srcDir(nativeDir.get().asFile)
+    sourceSets.getByName("androidTest").java.srcDir("src/screenTest/java")
     if (rustDir != null) sourceSets.getByName("main").jniLibs.srcDir(rustDir)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8

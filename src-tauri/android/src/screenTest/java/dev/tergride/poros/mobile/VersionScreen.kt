@@ -5,7 +5,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 internal const val checkPackage = "dev.tergride.poros.check"
 private val engineVersions = listOf("sing-box", "Xray").map { Regex("""$it\s+[vV]?\d+\.\d+""") }
 
-// Keep page contents local. Only structural data may be recorded on a failed check.
+// Keep page contents local to each observer. Only structural data may be recorded.
 internal data class VersionScreen(
     val window: Int,
     val nodes: Int,

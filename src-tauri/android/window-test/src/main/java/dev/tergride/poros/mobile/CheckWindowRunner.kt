@@ -1,0 +1,94 @@
+package dev.tergride.poros.mobile
+
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.webkit.WebView
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.AndroidJUnitRunner
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+// This runner targets only the synthetic version screen. The default tests observe it from outside.
+internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
+    override fun onStart() {
+        check(Build.VERSION.SDK_INT >= 34 && Build.HARDWARE in setOf("ranchu", "goldfish"))
+        check(targetContext.packageName == checkPackage && File(targetContext.cacheDir, "vpn-test-mode").isFile)
+        check(InstrumentationRegistry.getArguments().getString("class") == CheckScreenTest::class.java.name)
+        super.onStart()
+    }
+
+    private fun View.browser(): WebView? {
+        if (this is WebView) return this
+        if (this is ViewGroup) {
+            for (i in 0 until childCount) getChildAt(i).browser()?.let { return it }
+        }
+        return null
+    }
+
+    private fun <T> query(action: (WebView, CompletableFuture<T>) -> Unit): T {
+        val result = CompletableFuture<T>()
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val activity = ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(Stage.RESUMED).single()
+                val web = checkNotNull(activity.window.decorView.browser())
+                check(web.isAttachedToWindow)
+                action(web, result)
+            } catch (e: Exception) {
+                result.completeExceptionally(e)
+            }
+        }
+        return result.get(4, TimeUnit.SECONDS)
+    }
+
+    override fun inspect(screen: VersionScreen?, accessible: Boolean): String {
+        check(Build.VERSION.SDK_INT >= 34)
+        val state = query<String> { web, result ->
+            val root = web.createAccessibilityNodeInfo()
+            root.setQueryFromAppProcessEnabled(web, true)
+            val inside = readVersionScreen(root)
+            val summary = "window=${screen?.window ?: -1} outside=${screen?.nodes ?: 0} accessible=$accessible " +
+                "inside=${inside?.nodes ?: 0} versions=${inside?.versions == true} " +
+                "sameWindow=${inside != null && inside.window == screen?.window} " +
+                "shown=${web.isShown} focused=${web.hasWindowFocus()} progress=${web.progress}"
+            // Never pass page contents or a dynamic script across the bridge.
+            web.evaluateJavascript(
+                """document.visibilityState === 'visible' &&
+                   document.querySelectorAll('.versions dl dd').length === 2 &&
+                   Array.from(document.querySelectorAll('.versions dl dd')).every(
+                     e => e.getBoundingClientRect().height > 0 && /\d+\.\d+/.test(e.textContent))"""
+            ) { ready -> result.complete("$summary dom=${ready == "true"}") }
+        }
+        if (accessible || screen == null || !state.endsWith("dom=true")) return state
+        fun afterChange(): Boolean {
+            SystemClock.sleep(1050)
+            uiAutomation.clearCache()
+            val next = readVersionScreen(uiAutomation.rootInActiveWindow)
+            return next != null && next.window == screen.window && next.versions
+        }
+        query<Unit> { web, result ->
+            web.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+            result.complete(Unit)
+        }
+        val notice = afterChange()
+        val clicked = !notice && query<Boolean> { web, result ->
+            web.evaluateJavascript(
+                """(() => {
+                     const b = document.querySelector('.versions ~ button:enabled')
+                     if (!b?.querySelector('svg.lucide-refresh-cw') || document.querySelector('.state')) return false
+                     b.click()
+                     return true
+                   })()"""
+            ) { response -> result.complete(response == "true") }
+        }
+        return "$state notice=$notice clicked=$clicked retry=${clicked && afterChange()}"
+    }
+}

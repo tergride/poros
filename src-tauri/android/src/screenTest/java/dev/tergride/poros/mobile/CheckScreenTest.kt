@@ -11,6 +11,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
+internal interface WindowProbe {
+    fun inspect(screen: VersionScreen?, accessible: Boolean): String
+}
+
 @RunWith(AndroidJUnit4::class)
 class CheckScreenTest {
     private val target = checkPackage
@@ -21,6 +25,8 @@ class CheckScreenTest {
         assumeTrue(count in 0..25)
         val runner = InstrumentationRegistry.getInstrumentation()
         val marker = File(runner.targetContext.cacheDir, "versions-ready")
+        val probe = runner as? WindowProbe
+        val report = File(runner.targetContext.cacheDir, "versions-window")
         // Hold one accessibility connection across Activity replacement, like a screen reader.
         val automation = runner.uiAutomation
         val windows = mutableSetOf<Int>()
@@ -51,20 +57,24 @@ class CheckScreenTest {
                         if (screen.window !in windows && observed.size < 12) observed.add(screen.summary())
                         if (screen.versions && windows.add(screen.window)) break
                     }
-                    if (SystemClock.elapsedRealtime() >= end) {
-                        fail("Missing versions in a new window at step $step " +
-                            "(previous=$windows, observed=$observed, last=$last)")
-                    }
+                    if (SystemClock.elapsedRealtime() >= end) break
                     SystemClock.sleep(350)
                 }
+                val accessible = windows.size == step + 1
+                val failure = "Missing versions in a new window at step $step " +
+                    "(previous=$windows, observed=$observed, last=$last)"
+                if (probe != null) report.writeText(probe.inspect(last, accessible))
+                else if (!accessible) fail(failure)
                 // The caller records the rendered frame while this Activity stays in front.
                 marker.writeText(step.toString())
                 val deadline = SystemClock.elapsedRealtime() + 40_000
                 while (marker.exists() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(150)
                 check(!marker.exists())
+                if (!accessible) fail(failure)
             }
         } finally {
             marker.delete()
+            if (probe != null) report.delete()
         }
     }
 }

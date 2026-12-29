@@ -1,0 +1,6 @@
+// Include this test target only for an explicitly requested instrumentation build.
+settingsEvaluated { settings ->
+    if (settings.findProject(':poros-android') == null) return
+    settings.include ':poros-window'
+    settings.project(':poros-window').projectDir = new File(settings.project(':poros-android').projectDir, 'window-test')
+}
