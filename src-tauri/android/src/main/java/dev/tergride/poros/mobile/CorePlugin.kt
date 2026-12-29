@@ -61,7 +61,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
     }
 
     override fun onResume(activity: AppCompatActivity) {
-        if (windows.attach(activity)) resumed?.send(JSObject())
+        windows.attach(activity)
     }
 
     @Command

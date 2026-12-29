@@ -34,12 +34,11 @@ internal class PluginWindows(private val dir: File, private val restoreWebView: 
         private set
 
     // A replacement Activity can resume before the previous one is destroyed.
-    fun attach(owner: AppCompatActivity): Boolean {
-        if (owner === current?.owner || owner.isDestroyed) return false
+    fun attach(owner: AppCompatActivity) {
+        if (owner === current?.owner || owner.isDestroyed) return
         releaseWindow()
         current = PluginWindow(owner, dir)
         if (observed.add(owner)) observe(owner)
-        return true
     }
 
     private fun releaseWindow() {
@@ -84,7 +83,7 @@ internal class PluginWindows(private val dir: File, private val restoreWebView: 
 
             override fun onResume(owner: LifecycleOwner) {
                 attempts = 0
-                main.postDelayed(restore, 750)
+                main.post(restore)
             }
 
             override fun onPause(owner: LifecycleOwner) {
