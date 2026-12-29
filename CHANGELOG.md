@@ -7,6 +7,7 @@
 - **Остановка в Windows.** Если Poros не смог подтвердить снятие блокировки Kill switch, нажмите «Стоп» ещё раз. Пока остаются неподтверждённые правила, установка обновления, восстановление из копии и смена защиты профиля недоступны.
 - **Восстановление из копии.** Poros отклоняет файл без разделов до остановки подключения. Правила конечных точек восстанавливаются в том же порядке, что при сохранении в редакторе. Повторяющиеся названия с лишними пробелами больше не проходят проверку.
 - **Смена сети.** При переподключении Xray больше не применяет отложенный выбор сервера, пресета или TUN. Событие от прежнего соединения не перезапускает новое.
+- **Запуск подключения.** Если выбор или защита изменились, пока Старт ждал своей очереди, Poros отменяет устаревшую команду и сохраняет работающее соединение. Новую команду Старт или Стоп можно отправить сразу.
 - **Перед обновлением** сохраните резервную копию с паролем. Если прежняя версия шифровала данные через Windows, откройте их на исходном компьютере и выберите способ хранения. После этого папку можно перенести вместе с Poros. Возврат к прежнему формату не поддерживается.
 
 <!-- en -->
@@ -14,6 +15,7 @@
 - **Stopping on Windows.** If Poros cannot confirm that the kill switch released the network, press **Stop** again. Poros waits for confirmation before installing an update, restoring a backup, or changing profile protection.
 - **Restoring backups.** Poros rejects files without any sections before stopping the connection. Restored endpoint rules follow the same order as rules saved in the editor. Extra spaces no longer hide duplicate endpoint names.
 - **Network changes.** Xray no longer applies a pending server, preset, or TUN change when reconnecting. A delayed notification from a previous connection no longer restarts the current one.
+- **Starting a connection.** If the selection or protection mode changes while a start is queued, Poros cancels the outdated request and keeps the current connection. You can issue another Start or Stop immediately.
 - **Before upgrading**, make a password-protected backup. If an earlier version used Windows to encrypt your data, open the folder on the original PC and choose a storage mode. You can then move the folder with Poros. Downgrading the data format is unsupported.
 
 ## 0.13.1

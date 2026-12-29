@@ -6,6 +6,19 @@ import (
 	"PorosCore/internal/jsonrpc"
 )
 
+// The old session remains live until a replacement owns the lifecycle and can recheck its selection.
+type queuedReplacement struct {
+	state   ConnectionState
+	applied *appliedConnection
+}
+
+func (c *connection) liveProxy() bool {
+	if c.replacing != nil {
+		return !c.replacing.state.Tun
+	}
+	return c.state.State == ConnectionRunning && !c.state.Tun
+}
+
 func (t ConnectionTarget) matches(s Settings) bool {
 	return t.Server == s.Server && t.Preset == s.Preset && t.Tun == s.Tun
 }
@@ -17,14 +30,14 @@ func (e *Engine) requestConnection(req ConnectionStart) (ConnectionState, error)
 	target := req.Target
 	e.conn.mu.Lock()
 	before := e.conn.state
-	proxy := before.State == ConnectionRunning && !before.Tun
+	proxy := e.conn.liveProxy()
 	if target != nil && (target.RequestID != e.conn.serial || e.conn.cancelStart == nil) {
 		e.conn.mu.Unlock()
 		return before, nil
 	}
-	if target == nil && !proxy {
-		defer e.conn.mu.Unlock()
-		return e.startConnectionLocked()
+	if err := e.conn.reservationError(); err != nil {
+		e.conn.mu.Unlock()
+		return ConnectionState{}, err
 	}
 	requestID := e.conn.serial
 	e.conn.mu.Unlock()
@@ -64,10 +77,10 @@ func (e *Engine) requestConnection(req ConnectionStart) (ConnectionState, error)
 	if requestID != e.conn.serial || target != nil && !e.conn.accepts(*target, settings) {
 		return e.conn.state, nil
 	}
-	if refused != nil && e.conn.state.State == ConnectionRunning && !e.conn.state.Tun {
+	if refused != nil && e.conn.liveProxy() {
 		return e.conn.state, startRefusal(refused)
 	}
-	return e.startConnectionLocked()
+	return e.startConnectionLocked(settings)
 }
 
 func startRefusal(err error) error {

@@ -58,6 +58,10 @@ func (e *Engine) prepareConnection(ctx context.Context) (*connectionPlan, error)
 	}
 	// Keep the settings snapshot and its event ordered with settings.changed.
 	e.writeMu.Lock()
+	if err := e.checkStartIntent(ctx); err != nil {
+		e.writeMu.Unlock()
+		return nil, err
+	}
 	settings, err := e.Settings()
 	if err == nil && settings.Server != "" {
 		e.beginApplied(ctx, settings)

@@ -94,6 +94,10 @@ func (e *Engine) syncSystemProxy() {
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
 	state := e.conn.state
+	old := e.conn.replacing
+	if old != nil {
+		state = old.state
+	}
 	if state.State != ConnectionRunning {
 		return
 	}
@@ -103,6 +107,10 @@ func (e *Engine) syncSystemProxy() {
 	}
 	if err != nil && state.Error == "" {
 		state.Error, state.ErrorText = proxyFailure(settings.SystemProxy), err.Error()
+	}
+	if old != nil {
+		old.state = state
+		return
 	}
 	e.setState(state)
 }

@@ -152,7 +152,7 @@ func (e *Engine) settingsChanged(previous, settings Settings) {
 	e.notify(EventSettingsChanged, settings.view())
 	e.updateApplied(func(a *appliedConnection) {
 		a.changed = connectionSettingsChanged(a.settings, settings)
-		if e.conn.state.State == ConnectionStarting && startIntentChanged(a.settings, settings) {
+		if a == e.conn.applied && e.conn.state.State == ConnectionStarting && startIntentChanged(a.settings, settings) {
 			a.intentChanged = true
 		}
 	})

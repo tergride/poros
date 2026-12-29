@@ -35,13 +35,14 @@ func singBoxLogLevel(debug bool) string {
 }
 
 type connection struct {
-	// mu guards state, applied, serial and cancelStart. A newer start or a stop raises serial and cancels the start that
+	// mu guards state, applied, replacing, serial and cancelStart. A newer start or a stop raises serial and cancels the start that
 	// runs, and a request that is no longer the last one leaves the state to the one that is.
 	mu           sync.Mutex
 	state        ConnectionState
 	serial       uint64
 	resumeServer string
 	applied      *appliedConnection
+	replacing    *queuedReplacement
 	installing   bool
 	dataChange   string
 	closing      bool
@@ -112,11 +113,18 @@ func (c *connection) reservationError() error {
 	return nil
 }
 
-func (e *Engine) startConnectionLocked() (ConnectionState, error) {
+// The caller holds writeMu and conn.mu so the selection cannot change between admission and tracking.
+func (e *Engine) startConnectionLocked(settings Settings) (ConnectionState, error) {
 	if err := e.conn.reservationError(); err != nil {
 		return ConnectionState{}, err
 	}
+	replacing := e.conn.replacing
+	if e.conn.state.State == ConnectionRunning {
+		replacing = &queuedReplacement{state: e.conn.state, applied: e.conn.applied}
+	}
 	serial := e.nextRequest()
+	e.conn.replacing = replacing
+	e.conn.applied = &appliedConnection{settings: settings}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.conn.cancelStart = cancel
 	e.setState(ConnectionState{State: ConnectionStarting})
@@ -129,6 +137,7 @@ func (e *Engine) nextRequest() uint64 {
 	e.conn.serial++
 	e.conn.resumeServer = ""
 	e.conn.applied = nil
+	e.conn.replacing = nil
 	if e.conn.cancelStart != nil {
 		e.conn.cancelStart()
 		e.conn.cancelStart = nil
@@ -218,7 +227,7 @@ func (e *Engine) rebindConnection(generation uint64, name string, observed *boxb
 	if !target.matches(settings) {
 		return false
 	}
-	_, err = e.startConnectionLocked()
+	_, err = e.startConnectionLocked(settings)
 	return err == nil
 }
 

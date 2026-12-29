@@ -51,6 +51,9 @@ func (e *Engine) beginApplied(ctx context.Context, settings Settings) {
 func (e *Engine) updateApplied(change func(*appliedConnection)) {
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
+	if old := e.conn.replacing; old != nil && old.applied != nil {
+		change(old.applied)
+	}
 	a := e.conn.applied
 	if a == nil {
 		return

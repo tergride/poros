@@ -16,10 +16,34 @@ const (
 	keepSystemProxy
 )
 
+// A newer selection may have arrived while this start waited for the lifecycle.
+// A superseded attempt must not consume the old session or the newer request.
+func (e *Engine) takeStart(serial uint64) bool {
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if serial != e.conn.serial {
+		return false
+	}
+	old := e.conn.replacing
+	e.conn.replacing = nil
+	if a := e.conn.applied; a != nil && a.intentChanged {
+		if old != nil && e.conn.running != nil && !e.conn.running.refusing {
+			e.conn.applied = old.applied
+			e.setState(old.state)
+		} else {
+			e.setState(ConnectionState{State: ConnectionIdle, Error: ReasonStartFailed, ErrorText: "connection selection or protection changed before startup"})
+		}
+		return false
+	}
+	return true
+}
+
 func (e *Engine) runStart(ctx context.Context, serial uint64) {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
-	if !e.isLatest(serial) {
+	if !e.takeStart(serial) {
 		return
 	}
 	held := e.needsRefusal()
