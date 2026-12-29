@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 
 import type { SettingsPatch } from '@/platform/core'
-import type { SettingsView } from '@/platform/core-types'
+import type { ConnectionTarget, SettingsView } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 type ConnectionPatch = Pick<SettingsPatch, 'server' | 'preset' | 'tun' | 'systemProxy' | 'killSwitch'>
@@ -63,5 +63,22 @@ export function useConnectionSettings() {
       : {}
   }
 
-  return { save, select, setSystemProxy, modes, systemPatch, get pending() { return pending } }
+  function switchTarget(requestId: number | undefined, settings: SettingsView): ConnectionTarget | undefined {
+    if (requestId === undefined) return
+    const { server, preset, tun } = settings
+    return { requestId, server, preset, tun }
+  }
+
+  function sameRoute(target?: ConnectionTarget): boolean {
+    return !target || (target.server === core.settings?.server && target.preset === core.settings?.preset)
+  }
+
+  function canContinue(target?: ConnectionTarget): boolean {
+    return sameRoute(target) && (!target || target.requestId === (core.connection.requestId ?? 0))
+  }
+
+  return {
+    save, select, setSystemProxy, modes, systemPatch, switchTarget, sameRoute, canContinue,
+    get pending() { return pending },
+  }
 }

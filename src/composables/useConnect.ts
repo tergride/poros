@@ -13,7 +13,6 @@ import {
   ReasonKillSwitchNeedsElevation,
   ReasonNeedsElevation,
   ReasonSpoofNeedsElevation,
-  type SettingsView,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
@@ -41,21 +40,16 @@ function rememberModesAsked(): void {
 /** What the core needs administrator rights for. */
 export type RightsFor = 'tun' | 'killSwitch' | 'spoof'
 
-type PendingTun = { start: boolean; systemProxy?: boolean; systemRevision?: number; target?: ConnectionTarget }
-
-function switchTarget(requestId: number | undefined, settings: SettingsView): ConnectionTarget | undefined {
-  if (requestId === undefined) return
-  const { server, preset, tun } = settings
-  return { requestId, server, preset, tun }
-}
-
 /** All desktop entry points share the same pending command, including tray actions and resets. */
 export const useConnect = defineStore('connect', () => {
   const core = useCoreStore()
   const writes = useConnectionSettings()
-  const { helperBusy, helperChangeBlocked, manageHelper, requiresConsent } = useNetworkHelper(writes)
+  const { sameRoute, canContinue, switchTarget } = writes
+  const {
+    helperBusy, helperChangeBlocked, manageHelper,
+    pendingTun, clearTun, needsConsent, checkTun, joinTunStart,
+  } = useNetworkHelper(writes)
   const modesOpen = ref(false)
-  const pendingTun = ref<PendingTun | null>(null)
   const resetting = ref(false)
   let adminTarget: ConnectionTarget | undefined
   // The home screen can take commands before the remaining startup reads and automatic restore finish.
@@ -76,7 +70,7 @@ export const useConnect = defineStore('connect', () => {
   function clearPending(): void {
     switching = undefined
     adminTarget = undefined
-    pendingTun.value = null
+    clearTun()
     adminOpen.value = modesOpen.value = false
     picking.value = ''
   }
@@ -134,30 +128,11 @@ export const useConnect = defineStore('connect', () => {
     return settings.tun ? 'tun' : null
   }
 
-  function needsConsent(request: PendingTun): boolean {
-    if (!requiresConsent()) return false
-    pendingTun.value = request
-    return true
-  }
-
-  function sameRoute(target?: ConnectionTarget): boolean {
-    return !target || (target.server === core.settings?.server && target.preset === core.settings?.preset)
-  }
-
-  function canContinue(target?: ConnectionTarget): boolean {
-    return sameRoute(target) && (!target || target.requestId === (core.connection.requestId ?? 0))
-  }
-
   async function confirmTun(): Promise<void> {
     const request = pendingTun.value
     if (!request || helperBusy.value) return
     const { current, selected } = nextCommand()
-    if (!canContinue(request.target)) return
-    const acceptedWithoutGuard = !core.info?.helperGuard && core.settings?.killSwitch !== KillSwitchOff
-    if (!(await manageHelper(core.info?.networkHelper === 'ready' ? 'check' : 'install'))) return
-    if (!current() || !canContinue(request.target)) return
-    // A changed guard capability can require a different warning.
-    if (!acceptedWithoutGuard && needsConsent(request)) return
+    if (!(await checkTun(request, current, { confirmed: true }))) return
     const saved = await writes.save({
       tun: true,
       ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
@@ -202,6 +177,7 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function begin(source: 'manual' | 'resume'): Promise<void> {
+    if (joinTunStart()) return
     const { current } = nextCommand('start')
     if (writes.pending) {
       try {
@@ -260,9 +236,7 @@ export const useConnect = defineStore('connect', () => {
     if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
     const { current, selected } = nextCommand()
     const request = { start: true, ...writes.modes(systemProxy) }
-    if (tun && needsConsent(request)) return
-    if (tun && core.info?.networkHelper && !(await manageHelper('check'))) return
-    if (!current() || (tun && needsConsent(request))) return
+    if (tun && core.info?.networkHelper && !(await checkTun(request, current))) return
     const saved = await writes.save({ tun, ...writes.systemPatch(request) }, selected)
     if (!saved || !current()) return
     modesChosen.value = true
@@ -361,13 +335,9 @@ export const useConnect = defineStore('connect', () => {
     try {
       if (!core.settings) return
       if ('tun' in choice && choice.tun && core.info?.networkHelper) {
-        if (writes.pending) await writes.pending.catch(() => undefined)
-        if (!current() || !core.settings) return
-        const target = switchTarget(requestId, core.settings)
-        if (target) target.tun = true
-        const request = { start: !!target, target }
-        if (needsConsent(request) || !(await manageHelper('check'))) return
-        if (!current() || !canContinue(target) || needsConsent(request)) return
+        const request = { start: startIfIdle || requestId !== undefined }
+        if (!(await checkTun(request, current, { requestId }))) return
+        startIfIdle = request.start
       }
       const settings = await writes.select(choice, selected)
       if (!settings || !current()) return
