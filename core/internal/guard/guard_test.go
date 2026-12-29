@@ -3,9 +3,12 @@
 package guard
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -79,16 +82,18 @@ func TestStandbyNeedsItsCoreAndWindow(t *testing.T) {
 }
 
 type fakeBackend struct {
-	mu      sync.Mutex
-	disarms int
+	mu       sync.Mutex
+	disarms  int
+	closeErr error
 }
 
 func (b *fakeBackend) Arm(*config, chan<- Event) error { return nil }
 
-func (b *fakeBackend) Disarm() {
+func (b *fakeBackend) Disarm() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.disarms++
+	return b.closeErr
 }
 
 func (b *fakeBackend) count() int {
@@ -158,8 +163,7 @@ type served struct {
 	window  chan struct{}
 }
 
-// The fake backend counts disarms and a channel stands in for the window.
-func startServe(t *testing.T) served {
+func testListener(t *testing.T) (string, net.Listener) {
 	t.Helper()
 	b := make([]byte, 8)
 	rand.Read(b)
@@ -167,15 +171,36 @@ func startServe(t *testing.T) served {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := served{
-		name: `\\.\pipe\poros-guard-test-` + hex.EncodeToString(b), backend: &fakeBackend{},
-		events: make(chan Event, 1), stop: make(chan string, 1), exit: make(chan int, 1),
-		window: make(chan struct{}),
-	}
+	name := `\\.\pipe\poros-guard-test-` + hex.EncodeToString(b)
 	sddl := "D:P(A;;GA;;;" + user.User.Sid.String() + ")"
-	listener, err := listen(s.name, sddl)
+	listener, err := listen(name, sddl)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return name, listener
+}
+
+func TestGuardDisconnectDuringGreeting(t *testing.T) {
+	name, listener := testListener(t)
+	defer closeListener(listener)
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	if link, err := dial(name); err == nil || link != nil {
+		t.Fatal("an interrupted greeting cannot prove that the guard is absent")
+	}
+}
+
+// The fake backend counts disarms and a channel stands in for the window.
+func startServe(t *testing.T) served {
+	t.Helper()
+	name, listener := testListener(t)
+	s := served{
+		name: name, backend: &fakeBackend{},
+		events: make(chan Event, 1), stop: make(chan string, 1), exit: make(chan int, 1),
+		window: make(chan struct{}),
 	}
 	go func() { s.exit <- serve(s.backend, listener, s.events, s.stop, s.window) }()
 	return s
@@ -237,6 +262,59 @@ func TestDisarmThroughThePipe(t *testing.T) {
 	lost(t, next)
 	if link, err := dial(s.name + "-none"); link != nil || err != nil {
 		t.Errorf("a window without a guard has none to join: %v, %v", link, err)
+	}
+}
+
+func TestDisarmRequiresConfirmation(t *testing.T) {
+	for _, tt := range []struct {
+		name, reply string
+	}{
+		{"disconnected", ""},
+		{"partial", "OFF"},
+		{"unexpected", "OFF unknown\n"},
+		{"failed", "FAIL internal close failed\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, peer := net.Pipe()
+			defer peer.Close()
+			link := &Link{conn: client, reader: bufio.NewReader(client), lost: make(chan struct{})}
+			go link.read()
+			go func() {
+				defer peer.Close()
+				_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
+				if line, _ := bufio.NewReader(peer).ReadString('\n'); line == lineDisarm+"\n" {
+					_, _ = io.WriteString(peer, tt.reply)
+				}
+			}()
+			if err := link.Disarm(); err == nil {
+				t.Fatal("a closed channel was mistaken for a confirmed release")
+			}
+		})
+	}
+}
+
+func TestDisarmReportsBackendFailure(t *testing.T) {
+	s := startServe(t)
+	link := s.join(t)
+	s.backend.mu.Lock()
+	s.backend.closeErr = errors.New("release not confirmed")
+	s.backend.mu.Unlock()
+	if err := link.Disarm(); err == nil || !strings.Contains(err.Error(), "release not confirmed") {
+		t.Fatalf("unexpected disarm error: %v", err)
+	}
+	if code := s.exitCode(t); code != 3 || s.backend.count() != 1 {
+		t.Errorf("exit code %d, disarms %d", code, s.backend.count())
+	}
+}
+
+func TestDisarmAfterLostConnection(t *testing.T) {
+	client, peer := net.Pipe()
+	link := &Link{conn: client, reader: bufio.NewReader(client), lost: make(chan struct{})}
+	go link.read()
+	peer.Close()
+	lost(t, link)
+	if err := link.Disarm(); err == nil {
+		t.Fatal("a disconnected guard cannot confirm release")
 	}
 }
 

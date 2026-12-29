@@ -97,6 +97,8 @@ type Link struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	lost   chan struct{}
+	// Written only by read, observed after lost closes.
+	released bool
 
 	mu     sync.Mutex
 	reason string
@@ -125,17 +127,13 @@ func dial(name string) (*Link, error) {
 		return nil, err
 	}
 	// The greeting tells that the guard counts this core in; a guard on its way out closes the pipe instead.
-	reader := bufio.NewReader(conn)
+	reader := bufio.NewReaderSize(conn, bufio.MaxScanTokenSize)
 	_ = conn.SetReadDeadline(time.Now().Add(dialTimeout))
-	line, err := reader.ReadString('\n')
+	line, err := reader.ReadSlice('\n')
 	_ = conn.SetReadDeadline(time.Time{})
-	if errors.Is(err, io.EOF) {
+	if err != nil || strings.TrimSpace(string(line)) != lineOn {
 		conn.Close()
-		return nil, nil
-	}
-	if err != nil || strings.TrimSpace(line) != lineOn {
-		conn.Close()
-		return nil, fmt.Errorf("the kill switch did not answer: %q, %v", line, err)
+		return nil, errors.New("the kill switch did not confirm its state")
 	}
 	l := &Link{
 		conn: conn, reader: reader, lost: make(chan struct{}),
@@ -193,10 +191,16 @@ func imageOf(process windows.Handle) (string, error) {
 
 func (l *Link) read() {
 	defer close(l.lost)
-	scanner := bufio.NewScanner(l.reader)
-	for scanner.Scan() {
-		verb, rest, _ := strings.Cut(strings.TrimSpace(scanner.Text()), " ")
+	for {
+		line, err := l.reader.ReadSlice('\n')
+		if err != nil {
+			return
+		}
+		report := strings.TrimSuffix(string(line), "\n")
+		verb, rest, _ := strings.Cut(report, " ")
 		switch verb {
+		case lineOff:
+			l.released = report == lineOff
 		case lineFail:
 			_, message, _ := strings.Cut(rest, " ")
 			l.mu.Lock()
@@ -234,21 +238,31 @@ func (l *Link) Compatible() bool {
 // Changed has a value after Compatible changed.
 func (l *Link) Changed() <-chan struct{} { return l.changed }
 
-// Disarm turns the block off and returns once the guard has let go of its pipe, so a new guard can start.
+// The pipe must be free for a new guard, but a disconnect alone may be a crash.
+func (l *Link) releaseResult() error {
+	if reason := l.Reason(); reason != "" {
+		return fmt.Errorf("turn the kill switch off: %s", reason)
+	}
+	if !l.released {
+		return errors.New("the kill switch did not confirm release")
+	}
+	return nil
+}
+
 func (l *Link) Disarm() error {
 	defer l.conn.Close()
 	_ = l.conn.SetWriteDeadline(time.Now().Add(time.Second))
 	if _, err := io.WriteString(l.conn, lineDisarm+"\n"); err != nil {
 		select {
 		case <-l.lost:
-			return nil
+			return l.releaseResult()
 		default:
 			return fmt.Errorf("turn the kill switch off: %w", err)
 		}
 	}
 	select {
 	case <-l.lost:
-		return nil
+		return l.releaseResult()
 	case <-time.After(disarmTimeout):
 		return fmt.Errorf("the kill switch did not turn off in %v", disarmTimeout)
 	}

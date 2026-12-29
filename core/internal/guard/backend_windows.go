@@ -240,23 +240,26 @@ func (b *wfpBackend) arm(cfg *config, tuns []tunAdapter, app appPermit) error {
 	return nil
 }
 
-func (b *wfpBackend) Disarm() {
+func (b *wfpBackend) Disarm() error {
 	b.stopOnce.Do(func() { close(b.stop) })
 	b.wg.Wait()
 	b.access.Lock()
 	defer b.access.Unlock()
-	b.closeEngine()
+	return b.closeEngine()
 }
 
 // Closing a dynamic session makes the Base Filtering Engine delete every object added through it.
-func (b *wfpBackend) closeEngine() {
+func (b *wfpBackend) closeEngine() error {
 	if b.engine == 0 {
-		return
+		return nil
 	}
-	if err := fwpmEngineClose0(b.engine); err != nil {
-		log.Printf("guard: close the filtering engine: %v", err)
-	}
+	handle := b.engine
 	b.engine = 0
+	if err := fwpmEngineClose0(handle); err != nil {
+		log.Printf("guard: close the filtering engine: %v", err)
+		return fmt.Errorf("close the filtering engine: %w", err)
+	}
+	return nil
 }
 
 func (b *wfpBackend) transaction(fn func() error) error {

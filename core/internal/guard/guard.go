@@ -69,7 +69,7 @@ type backend interface {
 	// Arm installs the whole ruleset atomically and returns only once it is enforced; on error nothing stays installed.
 	Arm(cfg *config, events chan<- Event) error
 	// Disarm removes everything Arm installed; it must be safe to call more than once and after a failed Arm.
-	Disarm()
+	Disarm() error
 }
 
 type Error struct {
@@ -169,12 +169,13 @@ func (o options) args() []string {
 
 // Lines of the guard's stdout before the block is on, and of its pipe after: ON greets a core that joins, a core
 // may ask to disarm, and WARN and FAIL report. COMPATIBLE and STRICT tell how the block works from then on: a core
-// that joins hears COMPATIBLE after ON while that holds. The guard closes the pipe once the block is off.
+// that joins hears COMPATIBLE after ON while that holds. Only OFF confirms a successful release.
 const (
 	armSignal      = 'A'
 	lineReady      = "READY"
 	lineError      = "ERROR"
 	lineOn         = "ON"
+	lineOff        = "OFF"
 	lineWarn       = "WARN"
 	lineFail       = "FAIL"
 	lineCompatible = "COMPATIBLE"
@@ -351,7 +352,27 @@ func (s *server) send(conn net.Conn, line string) {
 	_, _ = io.WriteString(conn, line+"\n")
 }
 
-// closeAll drops every core: the block is off by then, and the pipe goes with the last of them.
+// A core joining during teardown must not receive ON after the final report.
+func (s *server) finish(active backend, failure string) int {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	if failure != "" {
+		s.broadcast(failure)
+	}
+	if err := active.Disarm(); err != nil {
+		if failure == "" {
+			s.broadcast(lineFail + " " + CodeInternal + " " + clean(err.Error()))
+		}
+		return 3
+	}
+	if failure != "" {
+		return 3
+	}
+	s.broadcast(lineOff)
+	return 0
+}
+
 func (s *server) closeAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -412,16 +433,13 @@ func serve(active backend, listener net.Listener, events <-chan Event, stop <-ch
 		select {
 		case reason := <-stop:
 			log.Printf("guard: %s, disarming", reason)
-			active.Disarm()
-			return 0
+			return s.finish(active, "")
 		case <-window:
 			log.Print("guard: the Poros window is gone, disarming")
-			active.Disarm()
-			return 0
+			return s.finish(active, "")
 		case <-s.disarm:
-			log.Print("guard: a core turned the block off")
-			active.Disarm()
-			return 0
+			log.Print("guard: a core requested release")
+			return s.finish(active, "")
 		case event := <-events:
 			if event.Code == CodeCompatible || event.Code == CodeStrict {
 				s.setCompatible(event.Code == CodeCompatible)
@@ -433,9 +451,7 @@ func serve(active backend, listener net.Listener, events <-chan Event, stop <-ch
 				continue
 			}
 			log.Printf("guard: %s: %s, disarming", event.Code, event.Message)
-			s.broadcast(lineFail + " " + event.Code + " " + clean(event.Message))
-			active.Disarm()
-			return 3
+			return s.finish(active, lineFail+" "+event.Code+" "+clean(event.Message))
 		}
 	}
 }
