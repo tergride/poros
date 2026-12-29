@@ -279,6 +279,69 @@ func TestBackupRequiresCompleteGroups(t *testing.T) {
 	}
 }
 
+func TestBackupRequiresPartsBeforeRestore(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	for _, text := range []string{
+		`{"kind":"poros-backup","v":1}`,
+		`{"kind":"poros-backup","v":1,"parts":[]}`,
+	} {
+		if _, err := e.InspectBackup(BackupText{Text: text}); reason(err) != ReasonInvalidBackup {
+			t.Errorf("inspecting a backup without parts: %v", err)
+		}
+		if _, err := e.RestoreBackup(BackupRestore{Text: text}); reason(err) != ReasonInvalidBackup {
+			t.Errorf("restoring a backup without parts: %v", err)
+		}
+	}
+}
+
+func TestBackupRestoresCheckedEndpoints(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	entry := testEndpoint(t, " Office ")
+	entry.Profile.OpenVPN.Password = ""
+	record := endpointRecord{
+		ID: "office", On: true, Profile: entry.Profile, Need: []string{SignInPassword},
+		Rules: []PresetRule{
+			rule(CondSuffix, "example.org", ActionEndpoint),
+			rule(CondSuffix, "wiki.example.org", ActionEndpoint),
+		},
+	}
+	file := backupFile{Kind: backupKind, V: backupVersion, Parts: []string{BackupRouting}, Endpoints: []endpointRecord{record}}
+	text := func() string {
+		data, err := json.Marshal(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if _, err := e.RestoreBackup(BackupRestore{Text: text()}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.EndpointEntry(record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Profile.Name != "Office" || len(got.Rules) != 2 || got.Rules[0].Conditions[0].Values[0] != "wiki.example.org" {
+		t.Error("restored endpoint differs from the checked name or rule order")
+	}
+	if !got.On || len(got.Need) != 1 || got.Need[0] != SignInPassword || got.Profile.OpenVPN.Password != "" {
+		t.Error("restoring a pending endpoint changed its activation or sign-in requirements")
+	}
+
+	other := record
+	other.ID = "other"
+	other.Profile.Name = "OFFICE"
+	file.Endpoints = append(file.Endpoints, other)
+	if _, err := e.InspectBackup(BackupText{Text: text()}); reason(err) != ReasonInvalidBackup {
+		t.Errorf("inspection with conflicting endpoint names: %v", err)
+	}
+	if _, err := e.RestoreBackup(BackupRestore{Text: text()}); reason(err) != ReasonInvalidBackup {
+		t.Errorf("restore with conflicting endpoint names: %v", err)
+	}
+	if list, err := e.Endpoints(); err != nil || len(list) != 1 || list[0].ID != record.ID {
+		t.Error("invalid backup replaced the original endpoint")
+	}
+}
+
 func TestBackupRestoresNormalizedRules(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
 	record := copyRecord{ID: "custom", Name: "Work", AddedAt: 123, Rules: []PresetRule{

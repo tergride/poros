@@ -109,6 +109,29 @@ export function readOpenVPN(text: string): EndpointEntry | null {
   return { id: '', on: false, profile: profile as unknown as Profile, rules: [], need }
 }
 
+function checkedEndpoint(entry: EndpointEntry): EndpointEntry {
+  const profile = structuredClone(entry.profile)
+  profile.name = (profile.name ?? '').trim()
+  if (!endpointTypes.includes(profile.type)) throw failed(ReasonInvalidValue, 'unsupported endpoint type')
+  if (!profile.name) throw failed(ReasonInvalidValue, 'the endpoint needs a name')
+  if (!profile.server?.trim() || !(profile.server_port >= 1 && profile.server_port <= 65535)) throw failed(ReasonInvalidValue, `${profile.name}: the server is missing`)
+  const rules = checkRules({ advanced: true, endpoint: true, rules: entry.rules })
+  const need = stillNeeded(entry.need, profile)
+  if (entry.on && need.length > 0) throw failed(ReasonSignInMissing, `${profile.name} lacks data for signing in: ${need.join(', ')}`)
+  return { id: entry.id, on: entry.on, profile, rules, need }
+}
+
+export function restoredEndpoints(entries: EndpointEntry[]): EndpointEntry[] {
+  const names = new Set<string>()
+  return entries.map((entry) => {
+    const { profile, rules } = checkedEndpoint({ ...entry, on: entry.on && entry.need.length === 0 })
+    const name = (profile.name ?? '').toLowerCase()
+    if (names.has(name)) throw failed(ReasonEndpointNameTaken, 'conflicting endpoint names')
+    names.add(name)
+    return { ...entry, profile, rules }
+  })
+}
+
 export function createStubEndpoints(changed: (list: Endpoint[]) => void, nextId: () => string) {
   let records: EndpointEntry[] = []
   const view = (r: EndpointEntry): Endpoint => ({ id: r.id, name: r.profile.name ?? '', type: r.profile.type, on: r.on, rules: r.rules.length, need: [...r.need] })
@@ -121,20 +144,8 @@ export function createStubEndpoints(changed: (list: Endpoint[]) => void, nextId:
   }
   const taken = (name: string, id: string) => records.some((r) => r.id !== id && (r.profile.name ?? '').toLowerCase() === name.toLowerCase())
 
-  function check(entry: EndpointEntry): EndpointEntry {
-    const profile = structuredClone(entry.profile)
-    profile.name = (profile.name ?? '').trim()
-    if (!endpointTypes.includes(profile.type)) throw failed(ReasonInvalidValue, 'unsupported endpoint type')
-    if (!profile.name) throw failed(ReasonInvalidValue, 'the endpoint needs a name')
-    if (!profile.server?.trim() || !(profile.server_port >= 1 && profile.server_port <= 65535)) throw failed(ReasonInvalidValue, `${profile.name}: the server is missing`)
-    const rules = checkRules({ advanced: true, endpoint: true, rules: entry.rules })
-    const need = stillNeeded(entry.need, profile)
-    if (entry.on && need.length > 0) throw failed(ReasonSignInMissing, `${profile.name} lacks data for signing in: ${need.join(', ')}`)
-    return { id: entry.id, on: entry.on, profile, rules, need }
-  }
-
   function save(entry: EndpointEntry): Endpoint {
-    const record = check(entry)
+    const record = checkedEndpoint(entry)
     const name = record.profile.name ?? ''
     if (taken(name, record.id)) throw failed(ReasonEndpointNameTaken, `there is an endpoint named "${name}" already`)
     if (record.id) records[index(record.id)] = record

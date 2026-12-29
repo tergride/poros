@@ -12,6 +12,7 @@ import {
   ReasonInvalidBackup,
 } from './core-types'
 import type { Profile } from './profile-types'
+import { restoredEndpoints } from './stubEndpoints'
 import { validStoredOtp } from './stubOtp'
 import { restoredCopies } from './stubRouting'
 import { failed, type StubMethods } from './stubRpc'
@@ -61,7 +62,7 @@ function checkRows<T>(entries: T[] | undefined, idOf: (entry: T) => string): Set
 
 // Check the browser representation before replacing even the first selected part.
 function checkContents(file: StubBackup) {
-  if (file.parts.some((part) => !backupParts.includes(part))) invalid()
+  if (!file.parts.length || file.parts.some((part) => !backupParts.includes(part))) invalid()
   if (file.parts.includes('profiles')) {
     const groups = checkRows(file.groups, (group) => {
       if (![GroupManual, GroupSubscription].includes(group.kind) || !group.settings || typeof group.settings !== 'object') invalid()
@@ -80,15 +81,16 @@ function checkContents(file: StubBackup) {
   }
   if (file.parts.includes('routing')) {
     checkRows(file.presets, (preset) => preset.id)
+    checkRows(file.endpoints, (entry) => {
+      if (!Array.isArray(entry.need) || !entry.need.every((name) => typeof name === 'string') || typeof entry.on !== 'boolean') invalid()
+      return entry.id
+    })
     try {
       file.presets = restoredCopies(file.presets ?? [])
+      file.endpoints = restoredEndpoints(file.endpoints ?? [])
     } catch {
       invalid()
     }
-    checkRows(file.endpoints, (entry) => {
-      if (!entry.profile?.type || !Array.isArray(entry.need) || !Array.isArray(entry.rules)) invalid()
-      return entry.id
-    })
   }
   if (file.parts.includes('settings')) {
     const settings = file.settings

@@ -48,6 +48,9 @@ func invalidBackup(format string, args ...any) error {
 }
 
 func checkParts(parts []string) error {
+	if len(parts) == 0 {
+		return invalidBackup("a backup needs a part")
+	}
 	for _, p := range parts {
 		if !slices.Contains(backupParts, p) {
 			return invalidBackup("there is no part %q", p)
@@ -60,9 +63,6 @@ func checkParts(parts []string) error {
 func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 	if err := checkParts(p.Parts); err != nil {
 		return BackupFile{}, err
-	}
-	if len(p.Parts) == 0 {
-		return BackupFile{}, invalidBackup("a backup needs a part")
 	}
 	now := e.now()
 	file := backupFile{Kind: backupKind, V: backupVersion, Version: e.UpdatesState().Current, Created: now.UnixMilli()}
@@ -293,15 +293,19 @@ func checkBackupEndpoints(endpoints []endpointRecord) error {
 		if record.ID == "" || slices.ContainsFunc(endpoints[:i], func(r endpointRecord) bool { return r.ID == record.ID }) {
 			return invalidBackup("an endpoint has no ID or the ID of another")
 		}
-		if nameTakenBy(endpoints[:i], record.Profile.Name, record.ID) {
-			return invalidBackup("two endpoints are named %q", record.Profile.Name)
-		}
 		// Only secrets lost on another computer leave an endpoint on with data it needs: it comes as it is.
 		entry := record.entry()
 		entry.On = entry.On && len(entry.Need) == 0
-		if _, err := checkEndpoint(entry); err != nil {
+		checked, err := checkEndpoint(entry)
+		if err != nil {
 			return invalidBackup("the endpoint %q: %v", record.Profile.Name, err)
 		}
+		if nameTakenBy(endpoints[:i], checked.Profile.Name, record.ID) {
+			return invalidBackup("two endpoints are named %q", checked.Profile.Name)
+		}
+		// Keep the saved On and Need together so a pending endpoint stays out of the active set.
+		endpoints[i].Profile = checked.Profile
+		endpoints[i].Rules = checked.Rules
 	}
 	return nil
 }

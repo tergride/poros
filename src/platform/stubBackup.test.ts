@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 
 import {
   EventEndpointsChanged, EventGroupsChanged, EventOTPChanged, EventPresetsChanged, EventServersChanged, EventSettingsChanged,
-  MethodBackupCreate, MethodBackupInspect, MethodBackupRestore, MethodGroupsList, MethodOTPImport, MethodOTPList,
+  MethodBackupCreate, MethodBackupInspect, MethodBackupRestore, MethodEndpointsGet, MethodEndpointsList, MethodGroupsList, MethodOTPImport, MethodOTPList,
   MethodServersAdd, MethodServersGet, MethodServersList, MethodSettingsGet, MethodSettingsSet,
   ReasonInvalidBackup, ReasonKillSwitchReleaseFailed,
 } from './core-types'
@@ -77,8 +77,32 @@ it('rejects a restore while the previous guard state cannot be confirmed', async
   expect(await core.call(MethodGroupsList)).toEqual([])
 })
 
+it('restores checked endpoint rules without clearing pending credentials', async () => {
+  const core = createStubCore()
+  const suffix = (value: string) => ({
+    action: 'endpoint', name: '', invert: false, off: false, conditions: [{ kind: 'suffix', values: [value] }],
+  })
+  const entry = {
+    id: 'office', on: true, need: ['password'],
+    profile: { type: 'openvpn', name: ' Office ', server: 'vpn.invalid', server_port: 1194, openvpn: { password: '' } },
+    rules: [suffix('example.org'), suffix('wiki.example.org')],
+  }
+  const file = { kind: 'poros-backup', v: 1, parts: ['routing'], endpoints: [entry] }
+  await core.call(MethodBackupRestore, { text: JSON.stringify(file), parts: [] })
+  expect(await core.call(MethodEndpointsGet, { id: entry.id })).toMatchObject({
+    on: true, need: ['password'], profile: { name: 'Office' }, rules: [suffix('wiki.example.org'), suffix('example.org')],
+  })
+
+  file.endpoints.push({ ...entry, id: 'another', profile: { ...entry.profile, name: 'OFFICE' } })
+  const text = JSON.stringify(file)
+  const error = { data: { reason: ReasonInvalidBackup } }
+  await expect(core.call(MethodBackupInspect, { text })).rejects.toMatchObject(error)
+  await expect(core.call(MethodBackupRestore, { text, parts: [] })).rejects.toMatchObject(error)
+  expect((await core.call(MethodEndpointsList)).map((item) => item.id)).toEqual([entry.id])
+})
+
 it.each([
-  'duplicate', 'missing group', 'bad list', 'missing settings', 'unknown part', 'invalid URL', 'broken OTP', 'broken device',
+  'duplicate', 'missing group', 'bad list', 'missing settings', 'unknown part', 'empty parts', 'invalid URL', 'broken OTP', 'broken device',
 ] as const)(
   'rejects malformed backup data before replacing any records (%s)', async (problem) => {
     const file = JSON.parse((await backup()).text) as StubBackup
@@ -87,6 +111,7 @@ it.each([
     if (problem === 'bad list') Object.assign(file, { otp: {} })
     if (problem === 'missing settings') delete file.settings
     if (problem === 'unknown part') file.parts.push('unknown')
+    if (problem === 'empty parts') file.parts = []
     if (problem === 'invalid URL') file.groups![0]!.url = 'invalid'
     if (problem === 'broken OTP') file.otp![0]!.digits = -1
     if (problem === 'broken device') Object.assign(file.settings!, { warpMasque: null })
