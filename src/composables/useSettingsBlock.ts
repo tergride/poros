@@ -9,8 +9,10 @@ import {
   reactive,
   ref,
   shallowRef,
+  watch,
 } from 'vue'
 
+import { useProfileRequest } from '@/composables/useAttempt'
 import { useFailure } from '@/composables/useReason'
 import { logError } from '@/lib/logError'
 import type { SettingsPatch } from '@/platform/core'
@@ -42,10 +44,14 @@ export interface SettingsPage {
   discard(): void
 }
 
+interface RegisteredBlock extends SettingsBlock {
+  readonly revision: number
+}
+
 interface PageContext {
   page: SettingsPage
-  add(block: SettingsBlock): void
-  remove(block: SettingsBlock): void
+  add(block: RegisteredBlock): void
+  remove(block: RegisteredBlock): void
 }
 
 const pageKey: InjectionKey<PageContext> = Symbol('settings page')
@@ -79,16 +85,27 @@ function remaining(edits: SettingsPatch, saved: SettingsPatch | SettingsView): S
 
 /** Starts a settings page of the advanced mode: the blocks of the pages below join it. */
 export function provideSettingsPage(): SettingsPage {
-  const blocks = shallowRef<SettingsBlock[]>([])
+  const blocks = shallowRef<RegisteredBlock[]>([])
+  const request = useProfileRequest(blocks)
+  let saving: (() => boolean) | undefined
   const page: SettingsPage = reactive({
     dirty: computed(() => blocks.value.some((block) => block.dirty)),
     async apply() {
-      let applied = true
-      for (const block of blocks.value) {
-        if (block.dirty && !(await block.apply())) applied = false
+      const current = request()
+      if (!current() || saving?.() || blocks.value.some((block) => block.applying)) return false
+      saving = current
+      try {
+        // Applying an earlier card can outlive a new edit to a later one.
+        const plan = blocks.value.filter((block) => block.dirty).map((block) => [block, block.revision] as const)
+        let applied = true
+        for (const [block, revision] of plan) {
+          if (!current()) return false
+          if (block.revision !== revision || !(await block.apply())) applied = false
+        }
+        return current() && applied && !page.dirty
+      } finally {
+        if (saving === current) saving = undefined
       }
-      // Earlier cards can be edited again while a later request is pending.
-      return applied && !page.dirty
     },
     discard() {
       for (const block of blocks.value) block.discard()
@@ -114,17 +131,30 @@ export function useSettingsBlock(describeProblem?: (error: unknown) => string | 
   const changes = shallowRef<SettingsPatch>({})
   const applying = ref(false)
   const problem = ref('')
+  const request = useProfileRequest(() => core.profileGeneration)
+  let revision = 0
+
+  watch(() => core.generation, () => {
+    applying.value = false
+    problem.value = ''
+  }, { flush: 'sync' })
+  watch(() => core.profileGeneration, () => {
+    applying.value = false
+    block.discard()
+  }, { flush: 'sync' })
 
   const pending = computed(() => remaining(changes.value, core.settings ?? {}))
 
   function edit(key: keyof SettingsPatch, value: SettingsPatch[keyof SettingsPatch]): void {
+    revision++
     changes.value = { ...changes.value, [key]: value }
     problem.value = ''
     // The old value can itself be a new edit while another value is in flight.
     if (!applying.value) changes.value = pending.value
   }
 
-  const block: SettingsBlock = reactive({
+  const block: RegisteredBlock = reactive({
+    get revision() { return revision },
     dirty: computed(() => applying.value || Object.keys(pending.value).length > 0),
     applying,
     problem,
@@ -141,26 +171,33 @@ export function useSettingsBlock(describeProblem?: (error: unknown) => string | 
       })
     },
     async apply() {
-      if (applying.value) return false
+      const current = request()
+      if (applying.value || !current()) return false
       const sent = pending.value
       if (Object.keys(sent).length === 0) return true
+      revision++
       changes.value = sent
       applying.value = true
       problem.value = ''
       try {
         await core.updateSettings(sent)
+        if (!current()) return false
         changes.value = remaining(changes.value, sent)
       } catch (error) {
+        if (!current()) return false
         logError('settings refused', error)
         if (same(changes.value, sent)) problem.value = describeProblem?.(error) ?? failure(error)
         return false
       } finally {
-        applying.value = false
-        changes.value = pending.value
+        if (current()) {
+          applying.value = false
+          changes.value = pending.value
+        }
       }
       return !block.dirty
     },
     discard() {
+      revision++
       changes.value = {}
       problem.value = ''
     },

@@ -1,15 +1,27 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 
 import { createAppI18n } from '@/i18n'
+import * as platform from '@/platform'
+import type { SettingsView } from '@/platform/core-types'
+import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
+import { pending as delayed } from '@/test/pending'
 
 import { type SettingsBlock, type SettingsPage, provideSettingsPage, useSettingsBlock } from './useSettingsBlock'
 
 describe('the blocks of a settings page', () => {
-  beforeEach(() => setActivePinia(createPinia()))
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())
+  })
+
+  afterEach(() => {
+    useCoreStore().$dispose()
+    vi.restoreAllMocks()
+  })
 
   it.each([0, 12091])('keeps a second edit to %i while the first save is pending', async (value) => {
     const core = useCoreStore()
@@ -170,16 +182,14 @@ describe('the blocks of a settings page', () => {
     expect(lines.value).toBe(saved.logLines)
   })
 
-  it('make the page ask before leaving, and apply or discard all of them', async () => {
-    const core = useCoreStore()
-    await core.start()
+  function mountPage() {
     let page!: SettingsPage
-    let lines!: SettingsBlock
-    let tun!: SettingsBlock
+    let first!: SettingsBlock
+    let second!: SettingsBlock
     const Page = defineComponent({
       setup() {
-        lines = useSettingsBlock()
-        tun = useSettingsBlock()
+        first = useSettingsBlock()
+        second = useSettingsBlock()
         return () => h('div')
       },
     })
@@ -192,6 +202,84 @@ describe('the blocks of a settings page', () => {
       }),
       { global: { plugins: [createAppI18n(['en'])] } },
     )
+    return { page, first, second, wrapper }
+  }
+
+  it.each(['clean', 'edited', 'restart', 'unmount'])('only submits the cards confirmed before waiting (%s)', async (mode) => {
+    const core = useCoreStore()
+    await core.start()
+    const { page, first, second, wrapper } = mountPage()
+    const gate = delayed<SettingsView>()
+    const save = vi.spyOn(core, 'updateSettings').mockReturnValueOnce(gate.promise).mockResolvedValue(core.settings!)
+    first.setting('logLines').value = core.settings!.logLines + 100
+    const password = second.draft('proxyPassword')
+    if (mode !== 'clean') password.value = 'first edit'
+    const result = page.apply()
+    if (mode === 'edited' || mode === 'clean') password.value = 'new edit'
+    if (mode === 'restart') core.generation++
+    if (mode === 'unmount') wrapper.unmount()
+    gate.resolve(core.settings!)
+    expect(await result).toBe(false)
+    expect(save).toHaveBeenCalledOnce()
+    if (mode !== 'unmount') {
+      expect(second.dirty).toBe(true)
+      wrapper.unmount()
+    }
+  })
+
+  it('does not send later cards from a second page submission while the first is running', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const { page, first, second, wrapper } = mountPage()
+    const gate = delayed<SettingsView>()
+    const save = vi.spyOn(core, 'updateSettings').mockReturnValueOnce(gate.promise).mockResolvedValue(core.settings!)
+    first.setting('logLines').value = core.settings!.logLines + 100
+    second.draft('proxyPassword').value = 'edit'
+    const result = page.apply()
+    expect(await page.apply()).toBe(false)
+    expect(save).toHaveBeenCalledOnce()
+    gate.resolve(core.settings!)
+    expect(await result).toBe(true)
+    expect(save).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('keeps unsent edits across ordinary replacement but forgets drafts on profile interruption', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const { first, second, wrapper } = mountPage()
+    const old = delayed<SettingsView>()
+    const next = delayed<SettingsView>()
+    const save = vi.spyOn(core, 'updateSettings').mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise)
+    const port = first.setting('proxyPort')
+    const password = second.draft('proxyPassword')
+    port.value = 12090
+    password.value = 'draft'
+    const firstSave = first.apply()
+    core.generation++
+    expect(first.applying).toBe(false)
+    expect(password.value).toBe('draft')
+    port.value = 12091
+    const retry = first.apply()
+    expect(save).toHaveBeenCalledTimes(2)
+    old.reject(new Error('previous process'))
+    expect(await firstSave).toBe(false)
+    expect(first.applying).toBe(true)
+    expect(first.problem).toBe('')
+    expect(port.value).toBe(12091)
+    core.profileGeneration++
+    expect(password.value).toBeUndefined()
+    expect(first.applying).toBe(false)
+    next.resolve(core.settings!)
+    expect(await retry).toBe(false)
+    expect(first.dirty).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('make the page ask before leaving, and apply or discard all of them', async () => {
+    const core = useCoreStore()
+    await core.start()
+    const { page, first: lines, second: tun, wrapper } = mountPage()
 
     lines.setting('logLines').value = 900
     tun.setting('tunIpv4').value = '172.20.1.1/24'
