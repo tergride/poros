@@ -181,11 +181,10 @@ func (e *Engine) resolveServers(parent context.Context, query ServersQuery) (Ser
 		if err != nil {
 			return err
 		}
-		for _, id := range queryIDs(store, query) {
-			g, i := store.locate(id)
-			if host := store.servers[store.groups[g].ID][i].Profile.Server; resolvable(host) {
+		for _, target := range store.targets(query) {
+			if host := target.record.Profile.Server; resolvable(host) {
 				hosts = append(hosts, host)
-				requested[id] = host
+				requested[target.record.ID] = host
 			}
 		}
 		return nil
@@ -198,14 +197,12 @@ func (e *Engine) resolveServers(parent context.Context, query ServersQuery) (Ser
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		for _, id := range queryIDs(s, query) {
-			g, i := s.locate(id)
-			groupID := s.groups[g].ID
-			r := &s.servers[groupID][i]
-			if addr, ok := addresses[r.Profile.Server]; ok && requested[id] == r.Profile.Server {
+		for _, target := range s.targets(query) {
+			r := target.record
+			if addr, ok := addresses[r.Profile.Server]; ok && requested[r.ID] == r.Profile.Server {
 				r.Profile = r.Profile.WithAddress(addr.String())
-				s.changed[groupID] = true
-				s.edited[id] = true
+				s.changed[target.group.ID] = true
+				s.edited[r.ID] = true
 				resolved.Resolved++
 			}
 		}
@@ -242,23 +239,6 @@ func (e *Engine) ClearResults(query ServersQuery) error {
 		e.notify(EventServersChanged, ServersChanged{GroupID: groupID})
 	}
 	return nil
-}
-
-// queryGroups lists the servers a query names by their groups.
-func (e *Engine) queryGroups(query ServersQuery) (map[string][]string, error) {
-	groups := map[string][]string{}
-	err := e.db.View(func(tx *profileTx) error {
-		store, err := loadServers(tx)
-		if err != nil {
-			return err
-		}
-		for _, id := range queryIDs(store, query) {
-			g, _ := store.locate(id)
-			groups[store.groups[g].ID] = append(groups[store.groups[g].ID], id)
-		}
-		return nil
-	})
-	return groups, err
 }
 
 // CleanServers removes the servers of a group, or of all, that did not answer their last delay test, came twice,

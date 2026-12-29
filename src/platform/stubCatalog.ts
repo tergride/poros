@@ -1,6 +1,6 @@
 import { normalizedProfile } from '@/lib/profileForm'
 
-import type { Group, Server, SkipReason, SubscriptionUpdate, GroupSettings } from './core-types'
+import type { Group, Server, ServersQuery, SkipReason, SubscriptionUpdate, GroupSettings } from './core-types'
 import {
   CoreSingBox,
   EventServersChanged,
@@ -80,15 +80,21 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
     host: url ? subscriptionHost(url) : '',
     servers: servers.filter((s) => s.groupId === group.id).length,
   })
-  const groupList = (): Group[] =>
-    [...groups]
-      .sort((a, b) => Number(a.kind === GroupManual) - Number(b.kind === GroupManual) || a.addedAt - b.addedAt)
-      .map(groupView)
+  const orderedGroups = () =>
+    [...groups].sort((a, b) => Number(a.kind === GroupManual) - Number(b.kind === GroupManual) || a.addedAt - b.addedAt)
+  const groupList = (): Group[] => orderedGroups().map(groupView)
+  function selected({ groupId, ids }: ServersQuery): Server[] {
+    const picked = ids?.length ? new Set(ids) : undefined
+    const order = new Map(orderedGroups().map((group, i) => [group.id, i]))
+    return servers
+      .filter((s) => picked ? picked.has(s.id) : groupId === '' || s.groupId === groupId)
+      .sort((a, b) => order.get(a.groupId)! - order.get(b.groupId)!)
+  }
   const changed = (...ids: string[]) => {
     emit(EventGroupsChanged, groupList())
     for (const groupId of ids) emit(EventServersChanged, { groupId })
   }
-  const measurements = createStubMeasurements(() => servers, changed, emit)
+  const measurements = createStubMeasurements(selected, changed, emit)
   const find = (id: string) => {
     const group = groups.find((g) => g.id === id)
     if (!group) throw failed(ReasonNotFound, `there is no group "${id}"`)
@@ -289,13 +295,7 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
       changed(id)
       return noChanges(sub)
     },
-    [MethodServersList]: ({ groupId }) => {
-      const order = groupList().map((g) => g.id)
-      return servers
-        .filter((s) => groupId === '' || s.groupId === groupId)
-        .sort((a, b) => order.indexOf(a.groupId) - order.indexOf(b.groupId))
-        .map((s) => ({ ...s }))
-    },
+    [MethodServersList]: (query) => selected(query).map((s) => ({ ...s })),
     [MethodServersAdd]: ({ groupId, newGroup: newName, text }) => {
       const body = text.trim()
       if (/^https?:\/\/[^\s:@/]+(\/\S*)?$/i.test(body)) throw failed(ReasonSubscriptionURL, "this is a subscription's link: add it as a subscription")
@@ -389,13 +389,13 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
       const outbound = { type, tag: 'proxy', server, server_port, ...(part as object) }
       return { core: CoreSingBox, json: JSON.stringify(outbound, null, 2) }
     },
-    [MethodServersResetTraffic]: ({ groupId, ids }) => {
-      const picked = (s: Server) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId)
-      for (const server of servers.filter(picked)) {
+    [MethodServersResetTraffic]: (query) => {
+      const rows = selected(query)
+      for (const server of rows) {
         server.upload = 0
         server.download = 0
       }
-      changed(...new Set(servers.filter(picked).map((s) => s.groupId)))
+      changed(...new Set(rows.map((s) => s.groupId)))
       return null
     },
     [MethodServersClean]: ({ groupId, unavailable, insecure, duplicates }) => {

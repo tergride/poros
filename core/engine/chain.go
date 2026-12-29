@@ -40,12 +40,16 @@ func readServerRoute(tx *profileTx, id string) (route serverRoute, found bool, e
 	if err != nil {
 		return route, false, err
 	}
-	route.server, route.links, found, err = resolveServer(store, id)
-	if err == nil && found {
-		g, i := store.locate(id)
-		group := store.groups[g]
+	g, i := store.locate(id)
+	if g < 0 {
+		return route, false, nil
+	}
+	group := &store.groups[g]
+	record := &store.servers[group.ID][i]
+	route.server, route.links, err = store.resolveServer(serverTarget{group, record})
+	if err == nil {
 		route.ids = []string{id}
-		if chain := store.servers[group.ID][i].Profile.Chain; chain != nil {
+		if chain := record.Profile.Chain; chain != nil {
 			route.ids = append(route.ids, chain.Servers...)
 		}
 		for _, proxy := range []string{group.Settings.FrontProxy, group.Settings.LandingProxy} {
@@ -54,7 +58,7 @@ func readServerRoute(tx *profileTx, id string) (route serverRoute, found bool, e
 			}
 		}
 	}
-	return route, found, err
+	return route, true, err
 }
 
 // checkChain refuses a chain through a server that is gone, through itself, or through a server that is no server

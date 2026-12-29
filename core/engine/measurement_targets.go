@@ -28,8 +28,10 @@ func (e *Engine) testServersOf(query ServersQuery) ([]config.TestServer, error) 
 			return err
 		}
 		codes := &otpCodes{entries: entries, now: e.now(), test: true}
-		for _, id := range queryIDs(store, query) {
-			p, links, _, err := resolveServer(store, id)
+		targets := store.targets(query)
+		servers = make([]config.TestServer, 0, len(targets))
+		for _, target := range targets {
+			p, links, err := store.resolveServer(target)
 			if err == nil {
 				p, links, err = codes.fillServer(p, links)
 			}
@@ -38,38 +40,11 @@ func (e *Engine) testServersOf(query ServersQuery) ([]config.TestServer, error) 
 				// the test, as the start would fail.
 				p, links = profile.Profile{}, nil
 			}
-			servers = append(servers, config.TestServer{Tag: id, Server: p, Links: links})
+			servers = append(servers, config.TestServer{Tag: target.record.ID, Server: p, Links: links})
 		}
 		return nil
 	})
 	return servers, err
-}
-
-// queryIDs lists the servers a query names: IDs that exist, else a group's, else all, in the order of the groups.
-func queryIDs(store *serverStore, query ServersQuery) []string {
-	var ids []string
-	if len(query.IDs) > 0 {
-		seen := make(map[string]bool)
-		for _, id := range query.IDs {
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			if g, _ := store.locate(id); g >= 0 {
-				ids = append(ids, id)
-			}
-		}
-		return ids
-	}
-	for _, group := range store.groups {
-		if query.GroupID != "" && group.ID != query.GroupID {
-			continue
-		}
-		for _, r := range store.servers[group.ID] {
-			ids = append(ids, r.ID)
-		}
-	}
-	return ids
 }
 
 // testInput gives the servers of a test the bridges to Xray they need and the addresses of their names.

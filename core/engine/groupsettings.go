@@ -163,18 +163,12 @@ func (e *Engine) ConfigureGroup(req ConfigureGroup) (Group, error) {
 	return rec.view(), nil
 }
 
-// resolveServer gives what a server connects with: its profile with the address of its group, and for a chain, or
-// a group with a front or landing proxy, the servers to go through in order. found is false for a missing server; a
-// missing server of a chain or a proxy that is gone is a missingLink error.
-func resolveServer(s *serverStore, id string) (p profile.Profile, links []profile.Profile, found bool, err error) {
-	g, i := s.locate(id)
-	if g < 0 {
-		return profile.Profile{}, nil, false, nil
-	}
-	group := s.groups[g]
-	p = withGroupAddress(group, s.servers[group.ID][i].Profile)
-	if rec := s.servers[group.ID][i]; len(rec.Lost) > 0 {
-		return p, nil, true, lostSecrets(rec.view(group.ID).Name)
+// resolveServer includes the group address, chain links and front and landing proxies.
+func (s *serverStore) resolveServer(target serverTarget) (profile.Profile, []profile.Profile, error) {
+	group, rec := target.group, target.record
+	p := withGroupAddress(*group, rec.Profile)
+	if len(rec.Lost) > 0 {
+		return p, nil, lostSecrets(rec.view(group.ID).Name)
 	}
 	// One server named by ID, with the address of its own group.
 	server := func(id string) (profile.Profile, error) {
@@ -188,18 +182,19 @@ func resolveServer(s *serverStore, id string) (p profile.Profile, links []profil
 		}
 		return withGroupAddress(s.groups[g], rec.Profile), nil
 	}
+	var links []profile.Profile
 	if p.Type == profile.TypeChain {
 		for _, linkID := range p.Chain.Servers {
 			link, err := server(linkID)
 			if err != nil {
-				return p, nil, true, err
+				return p, nil, err
 			}
 			links = append(links, link)
 		}
 	}
 	front, landing := group.Settings.FrontProxy, group.Settings.LandingProxy
 	if front == "" && landing == "" {
-		return p, links, true, nil
+		return p, links, nil
 	}
 	// The server between the proxies, as a chain of its own; a chain takes them around its links.
 	middle := links
@@ -210,7 +205,7 @@ func resolveServer(s *serverStore, id string) (p profile.Profile, links []profil
 	if front != "" {
 		proxy, err := server(front)
 		if err != nil {
-			return p, nil, true, err
+			return p, nil, err
 		}
 		hops = append(hops, proxy)
 	}
@@ -218,7 +213,7 @@ func resolveServer(s *serverStore, id string) (p profile.Profile, links []profil
 	if landing != "" {
 		proxy, err := server(landing)
 		if err != nil {
-			return p, nil, true, err
+			return p, nil, err
 		}
 		hops = append(hops, proxy)
 	}
@@ -228,7 +223,7 @@ func resolveServer(s *serverStore, id string) (p profile.Profile, links []profil
 		ids[i] = "hop-" + strconv.Itoa(i+1)
 	}
 	chain := profile.Profile{Type: profile.TypeChain, Name: p.Name, Chain: &profile.Chain{Servers: ids}}
-	return chain, hops, true, nil
+	return chain, hops, nil
 }
 
 // withGroupAddress dials a server at the address its group gives, keeping its own name for TLS and HTTP.

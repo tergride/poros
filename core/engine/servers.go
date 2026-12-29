@@ -72,26 +72,9 @@ func (e *Engine) serverRecords(groupID string) (list []serverRecord, err error) 
 func (e *Engine) Servers(query ServersQuery) ([]Server, error) {
 	servers := []Server{}
 	err := e.db.View(func(tx *profileTx) error {
-		list, err := groups(tx)
-		if err != nil {
-			return err
-		}
-		for _, group := range list {
-			if len(query.IDs) == 0 && query.GroupID != "" && group.ID != query.GroupID {
-				continue
-			}
-			var records []serverRecord
-			if _, err = getJSON(tx, bucketServers, []byte(group.ID), &records); err != nil {
-				return err
-			}
-			for _, r := range records {
-				if len(query.IDs) > 0 && !slices.Contains(query.IDs, r.ID) {
-					continue
-				}
-				servers = append(servers, e.serverView(r, group.ID))
-			}
-		}
-		return nil
+		return selectServers(query).read(tx, func(groupID string, record *serverRecord) {
+			servers = append(servers, e.serverView(*record, groupID))
+		})
 	})
 	return servers, err
 }

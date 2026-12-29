@@ -40,6 +40,16 @@ async function measuring() {
   return { core, query, list, ids, latency, speed, ip }
 }
 
+it('starts a measurement in request order and ignores missing or repeated IDs', async () => {
+  const { core, ids, latency } = await measuring()
+  await core.call(MethodServersTest, { groupId: 'absent', ids: [ids[1]!, 'absent', ids[0]!, ids[1]!] })
+  await vi.runAllTimersAsync()
+  expect(latency).toHaveBeenCalledWith({
+    done: true,
+    results: [expect.objectContaining({ serverId: ids[1] }), expect.objectContaining({ serverId: ids[0] })],
+  })
+})
+
 it('replaces only the same test and keeps concurrent results on the current rows', async () => {
   const { core, query, list, ids, latency, speed, ip } = await measuring()
   await core.call(MethodServersSpeedTest, { ...query, ids: ids.slice(0, 1) })

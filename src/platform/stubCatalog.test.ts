@@ -13,6 +13,16 @@ const link = 'trojan://demo@server.invalid:443#First'
 const add = (core: ReturnType<typeof createStubCore>, name: string, text = link) =>
   core.call(MethodServersAdd, { groupId: '', newGroup: name, text })
 
+it('lists explicit IDs in catalog order even when another group is supplied', async () => {
+  const core = createStubCore()
+  const first = await add(core, 'First', link + '\n' + link.replace('#First', '#Next'))
+  const second = await add(core, 'Second')
+  const ids = [second.ids[0]!, 'absent', first.ids[1]!, second.ids[0]!]
+  const rows = await core.call(MethodServersList, { groupId: first.group.id, ids })
+  expect(rows.map((s) => s.id)).toEqual([first.ids[1], second.ids[0]])
+  expect(await core.call(MethodServersList, { groupId: '', ids: ['absent'] })).toEqual([])
+})
+
 it('keeps the first duplicate per group and selects a survivor before publishing the change', async () => {
   const core = createStubCore()
   const first = await add(core, 'First', link + '\n' + link.replace('#First', '#Renamed'))

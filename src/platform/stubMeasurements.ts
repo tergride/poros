@@ -18,21 +18,20 @@ import type { StubEmit, StubMethods } from './stubRpc'
 
 type Test = typeof MethodServersTest | typeof MethodServersSpeedTest | typeof MethodServersIPTest
 
-export function createStubMeasurements(getServers: () => Server[], changed: (...ids: string[]) => void, emit: StubEmit) {
-  const pending = new Map<Test, { timer: ReturnType<typeof setTimeout>; targets: Map<string, Server> }>()
-
-  function selected({ groupId, ids }: ServersQuery) {
-    return getServers().filter((s) => (ids?.length ? ids.includes(s.id) : groupId === '' || s.groupId === groupId))
-  }
+export function createStubMeasurements(selected: (query: ServersQuery) => Server[], changed: (...ids: string[]) => void, emit: StubEmit) {
+  const pending = new Map<Test, { timer: ReturnType<typeof setTimeout>; targets: Set<Server> }>()
 
   function start(kind: Test, query: ServersQuery, finish: (servers: Server[], incomplete: boolean) => void) {
     clearTimeout(pending.get(kind)?.timer)
-    const targets = new Map(selected(query).map((s) => [s.id, s]))
+    const rows = selected(query)
+    const byId = new Map(rows.map((s) => [s.id, s]))
+    const targets = new Set(query.ids?.length ? query.ids.map((id) => byId.get(id)).filter((s) => s !== undefined) : rows)
     const count = targets.size
     const timer = setTimeout(() => {
       pending.delete(kind)
       // Editing a profile replaces its row. Other tests only update their own fields.
-      const current = getServers().filter((s) => targets.get(s.id) === s)
+      const remaining = new Set(selected({ groupId: '' }))
+      const current = [...targets].filter((s) => remaining.has(s))
       finish(current, current.length !== count)
     }, 0)
     pending.set(kind, { timer, targets })
@@ -77,7 +76,7 @@ export function createStubMeasurements(getServers: () => Server[], changed: (...
     [MethodServersClearResults]: (query) => {
       const servers = selected(query)
       for (const s of servers) {
-        for (const { targets } of pending.values()) targets.delete(s.id)
+        for (const { targets } of pending.values()) targets.delete(s)
         Object.assign(s, { latency: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '' })
       }
       changed(...new Set(servers.map((s) => s.groupId)))
