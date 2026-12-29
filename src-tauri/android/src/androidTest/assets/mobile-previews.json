@@ -1,0 +1,41 @@
+{
+  "text": {
+    "token": "import-token",
+    "kind": "text",
+    "name": "Poros",
+    "count": 1,
+    "skipped": 0,
+    "unsupported": 0,
+    "duplicates": 0,
+    "names": [
+      "Москва"
+    ],
+    "routing": false
+  },
+  "backup": {
+    "token": "restore-token",
+    "kind": "backup",
+    "name": "",
+    "count": 1,
+    "skipped": 0,
+    "unsupported": 0,
+    "duplicates": 0,
+    "names": [
+      "Москва"
+    ],
+    "routing": true,
+    "backup": {
+      "created": 0,
+      "version": "",
+      "parts": [
+        "profiles",
+        "routing"
+      ],
+      "groups": 1,
+      "servers": 1,
+      "presets": 0,
+      "endpoints": 0,
+      "codes": 0
+    }
+  }
+}

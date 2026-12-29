@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.UUID
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -66,9 +67,40 @@ class NativeCoreTest {
         assertTrue(JSONObject(routing.list()).getBoolean("invalid"))
     }
 
+    private fun assertPreviewFields(expected: JSONObject, actual: JSONObject) {
+        assertEquals(expected.length(), actual.length())
+        for (key in expected.keys()) {
+            val value = actual.get(key)
+            val matches = when (val sample = expected.get(key)) {
+                is JSONObject -> {
+                    assertPreviewFields(sample, actual.getJSONObject(key))
+                    true
+                }
+                is JSONArray -> value is JSONArray && value.toString() == sample.toString()
+                else -> value == sample
+            }
+            assertTrue("Unexpected preview field: $key", matches)
+        }
+    }
+
     @Test
     fun importRequiresConfirmationAndSurvivesReopening() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val samples = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("mobile-previews.json").bufferedReader().use { JSONObject(it.readText()) }
+        fun checkPreview(kind: String, preview: JSONObject): String {
+            val token = preview.get("token")
+            check(token is String && token.isNotBlank())
+            val sample = samples.getJSONObject(kind)
+            sample.put("token", token)
+            if (kind == "backup") {
+                val created = preview.getJSONObject("backup").get("created")
+                check(created is Long && created > 0L)
+                sample.getJSONObject("backup").put("created", created)
+            }
+            assertPreviewFields(sample, preview)
+            return token
+        }
         fun profile() = Files.createTempDirectory(context.cacheDir.toPath(), "mobile").toFile()
         val core = CoreRuntime.shared
         fun open(dir: File): CoreRuntime.Client {
@@ -88,10 +120,10 @@ class NativeCoreTest {
         val link = "vless://$id@edge.example:443?security=tls#Москва"
         val file = try {
             val preview = call("preview", JSONObject().put("kind", "text").put("text", link))
-            assertEquals(1, preview.getInt("count"))
+            val token = checkPreview("text", preview)
             assertTrue(!preview.toString().contains(id.toString()))
             assertEquals(0, call("library").getJSONArray("servers").length())
-            call("confirm", JSONObject().put("token", preview.getString("token")))
+            call("confirm", JSONObject().put("token", token))
             val lib = call("library")
             assertTrue(!lib.toString().contains(id.toString()))
             assertEquals("Москва", lib.getJSONArray("servers").getJSONObject(0).getString("name"))
@@ -107,7 +139,7 @@ class NativeCoreTest {
             val restore = JSONObject().put("kind", "backup").put("text", file)
             assertEquals("backup_password_wrong", call("preview", restore.put("password", "wrong")).getString("error"))
             assertEquals(0, call("library").getJSONArray("servers").length())
-            val token = call("preview", restore.put("password", password)).getString("token")
+            val token = checkPreview("backup", call("preview", restore.put("password", password)))
             assertEquals(0, call("library").getJSONArray("servers").length())
             call("confirm", JSONObject().put("token", token))
         } finally {

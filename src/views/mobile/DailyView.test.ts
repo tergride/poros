@@ -5,9 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createAppI18n } from '@/i18n'
 import ru from '@/i18n/ru.json'
 
+import samples from '../../../src-tauri/android/src/androidTest/assets/mobile-previews.json'
 import DailyView from './DailyView.vue'
 import { filterGroups } from './client'
-import type { Library, PresetView } from './client'
+import type { Library, PresetView, Preview } from './client'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 afterEach(() => {
@@ -415,11 +416,54 @@ it('shows unknown system state while stopped and opens Android settings on reque
   } finally { view.unmount() }
 })
 
+function previewSample(kind: 'text' | 'backup'): Preview {
+  const sample = samples[kind]
+  expect(sample.kind).toBe(kind)
+  return { ...sample, kind }
+}
+
+it.each(['profiles', 'routes', 'incompatible'])('requires consent before restoring a mobile backup (%s)', async mode => {
+  const preview = previewSample('backup')
+  if (mode === 'incompatible') preview.routing = false
+  const request = vi.mocked(invoke).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockResolvedValueOnce(preview)
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce(library)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.home .plain').trigger('click')
+    await view.get('.sheet input[type=password]').setValue('sample')
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'open', kind: 'backup', password: 'sample' } })
+    expect(view.get('.sheet').text()).toContain('Москва')
+    expect(view.get('.sheet').text()).toContain(ru.daily.replace)
+    expect(view.find('input[type=password]').exists()).toBe(false)
+    const routes = view.find<HTMLInputElement>('.sheet input[type=checkbox]')
+    if (mode === 'incompatible') {
+      expect(routes.exists()).toBe(false)
+      expect(view.get('.sheet').text()).toContain(ru.daily.incompatible)
+    } else {
+      expect(routes.element.checked).toBe(false)
+      if (mode === 'routes') await routes.setValue(true)
+    }
+    await view.get('.sheet .primary').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenNthCalledWith(5, 'core_call', {
+      method: 'mobile.call', params: { action: 'confirm', token: preview.token, routing: mode === 'routes' },
+    })
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'library' } })
+  } finally { view.unmount() }
+})
+
 it('discards an unconfirmed preview and removes the entered text', async () => {
   const request = vi.mocked(invoke).mockResolvedValueOnce({})
     .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
     .mockResolvedValueOnce({ phase: 'OFF' })
-    .mockResolvedValueOnce({ kind: 'text', count: 1, names: ['Sample'], token: 'review', skipped: 0, duplicates: 0 })
+    .mockResolvedValueOnce(previewSample('text'))
     .mockResolvedValueOnce({})
   const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
   try {
@@ -429,7 +473,7 @@ it('discards an unconfirmed preview and removes the entered text', async () => {
     await view.get('textarea').setValue('test-input')
     await view.get('.sheet .primary').trigger('click')
     await flushPromises()
-    expect(view.get('.sheet').text()).toContain('Sample')
+    expect(view.get('.sheet').text()).toContain('Москва')
     expect(view.find('textarea').exists()).toBe(false)
     await view.get('.sheet .plain').trigger('click')
     await flushPromises()
