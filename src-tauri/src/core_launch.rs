@@ -164,16 +164,6 @@ pub fn spawn_elevated(_program: &Path, _args: &Arguments) -> Result<Process, Ele
     ))
 }
 
-/// The process on the other end of the core channel, to make sure it is the core that was started.
-#[cfg(windows)]
-pub fn client_pid(pipe: &impl std::os::windows::io::AsRawHandle) -> Option<u32> {
-    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
-    let mut pid = 0u32;
-    // SAFETY: the handle is the server end of a connected pipe, owned by the caller for the whole call.
-    let ok = unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut pid) };
-    (ok != 0).then_some(pid)
-}
-
 #[cfg(windows)]
 mod elevated {
     use std::os::windows::ffi::OsStrExt;

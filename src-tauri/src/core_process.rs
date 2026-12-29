@@ -25,6 +25,7 @@ pub use crate::core_rpc::CoreError;
 use crate::core_rpc::{Link, Rpc};
 
 mod changes;
+mod channel;
 mod diagnostics;
 mod replacement;
 pub(crate) use changes::CoreChanges;
@@ -434,7 +435,7 @@ async fn prepare(
     elevated: bool,
     replaces: Option<u32>,
 ) -> Result<Prepared, CoreError> {
-    let (name, token) = match (channel_name(), random_hex(16)) {
+    let (name, token) = match (channel::name(), random_hex(16)) {
         (Ok(name), Ok(token)) => (name, token),
         (Err(err), _) | (_, Err(err)) => {
             return Err(CoreError::local(
@@ -524,10 +525,14 @@ async fn run_once(
         CONNECT_TIMEOUT
     };
 
+    let expected = process.pid();
     let accepted: Result<_, Outcome> = tokio::select! {
-        accepted = tokio::time::timeout(connect_timeout, listener.accept()) => match accepted {
+        accepted = tokio::time::timeout(connect_timeout, listener.accept(expected)) => match accepted {
             Ok(Ok(stream)) => Ok(stream),
-            Ok(Err(err)) => Err(format!("core channel: {err}").into()),
+            Ok(Err(err)) => {
+                process.kill().await;
+                Err(format!("core channel: {err}").into())
+            }
             Err(_) => {
                 process.kill().await;
                 Err(format!("the core did not connect in {connect_timeout:?}").into())
@@ -543,16 +548,6 @@ async fn run_once(
         Ok(stream) => stream,
         Err(outcome) => return (outcome, Duration::ZERO),
     };
-    #[cfg(windows)]
-    if core_launch::client_pid(&stream) != process.pid() {
-        process.kill().await;
-        return (
-            "an unexpected process connected to the core channel"
-                .to_string()
-                .into(),
-            Duration::ZERO,
-        );
-    }
 
     let events = shared.clone();
     let generation = shared.status.lock().unwrap().generation;
@@ -640,72 +635,6 @@ fn random_hex(bytes: usize) -> Result<String, getrandom::Error> {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf)?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-fn channel_name() -> Result<String, getrandom::Error> {
-    #[cfg(windows)]
-    return Ok(format!(r"\\.\pipe\poros-core-{}", random_hex(8)?));
-    #[cfg(unix)]
-    return Ok("@stdin".into());
-}
-
-#[cfg(windows)]
-mod channel {
-    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
-
-    use crate::core_launch::pipe_security;
-
-    pub struct Listener(NamedPipeServer);
-
-    impl Listener {
-        /// A single instance that must be the first with this name, so nothing can sit in front of it, open to
-        /// this account and administrators only.
-        pub fn bind(name: &str, _token: &str) -> std::io::Result<(Self, std::process::Stdio)> {
-            let mut security = pipe_security::attributes()?;
-            // SAFETY: the attributes and their descriptor live until create returns.
-            unsafe {
-                ServerOptions::new()
-                    .first_pipe_instance(true)
-                    .max_instances(1)
-                    .reject_remote_clients(true)
-                    .create_with_security_attributes_raw(
-                        name,
-                        (&raw mut security.attributes).cast(),
-                    )
-            }
-            .map(|pipe| (Self(pipe), std::process::Stdio::null()))
-        }
-
-        pub async fn accept(self) -> std::io::Result<NamedPipeServer> {
-            self.0.connect().await?;
-            Ok(self.0)
-        }
-    }
-}
-
-#[cfg(unix)]
-mod channel {
-    use std::io::Write;
-    use std::os::fd::OwnedFd;
-    use std::os::unix::net::UnixStream;
-    use std::process::Stdio;
-
-    pub struct Listener(tokio::net::UnixStream);
-
-    impl Listener {
-        pub fn bind(_name: &str, token: &str) -> std::io::Result<(Self, Stdio)> {
-            let (mut shell, core) = UnixStream::pair()?;
-            // Only the child inherits this endpoint. The 32-byte token precedes the JSON-RPC stream.
-            shell.write_all(token.as_bytes())?;
-            shell.set_nonblocking(true)?;
-            let stream = tokio::net::UnixStream::from_std(shell)?;
-            Ok((Self(stream), Stdio::from(OwnedFd::from(core))))
-        }
-
-        pub async fn accept(self) -> std::io::Result<tokio::net::UnixStream> {
-            Ok(self.0)
-        }
-    }
 }
 
 #[cfg(test)]
