@@ -77,8 +77,8 @@ onUnmounted(() => window.clearTimeout(tapTimer))
       </header>
       <section>
         <h1>{{ t('android.title') }}</h1>
-        <div class="versions">
-          <div role="status" :class="loading ? 'pending' : info ? 'ok' : 'warn'">
+        <div class="versions" role="status" aria-atomic="true" :aria-busy="loading">
+          <div class="result" :class="loading ? 'pending' : info ? 'ok' : 'warn'">
             <LoaderCircle v-if="loading" class="loading" :size="20" />
             <CircleCheck v-else-if="info" :size="20" />
             <CircleAlert v-else :size="20" />
@@ -153,7 +153,7 @@ main {
   height: 100%;
   background: linear-gradient(var(--s0), transparent 35%, transparent 58%, var(--s0));
 }
-header, button, .state, [role=status] { display: flex; align-items: center; }
+header, button, .state, .result { display: flex; align-items: center; }
 header { position: relative; min-height: 48px; }
 .screen header img + img { margin-left: 8px; }
 .screen section { position: relative; margin-top: auto; padding-top: 132px; }
@@ -164,7 +164,7 @@ h1 { font: 400 24px/1.35 Unbounded, Onest, sans-serif; }
 dl { display: grid; gap: 12px; grid-template-columns: auto 1fr; border-top: 1px solid var(--line); padding-top: 16px; }
 dd, .state span { text-align: right; font-family: 'JetBrains Mono', monospace; overflow-wrap: anywhere; }
 .state { justify-content: space-between; font-weight: 600; }
-[role=status], .state { font-size: 16px; line-height: 1.5; }
+.result, .state { font-size: 16px; line-height: 1.5; }
 [aria-live] { display: grid; gap: 4px; }
 p, .pending { color: var(--t2); }
 .ok { color: var(--ok); }

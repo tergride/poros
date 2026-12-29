@@ -6,6 +6,29 @@ import ru from '../src/i18n/ru.json' with { type: 'json' }
 for (const language of ['ru', 'en']) {
   test.describe(language, () => {
     test.use({ locale: language === 'ru' ? 'ru-RU' : 'en-US' })
+    test('Android announces both engine versions in the check result', async ({ page }) => {
+      const t = language === 'ru' ? ru.android : en.android
+      await page.setViewportSize({ width: 360, height: 780 })
+      await page.addInitScript(() => {
+        let checks = 0
+        const invoke = async (_: string, args: { method: string }) => {
+          if (args.method === 'vpn.state') return { checkMode: true, phase: 'OFF', available: false, remote: false, seconds: 0 }
+          if (args.method !== 'app.info') throw new Error('Unexpected request')
+          return { singBox: ++checks === 1 ? '1.2.3' : '1.2.4', xray: '4.5.6' }
+        }
+        Object.defineProperty(window, '__TAURI_INTERNALS__', { value: { invoke } })
+      })
+      await page.goto('/android.html')
+      const result = page.getByRole('status')
+      await expect(result).toContainText(t.ready)
+      await expect(result.getByRole('term')).toHaveText(['sing-box', 'Xray'])
+      await expect(result.getByRole('definition')).toHaveText(['1.2.3', '4.5.6'])
+      await expect(result).toHaveAttribute('aria-atomic', 'true')
+      await page.getByRole('button', { name: t.check }).click()
+      await expect(result.getByRole('definition')).toHaveText(['1.2.4', '4.5.6'])
+      await expect(result).toHaveAttribute('aria-busy', 'false')
+    })
+
     test('Android keeps the VPN off when the selected server has changed', async ({ page }) => {
       const t = language === 'ru' ? ru : en
       await page.setViewportSize({ width: 360, height: 780 })
