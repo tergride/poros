@@ -1,9 +1,87 @@
 package engine
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestPortableSessionAcrossProgramDirectories(t *testing.T) {
+	portable, installed, other := tempDir(t), tempDir(t), tempDir(t)
+	dir := filepath.Join(portable, "config")
+	if err := os.WriteFile(filepath.Join(portable, updaterName), []byte("updater"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const password = "test profile password"
+	prepare := func(data string) []byte {
+		t.Helper()
+		cfg := Config{DataDir: data, ProgramDir: portable}
+		plain, err := Open(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := plain.Close(); err != nil {
+			t.Fatal(err)
+		}
+		e, session, err := OpenWithProfile(cfg, ProfileAccess{Action: "change", Mode: profilePassword, Password: password})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { clear(session) })
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	session := prepare(dir)
+	prepare(other)
+	cfg := Config{DataDir: other, ProgramDir: installed, Version: "0.1.0"}
+	wrong, key, err := OpenWithProfile(cfg, ProfileAccess{Session: session})
+	clear(key)
+	if wrong != nil {
+		wrong.Close()
+	}
+	if !errors.Is(err, ErrProfileLocked) || wrong != nil || len(key) != 0 {
+		t.Fatal("a session must not open another profile with the same password")
+	}
+
+	cfg.DataDir = dir
+	resume := func(program string, check func(*Engine)) {
+		t.Helper()
+		cfg.ProgramDir = program
+		e, next, err := OpenWithProfile(cfg, ProfileAccess{Session: session})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := e.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		t.Cleanup(func() { clear(next) })
+		session = next
+		if info := e.Info(); info.DataDir != dir || info.ProfileProtection != profilePassword {
+			t.Error("profile changed with the program directory")
+		}
+		if e.UpdatesState().Available != (program == portable) {
+			t.Error("the updater must be found in the program directory")
+		}
+		check(e)
+	}
+	resume(installed, func(e *Engine) {
+		setSettings(t, e, func(s *Settings) { s.OnboardingDone = true })
+	})
+	resume(portable, func(e *Engine) {
+		if settings, err := e.Settings(); err != nil || !settings.OnboardingDone {
+			t.Error("changes made by the second program were not saved in the portable folder")
+		}
+	})
+	if entries, err := os.ReadDir(installed); err != nil || len(entries) != 0 {
+		t.Fatal("the second program directory must not receive profile files")
+	}
+}
 
 func TestPortableEngineProtectedRestore(t *testing.T) {
 	const profilePasswordText = "test profile password"
