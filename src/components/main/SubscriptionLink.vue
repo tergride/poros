@@ -75,7 +75,7 @@ async function readLink(source: 'clipboard' | 'screen'): Promise<void> {
   try {
     const text = source === 'clipboard'
       ? await navigator.clipboard.readText()
-      : (await scanScreen()).find((value) => /^[a-z][\w+.-]*:\/\//i.test(value.trim()))
+      : (await scanScreen(current)).find((value) => /^[a-z][\w+.-]*:\/\//i.test(value.trim()))
     if (!current()) return
     if (!text?.trim()) {
       failure.value = t(source === 'clipboard' ? 'profiles.clipboardEmpty' : 'qr.notFound')

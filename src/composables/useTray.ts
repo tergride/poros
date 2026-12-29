@@ -5,7 +5,7 @@ import { useRouter } from 'vue-router'
 import { type TrayActions, type TrayState, type TrayWords, presetMenu, statusText, trayFallback, trayMenu } from '@/lib/trayMenu'
 import { useAttempt } from '@/composables/useAttempt'
 import { appControls, hotkeys, onTrayMenu, popupMenu, setTrayTooltip } from '@/platform'
-import { ConnectionIdle, MethodOTPCode, type OTPCode, type Preset } from '@/platform/core-types'
+import { ConnectionIdle, type OTPCode, type Preset } from '@/platform/core-types'
 import { useConnect } from '@/composables/useConnect'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -78,7 +78,7 @@ export function useTray(): void {
       copyOtp: (id) => {
         if (!current()) return
         void withWindow(async () => {
-          const code = await core.core().call(MethodOTPCode, { id })
+          const code = await core.requestOtp(id)
           if (current()) await appControls.copy(code.code)
         }, current)
       },

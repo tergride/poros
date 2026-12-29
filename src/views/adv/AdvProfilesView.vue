@@ -260,7 +260,7 @@ async function fromScreen(): Promise<void> {
   scanning.value = true
   try {
     await runProfileAction(async (current) => {
-      const texts = await scanScreen()
+      const texts = await scanScreen(current)
       if (!current()) return
       if (texts.length === 0) ui.notice = { tone: 'warn', text: t('qr.notFound') }
       else await addFrom(texts.join('\n'))

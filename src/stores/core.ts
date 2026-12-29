@@ -35,6 +35,7 @@ import {
 } from '@/platform/core-types'
 
 import { createCoreCatalog } from './coreCatalog'
+import { createCoreOtp } from './coreOtp'
 import { createCoreSession } from './coreSession'
 import { createCoreTests } from './coreTests'
 
@@ -78,7 +79,9 @@ export const useCoreStore = defineStore('core', () => {
   const session = createCoreSession(info, settings)
   const { connection, network, killSwitch } = session.state
   const catalog = createCoreCatalog(settings)
-  const { groups, presets, otp, endpoints } = catalog.state
+  const { groups, presets, endpoints } = catalog.state
+  const codes = createCoreOtp(core, generation)
+  const { otp } = codes
   const tests = createCoreTests(core, catalog)
 
   /** The core answers: a call now gets a reply. */
@@ -176,6 +179,7 @@ export const useCoreStore = defineStore('core', () => {
       info.value = null
       // Another profile may reuse the same IDs. Never carry cached measurements across the prompt.
       catalog.clear()
+      otp.value = []
       session.clearNetwork()
       tests.clearProgress()
     }
@@ -317,6 +321,7 @@ export const useCoreStore = defineStore('core', () => {
     settings,
     proxyPort,
     ...catalog.state,
+    ...codes,
     ...session.state,
     ...tests.state,
     updates,

@@ -9,6 +9,7 @@ import { MethodPresetsImport, MethodPresetsRead, MethodPresetsReplace, type Pres
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
+import { pending } from '@/test/pending'
 
 import ImportPresetDialog from './ImportPresetDialog.vue'
 import SameNamePresetDialog from './SameNamePresetDialog.vue'
@@ -18,12 +19,6 @@ const global = () => ({
   plugins: [createAppI18n(['en'])],
   stubs: { Dialog: { template: '<div><slot /><slot name="footer" /></div>' } },
 })
-
-function pending<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => (resolve = done))
-  return { promise, resolve }
-}
 
 beforeEach(async () => {
   setActivePinia(createPinia())

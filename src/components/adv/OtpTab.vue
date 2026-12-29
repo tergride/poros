@@ -7,12 +7,12 @@ import OtpDialog from '@/components/adv/OtpDialog.vue'
 import OtpImportDialog from '@/components/adv/OtpImportDialog.vue'
 import QrDialog from '@/components/adv/QrDialog.vue'
 import { Button, Dialog, Menu, MenuItem, MenuSeparator } from '@/components/ui'
-import { useAttempt } from '@/composables/useAttempt'
+import { useProfileAttempt, useProfileRequest } from '@/composables/useAttempt'
 import { useClock } from '@/composables/useClock'
 import { useScanScreen } from '@/composables/useScanScreen'
 import { groupCode, hiddenCode, secondsLeft } from '@/lib/otp'
 import { appControls } from '@/platform'
-import { MethodOTPCode, MethodOTPImport, MethodOTPLink, MethodOTPList, MethodOTPMove, MethodOTPRemove, OTPKindHOTP, type OTPCode } from '@/platform/core-types'
+import { MethodOTPImport, MethodOTPLink, MethodOTPMove, MethodOTPRemove, OTPKindHOTP, type OTPCode } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -21,7 +21,8 @@ import { useUiStore } from '@/stores/ui'
 // saved on another computer has none until the secret is typed in again.
 const core = useCoreStore()
 const ui = useUiStore()
-const attempt = useAttempt()
+const attempt = useProfileAttempt()
+const request = useProfileRequest()
 const scanScreen = useScanScreen()
 const { t } = useI18n()
 const now = useClock(1000)
@@ -40,23 +41,31 @@ const scanning = ref(false)
 const shown = ref<Record<string, string>>({})
 
 const codes = computed(() => core.otp)
-// At once too: codes that ran out while the tab was closed are not shown with «0 s» for the first second.
-watch(
-  now,
-  async (time) => {
-    if (!core.ready || !codes.value.some((c) => c.until > 0 && c.until <= time)) return
-    core.otp = await core.core().call(MethodOTPList).catch(() => core.otp)
-  },
-  { immediate: true },
-)
+watch(() => core.generation, () => {
+  shown.value = {}
+  copied.value = ''
+  removing.value = null
+  qr.value = null
+  scanning.value = false
+  adding.value = importing.value = editing.value = false
+  editId.value = ''
+}, { flush: 'sync' })
+
+// Refresh at once too, in case the tab was closed when a code expired.
+watch(now, (time) => core.refreshOtp(time, request()), { immediate: true })
 
 const title = (c: OTPCode) => c.name || c.account || t('adv.tools.unnamed')
 const subtitle = (c: OTPCode) => [c.name ? c.account : '', c.kind === OTPKindHOTP ? t('adv.tools.hotp') : ''].filter(Boolean).join(' · ')
-const codeOf = (c: OTPCode) => (c.kind === OTPKindHOTP ? (shown.value[c.id] ?? '') : c.code)
+function codeOf(c: OTPCode): string {
+  if (!core.ready || c.lost) return ''
+  if (c.kind === OTPKindHOTP) return shown.value[c.id] ?? ''
+  return c.until > now.value ? c.code : ''
+}
 
 async function next(c: OTPCode): Promise<void> {
-  await attempt(async () => {
-    const code = await core.core().call(MethodOTPCode, { id: c.id })
+  await attempt(async (current) => {
+    const code = await core.requestOtp(c.id)
+    if (!current() || !codes.value.some((entry) => entry.id === c.id && entry.kind === OTPKindHOTP && !entry.lost)) return
     shown.value = { ...shown.value, [c.id]: code.code }
   })
 }
@@ -64,11 +73,12 @@ async function next(c: OTPCode): Promise<void> {
 async function copy(c: OTPCode): Promise<void> {
   const code = codeOf(c)
   if (!code) return
-  await attempt(async () => {
+  await attempt(async (current) => {
     await appControls.copy(code)
+    if (!current()) return
     copied.value = c.id
     setTimeout(() => {
-      if (copied.value === c.id) copied.value = ''
+      if (current() && copied.value === c.id) copied.value = ''
     }, 1500)
   })
 }
@@ -84,29 +94,32 @@ function add(): void {
 }
 
 async function showQr(c: OTPCode): Promise<void> {
-  await attempt(async () => {
+  await attempt(async (current) => {
     const { link } = await core.core().call(MethodOTPLink, { id: c.id })
-    qr.value = { title: t('adv.tools.qrTitle', { name: title(c) }), link }
+    if (current() && codes.value.includes(c)) qr.value = { title: t('adv.tools.qrTitle', { name: title(c) }), link }
   })
 }
 
 // The otpauth links of the QR codes on the screen; whatever else is there is not a code.
 async function scan(): Promise<void> {
-  scanning.value = true
-  try {
-    await attempt(async () => {
-      const links = (await scanScreen()).filter((text) => /^otpauth(-migration)?:\/\//i.test(text))
+  if (scanning.value) return
+  await attempt(async (current) => {
+    scanning.value = true
+    try {
+      const links = (await scanScreen(current)).filter((text) => /^otpauth(-migration)?:\/\//i.test(text))
+      if (!current()) return
       if (links.length === 0) {
         ui.notice = { tone: 'warn', text: t('qr.notFound') }
         return
       }
       const result = await core.core().call(MethodOTPImport, { text: links.join('\n') })
+      if (!current()) return
       const added = t('adv.tools.added', result.added)
       ui.notice = { tone: 'info', text: result.duplicates ? `${added} ${t('adv.tools.duplicates', result.duplicates)}` : added }
-    })
-  } finally {
-    scanning.value = false
-  }
+    } finally {
+      if (current()) scanning.value = false
+    }
+  })
 }
 
 const move = (c: OTPCode, offset: number) => attempt(() => core.core().call(MethodOTPMove, { id: c.id, offset }))
@@ -149,7 +162,7 @@ async function remove(): Promise<void> {
           </b>
           <div class="flex items-center gap-1.5">
             <Button v-if="c.lost" size="sm" data-testid="otp-secret-again" @click="edit(c)"><KeyRound />{{ t('adv.tools.secretAgain') }}</Button>
-            <Button v-else-if="c.kind === OTPKindHOTP" size="sm" data-testid="otp-next" @click="next(c)"><RefreshCw />{{ t('adv.tools.next') }}</Button>
+            <Button v-else-if="c.kind === OTPKindHOTP" size="sm" :disabled="core.otpPending(c.id) || !core.ready" data-testid="otp-next" @click="next(c)"><RefreshCw />{{ t('adv.tools.next') }}</Button>
             <span v-else class="inline-flex h-[22px] min-w-[44px] items-center justify-center rounded-md bg-s4 px-2 text-[11.5px] text-t2" data-testid="otp-left">
               {{ t('adv.tools.seconds', { n: secondsLeft(c.until, now) }) }}
             </span>

@@ -9,6 +9,7 @@ import { MethodSubscriptionsAdd, type SubscriptionUpdate } from '@/platform/core
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
+import { pending } from '@/test/pending'
 
 import AddSubscriptionDialog from './AddSubscriptionDialog.vue'
 import SubscriptionLink from './SubscriptionLink.vue'
@@ -16,16 +17,6 @@ import SubscriptionLink from './SubscriptionLink.vue'
 const first = 'https://provider.invalid/one'
 const second = 'https://provider.invalid/two'
 const globalOptions = () => ({ plugins: [createAppI18n(['en'])] })
-
-function delayed<T>() {
-  let finish!: (value: T) => void
-  let fail!: (error: Error) => void
-  const result = new Promise<T>((resolve, reject) => {
-    finish = resolve
-    fail = reject
-  })
-  return { result, finish, fail }
-}
 
 beforeEach(async () => {
   setActivePinia(createPinia())
@@ -40,21 +31,21 @@ afterEach(() => {
 })
 
 it.each(['clipboard', 'screen'])('does not import a late %s result after closing the view', async (source) => {
-  const read = delayed<string>()
-  vi.stubGlobal('navigator', { clipboard: { readText: () => read.result } })
-  vi.spyOn(capture, 'useScanScreen').mockReturnValue(async () => [await read.result])
+  const read = pending<string>()
+  vi.stubGlobal('navigator', { clipboard: { readText: () => read.promise } })
+  vi.spyOn(capture, 'useScanScreen').mockReturnValue(async () => [await read.promise])
   const wrapper = mount(SubscriptionLink, { props: { scan: true }, global: globalOptions() })
   const call = vi.spyOn(useCoreStore().core(), 'call')
   await wrapper.get(source === 'clipboard' ? 'button' : '[data-testid="link-scan"]').trigger('click')
   wrapper.unmount()
-  read.finish(first)
+  read.resolve(first)
   await flushPromises()
   expect(call).not.toHaveBeenCalled()
 })
 
 it.each(['edit', 'paste', 'restart'])('keeps the newer input after a delayed paste and %s', async (action) => {
-  const read = delayed<string>()
-  const readText = vi.fn().mockReturnValueOnce(read.result).mockResolvedValueOnce(second)
+  const read = pending<string>()
+  const readText = vi.fn().mockReturnValueOnce(read.promise).mockResolvedValueOnce(second)
   vi.stubGlobal('navigator', { clipboard: { readText } })
   const wrapper = mount(SubscriptionLink, { props: { manual: true }, global: globalOptions() })
   const input = wrapper.get('input')
@@ -63,7 +54,7 @@ it.each(['edit', 'paste', 'restart'])('keeps the newer input after a delayed pas
   if (action === 'edit') await input.setValue(second)
   if (action === 'paste') await wrapper.get('button').trigger('click')
   if (action === 'restart') await useCoreStore().restartCore(false)
-  read.finish(first)
+  read.resolve(first)
   await flushPromises()
   expect(input.element.value).toBe(second)
   wrapper.unmount()
@@ -72,8 +63,8 @@ it.each(['edit', 'paste', 'restart'])('keeps the newer input after a delayed pas
 it('accepts a new submission immediately after restart and ignores a late failure', async () => {
   const core = useCoreStore()
   const wrapper = mount(SubscriptionLink, { props: { manual: true }, global: globalOptions() })
-  const old = delayed<SubscriptionUpdate>()
-  const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(old.result)
+  const old = pending<SubscriptionUpdate>()
+  const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(old.promise)
   const input = wrapper.get('input')
   await input.setValue(first)
   await input.trigger('keydown.enter')
@@ -82,7 +73,7 @@ it('accepts a new submission immediately after restart and ignores a late failur
   const busyAfterRestart = input.element.disabled
   await input.setValue(second)
   await input.trigger('keydown.enter')
-  old.fail(new Error('previous core'))
+  old.reject(new Error('previous core'))
   await flushPromises()
   expect(busyAfterRestart).toBe(false)
   expect(call).toHaveBeenCalledWith(MethodSubscriptionsAdd, { url: second, name: '', selectIfEmpty: true })
@@ -128,11 +119,11 @@ it('keeps a reopened dialog when a previous submission finishes', async () => {
   const wrapper = mount(AddSubscriptionDialog, {
     global: { ...globalOptions(), stubs: { Dialog: { template: '<div><slot /><slot name="footer" /></div>' } } },
   })
-  const old = delayed<SubscriptionUpdate>()
+  const old = pending<SubscriptionUpdate>()
   const client = useCoreStore().core()
   const result = await client.call(MethodSubscriptionsAdd, { url: first, name: '' })
   await flushPromises()
-  const call = vi.spyOn(client, 'call').mockReturnValueOnce(old.result)
+  const call = vi.spyOn(client, 'call').mockReturnValueOnce(old.promise)
   await wrapper.setProps({ open: true })
   await wrapper.getComponent(SubscriptionLink).get('input').setValue(first)
   await wrapper.get('[data-testid="add-subscription"]').trigger('click')
@@ -142,7 +133,7 @@ it('keeps a reopened dialog when a previous submission finishes', async () => {
   await wrapper.setProps({ open: true })
   await flushPromises()
   expect(wrapper.getComponent(SubscriptionLink).find('[data-testid="link-found"]').exists()).toBe(true)
-  old.finish(result)
+  old.resolve(result)
   await flushPromises()
   expect(wrapper.emitted('update:open')).toBeUndefined()
   wrapper.unmount()

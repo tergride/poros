@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createAppI18n } from '@/i18n'
 import { type AppInfo, type BackupInfo, BackupSettings, MethodAppInfo, MethodBackupInspect, MethodBackupRestore } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
+import { pending } from '@/test/pending'
 
 import RestoreDialog from './RestoreDialog.vue'
 
@@ -12,16 +13,6 @@ const backup: BackupInfo = { created: 1, version: '1', parts: [BackupSettings], 
 const password = '[data-testid="restore-password"]'
 const unlock = '[data-testid="restore-unlock"]'
 const confirm = '[data-testid="restore-confirm"]'
-
-function pending<T>() {
-  let resolve!: (value: T) => void
-  let reject!: (error: Error) => void
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done
-    reject = fail
-  })
-  return { promise, resolve, reject }
-}
 
 function mountDialog(info: BackupInfo | null) {
   return mount(RestoreDialog, {

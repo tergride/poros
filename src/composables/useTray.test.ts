@@ -122,7 +122,8 @@ it('does not use a previous tray menu or copy an OTP received after a restart', 
     }
     const previous = openCode()
     previous()
-    expect(call).toHaveBeenCalledWith(MethodOTPCode, { id: otp.id })
+    void core.requestOtp(otp.id)
+    expect(call).toHaveBeenCalledExactlyOnceWith(MethodOTPCode, { id: otp.id })
     core.generation++
     await vi.advanceTimersByTimeAsync(0)
     expect(copy).not.toHaveBeenCalled()

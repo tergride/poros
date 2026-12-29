@@ -1,7 +1,7 @@
 import { computed, ref, type Ref } from 'vue'
 
 import type { CoreClient } from '@/platform'
-import type { Endpoint, Group, OTPCode, Preset, Server, SettingsView } from '@/platform/core-types'
+import type { Endpoint, Group, Preset, Server, SettingsView } from '@/platform/core-types'
 import { MethodServersList } from '@/platform/core-types'
 
 export function createCoreCatalog(settings: Ref<SettingsView | null>) {
@@ -18,8 +18,6 @@ export function createCoreCatalog(settings: Ref<SettingsView | null>) {
     return groups
   })
   const presets = ref<Preset[]>([])
-  // The codes of «Tools → OTP», without their secrets.
-  const otp = ref<OTPCode[]>([])
   const endpoints = ref<Endpoint[]>([])
   const server = computed(() => byId.value.get(settings.value?.server ?? '') ?? null)
   const preset = computed(() => presets.value.find((p) => p.id === settings.value?.preset) ?? null)
@@ -61,12 +59,11 @@ export function createCoreCatalog(settings: Ref<SettingsView | null>) {
     groups.value = []
     servers.value = []
     presets.value = []
-    otp.value = []
     endpoints.value = []
   }
 
   return {
-    state: { groups, servers, byGroup, byId, presets, otp, endpoints, server, preset },
+    state: { groups, servers, byGroup, byId, presets, endpoints, server, preset },
     measure,
     loadServers,
     cancelRead,
