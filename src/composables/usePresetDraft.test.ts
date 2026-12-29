@@ -9,6 +9,7 @@ import * as platform from '@/platform'
 import { ActionProxy, CondSuffix, MethodPresetsGet, MethodPresetsSave, type PresetCopy } from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
+import { pending } from '@/test/pending'
 
 import { type PresetDraft, providePresetDraft } from './usePresetDraft'
 
@@ -50,6 +51,38 @@ it('keeps the most recently opened preset when an earlier load finishes last', a
   release(old)
   expect(await first).toBe(false)
   expect(editor.draft.value?.id).toBe('hardened')
+})
+
+it.each(['restart', 'unmount'])('ignores a preset loaded after %s', async (action) => {
+  const core = useCoreStore()
+  const loading = editor.load('all')
+  if (action === 'restart') core.generation++
+  else unmount()
+  expect(await loading).toBe(false)
+  expect(editor.draft.value).toBeNull()
+})
+
+it.each(['restart', 'unmount'])('does not reload a saved preset after %s', async (action) => {
+  const core = useCoreStore()
+  const call = vi.spyOn(core.core(), 'call')
+  editor.draft.value!.name = 'Updated'
+  const saving = editor.save()
+  if (action === 'restart') core.generation++
+  else unmount()
+  expect(await saving).toBeNull()
+  expect(call).toHaveBeenCalledOnce()
+  expect(editor.dirty.value).toBe(true)
+})
+
+it('drops a rule check failure after replacement', async () => {
+  const response = pending<never>()
+  const core = useCoreStore()
+  vi.spyOn(core.core(), 'call').mockReturnValueOnce(response.promise)
+  const checking = editor.checked([])
+  core.generation++
+  response.reject(new Error('obsolete error'))
+  expect(await checking).toBeNull()
+  expect(editor.failure.value).toBe('')
 })
 
 it('keeps edits made during a save and discards them back to the saved version', async () => {

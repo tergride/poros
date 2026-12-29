@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 
 import RunningProgramsDialog from '@/components/presets/RunningProgramsDialog.vue'
 import { Button, Checkbox, Dialog, Input, Menu, MenuItem, Segmented, Select, Switch, Textarea, vTooltip } from '@/components/ui'
-import { useRuleDraft } from '@/composables/usePresetDraft'
+import { useRuleDraft } from '@/composables/useRuleDraft'
 import { useFailure } from '@/composables/useReason'
 import { advancedKinds, problemText, programKinds, protocols, withValue } from '@/lib/rules'
 import { isCoreError } from '@/platform'

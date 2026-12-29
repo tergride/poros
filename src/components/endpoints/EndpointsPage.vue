@@ -50,7 +50,7 @@ watch(
   ([id]) => {
     if (making.value) return
     if (id) void editor.load(id)
-    else entry.value = null
+    else editor.clear()
   },
   { immediate: true },
 )
@@ -108,10 +108,11 @@ async function imported(endpoint: Endpoint): Promise<void> {
 
 const saving = ref(false)
 async function save(): Promise<boolean> {
+  if (saving.value) return false
   saving.value = true
   try {
     const saved = await editor.save()
-    if (!saved) return false
+    if (!saved || dirty.value) return false
     if (making.value) {
       making.value = false
       await router.push(`/adv/routing/endpoints/${saved.id}`)
@@ -134,7 +135,7 @@ async function remove(): Promise<void> {
   if (!id) return
   await attempt(async () => {
     await core.core().call(MethodEndpointsRemove, { id })
-    entry.value = null
+    editor.clear()
     await router.push('/adv/routing/endpoints')
   })
 }

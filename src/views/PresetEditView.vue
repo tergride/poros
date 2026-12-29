@@ -6,7 +6,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 
 import PresetEditor from '@/components/presets/PresetEditor.vue'
 import { Banner, Button, Dialog, Input } from '@/components/ui'
-import { useAttempt } from '@/composables/useAttempt'
+import { useAttempt, useProfileRequest } from '@/composables/useAttempt'
 import { providePresetDraft } from '@/composables/usePresetDraft'
 import { useCoreStore } from '@/stores/core'
 
@@ -16,6 +16,7 @@ const core = useCoreStore()
 const route = useRoute()
 const router = useRouter()
 const attempt = useAttempt()
+const request = useProfileRequest(() => route.params.id)
 const { t } = useI18n()
 const editor = providePresetDraft()
 const { draft, failure, listsOpen, toAdvancedOpen } = editor
@@ -33,16 +34,17 @@ const back = () => router.push('/settings/presets')
 
 const saving = ref(false)
 async function store(): Promise<boolean> {
-  if (saving.value) return false
+  const current = request()
+  if (saving.value || !current()) return false
   saving.value = true
   try {
     const saved = await editor.save()
-    if (!saved || editor.dirty.value) return false
+    if (!current() || !saved || draft.value?.id !== saved.id || editor.dirty.value) return false
     // The preset in use changes; a running connection takes it when the user restarts it from the chip.
     await core.updateSettings({ preset: saved.id })
-    return !editor.dirty.value
+    return current() && draft.value?.id === saved.id && !editor.dirty.value
   } catch (error) {
-    await attempt(() => Promise.reject(error))
+    await attempt(() => Promise.reject(error), current)
     return false
   } finally {
     saving.value = false

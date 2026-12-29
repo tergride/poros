@@ -1,7 +1,8 @@
 import { type ComputedRef, type InjectionKey, type Ref, computed, inject, provide, ref, watch } from 'vue'
 
-import { type RuleDraft, provideRuleDraft, ruleDraft } from '@/composables/usePresetDraft'
+import { useProfileRequest } from '@/composables/useAttempt'
 import { useProfileForms } from '@/composables/useProfileForms'
+import { type RuleDraft, provideRuleDraft, ruleDraft } from '@/composables/useRuleDraft'
 import { cleanProfile } from '@/lib/profileForm'
 import type { Endpoint, EndpointEntry } from '@/platform/core-types'
 import { ActionProxy, MethodEndpointsGet, MethodEndpointsSave } from '@/platform/core-types'
@@ -20,6 +21,7 @@ export interface EndpointDraft {
   listsOpen: Ref<boolean>
   ruleOpen: Ref<number | null>
   load(id: string): Promise<boolean>
+  clear(): void
   start(entry: EndpointEntry): void
   /** A new draft with the connection and the rules of this one under name, off. */
   duplicate(name: string): void
@@ -36,7 +38,19 @@ export function provideEndpointDraft(): EndpointDraft {
   const entry = ref<EndpointEntry | null>(null)
   const saved = ref('')
   const { failure, told } = rules
+  const request = useProfileRequest(entry)
+  let loadRequest = 0
+  let saving: (() => boolean) | undefined
   provideRuleDraft(rules)
+
+  function clear(): void {
+    loadRequest++
+    entry.value = null
+    rules.draft.value = null
+    saved.value = failure.value = ''
+    rules.listsOpen.value = false
+    rules.ruleOpen.value = null
+  }
 
   // The list of rules and the rule dialog read the rules in the shape of a preset's, advanced and never built-in.
   function useRules(list: EndpointEntry['rules'], name: string): void {
@@ -63,20 +77,25 @@ export function provideEndpointDraft(): EndpointDraft {
     dirty: computed(() => entry.value !== null && snapshot() !== saved.value),
     listsOpen: rules.listsOpen,
     ruleOpen: rules.ruleOpen,
+    clear,
     async load(id) {
-      failure.value = ''
+      clear()
+      const serial = loadRequest
+      const active = request()
+      const current = () => active() && serial === loadRequest
+      if (!current()) return false
       try {
-        take(await core.core().call(MethodEndpointsGet, { id }), true)
+        const next = await core.core().call(MethodEndpointsGet, { id })
+        if (!current()) return false
+        take(next, true)
         return true
       } catch (error) {
-        entry.value = null
-        rules.draft.value = null
-        failure.value = told(error)
+        if (current()) failure.value = told(error)
         return false
       }
     },
     start(next) {
-      failure.value = ''
+      clear()
       take(next, false)
     },
     duplicate(name) {
@@ -86,27 +105,40 @@ export function provideEndpointDraft(): EndpointDraft {
       value.start({ ...copy, id: '', on: false, profile: { ...copy.profile, name } })
     },
     async save() {
-      const current = entry.value
-      if (!current || !rules.draft.value) return null
+      const current = request()
+      const target = entry.value
+      if (!target || !rules.draft.value || !current() || saving?.()) return null
+      saving = current
       failure.value = ''
       try {
+        // The form and its rules must come from the same edit, even if loading the schema takes time.
+        const sent = snapshot()
+        const [copy, list] = JSON.parse(sent) as [EndpointEntry, EndpointEntry['rules']]
         await loadForms()
-        const profile = cleanProfile(formOf(current.profile.type), current.profile)
-        const endpoint = await core.core().call(MethodEndpointsSave, { ...current, profile, rules: rules.draft.value.rules })
-        await value.load(endpoint.id)
+        if (!current()) return null
+        const profile = cleanProfile(formOf(copy.profile.type), copy.profile)
+        const endpoint = await core.core().call(MethodEndpointsSave, { ...copy, profile, rules: list })
+        if (!current()) return null
+        const unchanged = snapshot() === sent
+        // A successful create has an ID even if reading the normalized entry fails.
+        target.id = endpoint.id
+        target.need = endpoint.need
+        const committed = snapshot()
+        const stored = await core.core().call(MethodEndpointsGet, { id: endpoint.id })
+        if (!current()) return null
+        if (unchanged && snapshot() === committed) take(stored, true)
+        else saved.value = JSON.stringify([{ ...stored, rules: [] }, stored.rules])
         return endpoint
       } catch (error) {
-        failure.value = told(error)
+        if (current()) failure.value = told(error)
         return null
+      } finally {
+        if (saving === current) saving = undefined
       }
     },
     discard() {
       failure.value = ''
-      if (!saved.value) {
-        entry.value = null
-        rules.draft.value = null
-        return
-      }
+      if (!saved.value) return clear()
       const [kept, list] = JSON.parse(saved.value) as [EndpointEntry, EndpointEntry['rules']]
       take({ ...kept, rules: list }, true)
     },
