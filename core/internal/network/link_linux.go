@@ -5,6 +5,7 @@ package network
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"time"
@@ -24,20 +25,10 @@ func ProtectPath() string {
 	return ""
 }
 
-func JoinGuard(window int, start bool) (*GuardLink, error) {
-	if window <= 1 || window != os.Getppid() || Status() != "ready" {
-		return nil, errors.New("guard unavailable")
-	}
+func armGuard(window int) (*net.UnixConn, error) {
 	path := guardPath(window)
-	join := func() (*GuardLink, error) {
-		c, err := openControl(path, 'J')
-		if err != nil || c == nil {
-			return nil, err
-		}
-		return bindGuard(c, path), nil
-	}
-	if g, err := join(); err != nil || g != nil || !start {
-		return g, err
+	if c, err := openControl(path, 'J'); err != nil || c != nil {
+		return c, err
 	}
 	cmd, err := authorize(context.Background(), "guard", "")
 	if err != nil {
@@ -58,11 +49,11 @@ func JoinGuard(window int, start bool) (*GuardLink, error) {
 			return nil, errors.New("guard authorization canceled or unavailable")
 		case <-deadline.C:
 			_ = cmd.Process.Kill()
-			return nil, errors.New("guard authorization timed out")
+			return nil, fmt.Errorf("%w: guard authorization timed out", ErrGuardUnconfirmed)
 		case <-tick.C:
 			if _, err := os.Stat(path + ".fd"); err == nil {
-				if g, err := join(); g != nil || (err != nil && !errors.Is(err, os.ErrPermission)) {
-					return g, err
+				if c, err := openControl(path, 'J'); c != nil || (err != nil && !errors.Is(err, os.ErrPermission)) {
+					return c, err
 				}
 			}
 		}

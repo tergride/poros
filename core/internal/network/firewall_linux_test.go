@@ -3,6 +3,7 @@
 package network
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -71,15 +72,15 @@ func TestIsolatedLinuxGuard(t *testing.T) {
 		t.Fatal(err, markErr)
 	}
 	send(false)
-	releaseIsolatedGuard(t, f)
 	if err = raw.Control(func(fd uintptr) { markErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, 0) }); err != nil || markErr != nil {
 		t.Fatal(err, markErr)
 	}
+	releaseIsolatedGuard(t, f, func() { send(true) })
 	send(false)
 }
 
 // Exercise the real control socket and firewall in the disposable namespace.
-func releaseIsolatedGuard(t *testing.T, f *firewall) {
+func releaseIsolatedGuard(t *testing.T, f *firewall, stillBlocked func()) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "guard")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
@@ -88,7 +89,7 @@ func releaseIsolatedGuard(t *testing.T, f *firewall) {
 	}
 	defer listener.Close()
 	listener.SetDeadline(time.Now().Add(3 * time.Second))
-	serve := func() error {
+	serve := func(dropReply bool) error {
 		c, err := listener.AcceptUnix()
 		if err != nil {
 			return err
@@ -97,6 +98,9 @@ func releaseIsolatedGuard(t *testing.T, f *firewall) {
 		c.SetDeadline(time.Now().Add(3 * time.Second))
 		if err := expect(c, 'J'); err != nil {
 			return err
+		}
+		if dropReply {
+			return nil
 		}
 		if err := writeControl(c, 'Y'); err != nil {
 			return err
@@ -107,8 +111,14 @@ func releaseIsolatedGuard(t *testing.T, f *firewall) {
 		return finishGuard(c, f.release)
 	}
 	done := make(chan error, 1)
-	go func() { done <- serve() }()
+	go func() { done <- serve(true) }()
 	c, err := openControl(path, 'J')
+	if serverErr := <-done; serverErr != nil || c != nil || !errors.Is(err, ErrGuardUnconfirmed) {
+		t.Fatalf("lost initial reply: client=%v, server=%v", err, serverErr)
+	}
+	stillBlocked()
+	go func() { done <- serve(false) }()
+	c, err = openControl(path, 'J')
 	if err != nil || c == nil {
 		t.Fatalf("join: %v", err)
 	}

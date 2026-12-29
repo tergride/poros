@@ -12,11 +12,9 @@ import (
 )
 
 type macGuard struct {
-	window     int
+	networkGuard
 	permission string
 }
-
-func (macGuard) usesNetworkHelper() {}
 
 func (macGuard) permitServers(link GuardLink, in config.Input) (func(), error) {
 	filter, ok := link.(*network.GuardLink)
@@ -42,7 +40,7 @@ func NewGuard(window int, _, dataDir string) Guard {
 	if window <= 1 || window != os.Getppid() || dataDir == "" || network.Status() == "" {
 		return nil
 	}
-	return macGuard{window, filepath.Join(dataDir, "pf-reset.allowed")}
+	return macGuard{networkGuard{window}, filepath.Join(dataDir, "pf-reset.allowed")}
 }
 
 // Consent is local to this installation. A settings import must never
@@ -73,10 +71,7 @@ func (g macGuard) allowReset(yes bool) error {
 }
 
 func (g macGuard) Find() (GuardLink, error) {
-	if network.Status() != "ready" {
-		return nil, nil
-	}
-	link, err := network.JoinGuard(g.window, false)
+	link, err := g.networkGuard.Find()
 	if link == nil {
 		return nil, err
 	}
@@ -90,10 +85,5 @@ func (g macGuard) Arm() (GuardLink, error) {
 	if !g.resetAllowed() {
 		return nil, errors.New("PF state reset not authorized")
 	}
-	link, err := network.JoinGuard(g.window, true)
-	if err != nil {
-		return nil, err
-	}
-	return link, nil
+	return g.networkGuard.Arm()
 }
-func (macGuard) ArmLocal() (LocalBlock, error) { return nil, nil }

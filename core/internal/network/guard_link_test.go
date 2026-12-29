@@ -3,6 +3,7 @@
 package network
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -58,8 +59,33 @@ func TestGuardLookupWithoutListener(t *testing.T) {
 	if c, err := openControl(path, 'J'); err != nil || c != nil {
 		t.Fatalf("lookup should recognize a missing listener: %v", err)
 	}
-	if c, err := openControl(path, 'A'); err == nil || c != nil {
+	if err := checkGuardAbsent(path); err != nil {
+		t.Fatalf("absent helper: %v", err)
+	}
+	if c, err := openControl(path, 'A'); err == nil || c != nil || errors.Is(err, ErrGuardUnconfirmed) {
 		t.Fatal("activation must not succeed without a listener")
+	}
+}
+
+func TestGuardChangedInstallation(t *testing.T) {
+	path := testGuardSocket(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	listener.SetDeadline(time.Now().Add(2 * time.Second))
+	if err = checkGuardAbsent(path); !errors.Is(err, ErrGuardUnconfirmed) {
+		t.Fatalf("live helper reported absent: %v", err)
+	}
+	conn, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(time.Second))
+	if n, err := conn.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("sent a command with an unverified installation: %d bytes, %v", n, err)
 	}
 }
 
@@ -74,7 +100,7 @@ func TestGuardRejectsUnprivilegedListener(t *testing.T) {
 	}
 	defer listener.Close()
 	listener.SetDeadline(time.Now().Add(2 * time.Second))
-	if c, err := openControl(path, 'J'); err == nil || c != nil || noListener(err) {
+	if c, err := openControl(path, 'J'); !errors.Is(err, ErrGuardUnconfirmed) || c != nil || noListener(err) {
 		t.Fatalf("untrusted listener treated as ready or absent: %v", err)
 	}
 	c, err := listener.AcceptUnix()

@@ -20,7 +20,55 @@ type guardChannel struct {
 	releaseErr error // Read only after lost closes.
 }
 
+// ErrGuardUnconfirmed means a system block may still be active without a link.
+var ErrGuardUnconfirmed = errors.New("network guard state unconfirmed")
+
 var activeGuard atomic.Pointer[GuardLink]
+
+// JoinGuard never starts a helper when looking for an existing block.
+func JoinGuard(window int, start bool) (*GuardLink, error) {
+	if window <= 1 || window != os.Getppid() {
+		return nil, errors.New("invalid guard window")
+	}
+	path := guardPath(window)
+	if Status() != "ready" {
+		if start {
+			return nil, errors.New("network helper is not ready")
+		}
+		return nil, checkGuardAbsent(path)
+	}
+	var c *net.UnixConn
+	var err error
+	if start {
+		c, err = armGuard(window)
+	} else {
+		c, err = openControl(path, 'J')
+	}
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		if start {
+			return nil, ErrGuardUnconfirmed
+		}
+		return nil, nil
+	}
+	return bindGuard(c, path), nil
+}
+
+// An existing helper can outlive its installed file. Do not send it commands
+// when the installation cannot be verified.
+func checkGuardAbsent(path string) error {
+	c, err := net.DialTimeout("unix", path, 2*time.Second)
+	if noListener(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrGuardUnconfirmed, err)
+	}
+	c.Close()
+	return ErrGuardUnconfirmed
+}
 
 func dialGuard(path string, op byte) (*net.UnixConn, error) {
 	conn, err := net.DialTimeout("unix", path, 2*time.Second)
@@ -81,13 +129,20 @@ func guardEnd(c net.Conn) error {
 	return nil
 }
 
+func controlError(op byte, err error) error {
+	if err != nil && (op == 'J' || op == 'A') && !noListener(err) {
+		return fmt.Errorf("%w: %w", ErrGuardUnconfirmed, err)
+	}
+	return err
+}
+
 func openControl(path string, op byte) (*net.UnixConn, error) {
 	c, err := dialGuard(path, op)
 	if err != nil {
 		if op == 'J' && noListener(err) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, controlError(op, err)
 	}
 	ready, err := readGuardReply(c, op)
 	if err == nil && ready {
@@ -95,7 +150,7 @@ func openControl(path string, op byte) (*net.UnixConn, error) {
 	}
 	if err != nil || !ready {
 		c.Close()
-		return nil, err
+		return nil, controlError(op, err)
 	}
 	return c, nil
 }

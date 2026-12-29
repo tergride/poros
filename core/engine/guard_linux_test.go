@@ -13,7 +13,7 @@ func TestLinuxGuardLossClearsProtection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &Engine{guard: linuxGuard{}, notify: func(string, any) {}}
+	e := &Engine{guard: networkGuard{}, notify: func(string, any) {}}
 	e.ks.link = link
 	e.ks.marked = true
 	e.ks.tun = true

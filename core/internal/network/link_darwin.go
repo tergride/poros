@@ -38,25 +38,17 @@ func (g *GuardLink) PermitServers(endpoints PFEndpoints) (func(), error) {
 	return func() { g.endpoints.CompareAndSwap(&pending, nil) }, nil
 }
 
-func JoinGuard(window int, start bool) (*GuardLink, error) {
-	op := byte('J')
-	if start {
-		op = 'A'
-	}
-	c, err := macConnect(context.Background(), window, op)
-	if err != nil || c == nil {
-		return nil, err
-	}
-	return bindGuard(c, guardPath(window)), nil
+func armGuard(window int) (*net.UnixConn, error) {
+	return macConnect(context.Background(), window, 'A')
 }
 
 func macConnect(ctx context.Context, window int, op byte) (*net.UnixConn, error) {
-	if window <= 1 || window != os.Getppid() || Status() != "ready" {
+	if window <= 1 || window != os.Getppid() {
 		return nil, errors.New("guard unavailable")
 	}
 	path := guardPath(window)
 	c, err := openControl(path, op)
-	if err == nil || !noListener(err) || op == 'J' {
+	if err == nil || !noListener(err) {
 		return c, err
 	}
 	cmd, err := authorize(context.Background(), "guard", strconv.Itoa(window))
