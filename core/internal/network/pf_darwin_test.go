@@ -885,7 +885,7 @@ func TestPFProbeProcess(t *testing.T) {
 		}
 		return
 	case "peer":
-		c, err := macDial(os.Getenv("POROS_PF_SOCKET"), 'A')
+		c, err := dialGuard(os.Getenv("POROS_PF_SOCKET"), 'A')
 		if err != nil {
 			t.Fatal(err)
 		}

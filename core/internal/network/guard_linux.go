@@ -56,13 +56,29 @@ type guardServer struct {
 	pid    atomic.Int32
 	tunnel sync.Mutex
 	done   chan struct{}
-	stop   chan struct{}
-	once   sync.Once
+	stop   chan net.Conn
 }
 
-func (g *guardServer) shutdown() { g.once.Do(func() { close(g.stop) }) }
+func (g *guardServer) shutdown(client net.Conn) {
+	select {
+	case g.stop <- client:
+		<-g.done
+	case <-g.done:
+	}
+}
 
-func ServeGuard() error {
+// The main goroutine must send the confirmation before the helper exits.
+func finishGuard(client net.Conn, release func() error) error {
+	if err := release(); err != nil || client == nil {
+		return err
+	}
+	if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+		return err
+	}
+	return writeControl(client, 'D')
+}
+
+func ServeGuard() (result error) {
 	uid, err := caller()
 	if err != nil || uid == 0 || os.Geteuid() != 0 || !protected(directory, true) {
 		return errors.New("invalid guard user")
@@ -88,9 +104,10 @@ func ServeGuard() error {
 	if err != nil {
 		return err
 	}
-	g := &guardServer{firewall: f, window: window, done: make(chan struct{}), stop: make(chan struct{})}
+	g := &guardServer{firewall: f, window: window, done: make(chan struct{}), stop: make(chan net.Conn)}
+	var client net.Conn
 	defer close(g.done)
-	defer f.conn.CloseLasting()
+	defer func() { result = errors.Join(result, finishGuard(client, f.release)) }()
 	for _, suffix := range []string{"", ".fd"} {
 		path := guardPath(window) + suffix
 		// Only the directory lock holder can replace a socket after a crash.
@@ -115,7 +132,7 @@ func ServeGuard() error {
 	joined := false
 	for {
 		select {
-		case <-g.stop:
+		case client = <-g.stop:
 			return nil
 		default:
 		}
@@ -140,7 +157,7 @@ func (g *guardServer) accept(listener *net.UnixListener, mark bool) {
 	for {
 		c, err := listener.AcceptUnix()
 		if err != nil {
-			g.shutdown()
+			g.shutdown(nil)
 			return
 		}
 		select {
@@ -178,13 +195,12 @@ func (g *guardServer) handle(c *net.UnixConn, mark bool) {
 			return
 		}
 		defer g.pid.Store(0)
-		if _, err = c.Write([]byte{'Y'}); err != nil {
+		if err = writeControl(c, 'Y'); err != nil {
 			return
 		}
 		c.SetDeadline(time.Time{})
 		if expect(c, 'D') == nil {
-			g.shutdown()
-			<-g.done
+			g.shutdown(c)
 		}
 	case 'T':
 		if g.pid.Load() != cred.Pid || !g.tunnel.TryLock() {

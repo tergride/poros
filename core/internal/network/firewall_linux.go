@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"time"
 
 	"github.com/sagernet/nftables"
 	"github.com/sagernet/nftables/expr"
@@ -16,7 +17,10 @@ import (
 
 // NFT_TABLE_F_OWNER ties the entire transaction to the helper's netlink
 // socket. Even SIGKILL releases the block without a second privileged agent.
-const ownerFlag = 2
+const (
+	ownerFlag  = 2
+	guardTable = "poros_guard"
+)
 
 type firewall struct {
 	conn  *nftables.Conn
@@ -33,7 +37,7 @@ func blockTraffic(uid uint32) (*firewall, error) {
 	var raw [4]byte
 	rand.Read(raw[:])
 	f := &firewall{conn: c, uid: uid, mark: binary.NativeEndian.Uint32(raw[:]) | 1}
-	table := c.CreateTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "poros_guard", Flags: ownerFlag})
+	table := c.CreateTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: guardTable, Flags: ownerFlag})
 	drop := nftables.ChainPolicyDrop
 	c.AddChain(&nftables.Chain{Name: "forward", Table: table, Type: nftables.ChainTypeFilter, Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityRef(100), Policy: &drop})
 	f.chain = c.AddChain(&nftables.Chain{Name: "egress", Table: table, Type: nftables.ChainTypeFilter, Hooknum: nftables.ChainHookPostrouting, Priority: nftables.ChainPriorityRef(150), Policy: &drop})
@@ -42,6 +46,27 @@ func blockTraffic(uid uint32) (*firewall, error) {
 		return nil, err
 	}
 	return f, nil
+}
+
+func (f *firewall) release() error {
+	if err := f.conn.CloseLasting(); err != nil {
+		return err
+	}
+	// The kernel may finish removing the owner table after the socket closes.
+	deadline := time.Now().Add(time.Second)
+	for {
+		_, err := f.conn.ListTableOfFamily(guardTable, nftables.TableFamilyINet)
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return errors.New("system guard table still present")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (f *firewall) rules(index int) error {

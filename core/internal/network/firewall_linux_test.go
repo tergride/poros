@@ -5,9 +5,11 @@ package network
 import (
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/sagernet/nftables"
 	"golang.org/x/sys/unix"
 )
 
@@ -40,6 +42,10 @@ func TestIsolatedLinuxGuard(t *testing.T) {
 	}
 	defer f.conn.CloseLasting()
 	send(true)
+	var inspector nftables.Conn
+	if _, err := inspector.ListTableOfFamily(guardTable, nftables.TableFamilyINet); err != nil {
+		t.Fatalf("cannot see the active guard table: %v", err)
+	}
 	for _, port := range []int{443, 53, 853} {
 		_, err = transport.WriteToUDP([]byte("probe"), &net.UDPAddr{IP: net.IPv4(192, 168, 77, 2), Port: port})
 		if (err != nil) != (port != 443) {
@@ -65,12 +71,49 @@ func TestIsolatedLinuxGuard(t *testing.T) {
 		t.Fatal(err, markErr)
 	}
 	send(false)
-	if err = f.conn.CloseLasting(); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond)
+	releaseIsolatedGuard(t, f)
 	if err = raw.Control(func(fd uintptr) { markErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, 0) }); err != nil || markErr != nil {
 		t.Fatal(err, markErr)
 	}
 	send(false)
+}
+
+// Exercise the real control socket and firewall in the disposable namespace.
+func releaseIsolatedGuard(t *testing.T, f *firewall) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "guard")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	listener.SetDeadline(time.Now().Add(3 * time.Second))
+	serve := func() error {
+		c, err := listener.AcceptUnix()
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		if err := expect(c, 'J'); err != nil {
+			return err
+		}
+		if err := writeControl(c, 'Y'); err != nil {
+			return err
+		}
+		if err := expect(c, 'D'); err != nil {
+			return err
+		}
+		return finishGuard(c, f.release)
+	}
+	done := make(chan error, 1)
+	go func() { done <- serve() }()
+	c, err := openControl(path, 'J')
+	if err != nil || c == nil {
+		t.Fatalf("join: %v", err)
+	}
+	err = bindGuard(c, path).Disarm()
+	if serverErr := <-done; err != nil || serverErr != nil {
+		t.Fatalf("client: %v, cleanup: %v", err, serverErr)
+	}
 }

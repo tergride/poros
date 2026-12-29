@@ -184,7 +184,8 @@ func ServeGuard() error {
 					return err
 				}
 				release()
-				hold.Write([]byte{'D'})
+				hold.SetWriteDeadline(time.Now().Add(time.Second))
+				_ = writeControl(hold, 'D')
 			}
 			hold.Close()
 			hold, detached, core = nil, nil, 0
@@ -223,10 +224,13 @@ func ServeGuard() error {
 				}
 			}
 			switch {
+			case op[0] == 'J' && filter == nil:
+				_ = writeControl(c, 'N')
+				c.Close()
 			case (op[0] == 'A' || op[0] == 'J') && hold == nil && session == nil:
 				arming := filter == nil
 				if arming {
-					if op[0] == 'J' || acquire() != nil {
+					if acquire() != nil {
 						c.Close()
 						continue
 					}
@@ -239,7 +243,7 @@ func ServeGuard() error {
 					recovery = filter.exited
 				}
 				c.SetDeadline(time.Now().Add(3 * time.Second))
-				if _, err = c.Write([]byte{'Y'}); err != nil {
+				if err = writeControl(c, 'Y'); err != nil {
 					c.Close()
 					if arming {
 						return err
