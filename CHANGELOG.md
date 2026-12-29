@@ -8,7 +8,7 @@
 - **Повторный запуск в Windows.** Если Poros не смог проверить, работает ли уже другая копия, он предложит повторить попытку. Вторая копия не откроет профиль.
 - **История трафика.** Если запись на диск временно недоступна, Poros повторяет её до выхода и сохраняет трафик за исходный час. При очистке удаляются все записи старше 90 дней.
 - **Сброс счётчиков.** Если сброс трафика выбранных серверов не удалось сохранить, Poros показывает ошибку и сохраняет прежние значения.
-- **Восстановление из копии.** Poros отклоняет файл без разделов до остановки подключения. Правила конечных точек восстанавливаются в том же порядке, что при сохранении в редакторе. Повторяющиеся названия с лишними пробелами больше не проходят проверку.
+- **Восстановление из копии.** Poros отклоняет файл без разделов до остановки подключения. Правила конечных точек восстанавливаются в том же порядке, что при сохранении в редакторе. Повторяющиеся названия с лишними пробелами больше не проходят проверку. Запоздалый ответ DNS больше не меняет адрес сервера в восстановленном каталоге.
 - **Смена сети.** При переподключении Xray больше не применяет отложенный выбор сервера, пресета или TUN. Событие от прежнего соединения не перезапускает новое.
 - **Запуск подключения.** Если выбор или защита изменились, пока Старт ждал своей очереди, Poros отменяет устаревшую команду и сохраняет работающее соединение. Новую команду Старт или Стоп можно отправить сразу.
 - **Перед обновлением** сохраните резервную копию с паролем. Если прежняя версия шифровала данные через Windows, откройте их на исходном компьютере и выберите способ хранения. После этого папку можно перенести вместе с Poros. Возврат к прежнему формату не поддерживается.
@@ -19,7 +19,7 @@
 - **Opening Poros again on Windows.** If Poros cannot tell whether another copy is running, it asks you to try again and exits before opening a profile.
 - **Traffic history.** If the disk is temporarily unavailable, Poros retries writes until exit and keeps traffic in its original hour. Cleanup removes all entries older than 90 days.
 - **Resetting counters.** If Poros cannot save a traffic reset for the selected servers, it reports an error and keeps their previous totals.
-- **Restoring backups.** Poros rejects files without any sections before stopping the connection. Restored endpoint rules follow the same order as rules saved in the editor. Extra spaces no longer hide duplicate endpoint names.
+- **Restoring backups.** Poros rejects files without any sections before stopping the connection. Restored endpoint rules follow the same order as rules saved in the editor. Extra spaces no longer hide duplicate endpoint names. A late DNS response can no longer change a server address in the restored catalog.
 - **Network changes.** Xray no longer applies a pending server, preset, or TUN change when reconnecting. A delayed notification from a previous connection no longer restarts the current one.
 - **Starting a connection.** If the selection or protection mode changes while a start is queued, Poros cancels the outdated request and keeps the current connection. You can issue another Start or Stop immediately.
 - **Before upgrading**, make a password-protected backup. If an earlier version used Windows to encrypt your data, open the folder on the original PC and choose a storage mode. You can then move the folder with Poros. Downgrading the data format is unsupported.
