@@ -519,7 +519,7 @@ func (e *Engine) reserveInstall() (err error) {
 		return err
 	}
 	block := e.KillSwitchState()
-	if state.State != ConnectionIdle || e.conn.running != nil || block.On || block.Activating || e.sysProxy.Active() {
+	if state.State != ConnectionIdle || e.conn.running != nil || block.needsStop() || e.sysProxy.Active() {
 		return jsonrpc.Failed(ReasonUpdateDisconnect, "stop the connection before installing")
 	}
 	return nil

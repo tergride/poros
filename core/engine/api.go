@@ -631,6 +631,8 @@ const (
 type KillSwitchState struct {
 	// A system block is being installed but is not yet confirmed.
 	Activating bool `json:"activating,omitempty"`
+	// The control channel went away. Stop must look up this window's guard before reporting release.
+	GuardUnknown bool `json:"guardUnknown,omitempty"`
 	// On confirms proxy protection or a live system block. A TUN alone does not count.
 	On bool `json:"on"`
 	// Tunnel confirms a system block covering the running tunnel.

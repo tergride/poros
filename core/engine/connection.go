@@ -158,7 +158,7 @@ func (e *Engine) StopConnection() (ConnectionState, error) {
 	e.conn.mu.Unlock()
 	go func() {
 		// A Stop with nothing up changes no address.
-		e.runStop(serial, active || e.KillSwitchState().On)
+		e.runStop(serial, active || e.KillSwitchState().needsStop())
 		e.conn.mu.Lock()
 		if e.conn.stopDone == done {
 			e.conn.stopDone = nil

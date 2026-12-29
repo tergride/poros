@@ -274,6 +274,24 @@ test('TUN protection follows the surviving block and reports connection errors s
   await expect(connection).toContainText('Kill switch')
 })
 
+test('a detached guard can be checked with Stop without claiming protection', async ({ page }) => {
+  await throughWizard(page)
+  await page.evaluate(async () => {
+    const path = '/src/platform/index.ts'
+    const { useCore } = (await import(path)) as typeof import('../src/platform')
+    const client = (await useCore()) as import('../src/platform/stubProcess').StubCore
+    client.loseGuard()
+  })
+  const broken = page.getByTestId('kill-switch-broken')
+  await expect(broken).toBeVisible()
+  await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
+  const stop = broken.getByRole('button', { name: 'Стоп' })
+  await expect(stop).toBeEnabled()
+  await shot(page, 'guard-disconnected')
+  await stop.click()
+  await expect(broken).toBeHidden()
+})
+
 test('one Stop retries proxy and guard recovery without hiding the connection error', async ({ page }) => {
   await throughWizard(page)
   await page.evaluate(async () => {

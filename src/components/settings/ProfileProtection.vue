@@ -29,7 +29,7 @@ const stopRequired = ref(false)
 const active = computed(() => core.needsStop || stopRequired.value)
 const stopNotice = computed(() => {
   if (core.connection.state !== ConnectionIdle) return t('profile.stop')
-  if (core.killSwitch.on || core.killSwitch.activating || core.killSwitch.error === ReasonKillSwitchReleaseFailed) return t('profile.stopHeld')
+  if (core.guardNeedsStop) return t('profile.stopHeld')
   return t('profile.finishStop')
 })
 const mode = ref<ProtectionMode['mode']>()

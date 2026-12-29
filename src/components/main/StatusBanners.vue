@@ -67,6 +67,7 @@ const guardBanner = computed(() => core.connection.error === ReasonKillSwitchNee
   : core.connection.error === core.killSwitch.error &&
     [ReasonKillSwitchFailed, ReasonKillSwitchTaken, ReasonKillSwitchReleaseFailed].includes(core.connection.error))
 const killSwitchBroken = computed(() => core.killSwitch.error === ReasonKillSwitchFailed)
+const guardDetached = computed(() => core.killSwitch.guardUnknown && !core.protectionActive && core.connection.state === ConnectionIdle)
 // Another Poros on the computer holds the block of Windows: rights would not help, only its own Stop.
 const killSwitchTaken = computed(() => core.killSwitch.error === ReasonKillSwitchTaken)
 const connectionError = computed(
@@ -138,8 +139,12 @@ const lostGroup = computed(() => {
     </template>
   </Banner>
   <Banner v-if="killSwitchBroken" :data-testid="core.protectionActive ? 'kill-switch-degraded' : 'kill-switch-broken'">
-    {{ t(core.protectionActive ? 'killSwitch.degraded' : core.info?.helperGuard ? 'helper.guardFailed' : 'killSwitch.broken') }}
+    <template v-if="guardDetached">{{ t('killSwitch.disconnected') }}</template>
+    <template v-else>{{ t(core.protectionActive ? 'killSwitch.degraded' : core.info?.helperGuard ? 'helper.guardFailed' : 'killSwitch.broken') }}</template>
     <template #actions>
+      <Button v-if="guardDetached && !core.proxyRecoveryPending" size="sm" :disabled="!core.ready" @click="attempt(() => connect.stop())">
+        {{ t('portal.stop') }}
+      </Button>
       <Button size="sm" @click="ui.logs = true">{{ t('menu.logs') }}</Button>
     </template>
   </Banner>

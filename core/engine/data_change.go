@@ -37,7 +37,7 @@ func (e *Engine) prepareHandover(req handoverRequest) (any, error) {
 		}
 		e.conn.lifecycle.Lock()
 		block := e.KillSwitchState()
-		busy := block.On || block.Activating || e.conn.running != nil || e.sysProxy.Active()
+		busy := block.needsStop() || e.conn.running != nil || e.sysProxy.Active()
 		e.conn.lifecycle.Unlock()
 		if busy {
 			e.finishDataChange(ReasonProfileBusy)

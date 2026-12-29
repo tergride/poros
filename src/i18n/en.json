@@ -578,6 +578,7 @@
     "migratedText": "The Always setting has changed to While connected. Traffic can go directly before you connect and after you press Stop. Protection stays on if the connection drops or restarts.",
     "acknowledge": "Got it",
     "broken": "The kill switch is unavailable and VPN traffic may go directly. See the log for details.",
+    "disconnected": "Poros lost contact with the kill switch. Filters may still be active. Select Stop to check and remove them.",
     "degraded": "Only part of the requested protection is active. See the log for details."
   },
   "updates": {

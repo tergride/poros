@@ -746,6 +746,7 @@ function createEngine(host: StubHost): StubEngine {
       session.restart()
     },
     syncBlock: session.syncBlock,
+    loseGuard: session.loseGuard,
     browserLogin: session.browserLogin,
   }
 }

@@ -25,7 +25,7 @@ async function setup() {
 it('waits for manual release of a held, pending or unconfirmed block even when the connection is idle', async () => {
   const { core, updates, install } = await setup()
   const idle = { ...core.killSwitch }
-  for (const protection of [{ on: true }, { activating: true }, { error: ReasonKillSwitchReleaseFailed }]) {
+  for (const protection of [{ on: true }, { activating: true }, { guardUnknown: true }, { error: ReasonKillSwitchReleaseFailed }]) {
     core.killSwitch = { ...idle, ...protection }
     await updates.install()
     expect(updates.disconnectOpen).toBe(true)

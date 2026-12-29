@@ -357,6 +357,9 @@ func (e *Engine) restoreFile(file backupFile, parts []string, reviewed *uint64) 
 	if err := e.stopForDataChange(false); err != nil {
 		return BackupInfo{}, err
 	}
+	if e.KillSwitchState().GuardUnknown {
+		return BackupInfo{}, jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "stop the connection to verify system block removal before restoring data")
+	}
 
 	// Commit the restored data and any repaired selection before notifying readers.
 	e.writeMu.Lock()

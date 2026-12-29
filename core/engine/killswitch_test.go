@@ -28,6 +28,7 @@ type fakeGuard struct {
 	arms       int
 	disarms    int
 	finds      atomic.Int32
+	failFind   atomic.Bool
 	failDisarm atomic.Bool
 	whileRun   bool
 	engine     *Engine
@@ -72,6 +73,9 @@ func (g *fakeGuard) ArmLocal() (LocalBlock, error) {
 
 func (g *fakeGuard) Find() (GuardLink, error) {
 	g.finds.Add(1)
+	if g.failFind.Load() {
+		return nil, errors.New("guard lookup failed")
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.block == nil {
@@ -679,6 +683,128 @@ func TestKillSwitchGoesOnWithTheNextCoreOfTheWindow(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, markFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mark of another window must go: %v", err)
+	}
+}
+
+func TestKillSwitchStopAfterLinkLoss(t *testing.T) {
+	for _, mode := range []string{"alive", "gone", "unreachable", "local"} {
+		t.Run(mode, func(t *testing.T) {
+			g := &fakeGuard{rights: true}
+			if _, err := g.Arm(); err != nil {
+				t.Fatal(err)
+			}
+			g.rights = mode == "local"
+			k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+			k.ks.rearmed = k.now()
+			k.conn.lifecycle.Lock()
+			err := k.armBlock()
+			k.conn.lifecycle.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// A broken pipe does not imply the window's guard has exited.
+			before := g.finds.Load()
+			lost := g.current()
+			if mode == "gone" {
+				lost.fail("guard exited")
+			} else {
+				g.mu.Lock()
+				g.block = &fakeLink{guard: g, lost: make(chan struct{}), changed: make(chan struct{}, 1)}
+				g.mu.Unlock()
+				lost.once.Do(func() { close(lost.lost) })
+			}
+			deadline := time.After(3 * time.Second)
+			for k.KillSwitchState().Error == "" {
+				select {
+				case <-k.blocks:
+				case <-deadline:
+					t.Fatal("missed control channel failure")
+				}
+			}
+			if state := k.KillSwitchState(); !state.GuardUnknown || state.On != (mode == "local") || state.Error != ReasonKillSwitchFailed {
+				t.Fatalf("only the surviving local block can confirm protection: %+v", state)
+			}
+			if err := k.reserveInstall(); reason(err) != ReasonUpdateDisconnect {
+				t.Errorf("update before Stop: %v", err)
+				k.cancelInstall()
+			}
+			if !k.loginBlocked(false) {
+				t.Error("sign-in allowed while the independent block is unconfirmed")
+			}
+			if k.db.lock != nil {
+				if _, err := k.prepareHandover(handoverRequest{Protection: "prepare"}); reason(err) != ReasonProfileBusy {
+					t.Fatalf("profile change before Stop: %v", err)
+				}
+			}
+			if mode == "alive" {
+				file, err := k.CreateBackup(BackupParts{Parts: []string{BackupProfiles}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := k.RestoreBackup(BackupRestore{Text: file.Text}); reason(err) != ReasonKillSwitchReleaseFailed {
+					t.Fatalf("restore before Stop: %v", err)
+				}
+				if k.profileGeneration.Load() != 0 || !g.on() {
+					t.Fatal("restore changed the profile or released the guard without confirmation")
+				}
+			}
+			if mode == "unreachable" {
+				g.failFind.Store(true)
+				k.StopConnection()
+				if state := waitState(t, k.states); state.Error != ReasonKillSwitchReleaseFailed || !g.on() {
+					t.Fatalf("unconfirmed stop: %+v", state)
+				}
+				if err := k.reserveInstall(); reason(err) != ReasonKillSwitchReleaseFailed {
+					t.Fatalf("update after failed lookup: %v", err)
+				}
+				g.failFind.Store(false)
+				before++
+			}
+			k.StopConnection()
+			if state := waitState(t, k.states); state.Error != "" || g.on() || k.KillSwitchState().needsStop() || k.KillSwitchState().Error != "" {
+				t.Fatalf("Stop left a block or error behind: %+v, %+v, active=%v", state, k.KillSwitchState(), g.on())
+			}
+			if g.finds.Load() != before+1 {
+				t.Fatal("Stop must check the window's guard exactly once")
+			}
+			if arms, _ := g.counts(); arms != 1 {
+				t.Fatal("Stop started a new guard")
+			}
+			if err := k.reserveInstall(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestKillSwitchStartupLookupFailure(t *testing.T) {
+	for _, tc := range []struct {
+		mode, failure, update string
+	}{
+		{KillSwitchOff, ReasonKillSwitchReleaseFailed, ReasonKillSwitchReleaseFailed},
+		{KillSwitchConnected, ReasonKillSwitchFailed, ReasonUpdateDisconnect},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			g := &fakeGuard{rights: true}
+			if _, err := g.Arm(); err != nil {
+				t.Fatal(err)
+			}
+			g.failFind.Store(true)
+			k := openKillSwitchTest(t, g, tempDir(t), tc.mode)
+			k.StartKillSwitch()
+			if state := k.KillSwitchState(); state.On || state.Error != tc.failure || state.GuardUnknown != (tc.mode != KillSwitchOff) {
+				t.Fatalf("previous block treated as removed: %+v", state)
+			}
+			if err := k.reserveInstall(); reason(err) != tc.update {
+				t.Fatalf("update during failed lookup: %v", err)
+			}
+			g.failFind.Store(false)
+			k.StopConnection()
+			if state := waitState(t, k.states); state.Error != "" || g.on() {
+				t.Fatalf("Stop could not release the previous guard: %+v", state)
+			}
+		})
 	}
 }
 

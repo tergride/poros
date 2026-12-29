@@ -17,6 +17,7 @@ import {
   ReasonCheckOff,
   KillSwitchConnected,
   KillSwitchOff,
+  ReasonKillSwitchFailed,
   ReasonKillSwitchNeedsElevation,
   ReasonLoginBlocked,
   ReasonLoginCancelled,
@@ -194,6 +195,8 @@ export function createStubConnection(source: Source, emit: StubEmit) {
   const setBlock = (next: KillSwitchState) => {
     if (
       next.on === block.on &&
+      next.activating === block.activating &&
+      next.guardUnknown === block.guardUnknown &&
       next.full === block.full &&
       next.tunnel === block.tunnel &&
       next.compatible === block.compatible &&
@@ -268,7 +271,7 @@ export function createStubConnection(source: Source, emit: StubEmit) {
         }
         const profile = source.profiles.get(serverId)
         if (profile?.openconnect?.saml) {
-          if (tun && block.on) {
+          if (block.guardUnknown || (tun && block.on)) {
             return { ...idle, error: ReasonLoginBlocked }
           }
           afterLogin = running
@@ -303,7 +306,8 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     methods,
     get connection() { return connection },
     get active() { return applied.active },
-    get needsStop() { return connection.state !== ConnectionIdle || block.on || !!block.activating },
+    get needsStop() { return connection.state !== ConnectionIdle || block.on || !!block.activating || !!block.guardUnknown },
+    loseGuard() { setBlock({ ...noBlock, guardUnknown: true, error: ReasonKillSwitchFailed }) },
     refresh: refreshConnection,
     settingsChanged(previous: Settings) {
       refreshConnection()

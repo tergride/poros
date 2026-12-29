@@ -19,6 +19,7 @@ type Prompt = ProfileIssue | typeof StatusDataDamaged | typeof StatusKeyUnavaila
 export interface StubCore extends CoreClient {
   /** Simulate a failed open without storing an actual password in the browser. */
   failNextOpen(reason: Prompt): void
+  loseGuard(): void
 }
 
 export interface StubHost {
@@ -32,6 +33,7 @@ export interface StubEngine {
   readonly needsStop: boolean
   restart(stop: boolean): void
   syncBlock(): void
+  loseGuard(): void
   browserLogin(id: string, allow: boolean): void
 }
 
@@ -103,6 +105,7 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
   return {
     ...events.subscriptions,
     failNextOpen(reason) { failure = reason },
+    loseGuard() { engine.loseGuard() },
     status: async () => ({ ...status }),
     async call(method, ...params) {
       if (status.state !== 'ready') throw unavailable()

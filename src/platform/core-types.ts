@@ -902,6 +902,10 @@ export interface KillSwitchState {
    */
   activating?: boolean;
   /**
+   * The control channel went away. Stop must look up this window's guard before reporting release.
+   */
+  guardUnknown?: boolean;
+  /**
    * On confirms proxy protection or a live system block. A TUN alone does not count.
    */
   on: boolean;
