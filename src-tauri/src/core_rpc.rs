@@ -13,6 +13,9 @@ use tauri::async_runtime::JoinHandle;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
+mod incoming;
+use incoming::Message;
+
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -49,8 +52,23 @@ fn call_timeout(method: &str) -> Duration {
     }
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, CoreError>>>>>;
+type Pending = Arc<Mutex<Waiters>>;
 type Outgoing = mpsc::UnboundedSender<(u64, String)>;
+
+#[derive(Default)]
+struct Waiters {
+    calls: HashMap<u64, oneshot::Sender<Result<Value, CoreError>>>,
+    closed: Option<&'static str>,
+}
+
+impl Waiters {
+    fn close(&mut self, reason: &'static str) {
+        self.closed = Some(reason);
+        for (_, waiter) in self.calls.drain() {
+            let _ = waiter.send(Err(CoreError::local(CODE_NOT_RUNNING, reason)));
+        }
+    }
+}
 
 struct PendingCall {
     pending: Pending,
@@ -59,14 +77,18 @@ struct PendingCall {
 }
 
 impl PendingCall {
-    fn new(pending: &Pending, id: u64) -> Self {
+    fn new(pending: &Pending, id: u64) -> Result<Self, CoreError> {
+        let mut waiters = pending.lock().unwrap();
+        if let Some(reason) = waiters.closed {
+            return Err(CoreError::local(CODE_NOT_RUNNING, reason));
+        }
         let (sender, reply) = oneshot::channel();
-        pending.lock().unwrap().insert(id, sender);
-        Self {
+        waiters.calls.insert(id, sender);
+        Ok(Self {
             pending: pending.clone(),
             id,
             reply,
-        }
+        })
     }
 
     fn send(&self, tx: &Outgoing, method: &str, params: Value) -> Result<(), CoreError> {
@@ -94,7 +116,7 @@ impl PendingCall {
 // Dropping the calling future can cancel it before either a reply or the timeout.
 impl Drop for PendingCall {
     fn drop(&mut self) {
-        self.pending.lock().unwrap().remove(&self.id);
+        self.pending.lock().unwrap().calls.remove(&self.id);
     }
 }
 
@@ -160,7 +182,7 @@ impl Rpc {
         params: Value,
         session: &mut ProfileSession,
     ) -> Result<bool, String> {
-        let hello = PendingCall::new(&link.pending, 0);
+        let hello = PendingCall::new(&link.pending, 0).map_err(|err| err.message)?;
         hello
             .send(&link.tx, "hello", params)
             .map_err(|err| err.message)?;
@@ -199,9 +221,7 @@ impl Rpc {
 
     pub(crate) fn disconnect(&self, link: &Link) {
         self.detach();
-        for (_, waiter) in link.pending.lock().unwrap().drain() {
-            let _ = waiter.send(Err(CoreError::local(CODE_NOT_RUNNING, "the core stopped")));
-        }
+        link.pending.lock().unwrap().close("the core stopped");
     }
 
     pub(crate) async fn call(
@@ -218,7 +238,7 @@ impl Rpc {
                 .filter(|link| link.generation == generation)
                 .ok_or_else(|| CoreError::local(CODE_NOT_RUNNING, "the core is not running"))?;
             // Register before shutdown can detach the link and drain its waiters.
-            (link.tx.clone(), PendingCall::new(&link.pending, id))
+            (link.tx.clone(), PendingCall::new(&link.pending, id)?)
         };
         call.send(&tx, method, params)?;
         call.wait(method, call_timeout(method)).await
@@ -227,7 +247,7 @@ impl Rpc {
     /// A bounded request from the supervisor, including before the link is published.
     pub(crate) async fn ask(&self, link: &Link, method: &str) -> Option<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let call = PendingCall::new(&link.pending, id);
+        let call = PendingCall::new(&link.pending, id).ok()?;
         call.send(&link.tx, method, Value::Null).ok()?;
         call.wait(method, HEARTBEAT_TIMEOUT).await.ok()
     }
@@ -240,7 +260,7 @@ async fn write_lines(
 ) {
     while let Some((id, mut line)) = rx.recv().await {
         // A stalled pipe can outlive a queued request. Never interrupt a line already in progress.
-        if !pending.lock().unwrap().contains_key(&id) {
+        if !pending.lock().unwrap().calls.contains_key(&id) {
             continue;
         }
         line.push('\n');
@@ -251,200 +271,29 @@ async fn write_lines(
 }
 
 async fn read_lines(reader: impl AsyncRead + Unpin, pending: Pending, event: impl Fn(&str, Value)) {
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
-            continue;
+    let mut reader = BufReader::new(reader);
+    loop {
+        let mut line = Vec::new();
+        match reader.read_until(b'\n', &mut line).await {
+            // The supervisor needs the process exit code if the core could not open the profile.
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let Some(message) = Message::parse(&line) else {
+            pending.lock().unwrap().close("invalid core message");
+            return;
         };
-        if let Some(id) = message.get("id").and_then(Value::as_u64) {
-            let Some(waiter) = pending.lock().unwrap().remove(&id) else {
-                continue;
-            };
-            let reply = match message.get("error") {
-                Some(error) => Err(CoreError {
-                    code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
-                    message: error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string(),
-                    data: error.get("data").cloned(),
-                }),
-                None => Ok(message
-                    .get_mut("result")
-                    .map(Value::take)
-                    .unwrap_or(Value::Null)),
-            };
-            let _ = waiter.send(reply);
-        } else if let Some(method) = message.get("method").and_then(Value::as_str) {
-            event(
-                method,
-                message.get("params").cloned().unwrap_or(Value::Null),
-            );
+        match message {
+            Message::Reply(id, reply) => {
+                let waiter = pending.lock().unwrap().calls.remove(&id);
+                if let Some(waiter) = waiter {
+                    let _ = waiter.send(reply);
+                }
+            }
+            Message::Event(method, params) => event(&method, params),
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slow_mutations_have_time_to_report_their_result() {
-        assert!(call_timeout("network.helper") > Duration::from_secs(120));
-        assert!(call_timeout("servers.resolve") > Duration::from_secs(180));
-        assert!(call_timeout("warp.register") > Duration::from_secs(60));
-        assert_eq!(call_timeout("app.info"), CALL_TIMEOUT);
-    }
-
-    #[tokio::test]
-    async fn handshake_requires_confirmed_rights_before_publishing() {
-        for info in [
-            json!({"result": null}),
-            json!({"result": {}}),
-            json!({"result": {"elevated": "false"}}),
-            json!({"error": {"code": -1, "message": "no info"}}),
-            json!({"result": {"elevated": false}}),
-            json!({"result": {"elevated": true}}),
-        ] {
-            let rpc = Rpc::new();
-            let (link, mut writes) = Link::new(0);
-            let mut session = ProfileSession::default();
-            let key = "a".repeat(44);
-            let expected = info["result"]["elevated"].as_bool();
-            let peer = async {
-                for (method, mut reply) in [
-                    ("hello", json!({"result":{"session": key}})),
-                    ("app.info", info),
-                ] {
-                    let (id, line) = writes.recv().await.unwrap();
-                    assert_eq!(
-                        serde_json::from_str::<Value>(&line).unwrap()["method"],
-                        method
-                    );
-                    reply["id"] = json!(id);
-                    reply["jsonrpc"] = json!("2.0");
-                    let response = format!("{reply}\n");
-                    read_lines(
-                        response.as_bytes(),
-                        link.pending.clone(),
-                        |_, _| unreachable!(),
-                    )
-                    .await;
-                }
-            };
-            let (outcome, ()) = tokio::time::timeout(Duration::from_secs(2), async {
-                tokio::join!(rpc.handshake(&link, json!({}), &mut session), peer)
-            })
-            .await
-            .expect("incomplete exchange");
-            assert_eq!(outcome.ok(), expected);
-            assert!(link.pending.lock().unwrap().is_empty());
-            assert_eq!(session.hello("new", None)["profile"]["session"], key);
-        }
-    }
-
-    #[tokio::test]
-    async fn handshake_fails_immediately_if_the_writer_is_gone() {
-        let rpc = Rpc::new();
-        let (link, receiver) = Link::new(0);
-        drop(receiver);
-        let mut session = ProfileSession::default();
-        let outcome = tokio::time::timeout(
-            Duration::from_secs(1),
-            rpc.handshake(&link, json!({}), &mut session),
-        )
-        .await
-        .expect("waited for a reply on a closed channel");
-        assert!(outcome.is_err());
-        assert!(link.pending.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn stale_commands_never_enter_a_replacement_queue() {
-        let rpc = Rpc::new();
-        let (old, _receiver) = Link::new(1);
-        let (current, mut rx) = Link::new(2);
-        rpc.publish(&old);
-        rpc.disconnect(&old);
-        rpc.publish(&current);
-        for method in ["settings.set", "vpn.browserResult", "updates.cancelInstall"] {
-            let error =
-                tokio::time::timeout(Duration::from_secs(1), rpc.call(1, method, Value::Null))
-                    .await
-                    .expect("a stale command was sent")
-                    .unwrap_err();
-            assert_eq!(error.code, CODE_NOT_RUNNING);
-        }
-        assert!(current.pending.lock().unwrap().is_empty());
-        assert!(matches!(
-            rx.try_recv(),
-            Err(mpsc::error::TryRecvError::Empty)
-        ));
-    }
-
-    #[tokio::test]
-    async fn a_cancelled_call_leaves_no_waiter_or_queued_write() {
-        let rpc = Rpc::new();
-        let (link, rx) = Link::new(0);
-        rpc.publish(&link);
-        tokio::select! {
-            biased;
-            _ = rpc.call(0, "settings.set", Value::Null) => panic!("unexpected reply"),
-            () = std::future::ready(()) => {}
-        }
-        let pending = link.pending.clone();
-        assert!(pending.lock().unwrap().is_empty());
-        let mut next = PendingCall::new(&pending, 2);
-        link.tx.send((2, "next".into())).unwrap();
-        rpc.detach();
-        drop(link);
-        let mut sent = Vec::new();
-        write_lines(&mut sent, rx, pending.clone()).await;
-        assert_eq!(sent, b"next\n");
-
-        let replies = b"{\"id\":1,\"result\":false}\n{\"id\":2,\"result\":true}\n";
-        read_lines(replies.as_slice(), pending, |_, _| unreachable!()).await;
-        assert_eq!(next.reply.try_recv().unwrap().unwrap(), Value::Bool(true));
-    }
-
-    #[tokio::test]
-    async fn disconnect_fails_all_waiters() {
-        let rpc = Rpc::new();
-        let (link, mut rx) = Link::new(5);
-        rpc.publish(&link);
-        let disconnect = async {
-            rx.recv().await.unwrap();
-            rx.recv().await.unwrap();
-            rpc.disconnect(&link);
-        };
-        let (one, two, ()) = tokio::time::timeout(Duration::from_secs(2), async {
-            tokio::join!(
-                rpc.call(5, "app.info", Value::Null),
-                rpc.call(5, "settings.get", Value::Null),
-                disconnect
-            )
-        })
-        .await
-        .expect("disconnect left a call waiting");
-        for reply in [one, two] {
-            assert_eq!(reply.unwrap_err().code, CODE_NOT_RUNNING);
-        }
-        assert!(link.pending.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_late_reply_after_timeout_cannot_answer_the_next_call() {
-        let (link, _rx) = Link::new(0);
-        let first = PendingCall::new(&link.pending, 1);
-        first.send(&link.tx, "app.info", Value::Null).unwrap();
-        let error = first.wait("app.info", Duration::ZERO).await.unwrap_err();
-        assert_eq!(error.code, CODE_TIMEOUT);
-        assert!(link.pending.lock().unwrap().is_empty());
-
-        let mut next = PendingCall::new(&link.pending, 2);
-        let replies = b"{\"id\":1,\"error\":{\"code\":1}}\n{\"id\":2,\"result\":42}\n";
-        read_lines(replies.as_slice(), link.pending, |_, _| unreachable!()).await;
-        assert_eq!(next.reply.try_recv().unwrap().unwrap(), json!(42));
-    }
-}
+mod tests;

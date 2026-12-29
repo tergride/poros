@@ -115,6 +115,17 @@ func (c *Conn) write(v any) error {
 	return err
 }
 
+// EOF is not a delimiter: a dropped channel must not commit an unfinished request.
+func splitRequest(data []byte, atEOF bool) (int, []byte, error) {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	if atEOF && len(data) != 0 {
+		return 0, nil, io.ErrUnexpectedEOF
+	}
+	return 0, nil, nil
+}
+
 // Serve answers requests until the peer closes the stream, then closes it and returns io.EOF.
 // Nothing but hello with the right token is answered first; anything else ends the connection.
 func (c *Conn) Serve(ctx context.Context, token string, handlers map[string]Handler) error {
@@ -140,6 +151,7 @@ func (c *Conn) ServeWithOpen(ctx context.Context, token string, open func(json.R
 	}()
 
 	scanner := bufio.NewScanner(c.rw)
+	scanner.Split(splitRequest)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxMessage)
 
 	authenticated := false

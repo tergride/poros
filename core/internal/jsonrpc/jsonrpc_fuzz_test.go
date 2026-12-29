@@ -55,8 +55,9 @@ func (s *stream) Close() error {
 
 const fuzzToken = "secret"
 
-// requestLines counts the lines Serve reads as requests: the non-blank lines of the stream.
+// requestLines counts the lines Serve reads as requests: the complete non-blank lines.
 func requestLines(data []byte) int {
+	data = data[:bytes.LastIndexByte(data, '\n')+1]
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 64<<10), maxMessage)
 	n := 0
@@ -130,10 +131,11 @@ func FuzzServe(f *testing.F) {
 			replies = append(replies, reply)
 		}
 		requests := requestLines(data)
+		complete := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 		switch {
-		case errors.Is(err, io.EOF) && len(replies) != requests:
+		case complete && len(replies) != requests:
 			t.Fatalf("%d requests got %d replies", requests, len(replies))
-		case !errors.Is(err, io.EOF) && (len(replies) > requests || len(replies) > 0 && replies[len(replies)-1]["error"] == nil):
+		case !complete && (len(replies) > requests || len(replies) > 0 && replies[len(replies)-1]["error"] == nil):
 			t.Fatalf("Serve ended with %v after %d replies to %d requests", err, len(replies), requests)
 		}
 		if calls.Load() > 0 && !welcomed {

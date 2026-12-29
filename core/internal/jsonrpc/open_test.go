@@ -15,6 +15,34 @@ const (
 	openTestCall    = `{"jsonrpc":"2.0","id":3,"method":"app.info"}` + "\n"
 )
 
+func TestUnterminatedRequestIsNeverDispatched(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		input  string
+		opened bool
+	}{
+		{"hello", strings.TrimSuffix(openTestHello, "\n"), false},
+		{"command", openTestHello + strings.TrimSuffix(openTestCall, "\n"), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &stream{in: strings.NewReader(tt.input)}
+			opened := false
+			err := NewConn(s).ServeWithOpen(t.Context(), "test-token", func(json.RawMessage) (map[string]Handler, any, error) {
+				opened = true
+				return map[string]Handler{
+					"app.info": func(context.Context, json.RawMessage) (any, error) {
+						t.Error("dispatched an incomplete command")
+						return nil, nil
+					},
+				}, struct{}{}, nil
+			})
+			if !errors.Is(err, io.ErrUnexpectedEOF) || !s.closed || opened != tt.opened {
+				t.Fatalf("opened=%t closed=%t err=%v", opened, s.closed, err)
+			}
+		})
+	}
+}
+
 func TestServeWithOpenRequiresToken(t *testing.T) {
 	s := &stream{in: strings.NewReader(openTestHello + openTestCall)}
 	err := NewConn(s).ServeWithOpen(t.Context(), "other-token", func(json.RawMessage) (map[string]Handler, any, error) {
