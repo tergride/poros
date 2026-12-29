@@ -543,6 +543,7 @@
     "installTun": "Install and enable TUN",
     "guardHint": "Protection stays on if the connection drops or restarts. Stop releases the block.",
     "stopFirst": "Disconnect TUN before changing protection.",
+    "stopForChanges": "Select Stop on the main screen before changing the network helper or its permissions.",
     "guardNote": "Kill switch blocks direct internet access for other apps. Local devices remain reachable except for direct DNS on ports 53 and 853. If the helper stops, the block is lifted and traffic may leak.",
     "guardDns": "Kill switch blocks other apps from sending DNS requests outside the tunnel.",
     "guardFailed": "The helper could not maintain the network block. Traffic may now go out directly. Reconnect to restore protection.",

@@ -52,7 +52,7 @@ function switchTarget(requestId: number | undefined, settings: SettingsView): Co
 /** All desktop entry points share the same pending command, including tray actions and resets. */
 export const useConnect = defineStore('connect', () => {
   const core = useCoreStore()
-  const { helperBusy, manageHelper, requiresConsent } = useNetworkHelper()
+  const { helperBusy, helperChangeBlocked, manageHelper, requiresConsent } = useNetworkHelper()
   const modesOpen = ref(false)
   const pendingTun = ref<PendingTun | null>(null)
   const resetting = ref(false)
@@ -408,6 +408,7 @@ export const useConnect = defineStore('connect', () => {
     modesOpen,
     pendingTun,
     helperBusy,
+    helperChangeBlocked,
     confirmTun,
     manageHelper,
     adminOpen,

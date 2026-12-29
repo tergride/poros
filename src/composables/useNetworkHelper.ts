@@ -9,9 +9,10 @@ export function useNetworkHelper() {
   const core = useCoreStore()
   const helperGeneration = ref<number>()
   const helperBusy = computed(() => helperGeneration.value === core.generation)
+  const helperChangeBlocked = computed(() => helperBusy.value || core.connection.tun || core.systemGuardNeedsStop)
 
   async function manageHelper(action: 'install' | 'remove' | 'check' | 'allowPFReset' | 'denyPFReset'): Promise<boolean> {
-    if (helperBusy.value) return false
+    if (action === 'check' ? helperBusy.value : helperChangeBlocked.value) return false
     const generation = core.generation
     helperGeneration.value = generation
     const ui = useUiStore()
@@ -40,5 +41,5 @@ export function useNetworkHelper() {
     return info.networkHelper !== 'ready' || (!info.helperGuard && core.settings?.killSwitch !== KillSwitchOff)
   }
 
-  return { helperBusy, manageHelper, requiresConsent }
+  return { helperBusy, helperChangeBlocked, manageHelper, requiresConsent }
 }

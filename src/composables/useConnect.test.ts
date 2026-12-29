@@ -19,6 +19,7 @@ import {
   MethodServersSave,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
+  ReasonKillSwitchReleaseFailed,
   ReasonLoginCancelled,
   ReasonNeedsElevation,
   ReasonTunTaken,
@@ -100,6 +101,29 @@ describe('desktop capabilities', () => {
     expect(core.settings).toMatchObject({ tun: false, killSwitch: KillSwitchConnected })
     await connect.setTun(true)
     expect(connect.pendingTun).not.toBeNull()
+  })
+
+  it('keeps helper changes blocked until the system block is accounted for', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, networkHelper: 'ready', helperGuard: true, pfReset: 'allowed' }
+    const connect = useConnect()
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValue(core.info)
+    try {
+      const idle = core.killSwitch
+      for (const change of [{ guardUnknown: true }, { error: ReasonKillSwitchReleaseFailed }, { on: true, full: true }]) {
+        core.killSwitch = { ...idle, ...change }
+        for (const action of ['install', 'remove', 'denyPFReset', 'allowPFReset'] as const) {
+          expect(await connect.manageHelper(action)).toBe(false)
+        }
+      }
+      expect(call).not.toHaveBeenCalled()
+      expect(await connect.manageHelper('check')).toBe(true)
+      core.killSwitch = { ...idle, on: true }
+      expect(await connect.manageHelper('allowPFReset')).toBe(true)
+      expect(call).toHaveBeenCalledTimes(2)
+    } finally {
+      call.mockRestore()
+    }
   })
 
   it('keeps the previous modes if helper installation or the warning is declined', async () => {

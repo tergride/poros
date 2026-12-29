@@ -77,6 +77,16 @@ func (e *Engine) Info() AppInfo {
 	}
 }
 
+// The caller holds the connection lifecycle. A proxy-only refusal does not use the helper.
+func (e *Engine) helperInUse() bool {
+	if e.conn.running != nil && e.conn.running.tun {
+		return true
+	}
+	e.ks.mu.Lock()
+	defer e.ks.mu.Unlock()
+	return e.ks.mayHaveSystemBlock()
+}
+
 func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, error) {
 	if p.Action == "allowPFReset" || p.Action == "denyPFReset" {
 		permission, ok := e.guard.(pfPermission)
@@ -87,7 +97,7 @@ func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, e
 			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "connection busy")
 		}
 		defer e.conn.lifecycle.Unlock()
-		if e.conn.running != nil && e.conn.running.tun || e.KillSwitchState().Full {
+		if e.helperInUse() {
 			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "stop system protection first")
 		}
 		if err := permission.allowReset(p.Action == "allowPFReset"); err != nil {
@@ -115,7 +125,7 @@ func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, e
 			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "connection busy")
 		}
 		defer e.conn.lifecycle.Unlock()
-		if e.conn.running != nil && e.conn.running.tun || e.helperGuard() && e.KillSwitchState().Full {
+		if e.helperInUse() {
 			return AppInfo{}, jsonrpc.Failed(ReasonTunBusy, "disconnect TUN first")
 		}
 		if err := network.Manage(ctx, p.Action); err != nil {

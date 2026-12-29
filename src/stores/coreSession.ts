@@ -45,8 +45,9 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
   const speedHistory = ref<Traffic[]>([])
   const running = computed(() => connection.value.state === ConnectionRunning)
   const proxyRecoveryPending = computed(() => !!connection.value.proxyReleaseFailed || connection.value.error === ReasonSystemProxyReleaseFailed)
-  const guardNeedsStop = computed(() => killSwitch.value.on || !!killSwitch.value.activating ||
-    !!killSwitch.value.guardUnknown || killSwitch.value.error === ReasonKillSwitchReleaseFailed)
+  const systemGuardNeedsStop = computed(() => !!killSwitch.value.tunnel || killSwitch.value.full ||
+    !!killSwitch.value.activating || !!killSwitch.value.guardUnknown || killSwitch.value.error === ReasonKillSwitchReleaseFailed)
+  const guardNeedsStop = computed(() => killSwitch.value.on || systemGuardNeedsStop.value)
   const needsStop = computed(() => connection.value.state !== ConnectionIdle || proxyRecoveryPending.value || guardNeedsStop.value)
   const pendingProtection = computed(() => {
     const active = connection.value
@@ -107,7 +108,7 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
   return {
     state: {
       connection, network, killSwitch, traffic, speedHistory, running, needsStop,
-      guardNeedsStop, proxyRecoveryPending, pendingProtection, protectionActive, helperBlocking,
+      guardNeedsStop, systemGuardNeedsStop, proxyRecoveryPending, pendingProtection, protectionActive, helperBlocking,
     },
     currentNetwork,
     setConnection,

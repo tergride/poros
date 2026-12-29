@@ -7,9 +7,10 @@ import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Button, Dialog, Segmented, Switch } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
+import { sentence } from '@/composables/useReason'
 import { useSetting } from '@/composables/useSetting'
 import { localProxyHost } from '@/platform/core'
-import { KillSwitchConnected, KillSwitchOff } from '@/platform/core-types'
+import { KillSwitchConnected, KillSwitchOff, ReasonKillSwitchReleaseFailed } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -41,7 +42,14 @@ const modes = computed(() => [
 ])
 // Turning it on may ask for rights.
 const killSwitch = useSetting('killSwitch')
+const helperHint = computed(() => {
+  if (core.killSwitch.activating) return t('helper.pfActivating')
+  if (core.connection.tun || core.systemGuardNeedsStop) return t('helper.stopForChanges')
+  return core.info?.networkHelper ? t(`helper.${core.info.networkHelper}`) : ''
+})
 const protectionHint = computed(() => {
+  if (core.killSwitch.error === ReasonKillSwitchReleaseFailed) return sentence(t('reason.kill_switch_release_failed'))
+  if (core.killSwitch.guardUnknown) return t('killSwitch.disconnected')
   if (core.killSwitch.activating) return t('helper.pfActivating')
   if (core.info?.nativeGuard) return t(`settings.conn.killSwitchHint.${killSwitch.value}`)
   if (!core.info?.networkHelper || !core.settings?.tun) return t('modes.proxyOnly')
@@ -55,18 +63,18 @@ const protectionHint = computed(() => {
   <h2 class="mb-1 font-disp text-[19px] font-normal">{{ t('settings.nav.conn') }}</h2>
   <p class="mb-4 max-w-[640px] text-t2">{{ t('settings.conn.lead') }}</p>
   <SettingsCard>
-    <OptionRow v-if="core.info?.networkHelper" :title="t('helper.title')" :hint="t(`helper.${core.info.networkHelper}`)" :note="t(core.info.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint')">
-      <Button v-if="core.info.networkHelper !== 'ready'" size="sm" :disabled="connect.helperBusy || core.killSwitch.activating" data-testid="helper-install" @click="attempt(() => connect.manageHelper('install'))">
+    <OptionRow v-if="core.info?.networkHelper" :title="t('helper.title')" :hint="helperHint" :note="t(core.info.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint')">
+      <Button v-if="core.info.networkHelper !== 'ready'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-install" @click="attempt(() => connect.manageHelper('install'))">
         {{ t(core.info.networkHelper === 'missing' ? 'helper.install' : 'helper.update') }}
       </Button>
-      <Button v-if="core.info.networkHelper !== 'missing'" size="sm" :disabled="connect.helperBusy || core.connection.tun || core.killSwitch.full || core.killSwitch.activating" data-testid="helper-remove" @click="attempt(() => connect.manageHelper('remove'))">
+      <Button v-if="core.info.networkHelper !== 'missing'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-remove" @click="attempt(() => connect.manageHelper('remove'))">
         {{ t('helper.remove') }}
       </Button>
     </OptionRow>
     <OptionRow v-if="core.info?.pfReset" :title="t('helper.pfTitle')" :hint="t('helper.pfHint')" :note="t('helper.pfExceptions')">
       <Switch
         :model-value="core.info.pfReset === 'allowed'"
-        :disabled="connect.helperBusy || core.connection.tun || core.killSwitch.full || core.killSwitch.activating"
+        :disabled="connect.helperChangeBlocked"
         data-testid="pf-reset"
         @update:model-value="changeReset"
       />
@@ -92,7 +100,7 @@ const protectionHint = computed(() => {
     <p class="text-t2">{{ t('helper.pfExceptions') }}</p>
     <template #footer>
       <Button variant="ghost" class="sp" @click="confirmReset = false">{{ t('common.cancel') }}</Button>
-      <Button variant="primary" data-testid="confirm-pf-reset" @click="allowReset">{{ t('helper.pfConfirm') }}</Button>
+      <Button variant="primary" data-testid="confirm-pf-reset" :disabled="connect.helperChangeBlocked" @click="allowReset">{{ t('helper.pfConfirm') }}</Button>
     </template>
   </Dialog>
 </template>

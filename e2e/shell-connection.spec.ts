@@ -37,6 +37,24 @@ test('macOS requires explicit PF consent and marks the pending block', async ({ 
   await expect(page.getByTestId('helper-remove')).toBeDisabled()
   await expect(page.getByTestId('guard-activating')).toContainText('Включение защиты')
   await shot(page, 'mac-pf-activating')
+  await page.evaluate(async () => {
+    const path = '/src/platform/index.ts'
+    const { useCore } = (await import(path)) as typeof import('../src/platform')
+    const client = (await useCore()) as import('../src/platform/stubProcess').StubCore
+    client.loseGuard()
+  })
+  await expect(page.getByTestId('guard-activating')).toBeHidden()
+  await expect(toggle).toBeDisabled()
+  await expect(page.getByTestId('helper-remove')).toBeDisabled()
+  await expect(page.getByText('нажмите «Стоп» на главном экране.', { exact: false })).toBeVisible()
+  await expect(page.getByTestId('kill-switch')).toContainText('Фильтры могут оставаться активными')
+  await shot(page, 'mac-pf-detached')
+  await page.getByRole('link', { name: 'К серверам' }).click()
+  await page.getByTestId('kill-switch-broken').getByRole('button', { name: 'Стоп' }).click()
+  await expect(page.getByTestId('kill-switch-broken')).toBeHidden()
+  await page.getByTestId('portal-settings').click()
+  await expect(toggle).toBeEnabled()
+  await expect(page.getByTestId('helper-remove')).toBeEnabled()
 })
 
 test('a legacy backup replaces Always with While connected and explains the change once', async ({ page }) => {

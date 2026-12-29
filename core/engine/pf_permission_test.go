@@ -27,6 +27,42 @@ func (g *pendingPFGuard) Arm() (GuardLink, error) {
 	return g.fakeGuard.Arm()
 }
 
+func TestPFPermissionWhileGuardUnconfirmed(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	if _, err := g.Arm(); err != nil {
+		t.Fatal(err)
+	}
+	g.failFind.Store(true)
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	pf := &pendingPFGuard{fakeGuard: g, allowed: true}
+	k.guard = pf
+	k.StartKillSwitch()
+	k.conn.lifecycle.Lock()
+	k.conn.lifecycle.Unlock()
+	revoke := func() error {
+		_, err := k.networkHelper(t.Context(), NetworkAction{Action: "denyPFReset"})
+		return err
+	}
+	if err := revoke(); reason(err) != ReasonTunBusy || !pf.allowed {
+		t.Errorf("changed PF consent after failed lookup: %v", err)
+	}
+	k.StopConnection()
+	if state := waitState(t, k.states); state.Error != ReasonKillSwitchReleaseFailed {
+		t.Fatalf("unconfirmed stop: %+v", state)
+	}
+	if err := revoke(); reason(err) != ReasonTunBusy || !pf.allowed {
+		t.Errorf("changed PF consent after failed release: %v", err)
+	}
+	g.failFind.Store(false)
+	k.StopConnection()
+	if state := waitState(t, k.states); state.Error != "" || g.on() {
+		t.Fatalf("retry: %+v", state)
+	}
+	if err := revoke(); err != nil || pf.allowed {
+		t.Fatalf("could not revoke PF consent after recovery: %v", err)
+	}
+}
+
 func TestPFActivationRequiresConfirmation(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		e, _ := openConnectionTest(t)
