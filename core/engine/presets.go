@@ -238,6 +238,10 @@ func (e *Engine) PresetCopy(id string) (PresetCopy, error) {
 	if !found {
 		return PresetCopy{}, jsonrpc.Failed(ReasonNotFound, "there is no preset %q", id)
 	}
+	return e.editorCopy(record)
+}
+
+func (e *Engine) editorCopy(record copyRecord) (PresetCopy, error) {
 	base, ok := e.foundation(record.BasedOn)
 	if !ok {
 		return PresetCopy{}, jsonrpc.Failed(ReasonUnknownPreset, "the copy is based on %q, which is no built-in preset", record.BasedOn)
@@ -257,7 +261,7 @@ func (e *Engine) SavePreset(c PresetCopy) (Preset, error) {
 	}
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	return e.storeCopy(record)
+	return e.storeCopy(record, rejectDuplicate)
 }
 
 // checkedCopy is a preset as it is stored, once it passes the checks that need no other preset.
@@ -296,38 +300,35 @@ func (e *Engine) checkedCopy(c PresetCopy) (copyRecord, error) {
 	return record, nil
 }
 
-// storeCopy writes a checked preset, a new one when it has no ID; the caller holds writeMu.
-func (e *Engine) storeCopy(record copyRecord) (Preset, error) {
-	if taken, err := e.nameTaken(record.Name, record.ID); err != nil {
-		return Preset{}, err
-	} else if taken {
-		return Preset{}, jsonrpc.Failed(ReasonPresetNameTaken, "there is a preset named %q already", record.Name)
-	}
+// The caller holds writeMu through publication of the updated list.
+func (e *Engine) storeCopy(record copyRecord, policy duplicateNamePolicy) (Preset, error) {
 	if err := e.db.Update(func(tx *profileTx) error {
-		if record.ID == "" {
-			// The list goes by AddedAt: a preset made within the same millisecond as the last one still comes after it.
-			record.ID, record.AddedAt = newID(), e.now().UnixMilli()
-			for key := range tx.keys(bucketPresets) {
-				var other copyRecord
-				if _, err := getJSON(tx, bucketPresets, key, &other); err != nil {
-					return err
-				}
-				record.AddedAt = max(record.AddedAt, other.AddedAt+1)
-			}
-			return putJSON(tx, bucketPresets, []byte(record.ID), record)
-		}
-		var old copyRecord
-		found, err := getJSON(tx, bucketPresets, []byte(record.ID), &old)
+		copies, err := presetCopies(tx)
 		if err != nil {
 			return err
 		}
-		if !found {
-			return jsonrpc.Failed(ReasonNotFound, "there is no preset %q", record.ID)
+		name, ok := policy.resolve(record.Name, func(name string) bool {
+			return e.presetNameTaken(copies, name, record.ID)
+		})
+		if !ok {
+			return jsonrpc.Failed(ReasonPresetNameTaken, "there is a preset named %q already", record.Name)
 		}
-		if old.Advanced && !record.Advanced {
-			return jsonrpc.Failed(ReasonInvalidValue, "an advanced preset does not become simple")
+		record.Name = name
+		if record.ID == "" {
+			record.ID, record.AddedAt = newID(), e.now().UnixMilli()
+			if len(copies) != 0 {
+				record.AddedAt = max(record.AddedAt, copies[len(copies)-1].AddedAt+1)
+			}
+		} else {
+			i := slices.IndexFunc(copies, func(other copyRecord) bool { return other.ID == record.ID })
+			if i < 0 {
+				return jsonrpc.Failed(ReasonNotFound, "there is no preset %q", record.ID)
+			}
+			if copies[i].Advanced && !record.Advanced {
+				return jsonrpc.Failed(ReasonInvalidValue, "an advanced preset does not become simple")
+			}
+			record.AddedAt = copies[i].AddedAt
 		}
-		record.AddedAt = old.AddedAt
 		return putJSON(tx, bucketPresets, []byte(record.ID), record)
 	}); err != nil {
 		return Preset{}, err
@@ -525,23 +526,13 @@ func unpackPresetLink(data []byte) ([]byte, error) {
 	return unpacked, err
 }
 
-// nameTaken tells whether a preset other than id, built-in or the user's, has the name; case does not count.
-func (e *Engine) nameTaken(name, id string) (bool, error) {
+func (e *Engine) presetNameTaken(copies []copyRecord, name, id string) bool {
 	for _, record := range e.presets {
 		if strings.EqualFold(record.Preset.Name, name) {
-			return true, nil
+			return true
 		}
 	}
-	copies, err := e.copies()
-	if err != nil {
-		return false, err
-	}
-	for _, c := range copies {
-		if c.ID != id && strings.EqualFold(strings.TrimSpace(c.Name), name) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return slices.ContainsFunc(copies, func(c copyRecord) bool { return c.ID != id && c.named(name) })
 }
 
 // ImportPreset makes a new copy from a link or the text of a preset file; a name that is taken gets a number:
@@ -551,28 +542,13 @@ func (e *Engine) ImportPreset(p PresetLink) (Preset, error) {
 	if err != nil {
 		return Preset{}, err
 	}
-	name, err := e.freeName(link.Name)
+	record, err := e.checkedCopy(link.copy(link.Name))
 	if err != nil {
 		return Preset{}, err
 	}
-	return e.SavePreset(link.copy(name))
-}
-
-// freeName is name, or name with the first number that makes it free.
-func (e *Engine) freeName(name string) (string, error) {
-	name = strings.TrimSpace(name)
-	free := name
-	for n := 2; free != ""; n++ {
-		taken, err := e.nameTaken(free, "")
-		if err != nil {
-			return "", err
-		}
-		if !taken {
-			break
-		}
-		free = fmt.Sprintf("%s %d", name, n)
-	}
-	return free, nil
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	return e.storeCopy(record, numberDuplicate)
 }
 
 // ReadPreset tells what an import would add, and the user's preset of the same name that it could replace instead.
@@ -583,15 +559,15 @@ func (e *Engine) ReadPreset(p PresetLink) (PresetPreview, error) {
 	}
 	name := strings.TrimSpace(link.Name)
 	preview := PresetPreview{Preset: link.copy(name)}
-	if preview.NewName, err = e.freeName(name); err != nil {
-		return PresetPreview{}, err
-	}
 	copies, err := e.copies()
 	if err != nil {
 		return PresetPreview{}, err
 	}
+	preview.NewName, _ = numberDuplicate.resolve(name, func(candidate string) bool {
+		return e.presetNameTaken(copies, candidate, "")
+	})
 	if i := slices.IndexFunc(copies, func(c copyRecord) bool { return c.named(name) }); i >= 0 {
-		same, err := e.PresetCopy(copies[i].ID)
+		same, err := e.editorCopy(copies[i])
 		if err != nil {
 			return PresetPreview{}, err
 		}
@@ -623,10 +599,9 @@ func (e *Engine) ReplacePreset(p PresetReplace) (Preset, error) {
 		return Preset{}, jsonrpc.Failed(ReasonNotFound, "there is no preset %q named %q", p.ID, name)
 	}
 	record.ID, record.Advanced = old.ID, record.Advanced || old.Advanced
-	return e.storeCopy(record)
+	return e.storeCopy(record, rejectDuplicate)
 }
 
-// named tells whether the preset has the name; case does not count, as in nameTaken.
 func (r copyRecord) named(name string) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Name), name)
 }

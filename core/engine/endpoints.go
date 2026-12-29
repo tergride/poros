@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -216,19 +215,28 @@ func nameTakenBy(records []endpointRecord, name, id string) bool {
 
 // SaveEndpoint keeps an endpoint: a new one at the end of the list, a known one in its place.
 func (e *Engine) SaveEndpoint(entry EndpointEntry) (Endpoint, error) {
+	return e.saveEndpoint(entry, rejectDuplicate)
+}
+
+func (e *Engine) saveEndpoint(entry EndpointEntry, policy duplicateNamePolicy) (Endpoint, error) {
 	record, err := checkEndpoint(entry)
 	if err != nil {
 		return Endpoint{}, err
 	}
 	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	err = e.db.Update(func(tx *profileTx) error {
 		records, err := loadEndpoints(tx)
 		if err != nil {
 			return err
 		}
-		if nameTakenBy(records, record.Profile.Name, record.ID) {
+		name, ok := policy.resolve(record.Profile.Name, func(name string) bool {
+			return nameTakenBy(records, name, record.ID)
+		})
+		if !ok {
 			return jsonrpc.Failed(ReasonEndpointNameTaken, "there is an endpoint named %q already", record.Profile.Name)
 		}
+		record.Profile.Name = name
 		if record.ID == "" {
 			record.ID = newID()
 			records = append(records, record)
@@ -239,13 +247,10 @@ func (e *Engine) SaveEndpoint(entry EndpointEntry) (Endpoint, error) {
 		}
 		return putJSON(tx, bucketEndpoints, keyEndpoints, records)
 	})
-	if err == nil {
-		e.endpointEdited(record.ID, record.On)
-	}
-	e.writeMu.Unlock()
 	if err != nil {
 		return Endpoint{}, err
 	}
+	e.endpointEdited(record.ID, record.On)
 	e.announceEndpoints()
 	return record.view(), nil
 }
@@ -267,6 +272,7 @@ func (e *Engine) MoveEndpoint(p EndpointMove) error {
 
 func (e *Engine) changeEndpoints(id string, change func([]endpointRecord, int) []endpointRecord) error {
 	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
 	err := e.db.Update(func(tx *profileTx) error {
 		records, err := loadEndpoints(tx)
 		if err != nil {
@@ -278,14 +284,12 @@ func (e *Engine) changeEndpoints(id string, change func([]endpointRecord, int) [
 		}
 		return putJSON(tx, bucketEndpoints, keyEndpoints, change(records, i))
 	})
-	if err == nil {
-		e.endpointEdited(id, false)
+	if err != nil {
+		return err
 	}
-	e.writeMu.Unlock()
-	if err == nil {
-		e.announceEndpoints()
-	}
-	return err
+	e.endpointEdited(id, false)
+	e.announceEndpoints()
+	return nil
 }
 
 const (
@@ -373,17 +377,9 @@ func (e *Engine) ImportEndpoint(p EndpointText) (Endpoint, error) {
 			entry.Need = append(entry.Need, SignInOTP)
 		}
 	}
-	records, err := e.endpointRecords()
-	if err != nil {
-		return Endpoint{}, err
-	}
-	base := cmp.Or(strings.TrimSpace(entry.Profile.Name), entry.Profile.Server)
-	entry.Profile.Name = base
-	for n := 2; nameTakenBy(records, entry.Profile.Name, ""); n++ {
-		entry.Profile.Name = fmt.Sprintf("%s %d", base, n)
-	}
+	entry.Profile.Name = cmp.Or(strings.TrimSpace(entry.Profile.Name), entry.Profile.Server)
 	entry.ID, entry.On = "", false
-	return e.SaveEndpoint(entry)
+	return e.saveEndpoint(entry, numberDuplicate)
 }
 
 // readEndpointFile reads the file of an endpoint. Unknown keys are refused: a rule that lost a condition would match
