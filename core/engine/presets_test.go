@@ -405,9 +405,13 @@ func TestPresetLinkIsShort(t *testing.T) {
 	})
 	var huge bytes.Buffer
 	w := zlib.NewWriter(&huge)
-	_, _ = w.Write(bytes.Repeat([]byte(" "), maxPresetJSON+1))
+	_, _ = w.Write(bytes.Repeat([]byte(" "), maxRoutingFile+1))
 	_ = w.Close()
-	for _, bad := range []string{presetLinkPrefix + encodeLink(string(packed[:len(packed)/2])), presetLinkPrefix + encodeLink(huge.String())} {
+	for _, bad := range []string{
+		presetLinkPrefix + encodeLink(string(packed[:len(packed)/2])),
+		presetLinkPrefix + encodeLink(string(packed)+"extra"),
+		presetLinkPrefix + encodeLink(huge.String()),
+	} {
 		if _, err = e.ImportPreset(PresetLink{Link: bad}); reason(err) != ReasonInvalidLink {
 			t.Errorf("a damaged or huge link: %v", err)
 		}
@@ -440,7 +444,7 @@ func TestLargePresetFileRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	file, err := e.ExportPresetFile(saved.ID)
-	if err != nil || len(file.Text) > maxPresetJSON {
+	if err != nil || len(file.Text) > maxRoutingFile {
 		t.Fatalf("exported %d bytes: %v", len(file.Text), err)
 	}
 	imported, err := e.ImportPreset(PresetLink{Link: file.Text})
@@ -456,7 +460,7 @@ func TestLargePresetFileRoundTrip(t *testing.T) {
 func TestPresetLinkSizeLimit(t *testing.T) {
 	link := presetLink{Kind: presetLinkKind, Version: 1}
 	data, _ := json.Marshal(link)
-	link.Name = strings.Repeat("x", maxPresetJSON-len(data))
+	link.Name = strings.Repeat("x", maxRoutingFile-len(data))
 	if _, err := encodePresetLink(link); err != nil {
 		t.Fatalf("at limit: %v", err)
 	}
@@ -492,7 +496,7 @@ func TestPresetFile(t *testing.T) {
 	}
 
 	for _, bad := range []string{`{"kind":"poros-preset","v":1,"name":"X","sites":[]}`, `{"kind":"other","v":1,"name":"X"}`,
-		"{" + strings.Repeat(" ", maxPresetJSON) + "}"} {
+		"{" + strings.Repeat(" ", maxRoutingFile) + "}"} {
 		if _, err = e.ImportPreset(PresetLink{Link: bad}); reason(err) != ReasonInvalidLink {
 			t.Errorf("%.60q: %v", bad, err)
 		}

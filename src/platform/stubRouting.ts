@@ -26,6 +26,7 @@ import {
 import { builtins, foundation, standardPreset } from './stubExamples'
 import { checkRules, readLists, writeLists } from './stubPresets'
 import { decodeLink, encodeLink, presetJSON } from './stubProfiles'
+import { routingFile } from './stubRoutingFiles'
 import { failed, type StubEmit, type StubMethods } from './stubRpc'
 
 interface RoutingHost {
@@ -142,7 +143,7 @@ export function createStubRouting(host: RoutingHost, emit: StubEmit) {
     [MethodPresetsFile]: ({ id }) => {
       const copy = copyOf(id)
       if (copy.builtin) throw failed(ReasonInvalidValue, 'a built-in preset is in every Poros already')
-      return { name: `${copy.name.replace(/[<>:"/\\|?*]/g, '_')}.json`, text: `${JSON.stringify(presetJSON(copy), null, 2)}\n` }
+      return routingFile(copy.name, presetJSON(copy))
     },
     [MethodPresetsImport]: ({ link }) => {
       const copy = decodeLink(link)

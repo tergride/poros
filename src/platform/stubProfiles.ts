@@ -15,6 +15,7 @@ import type { Profile } from './profile-types'
 import { ProblemChainShort, ProblemF5SAML, ProblemMissing, ProblemUnknownType, ProblemXrayMuxEmpty } from './profile-types'
 import { partKey } from './stubEndpoints'
 import stubForms from './stubForms.json'
+import { checkRoutingInput, compactRoutingJSON } from './stubRoutingFiles'
 import { failed } from './stubRpc'
 
 const presetLinkPrefix = 'poros://route/'
@@ -39,11 +40,18 @@ export function presetJSON(copy: PresetCopy) {
  * plain JSON reads in the engine too.
  */
 export function encodeLink(copy: PresetCopy): string {
-  return presetLinkPrefix + encodeBase64(JSON.stringify(presetJSON(copy)))
+  return presetLinkPrefix + encodeBase64(compactRoutingJSON(presetJSON(copy)))
 }
 
 export function encodeBase64(data: string): string {
-  const base64 = btoa(String.fromCharCode(...new TextEncoder().encode(data)))
+  const bytes = new TextEncoder().encode(data)
+  let binary = ''
+  // A single spread can exceed the browser's argument limit for large profiles.
+  const chunk = 8192
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  const base64 = btoa(binary)
   return base64.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
@@ -57,6 +65,7 @@ export function decodeLink(link: string): PresetCopy {
   try {
     const base64 = text.slice(presetLinkPrefix.length).replaceAll('-', '+').replaceAll('_', '/')
     const json = file ? text : new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)))
+    checkRoutingInput(json)
     const data = JSON.parse(json) as Record<string, unknown>
     const known = ['kind', 'v', 'based_on', 'name', 'advanced', 'rules', 'dns', 'direct_dns', 'default']
     if (data.kind !== 'poros-preset' || data.v !== 1 || Object.keys(data).some((key) => !known.includes(key))) throw new Error()

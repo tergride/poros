@@ -186,7 +186,7 @@ func checkPresetLink(t *testing.T, e *Engine, c PresetCopy) {
 	if err != nil {
 		t.Fatalf("the export %q does not read back: %v", exported, err)
 	}
-	again, err := checkRules(ruleSetOf(back.Advanced, false), back.rules())
+	again, err := checkRules(ruleSetOf(back.Advanced, false), rulesFromLink(back.Rules))
 	if err != nil || !reflect.DeepEqual(again, rules) {
 		t.Fatalf("the rules\n%+v\nare exported as %q, which reads as\n%+v, %v", rules, exported, again, err)
 	}

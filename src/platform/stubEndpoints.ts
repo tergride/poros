@@ -20,6 +20,7 @@ import {
 } from './core-types'
 import type { Profile } from './profile-types'
 import { checkRules } from './stubPresets'
+import { checkRoutingInput, routingFile } from './stubRoutingFiles'
 import { failed } from './stubRpc'
 
 // The endpoints of the stub core as core/engine/endpoints.go keeps them: the list in the user's order, the data for
@@ -78,11 +79,6 @@ function stillNeeded(need: string[], profile: Profile): string[] {
 function personal(profile: Profile, name: string): boolean {
   if (name === SignInOTP || name === SignInCA) return false
   return name !== SignInWrapKey || (profile as unknown as Record<string, Part | undefined>).openvpn?.control_wrap?.type === 'tls_crypt_v2'
-}
-
-function fileName(name: string): string {
-  // eslint-disable-next-line no-control-regex
-  return name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().replace(/[. ]+$/, '') || 'preset'
 }
 
 /**
@@ -189,9 +185,10 @@ export function createStubEndpoints(changed: (list: Endpoint[]) => void, nextId:
         }
       }
       const file = { kind: 'poros-endpoint', v: 1, profile: entry.profile, rules: entry.rules, need: stillNeeded(need, entry.profile) }
-      return { name: `${fileName(entry.profile.name ?? '')}.json`, text: `${JSON.stringify(file, null, 2)}\n` }
+      return routingFile(entry.profile.name ?? '', file)
     },
     importFile({ text }: EndpointText): Endpoint {
+      checkRoutingInput(text.trim())
       let entry: EndpointEntry | null = null
       if (text.trim().startsWith('{')) {
         try {
