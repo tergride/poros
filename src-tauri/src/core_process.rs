@@ -236,11 +236,16 @@ impl Core {
         }
     }
 
-    pub async fn call(&self, method: &str, params: Value) -> Result<Value, CoreError> {
+    pub async fn call(
+        &self,
+        generation: u64,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, CoreError> {
         if method == "connection.start" {
             self.changes.check_start()?;
         }
-        self.shared.rpc.call(method, params).await
+        self.shared.rpc.call(generation, method, params).await
     }
 }
 
@@ -557,9 +562,10 @@ async fn run_once(
 
     let events = shared.clone();
     let generation = shared.status.lock().unwrap().generation;
-    let (link, mut reader_task, mut writer_task) = Link::open(stream, move |method, params| {
-        events.event(generation, method, params)
-    });
+    let (link, mut reader_task, mut writer_task) =
+        Link::open(generation, stream, move |method, params| {
+            events.event(generation, method, params)
+        });
 
     // A core that cannot read its data exits before it answers the handshake.
     let params = session.hello(&token, profile);
@@ -771,7 +777,6 @@ mod channel {
 mod tests {
     use super::*;
     use crate::core_rpc::{CALL_TIMEOUT, CODE_NOT_RUNNING};
-    #[cfg(windows)]
     use serde_json::json;
 
     struct Channel(mpsc::UnboundedSender<(String, Value)>);
@@ -904,13 +909,14 @@ mod tests {
     }
 
     async fn assert_idle_state(core: &Core) {
+        let generation = core.status().generation;
         let connection = core
-            .call("connection.state", Value::Null)
+            .call(generation, "connection.state", Value::Null)
             .await
             .expect("connection.state");
         assert_idle_connection(&connection);
         let protection = core
-            .call("killSwitch.state", Value::Null)
+            .call(generation, "killSwitch.state", Value::Null)
             .await
             .expect("killSwitch.state");
         assert_eq!(protection["on"], Value::Bool(false));
@@ -932,7 +938,11 @@ mod tests {
         let (core, data_dir, mut events) = start_test_core(program);
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
 
-        let info = core.call("app.info", Value::Null).await.expect("app.info");
+        let generation = core.status().generation;
+        let info = core
+            .call(generation, "app.info", Value::Null)
+            .await
+            .expect("app.info");
         assert_eq!(info["elevated"], Value::Bool(core.status().elevated));
         assert!(info["dataDir"].as_str().map(Path::new) == Some(data_dir.as_path()));
         assert!(info["singBox"].as_str().is_some_and(|v| !v.is_empty()));
@@ -948,7 +958,7 @@ mod tests {
 
         assert_idle_state(&core).await;
         let stopped = core
-            .call("connection.stop", Value::Null)
+            .call(generation, "connection.stop", Value::Null)
             .await
             .expect("connection.stop");
         assert_idle_connection(&stopped);
@@ -961,26 +971,31 @@ mod tests {
         assert_idle_state(&core).await;
 
         let error = core
-            .call("no.such.method", Value::Null)
+            .call(generation, "no.such.method", Value::Null)
             .await
             .expect_err("unknown method");
         assert_eq!(error.code, -32601);
 
         let invalid = core
-            .call("network.helper", serde_json::json!({"action": "invalid"}))
+            .call(
+                generation,
+                "network.helper",
+                serde_json::json!({"action": "invalid"}),
+            )
             .await
             .expect_err("invalid network action");
         assert_eq!(invalid.code, 1);
         assert_eq!(invalid.data.unwrap()["reason"], "invalid_value");
 
         let settings = core
-            .call("settings.get", Value::Null)
+            .call(generation, "settings.get", Value::Null)
             .await
             .expect("settings.get");
         assert_eq!(settings["hasProxyPassword"], false);
         assert!(settings.get("proxyPassword").is_none());
         let next = core
             .call(
+                generation,
                 "settings.set",
                 serde_json::json!({"tun": true, "proxyPassword": "test-only"}),
             )
@@ -998,13 +1013,18 @@ mod tests {
 
         // A new core takes over the data folder once the old one has let it go.
         let previous = core.status();
-        core.restart().await.expect("restart");
+        core.restart(previous.revision).await.expect("restart");
         wait_ready(&core, false, HANDOVER_TIMEOUT).await;
         let current = core.status();
         assert_eq!(current.generation, previous.generation + 1);
         assert!(current.revision > previous.revision);
+        let stale = core
+            .call(previous.generation, "settings.set", json!({"tun":false}))
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code, CODE_NOT_RUNNING);
         let settings = core
-            .call("settings.get", Value::Null)
+            .call(current.generation, "settings.get", Value::Null)
             .await
             .expect("settings.get after the restart");
         assert_eq!(settings["tun"], Value::Bool(true));
@@ -1012,6 +1032,7 @@ mod tests {
         assert!(settings.get("proxyPassword").is_none());
         let secret = core
             .call(
+                current.generation,
                 "settings.reveal",
                 serde_json::json!({"field": "proxyPassword"}),
             )
@@ -1026,7 +1047,7 @@ mod tests {
         core.shutdown().await;
         assert_eq!(core.status().state, CoreState::Down);
         let error = core
-            .call("app.info", Value::Null)
+            .call(current.generation, "app.info", Value::Null)
             .await
             .expect_err("a stopped core");
         assert_eq!(error.code, CODE_NOT_RUNNING);
@@ -1041,16 +1062,22 @@ mod tests {
         };
         let (core, data_dir, _events) = start_test_core(program);
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
-        let generation = core.status().generation;
+        let previous = core.status();
         let change = ProfileRequest::Change {
             mode: crate::core_profile::Mode::Password,
             password: random_hex(16).unwrap(),
             stop: false,
         };
-        let (restart, stale) = tokio::join!(core.restart(), core.open_profile(change));
+        let (restart, stale) = tokio::join!(
+            core.restart(previous.revision),
+            core.open_profile(previous.revision, change)
+        );
         restart.unwrap();
         wait_ready(&core, false, HANDOVER_TIMEOUT).await;
-        let info = core.call("app.info", Value::Null).await.unwrap();
+        let info = core
+            .call(core.status().generation, "app.info", Value::Null)
+            .await
+            .unwrap();
         let current = core.status().generation;
         core.shutdown().await;
         std::fs::remove_dir_all(data_dir).unwrap();
@@ -1058,7 +1085,7 @@ mod tests {
             stale.is_err(),
             "a second process accepted an earlier profile change"
         );
-        assert_eq!(current, generation + 1);
+        assert_eq!(current, previous.generation + 1);
         assert_eq!(info["profileProtection"], "plain");
     }
 
@@ -1067,7 +1094,7 @@ mod tests {
         let (events, _) = mpsc::unbounded_channel();
         let (core, mut requests) = Core::channel(Channel(events));
         core.shared.set_status(CoreState::Ready, false, None);
-        let (result, ()) = tokio::join!(core.restart(), async {
+        let (result, ()) = tokio::join!(core.restart(core.status().revision), async {
             let request = Request::receive(&core.shared, &mut requests).await.unwrap();
             let update = crate::update::reserve_and_start(
                 &core.changes,
@@ -1081,7 +1108,7 @@ mod tests {
         assert_eq!(result.unwrap_err().code, CODE_NOT_RUNNING);
         let permit = core.changes.install().unwrap();
         let denied = core
-            .call("connection.start", Value::Null)
+            .call(core.status().generation, "connection.start", Value::Null)
             .await
             .unwrap_err();
         assert_eq!(denied.code, CODE_UPDATE_FAILED);
@@ -1107,13 +1134,33 @@ mod tests {
         )
         .await
         .unwrap();
-        let restart = core.restart().await;
+        let restart = core.restart(core.status().revision).await;
         wait_ready(&core, false, HANDOVER_TIMEOUT).await;
         let current = core.status().generation;
         core.shutdown().await;
         std::fs::remove_dir_all(data_dir).unwrap();
         assert_eq!(restart.unwrap_err().code, CODE_UPDATE_FAILED);
         assert_eq!(current, generation);
+    }
+
+    #[tokio::test]
+    async fn a_delayed_reset_must_name_the_damage_prompt_the_user_saw() {
+        let (events, _) = mpsc::unbounded_channel();
+        let (core, mut requests) = Core::channel(Channel(events));
+        core.shared
+            .report(CoreState::Down, false, None, Some(REASON_DATA_DAMAGED));
+        let prompt = core.status().revision;
+        core.shared.set_status(CoreState::Starting, false, None);
+        core.shared
+            .report(CoreState::Down, false, None, Some(REASON_DATA_DAMAGED));
+        let result = tokio::time::timeout(Duration::from_secs(1), core.reset_data(prompt))
+            .await
+            .expect("a stale reset was queued");
+        assert_eq!(result.unwrap_err().code, CODE_NOT_RUNNING);
+        assert!(matches!(
+            requests.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
     }
 
     #[tokio::test]
@@ -1125,7 +1172,7 @@ mod tests {
                 .report(CoreState::Down, false, None, Some(REASON_DATA_DAMAGED))
         };
         damaged();
-        let (result, ()) = tokio::join!(core.reset_data(), async {
+        let (result, ()) = tokio::join!(core.reset_data(core.status().revision), async {
             let stale = requests.recv().await.unwrap();
             core.shared.set_status(CoreState::Starting, false, None);
             damaged();
@@ -1154,14 +1201,20 @@ mod tests {
         let (core, mut requests) = Core::channel(Channel(events));
         core.shared
             .report(CoreState::Down, false, None, Some(REASON_DATA_DAMAGED));
-        let (result, ()) = tokio::join!(core.reset_data(), async {
+        let (result, ()) = tokio::join!(core.reset_data(core.status().revision), async {
             let request = Request::receive(&core.shared, &mut requests).await.unwrap();
             assert!(request.run(&config, &core.shared, None).await.is_none());
         });
         assert_eq!(result.unwrap_err().code, CODE_START_FAILED);
         assert_eq!(std::fs::read(&file).unwrap(), b"damaged");
         core.shutdown().await;
-        assert_eq!(core.reset_data().await.unwrap_err().code, CODE_NOT_RUNNING);
+        assert_eq!(
+            core.reset_data(core.status().revision)
+                .await
+                .unwrap_err()
+                .code,
+            CODE_NOT_RUNNING
+        );
         assert_eq!(std::fs::read(&file).unwrap(), b"damaged");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1178,8 +1231,12 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(40)).await;
             }
             assert!(core.status().error.is_none());
-            assert!(core.call("app.info", Value::Null).await.is_err());
-            assert!(core.reset_data().await.is_err());
+            assert!(
+                core.call(core.status().generation, "app.info", Value::Null)
+                    .await
+                    .is_err()
+            );
+            assert!(core.reset_data(core.status().revision).await.is_err());
         }
 
         let Some(program) = std::env::var_os("POROS_TEST_CORE") else {
@@ -1187,27 +1244,42 @@ mod tests {
         };
         let (core, data_dir, _events) = start_test_core(program);
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
-        let info = core.call("app.info", Value::Null).await.unwrap();
-        assert_eq!(info["profileProtection"], "plain");
-        let password = random_hex(16).unwrap();
-        core.call("settings.set", json!({"proxyUsername":"portable-user"}))
+        let info = core
+            .call(core.status().generation, "app.info", Value::Null)
             .await
             .unwrap();
-        core.open_profile(ProfileRequest::Change {
-            mode: Mode::Password,
-            password: password.clone(),
-            stop: false,
-        })
+        assert_eq!(info["profileProtection"], "plain");
+        let password = random_hex(16).unwrap();
+        core.call(
+            core.status().generation,
+            "settings.set",
+            json!({"proxyUsername":"portable-user"}),
+        )
+        .await
+        .unwrap();
+        core.open_profile(
+            core.status().revision,
+            ProfileRequest::Change {
+                mode: Mode::Password,
+                password: password.clone(),
+                stop: false,
+            },
+        )
         .await
         .unwrap();
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
-        core.restart().await.unwrap();
+        core.restart(core.status().revision).await.unwrap();
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
-        let info = core.call("app.info", Value::Null).await.unwrap();
+        let info = core
+            .call(core.status().generation, "app.info", Value::Null)
+            .await
+            .unwrap();
         assert_eq!(info["profileProtection"], "password");
         assert!(info.get("session").is_none());
         assert_eq!(
-            core.call("settings.get", Value::Null).await.unwrap()["proxyUsername"],
+            core.call(core.status().generation, "settings.get", Value::Null)
+                .await
+                .unwrap()["proxyUsername"],
             "portable-user"
         );
         core.shutdown().await;
@@ -1216,36 +1288,49 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         let (core, _, _events) = start_test_core_in(data_dir.clone());
         wait_for_input(&core, LOCKED).await;
-        core.open_profile(ProfileRequest::Unlock {
-            password: "wrong".into(),
-        })
+        core.open_profile(
+            core.status().revision,
+            ProfileRequest::Unlock {
+                password: "wrong".into(),
+            },
+        )
         .await
         .unwrap();
         wait_for_input(&core, PASSWORD).await;
         assert!(std::fs::read(&path).unwrap() == before);
-        core.open_profile(ProfileRequest::Unlock {
-            password: password.clone(),
-        })
+        core.open_profile(
+            core.status().revision,
+            ProfileRequest::Unlock {
+                password: password.clone(),
+            },
+        )
         .await
         .unwrap();
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
-        core.open_profile(ProfileRequest::Change {
-            mode: Mode::Plain,
-            password: String::new(),
-            stop: false,
-        })
+        core.open_profile(
+            core.status().revision,
+            ProfileRequest::Change {
+                mode: Mode::Plain,
+                password: String::new(),
+                stop: false,
+            },
+        )
         .await
         .unwrap();
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
         assert_eq!(
-            core.call("app.info", Value::Null).await.unwrap()["profileProtection"],
+            core.call(core.status().generation, "app.info", Value::Null)
+                .await
+                .unwrap()["profileProtection"],
             "plain"
         );
         core.shutdown().await;
         let (core, _, _events) = start_test_core_in(data_dir.clone());
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
         assert_eq!(
-            core.call("settings.get", Value::Null).await.unwrap()["proxyUsername"],
+            core.call(core.status().generation, "settings.get", Value::Null)
+                .await
+                .unwrap()["proxyUsername"],
             "portable-user"
         );
         core.shutdown().await;
@@ -1268,17 +1353,26 @@ mod tests {
         };
         let (core, data_dir, _events) = start_test_core(program);
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
-        let info = core.call("app.info", Value::Null).await.expect("app.info");
+        let info = core
+            .call(core.status().generation, "app.info", Value::Null)
+            .await
+            .expect("app.info");
         assert_eq!(info["elevated"], Value::Bool(false));
 
-        core.elevate().await.expect("elevate");
+        core.elevate(core.status().revision).await.expect("elevate");
         wait_ready(&core, true, HANDOVER_TIMEOUT).await;
-        let info = core.call("app.info", Value::Null).await.expect("app.info");
+        let info = core
+            .call(core.status().generation, "app.info", Value::Null)
+            .await
+            .expect("app.info");
         assert_eq!(info["elevated"], Value::Bool(true), "{info}");
 
-        core.restart().await.expect("restart");
+        core.restart(core.status().revision).await.expect("restart");
         wait_ready(&core, false, HANDOVER_TIMEOUT).await;
-        let info = core.call("app.info", Value::Null).await.expect("app.info");
+        let info = core
+            .call(core.status().generation, "app.info", Value::Null)
+            .await
+            .expect("app.info");
         assert_eq!(info["elevated"], Value::Bool(false), "{info}");
 
         core.shutdown().await;
@@ -1318,7 +1412,9 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(core.status().reason, Some(REASON_DATA_DAMAGED));
 
-        core.reset_data().await.expect("reset_data");
+        core.reset_data(core.status().revision)
+            .await
+            .expect("reset_data");
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
         let aside = std::fs::read_dir(&data_dir)
             .unwrap()
@@ -1332,7 +1428,7 @@ mod tests {
             .count();
         assert_eq!(aside, 1, "the damaged file stays beside the new one");
         assert!(
-            core.reset_data().await.is_err(),
+            core.reset_data(core.status().revision).await.is_err(),
             "a core with good data keeps it"
         );
         core.shutdown().await;

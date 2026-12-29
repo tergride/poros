@@ -2,6 +2,10 @@
 async (phase, step) => {
   const { document, location, __TAURI_INTERNALS__: tauri } = globalThis
   const simple = phase === 'simple'
+  const call = async (method, params = null) => {
+    const { generation } = await tauri.invoke('core_status')
+    return tauri.invoke('core_call', { generation, method, params })
+  }
   const byId = (id) => document.querySelector('[data-testid="' + id + '"]')
   const visible = (el) => {
     if (!el || el.getBoundingClientRect().width <= 0 || el.getBoundingClientRect().height <= 0) return false
@@ -40,7 +44,7 @@ async (phase, step) => {
     await until(() => checked(mode('simple'), true) && checked(mode('advanced'), false))
     check(footer(1).length === 2)
     // Keep the runner's public IP out of snapshots and skip the external IP service.
-    const settings = await tauri.invoke('core_call', { method: 'settings.set', params: { checkIp: false } })
+    const settings = await call('settings.set', { checkIp: false })
     check(!settings.checkIp && !settings.onboardingDone && !settings.autostart)
     if (!simple) click(mode('advanced'))
     await until(() => checked(mode('advanced'), !simple))
@@ -67,7 +71,7 @@ async (phase, step) => {
     check(!byId('wizard-mode-simple') && !byId('profile-row') && !byId('connbar-ip') && !byId('portal-ip'))
     check(visible(byId('start')) && byId('start').disabled && checked(byId('tun'), false) && checked(byId('system'), false))
     check(byId(simple ? 'portal-state' : 'connbar-state')?.innerText.trim())
-    const saved = await tauri.invoke('core_call', { method: 'settings.get', params: null })
+    const saved = await call('settings.get')
     check(saved.onboardingDone && saved.uiMode === (simple ? 'simple' : 'advanced'))
     check(!saved.autostart && saved.autoConnect === simple && saved.checkIp === false)
     return simple ? 'portal' : 'profiles'

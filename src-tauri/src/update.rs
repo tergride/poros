@@ -9,10 +9,11 @@ use crate::core_process::{CODE_UPDATE_FAILED, Core, CoreChanges, CoreError};
 pub(super) async fn app_update(
     app: AppHandle,
     core: tauri::State<'_, Core>,
+    generation: u64,
 ) -> Result<(), CoreError> {
     reserve_and_start(
         &core.changes,
-        |method| core.call(method, Value::Null),
+        |method| core.call(generation, method, Value::Null),
         |install| start_updater(&app, install),
     )
     .await?;

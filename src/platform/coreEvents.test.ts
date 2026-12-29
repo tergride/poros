@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { createTauriCore, type CoreEvents, type CoreStatus } from './core'
+import { CodeNotRunning, createTauriCore, type CoreEvents, type CoreStatus } from './core'
 import { ConnectionRunning, EventConnectionChanged, EventKillSwitchChanged } from './core-types'
 import type { ShellEvent, ShellStatus } from './coreEvents'
 
@@ -86,4 +86,43 @@ it.each(['core-status', 'core_status'])('accepts events only from the ready core
   expect(status.mock.calls.map(([value]) => value.state)).toEqual(['down'])
   expect(changed).toHaveBeenCalledOnce()
   expect(guarded).toHaveBeenCalledOnce()
+})
+
+it('sends each desktop command to the process or prompt that the window observed', async () => {
+  vi.mocked(listen).mockResolvedValue(vi.fn())
+  const core = await createTauriCore()
+  const status = { state: 'ready', elevated: false, generation: 0, revision: 1 } as const
+  emit('core-status', status)
+  await core.call('settings.get')
+  await core.elevate()
+  emit('core-status', { ...status, generation: 1, revision: 3 })
+  emit('core-status', status)
+  await core.call('settings.set', { debugLog: true })
+  await core.browserLogin('login', false)
+  await core.restart()
+  emit('core-status', { state: 'down', elevated: false, generation: 2, revision: 5, reason: 'profile_locked' })
+  await core.profileAccess({ action: 'unlock', password: 'attempt' })
+  emit('core-status', { state: 'down', elevated: false, generation: 3, revision: 7, reason: 'data_damaged' })
+  await core.resetData()
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ['core_call', { generation: 0, method: 'settings.get', params: null }],
+    ['core_elevate', { revision: 1 }],
+    ['core_call', { generation: 1, method: 'settings.set', params: { debugLog: true } }],
+    ['app_browser_login', { generation: 1, id: 'login', allow: false }],
+    ['core_restart', { revision: 3 }],
+    ['core_profile_access', { revision: 5, request: { action: 'unlock', password: 'attempt' } }],
+    ['core_reset_data', { revision: 7 }],
+  ])
+})
+
+it('does not send an unbound call before status, during replacement or while a profile is locked', async () => {
+  vi.mocked(listen).mockResolvedValue(vi.fn())
+  const core = await createTauriCore()
+  await expect(core.restart()).rejects.toMatchObject({ code: CodeNotRunning })
+  await expect(core.call('settings.get')).rejects.toMatchObject({ code: CodeNotRunning })
+  emit('core-status', { state: 'starting', elevated: false, generation: 1, revision: 1 })
+  await expect(core.call('settings.set', { debugLog: true })).rejects.toMatchObject({ code: CodeNotRunning })
+  emit('core-status', { state: 'down', elevated: false, generation: 1, revision: 2, reason: 'profile_locked' })
+  await expect(core.browserLogin('login', true)).rejects.toMatchObject({ code: CodeNotRunning })
+  expect(invoke).not.toHaveBeenCalled()
 })

@@ -266,11 +266,13 @@ fn take_links(shell: tauri::State<'_, Shell>) -> Vec<String> {
 #[tauri::command]
 async fn core_call(
     core: tauri::State<'_, Core>,
+    generation: u64,
     method: String,
     params: Option<Value>,
 ) -> Result<Value, CoreError> {
     check_window_method(&method)?;
-    core.call(&method, params.unwrap_or(Value::Null)).await
+    core.call(generation, &method, params.unwrap_or(Value::Null))
+        .await
 }
 
 fn check_window_method(method: &str) -> Result<(), CoreError> {
@@ -292,9 +294,9 @@ fn core_status(core: tauri::State<'_, Core>) -> CoreStatus {
 
 /// Restarts the core with administrator rights for TUN.
 #[tauri::command]
-async fn core_elevate(core: tauri::State<'_, Core>) -> Result<(), CoreError> {
+async fn core_elevate(core: tauri::State<'_, Core>, revision: u64) -> Result<(), CoreError> {
     applog::write("shell: asking for administrator rights");
-    let result = core.elevate().await;
+    let result = core.elevate(revision).await;
     if let Err(error) = &result {
         applog::write(&format!(
             "shell: the core did not get the rights: {}",
@@ -306,22 +308,23 @@ async fn core_elevate(core: tauri::State<'_, Core>) -> Result<(), CoreError> {
 
 /// Restarts the core without rights; it also brings back a core that gave up.
 #[tauri::command]
-async fn core_restart(core: tauri::State<'_, Core>) -> Result<(), CoreError> {
-    core.restart().await
+async fn core_restart(core: tauri::State<'_, Core>, revision: u64) -> Result<(), CoreError> {
+    core.restart(revision).await
 }
 
 #[tauri::command]
 async fn core_profile_access(
     core: tauri::State<'_, Core>,
+    revision: u64,
     request: core_profile::ProfileRequest,
 ) -> Result<(), CoreError> {
-    core.open_profile(request).await
+    core.open_profile(revision, request).await
 }
 
 /// Puts the data file the core cannot read aside and starts a core on clean data; the user asked for it.
 #[tauri::command]
-async fn core_reset_data(core: tauri::State<'_, Core>) -> Result<(), CoreError> {
-    core.reset_data().await
+async fn core_reset_data(core: tauri::State<'_, Core>, revision: u64) -> Result<(), CoreError> {
+    core.reset_data(revision).await
 }
 
 /// How often the shell looks whether the page in the window still runs, and how long it waits for the answer.
@@ -456,7 +459,7 @@ impl Sink for WindowSink {
             }
             "connection.changed" => {
                 self.0.state::<Shell>().connection_revision.advance();
-                browser_login::sync(&self.0, &params);
+                browser_login::sync(&self.0, generation, &params);
                 tray::set_look(&self.0, tray::Look::of(&params));
             }
             _ => {}
@@ -474,6 +477,7 @@ impl Sink for WindowSink {
         let connection_revision = shell.connection_revision.advance();
         if status.state == CoreState::Ready && status.reason.is_none() {
             let app = self.0.clone();
+            let generation = status.generation;
             // Setup registers Core after starting its supervisor.
             let _ = self.0.run_on_main_thread(move || {
                 if app.state::<Shell>().exiting.load(Ordering::Relaxed) {
@@ -482,12 +486,14 @@ impl Sink for WindowSink {
                 let core = app.state::<Core>().inner().clone();
                 tauri::async_runtime::spawn(async move {
                     let shell = app.state::<Shell>();
-                    if let Ok(settings) = core.call("settings.get", Value::Null).await {
+                    if let Ok(settings) = core.call(generation, "settings.get", Value::Null).await {
                         shell.settings_revision.apply(settings_revision, || {
                             apply_settings(&app, &settings);
                         });
                     }
-                    if let Ok(connection) = core.call("connection.state", Value::Null).await {
+                    if let Ok(connection) =
+                        core.call(generation, "connection.state", Value::Null).await
+                    {
                         shell.connection_revision.apply(connection_revision, || {
                             tray::set_look(&app, tray::Look::of(&connection));
                         });
@@ -495,7 +501,7 @@ impl Sink for WindowSink {
                 });
             });
         } else if status.state != CoreState::Ready {
-            browser_login::sync(&self.0, &Value::Null);
+            browser_login::clear(&self.0);
             tray::set_look(&self.0, tray::Look::Off);
             if status.needs_input() {
                 let app = self.0.clone();
@@ -615,7 +621,7 @@ pub fn run() {
                 return;
             }
             if let WindowEvent::Destroyed = event {
-                browser_login::sync(window.app_handle(), &Value::Null);
+                browser_login::clear(window.app_handle());
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let to_tray = window
@@ -748,7 +754,7 @@ pub fn run() {
             show_window(handle);
         }
         if let RunEvent::Exit = event {
-            browser_login::sync(handle, &Value::Null);
+            browser_login::clear(handle);
             // Poros is gone for the user at once: the core may take a while to close its connection.
             if let Some(shell) = handle.try_state::<Shell>() {
                 shell.exiting.store(true, Ordering::Relaxed);

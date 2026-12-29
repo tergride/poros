@@ -44,7 +44,8 @@ export const useUpdates = defineStore('updates', () => {
   }
 
   async function install(): Promise<void> {
-    if (!ready.value || installing.value) return
+    const generation = core.status.generation
+    if (generation === undefined || !ready.value || installing.value) return
     if (mustDisconnect.value) {
       disconnectOpen.value = true
       return
@@ -53,7 +54,7 @@ export const useUpdates = defineStore('updates', () => {
     const version = core.updates.version
     installing.value = true
     try {
-      await appControls.update()
+      await appControls.update(generation)
     } catch (error) {
       if (current() && (!core.updates.version || core.updates.version === version)) throw error
     } finally {

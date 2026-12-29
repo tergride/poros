@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEve
 use crate::core_process::{CODE_TIMEOUT, Core, CoreError};
 
 struct Approval {
+    generation: u64,
     id: String,
     gateway: String,
     opened: bool,
@@ -39,30 +40,36 @@ impl Logins {
         }
     }
 
-    fn pending(&self, id: &str) -> bool {
+    fn pending(&self, generation: u64, id: &str) -> bool {
         self.current
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|p| p.id == id)
+            .is_some_and(|p| p.generation == generation && p.id == id)
     }
 
-    fn gateway_for_approval(&self, id: &str) -> Option<String> {
+    fn gateway_for_approval(&self, generation: u64, id: &str) -> Option<String> {
         self.current
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|p| p.id == id && !p.opened)
+            .filter(|p| p.generation == generation && p.id == id && !p.opened)
             .map(|p| p.gateway.clone())
     }
 
-    fn failed_claim(&self, id: &str, error: &CoreError) -> Option<Value> {
-        (error.code == CODE_TIMEOUT && self.pending(id))
+    fn failed_claim(&self, generation: u64, id: &str, error: &CoreError) -> Option<Value> {
+        (error.code == CODE_TIMEOUT && self.pending(generation, id))
             .then(|| json!({"id": id, "status": "failed"}))
     }
 }
 
-pub fn sync(app: &AppHandle, state: &Value) {
+pub fn clear(app: &AppHandle) {
+    if let Some(logins) = app.try_state::<Logins>() {
+        *logins.current.lock().unwrap() = None;
+    }
+}
+
+pub fn sync(app: &AppHandle, generation: u64, state: &Value) {
     let Some(logins) = app.try_state::<Logins>() else {
         return;
     };
@@ -73,6 +80,7 @@ pub fn sync(app: &AppHandle, state: &Value) {
         login["gateway"].as_str(),
     ) {
         (Some("starting"), Some(id), Some(gateway)) => Some(Approval {
+            generation,
             id: id.into(),
             gateway: gateway.into(),
             opened: login["opened"].as_bool().unwrap_or(false),
@@ -87,7 +95,11 @@ pub fn sync(app: &AppHandle, state: &Value) {
     if let Some(id) = show {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if handle.state::<Logins>().gateway_for_approval(&id).is_some() {
+            if handle
+                .state::<Logins>()
+                .gateway_for_approval(generation, &id)
+                .is_some()
+            {
                 crate::show_window(&handle);
             }
         });
@@ -95,27 +107,36 @@ pub fn sync(app: &AppHandle, state: &Value) {
 }
 
 #[tauri::command]
-pub async fn app_browser_login(app: AppHandle, id: String, allow: bool) -> Result<(), CoreError> {
+pub async fn app_browser_login(
+    app: AppHandle,
+    generation: u64,
+    id: String,
+    allow: bool,
+) -> Result<(), CoreError> {
     let logins = app.state::<Logins>();
     let claim = logins.claim.lock().await;
-    let Some(gateway) = logins.gateway_for_approval(&id) else {
+    let Some(gateway) = logins.gateway_for_approval(generation, &id) else {
         return Ok(());
     };
     let core = app.state::<Core>().inner().clone();
     if !allow {
         core.call(
+            generation,
             "vpn.browserResult",
             json!({"id": id, "status": "cancelled"}),
         )
         .await?;
         return Ok(());
     }
-    let request = match core.call("vpn.browserLogin", json!({"id": id})).await {
+    let request = match core
+        .call(generation, "vpn.browserLogin", json!({"id": id}))
+        .await
+    {
         Ok(request) => request,
         Err(error) => {
             // The core can mark the login opened before its reply times out.
-            if let Some(reply) = logins.failed_claim(&id, &error) {
-                let _ = core.call("vpn.browserResult", reply).await;
+            if let Some(reply) = logins.failed_claim(generation, &id, &error) {
+                let _ = core.call(generation, "vpn.browserResult", reply).await;
             }
             return Err(error);
         }
@@ -124,10 +145,11 @@ pub async fn app_browser_login(app: AppHandle, id: String, allow: bool) -> Resul
     // WebView2 must not be created or queried synchronously on the event loop.
     tauri::async_runtime::spawn(async move {
         let token = id.clone();
-        let result =
-            tauri::async_runtime::spawn_blocking(move || run(&app, &token, &gateway, &request))
-                .await
-                .unwrap_or(Outcome::Failed);
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            run(&app, generation, &token, &gateway, &request)
+        })
+        .await
+        .unwrap_or(Outcome::Failed);
         let reply = match result {
             Outcome::Session(s) => {
                 json!({"id": id, "status": "ok", "mrhSession": s.mrh, "f5St": s.st})
@@ -137,10 +159,18 @@ pub async fn app_browser_login(app: AppHandle, id: String, allow: bool) -> Resul
             Outcome::Expired => return,
         };
         // A stop or a newer start may already have discarded this request.
-        if core.call("vpn.browserResult", reply).await.is_err() {
+        if core
+            .call(generation, "vpn.browserResult", reply)
+            .await
+            .is_err()
+        {
             // A rejected response must not leave the core waiting for the closed window.
             let _ = core
-                .call("vpn.browserResult", json!({"id": id, "status": "failed"}))
+                .call(
+                    generation,
+                    "vpn.browserResult",
+                    json!({"id": id, "status": "failed"}),
+                )
                 .await;
         }
     });
@@ -210,10 +240,10 @@ enum Outcome {
     Expired,
 }
 
-fn run(app: &AppHandle, id: &str, gateway: &str, request: &Value) -> Outcome {
+fn run(app: &AppHandle, generation: u64, id: &str, gateway: &str, request: &Value) -> Outcome {
     let logins = app.state::<Logins>();
     let _exclusive = logins.window.lock().unwrap();
-    if !logins.pending(id) {
+    if !logins.pending(generation, id) {
         return Outcome::Expired;
     }
     let Some((url, deadline)) = destination(request, gateway) else {
@@ -261,7 +291,7 @@ fn run(app: &AppHandle, id: &str, gateway: &str, request: &Value) -> Outcome {
         }
     });
     let result = loop {
-        if !logins.pending(id) || Instant::now() >= deadline {
+        if !logins.pending(generation, id) || Instant::now() >= deadline {
             break Outcome::Expired;
         }
         if !matches!(
@@ -280,7 +310,7 @@ fn run(app: &AppHandle, id: &str, gateway: &str, request: &Value) -> Outcome {
         };
         if let Some(session) = session(&url, &cookies)
             && loaded.load(Ordering::Acquire)
-            && logins.pending(id)
+            && logins.pending(generation, id)
         {
             break Outcome::Session(session);
         }
@@ -299,21 +329,24 @@ mod tests {
     fn only_a_timeout_for_the_current_login_can_fail_its_claim() {
         let logins = Logins::new(Path::new("."));
         *logins.current.lock().unwrap() = Some(Approval {
+            generation: 3,
             id: "active".into(),
             gateway: "vpn.example.org:443".into(),
             opened: true,
         });
-        assert!(logins.gateway_for_approval("active").is_none());
+        assert!(logins.gateway_for_approval(3, "active").is_none());
         let timeout = CoreError::local(CODE_TIMEOUT, "timeout");
         assert_eq!(
-            logins.failed_claim("active", &timeout),
+            logins.failed_claim(3, "active", &timeout),
             Some(json!({"id": "active", "status": "failed"}))
         );
-        assert!(logins.failed_claim("older", &timeout).is_none());
+        assert!(logins.failed_claim(3, "older", &timeout).is_none());
+        assert!(logins.failed_claim(2, "active", &timeout).is_none());
+        assert!(!logins.pending(2, "active"));
         let rejected = CoreError::local(1, "already opened");
-        assert!(logins.failed_claim("active", &rejected).is_none());
+        assert!(logins.failed_claim(3, "active", &rejected).is_none());
         *logins.current.lock().unwrap() = None;
-        assert!(logins.failed_claim("active", &timeout).is_none());
+        assert!(logins.failed_claim(3, "active", &timeout).is_none());
     }
 
     #[test]

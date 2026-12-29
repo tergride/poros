@@ -40,5 +40,5 @@ export function createCoreEvents() {
     handlers.get(event)?.forEach((handler) => handler(params as never))
   }
 
-  return { subscriptions, observe, emit }
+  return { subscriptions, observe, emit, get status() { return latest } }
 }

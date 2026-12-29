@@ -100,22 +100,31 @@ impl Drop for PendingCall {
 
 #[derive(Clone)]
 pub(crate) struct Link {
+    generation: u64,
     tx: Outgoing,
     pending: Pending,
 }
 
 impl Link {
-    fn new() -> (Self, mpsc::UnboundedReceiver<(u64, String)>) {
+    fn new(generation: u64) -> (Self, mpsc::UnboundedReceiver<(u64, String)>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let pending = Pending::default();
-        (Self { tx, pending }, rx)
+        (
+            Self {
+                generation,
+                tx,
+                pending,
+            },
+            rx,
+        )
     }
 
     pub(crate) fn open(
+        generation: u64,
         stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
         event: impl Fn(&str, Value) + Send + 'static,
     ) -> (Self, JoinHandle<()>, JoinHandle<()>) {
-        let (link, rx) = Self::new();
+        let (link, rx) = Self::new(generation);
         let (reader, writer) = tokio::io::split(stream);
         let write = tauri::async_runtime::spawn(write_lines(writer, rx, link.pending.clone()));
         let read = tauri::async_runtime::spawn(read_lines(reader, link.pending.clone(), event));
@@ -173,12 +182,18 @@ impl Rpc {
         }
     }
 
-    pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value, CoreError> {
+    pub(crate) async fn call(
+        &self,
+        generation: u64,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, CoreError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, call) = {
             let link = self.link.lock().unwrap();
             let link = link
                 .as_ref()
+                .filter(|link| link.generation == generation)
                 .ok_or_else(|| CoreError::local(CODE_NOT_RUNNING, "the core is not running"))?;
             // Register before shutdown can detach the link and drain its waiters.
             (link.tx.clone(), PendingCall::new(&link.pending, id))
@@ -261,13 +276,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stale_commands_never_enter_a_replacement_queue() {
+        let rpc = Rpc::new();
+        let (old, _receiver) = Link::new(1);
+        let (current, mut rx) = Link::new(2);
+        rpc.publish(&old);
+        rpc.disconnect(&old);
+        rpc.publish(&current);
+        for method in ["settings.set", "vpn.browserResult", "updates.cancelInstall"] {
+            let error =
+                tokio::time::timeout(Duration::from_secs(1), rpc.call(1, method, Value::Null))
+                    .await
+                    .expect("a stale command was sent")
+                    .unwrap_err();
+            assert_eq!(error.code, CODE_NOT_RUNNING);
+        }
+        assert!(current.pending.lock().unwrap().is_empty());
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
     async fn a_cancelled_call_leaves_no_waiter_or_queued_write() {
         let rpc = Rpc::new();
-        let (link, rx) = Link::new();
+        let (link, rx) = Link::new(0);
         rpc.publish(&link);
         tokio::select! {
             biased;
-            _ = rpc.call("settings.set", Value::Null) => panic!("unexpected reply"),
+            _ = rpc.call(0, "settings.set", Value::Null) => panic!("unexpected reply"),
             () = std::future::ready(()) => {}
         }
         let pending = link.pending.clone();
@@ -288,7 +326,7 @@ mod tests {
     #[tokio::test]
     async fn disconnect_fails_all_waiters() {
         let rpc = Rpc::new();
-        let (link, mut rx) = Link::new();
+        let (link, mut rx) = Link::new(5);
         rpc.publish(&link);
         let disconnect = async {
             rx.recv().await.unwrap();
@@ -297,8 +335,8 @@ mod tests {
         };
         let (one, two, ()) = tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(
-                rpc.call("app.info", Value::Null),
-                rpc.call("settings.get", Value::Null),
+                rpc.call(5, "app.info", Value::Null),
+                rpc.call(5, "settings.get", Value::Null),
                 disconnect
             )
         })
@@ -312,7 +350,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_late_reply_after_timeout_cannot_answer_the_next_call() {
-        let (link, _rx) = Link::new();
+        let (link, _rx) = Link::new(0);
         let first = PendingCall::new(&link.pending, 1);
         first.send(&link.tx, "app.info", Value::Null).unwrap();
         let error = first.wait("app.info", Duration::ZERO).await.unwrap_err();

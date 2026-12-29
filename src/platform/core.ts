@@ -404,16 +404,24 @@ export async function createTauriCore(): Promise<CoreClient> {
     events.observe(payload, true)
   })
 
+  function observed(requireReady = false): ShellStatus {
+    const current = events.status
+    if (!current || (requireReady && current.state !== 'ready')) {
+      throw Object.assign(new Error('the core is not running'), { code: CodeNotRunning })
+    }
+    return current
+  }
+
   return {
     ...events.subscriptions,
-    call: (method, ...params) => invoke('core_call', { method, params: params[0] ?? null }),
+    call: async (method, ...params) => invoke('core_call', { generation: observed(true).generation, method, params: params[0] ?? null }),
     async status() {
-      return events.observe(await invoke<ShellStatus>('core_status'), false)
+      return { ...events.observe(await invoke<ShellStatus>('core_status'), false) }
     },
-    elevate: () => invoke('core_elevate'),
-    restart: () => invoke('core_restart'),
-    resetData: () => invoke('core_reset_data'),
-    profileAccess: (request) => invoke('core_profile_access', { request }),
-    browserLogin: (id, allow) => invoke('app_browser_login', { id, allow }),
+    elevate: async () => invoke('core_elevate', { revision: observed().revision }),
+    restart: async () => invoke('core_restart', { revision: observed().revision }),
+    resetData: async () => invoke('core_reset_data', { revision: observed().revision }),
+    profileAccess: async (request) => invoke('core_profile_access', { revision: observed().revision, request }),
+    browserLogin: async (id, allow) => invoke('app_browser_login', { generation: observed(true).generation, id, allow }),
   }
 }

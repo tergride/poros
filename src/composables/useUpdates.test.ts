@@ -39,7 +39,7 @@ it('waits for manual release of a held, pending or unconfirmed block even when t
   core.connection.proxyReleaseFailed = false
   expect(install).not.toHaveBeenCalled()
   await updates.install()
-  expect(install).toHaveBeenCalledOnce()
+  expect(install.mock.calls).toEqual([[core.status.generation]])
 })
 
 it('requires a ready release and a complete snapshot of the current core', async () => {

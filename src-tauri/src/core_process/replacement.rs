@@ -22,6 +22,7 @@ enum Action {
 pub(super) struct Request {
     // The supervisor owns this claim even if the caller goes away during a launch.
     reservation: super::changes::Reservation,
+    generation: u64,
     revision: u64,
     action: Action,
     reply: oneshot::Sender<Result<(), CoreError>>,
@@ -32,27 +33,34 @@ fn stopped() -> CoreError {
 }
 
 impl Core {
-    pub async fn elevate(&self) -> Result<(), CoreError> {
-        self.replace(Action::Elevate).await
+    pub async fn elevate(&self, revision: u64) -> Result<(), CoreError> {
+        self.replace(revision, Action::Elevate).await
     }
 
-    pub async fn restart(&self) -> Result<(), CoreError> {
-        self.replace(Action::Restart).await
+    pub async fn restart(&self, revision: u64) -> Result<(), CoreError> {
+        self.replace(revision, Action::Restart).await
     }
 
-    pub async fn reset_data(&self) -> Result<(), CoreError> {
-        self.replace(Action::ResetData).await
+    pub async fn reset_data(&self, revision: u64) -> Result<(), CoreError> {
+        self.replace(revision, Action::ResetData).await
     }
 
-    pub async fn open_profile(&self, request: ProfileRequest) -> Result<(), CoreError> {
-        self.replace(Action::Profile(request)).await
+    pub async fn open_profile(
+        &self,
+        revision: u64,
+        request: ProfileRequest,
+    ) -> Result<(), CoreError> {
+        self.replace(revision, Action::Profile(request)).await
     }
 
-    async fn replace(&self, action: Action) -> Result<(), CoreError> {
+    async fn replace(&self, revision: u64, action: Action) -> Result<(), CoreError> {
         if *self.shared.stop.borrow() {
             return Err(stopped());
         }
         let status = self.status();
+        if status.revision != revision || status.state == CoreState::Starting {
+            return Err(changed());
+        }
         let ready = status.state == CoreState::Ready;
         match &action {
             Action::ResetData if status.reason != Some(REASON_DATA_DAMAGED) => {
@@ -75,7 +83,8 @@ impl Core {
         let (reply, answer) = oneshot::channel();
         let request = Request {
             reservation: self.changes.replace()?,
-            revision: status.revision,
+            generation: status.generation,
+            revision,
             action,
             reply,
         };
@@ -85,6 +94,13 @@ impl Core {
             .map_err(|_| stopped())?;
         answer.await.unwrap_or_else(|_| Err(stopped()))
     }
+}
+
+fn changed() -> CoreError {
+    CoreError::local(
+        CODE_NOT_RUNNING,
+        "the core changed before the request was handled",
+    )
 }
 
 impl Request {
@@ -108,10 +124,7 @@ impl Request {
             if request.revision == shared.status.lock().unwrap().revision {
                 return Some(request);
             }
-            request.reject(CoreError::local(
-                CODE_NOT_RUNNING,
-                "the core changed before the request was handled",
-            ));
+            request.reject(changed());
         }
         None
     }
@@ -128,9 +141,13 @@ impl Request {
         };
         if let Some(stop) = change {
             let reserve = json!({"protection":"prepare", "stop":stop});
-            if let Err(error) = shared.rpc.call("app.handOver", reserve).await {
+            if let Err(error) = shared
+                .rpc
+                .call(self.generation, "app.handOver", reserve)
+                .await
+            {
                 if error.code == CODE_TIMEOUT {
-                    cancel_change(shared).await;
+                    cancel_change(shared, self.generation).await;
                 }
                 self.reject(error);
                 return None;
@@ -143,7 +160,7 @@ impl Request {
             Ok(next) => next,
             Err(error) => {
                 if change.is_some() {
-                    cancel_change(shared).await;
+                    cancel_change(shared, self.generation).await;
                 }
                 self.reject(error);
                 return None;
@@ -152,7 +169,7 @@ impl Request {
         if self.reply.is_closed() || *shared.stop.borrow() {
             next.process.kill().await;
             if change.is_some() {
-                cancel_change(shared).await;
+                cancel_change(shared, self.generation).await;
             }
             self.reject(stopped());
             return None;
@@ -184,10 +201,10 @@ impl Request {
     }
 }
 
-async fn cancel_change(shared: &Shared) {
+async fn cancel_change(shared: &Shared, generation: u64) {
     let _ = shared
         .rpc
-        .call("app.handOver", json!({"protection":"cancel"}))
+        .call(generation, "app.handOver", json!({"protection":"cancel"}))
         .await;
 }
 
