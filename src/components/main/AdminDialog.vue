@@ -18,7 +18,7 @@ const { t } = useI18n()
     <p class="text-t2">{{ t('admin.text') }}</p>
     <p class="mt-2.5 text-xs text-t3">
       {{ t('admin.fallback') }}
-      <button type="button" class="cursor-pointer text-blue hover:underline" @click="attempt(() => connect.useSystemInstead())">
+      <button type="button" class="cursor-pointer text-blue hover:underline" @click="attempt(() => connect.useSystemInstead('dialog'))">
         {{ t('admin.useSystem') }}
       </button>
     </p>

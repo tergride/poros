@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { KillSwitchOff, MethodConnectionStart, MethodConnectionStop, MethodNetworkHelper, MethodSettingsSet } from '@/platform/core-types'
+import { KillSwitchConnected, KillSwitchOff, MethodConnectionStart, MethodConnectionStop, MethodNetworkHelper, MethodSettingsSet } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 import { useConnect } from './useConnect'
@@ -85,6 +85,85 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     expect(core.settings).toMatchObject({ tun: true, systemProxy: false })
     expect(connect.adminOpen).toBe(true)
     expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+  })
+
+  it.each(['tryWithoutRights', 'elevateFromDialog', 'useSystemInstead'] as const)('drops a late %s after the preset changed', async (reply) => {
+    const { core, connect } = await modes(true)
+    await connect.start()
+    expect(connect.adminOpen).toBe(true)
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValue(core.connection)
+    const elevate = vi.spyOn(core, 'restartCore').mockResolvedValue()
+    core.settings = { ...core.settings!, preset: 'after-dialog' }
+    if (reply === 'useSystemInstead') await connect.useSystemInstead('dialog')
+    else await connect[reply]()
+    expect(elevate).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalled()
+    expect(connect.adminOpen).toBe(false)
+  })
+
+  it('keeps the System fallback available for the current TUN prompt', async () => {
+    const { core, connect } = await modes(true)
+    await connect.start()
+    expect(connect.adminOpen).toBe(true)
+    const call = vi.spyOn(core.core(), 'call')
+      .mockResolvedValueOnce({ ...core.settings!, tun: false, systemProxy: true })
+      .mockResolvedValueOnce(core.connection)
+    await connect.useSystemInstead('dialog')
+    expect(call.mock.calls).toEqual([
+      [MethodSettingsSet, { tun: false, systemProxy: true }],
+      [MethodConnectionStart],
+    ])
+  })
+
+  it('does not grant a helper request after selection changed and changed back', async () => {
+    const { core, connect } = await modes()
+    core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
+    await connect.chooseModes(true, false)
+    expect(connect.pendingTun).not.toBeNull()
+    const original = core.settings!
+    core.settings = { ...original, server: 'transient' }
+    core.settings = original
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValue({ ...core.info, networkHelper: 'ready' })
+    await connect.confirmTun()
+    expect(connect.pendingTun).toBeNull()
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('does not transfer a pending request to a new protection choice during a helper check', async () => {
+    const { core, connect } = await modes()
+    core.info = { ...core.info!, networkHelper: 'missing', helperGuard: false }
+    await connect.setTun(true)
+    const ready = { ...core.info, networkHelper: 'ready' }
+    let installed!: () => void
+    const installing = new Promise<typeof ready>((resolve) => (installed = () => resolve(ready)))
+    const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(installing)
+    const choice = connect.confirmTun()
+    core.settings = { ...core.settings!, killSwitch: KillSwitchConnected }
+    installed()
+    await choice
+    expect(call.mock.calls.map(([method]) => method)).toEqual([MethodNetworkHelper])
+    expect(core.settings).toMatchObject({ tun: false, killSwitch: KillSwitchConnected })
+    expect(connect.pendingTun).toBeNull()
+  })
+
+  it('does not turn protection off after waiting for an earlier System write', async () => {
+    const { core, connect } = await modes()
+    core.info = { ...core.info!, networkHelper: 'missing', helperGuard: false }
+    await connect.setTun(true)
+    const { release } = delayFirstWrite(core)
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
+    const approval = connect.confirmTun()
+    const system = connect.setSystemProxy(false)
+    try {
+      await vi.waitFor(() => expect(connect.helperBusy).toBe(false))
+      await core.updateSettings({ killSwitch: KillSwitchConnected })
+    } finally {
+      release()
+      await Promise.all([approval, system])
+    }
+    expect(call.mock.calls.filter(([method]) => method === MethodSettingsSet).map(([, patch]) => patch))
+      .toEqual([{ killSwitch: KillSwitchConnected }, { systemProxy: false }])
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: false, killSwitch: KillSwitchConnected })
   })
 
   it('does not reapply a dialog System choice changed during helper approval', async () => {

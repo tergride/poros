@@ -364,6 +364,24 @@ describe('changing an active connection', () => {
     return proxy
   }
 
+  it('does not reconnect a different selection after a reset', async () => {
+    const { core, connect } = await runningProxy()
+    const restart = core.restartCore
+    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async (elevated) => {
+      await restart(elevated)
+      await core.updateSettings({ server: core.servers[1]!.id })
+    })
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      await connect.resetConnection()
+      expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+      expect(connect.resetting).toBe(false)
+    } finally {
+      replacing.mockRestore()
+      call.mockRestore()
+    }
+  })
+
   it('offers rights over the running proxy and passes other TUN failures to the caller', async () => {
     const { core, connect, target } = await selectTunOverProxy()
     const proxy = core.connection
@@ -751,6 +769,25 @@ describe('restoring the last session', () => {
 
 describe('rights at launch', () => {
   beforeEach(() => setActivePinia(createPinia()))
+
+  it('does not restore a new server after an automatic request for rights', async () => {
+    const core = await prepare({ runAsAdmin: true })
+    core.info!.resumeServer = core.settings!.server
+    const restart = core.restartCore
+    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async (elevated) => {
+      await restart(elevated)
+      await core.updateSettings({ server: core.servers[1]!.id })
+    })
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      await useConnect().autoStart()
+      expect(core.status.elevated).toBe(true)
+      expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+    } finally {
+      replacing.mockRestore()
+      call.mockRestore()
+    }
+  })
 
   it('runs with rights from the launch and connects in the new core', async () => {
     const core = await prepare({ runAsAdmin: true })

@@ -1,4 +1,4 @@
-import { watch } from 'vue'
+import { ref, watch } from 'vue'
 
 import type { SettingsPatch } from '@/platform/core'
 import type { ConnectionTarget, SettingsView } from '@/platform/core-types'
@@ -14,14 +14,27 @@ export function useConnectionSettings() {
   let pending: Promise<SettingsView | undefined> | undefined
   let systemRevision = 0
 
+  // A System toggle is independent. A new route or protection choice invalidates old consent,
+  // even when a later edit restores the original values before the dialog returns.
+  const selectionRevision = ref(0)
+  watch([
+    () => core.settings?.server, () => core.settings?.preset,
+    () => core.settings?.tun, () => core.settings?.killSwitch,
+  ], () => { selectionRevision.value++ }, { flush: 'sync' })
   watch(() => core.generation, () => { pending = undefined }, { flush: 'sync' })
 
-  async function save(change: Change, selected = () => true): Promise<SettingsView | undefined> {
+  function selectionGuard() {
+    const revision = selectionRevision.value
+    return () => revision === selectionRevision.value
+  }
+
+  async function save(change: Change, selected = () => true, approved?: () => boolean): Promise<SettingsView | undefined> {
     const current = core.requestGuard()
     const previous = pending
     async function apply() {
       if (previous) await previous.catch(() => undefined)
-      if (!current() || !selected() || !core.settings) return
+      // Applying the patch can itself advance the selection revision.
+      if (!current() || !selected() || !core.settings || (approved && !approved())) return
       const patch = typeof change === 'function' ? change(core.settings) : change
       return patch ? core.updateSettings(patch) : core.settings
     }
@@ -38,13 +51,13 @@ export function useConnectionSettings() {
     }
   }
 
-  function select(choice: ConnectionChoice, selected: () => boolean) {
+  function select(choice: ConnectionChoice, selected: () => boolean, approved?: () => boolean) {
     // Compare with the last completed write even if the UI still shows this choice.
     return save((settings) => {
       const changed = 'server' in choice ? settings.server !== choice.server
         : 'preset' in choice ? settings.preset !== choice.preset : settings.tun !== choice.tun
       return changed ? choice : undefined
-    }, selected)
+    }, selected, approved)
   }
 
   function setSystemProxy(on: boolean) {
@@ -79,6 +92,7 @@ export function useConnectionSettings() {
 
   return {
     save, select, setSystemProxy, modes, systemPatch, switchTarget, sameRoute, canContinue,
+    selectionRevision, selectionGuard,
     get pending() { return pending },
   }
 }

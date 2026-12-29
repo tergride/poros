@@ -91,6 +91,11 @@ export const useConnect = defineStore('connect', () => {
   }
 
   watch(() => core.generation, clearPending, { flush: 'sync' })
+  watch(writes.selectionRevision, () => {
+    adminOpen.value = false
+    adminTarget = undefined
+    pendingTun.value = null
+  }, { flush: 'sync' })
 
   watch(() => core.profileGeneration, () => {
     // An initial unlock must still allow auto-start when there has been no command.
@@ -132,12 +137,13 @@ export const useConnect = defineStore('connect', () => {
     const request = pendingTun.value
     if (!request || helperBusy.value) return
     const { current, selected } = nextCommand()
-    if (!(await checkTun(request, current, { confirmed: true }))) return
+    const approved = await checkTun(request, current, { confirmed: true })
+    if (!approved) return
     const saved = await writes.save({
       tun: true,
       ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
       ...writes.systemPatch(request),
-    }, () => selected() && canContinue(request.target))
+    }, selected, approved)
     if (!saved || !current()) return
     if (request.systemProxy !== undefined) modesChosen.value = true
     if (request.start) await launch('switch', request.target)
@@ -220,11 +226,12 @@ export const useConnect = defineStore('connect', () => {
     if (resetting.value) return
     const { owns } = nextCommand()
     const profile = core.profileGeneration
+    const unchanged = writes.selectionGuard()
     const wasRunning = core.running
     resetting.value = true
     try {
       await core.restartCore(core.status.elevated)
-      if (owns() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch')
+      if (owns() && unchanged() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch')
     } catch (error) {
       if (profile === core.profileGeneration) throw error
     } finally {
@@ -236,8 +243,12 @@ export const useConnect = defineStore('connect', () => {
     if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
     const { current, selected } = nextCommand()
     const request = { start: true, ...writes.modes(systemProxy) }
-    if (tun && core.info?.networkHelper && !(await checkTun(request, current))) return
-    const saved = await writes.save({ tun, ...writes.systemPatch(request) }, selected)
+    let approved: (() => boolean) | undefined
+    if (tun && core.info?.networkHelper) {
+      approved = await checkTun(request, current)
+      if (!approved) return
+    }
+    const saved = await writes.save({ tun, ...writes.systemPatch(request) }, selected, approved)
     if (!saved || !current()) return
     modesChosen.value = true
     await launch('manual')
@@ -274,15 +285,16 @@ export const useConnect = defineStore('connect', () => {
   async function elevate(thenConnect: boolean, reason: RightsFor | null, target?: ConnectionTarget): Promise<void> {
     const { owns } = nextCommand()
     if (!canContinue(target)) return
+    const unchanged = writes.selectionGuard()
     let gained: boolean
     try {
       gained = await gainRights()
     } catch (error) {
-      if (!owns()) return
+      if (!owns() || !unchanged()) return
       failedWithout(reason)
       throw error
     }
-    if (!owns()) return
+    if (!owns() || !unchanged()) return
     if (!gained) {
       failedWithout(reason)
       if (reason) return
@@ -318,10 +330,11 @@ export const useConnect = defineStore('connect', () => {
   }
 
   /** System works without rights: TUN goes off and the connection starts again with System. */
-  async function useSystemInstead(): Promise<void> {
+  async function useSystemInstead(source: 'dialog' | 'banner' = 'banner'): Promise<void> {
+    if (source === 'dialog' && !adminOpen.value) return
     const { current, selected } = nextCommand()
     tunFailed.value = false
-    const saved = await writes.save({ tun: false, systemProxy: true }, selected)
+    const saved = await writes.save({ tun: false, systemProxy: true }, selected, writes.selectionGuard())
     if (saved && current()) await launch('resume')
   }
 
@@ -334,12 +347,14 @@ export const useConnect = defineStore('connect', () => {
     if ('server' in choice) picking.value = choice.server
     try {
       if (!core.settings) return
+      let approved: (() => boolean) | undefined
       if ('tun' in choice && choice.tun && core.info?.networkHelper) {
         const request = { start: startIfIdle || requestId !== undefined }
-        if (!(await checkTun(request, current, { requestId }))) return
+        approved = await checkTun(request, current, { requestId })
+        if (!approved) return
         startIfIdle = request.start
       }
-      const settings = await writes.select(choice, selected)
+      const settings = await writes.select(choice, selected, approved)
       if (!settings || !current()) return
       if ('tun' in choice && !choice.tun) tunFailed.value = false
       if (requestId === undefined) {

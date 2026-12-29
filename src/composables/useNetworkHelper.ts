@@ -68,25 +68,28 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
 
   async function checkTun(
     request: PendingTun, current: () => boolean, options: { confirmed?: boolean; requestId?: number } = {},
-  ): Promise<boolean> {
+  ): Promise<(() => boolean) | undefined> {
     checkingTun = request
-    const valid = () => current() && writes.canContinue(request.target)
+    let approved = () => true
+    const valid = () => current() && approved()
     try {
       if (!options.confirmed) {
         if (writes.pending) await writes.pending.catch(() => undefined)
-        if (!current() || !core.settings) return false
+        if (!current() || !core.settings) return
         const target = writes.switchTarget(options.requestId, core.settings)
         if (target) request.target = { ...target, tun: true }
       }
-      if (!valid() || (!options.confirmed && needsConsent(request))) return false
+      const unchanged = writes.selectionGuard()
+      approved = () => unchanged() && writes.canContinue(request.target)
+      if (!valid() || (!options.confirmed && needsConsent(request))) return
       const acceptedWithoutGuard = options.confirmed && !core.info?.helperGuard && core.settings?.killSwitch !== KillSwitchOff
       const install = options.confirmed && core.info?.networkHelper !== 'ready'
-      if (!(await manageHelper(install ? 'install' : 'check')) || !valid()) return false
+      if (!(await manageHelper(install ? 'install' : 'check')) || !valid()) return
       // An installation can reveal a different protection capability.
-      return !!acceptedWithoutGuard || !needsConsent(request)
+      return acceptedWithoutGuard || !needsConsent(request) ? approved : undefined
     } catch (error) {
       if (valid()) throw error
-      return false
+      return
     } finally {
       if (checkingTun === request) checkingTun = undefined
     }
