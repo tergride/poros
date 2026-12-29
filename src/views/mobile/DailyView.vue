@@ -11,10 +11,9 @@ import mark from '@/assets/img/mark.png'
 import portal from '@/assets/img/portal.jpg'
 import wordmark from '@/assets/img/wordmark.png'
 import { isCoreError } from '@/platform/core'
-import type { AppInfo } from '@/platform/core-types'
 
-import { elapsed, favorites, filterGroups, mobile, native, startVpn } from './client'
-import type { Library, MobileGroup, MobileServer, PresetResult, PresetView, PreviewRequest, RouteAction, Selection } from './client'
+import { elapsed, favorites, filterGroups, mobile, native, readEngineVersions, startVpn } from './client'
+import type { EngineVersions, Library, MobileGroup, MobileServer, PresetResult, PresetView, PreviewRequest, RouteAction, Selection } from './client'
 import { useMobileApps } from './useMobileApps'
 import { useMobileImport } from './useMobileImport'
 import { type Panel, useMobilePanel } from './useMobilePanel'
@@ -32,7 +31,7 @@ const busy = ref(false)
 const sheets = useMobilePanel(busy)
 const { panel } = sheets
 const library = ref<Library>()
-const core = ref<AppInfo>()
+const versions = ref<EngineVersions>()
 const advanced = ref(false)
 const problem = ref('')
 const connection = useMobileVpn(sheets, () => { problem.value = t('android.stateError') })
@@ -93,7 +92,7 @@ function initialize() {
   try { advanced.value = localStorage.getItem('poros-advanced') === 'true' }
   catch { /* Keep the default when WebView storage is unavailable. */ }
   return run(async () => {
-    core.value = await native<AppInfo>('app.info')
+    versions.value = await readEngineVersions()
     await refresh()
     await sync()
   })
@@ -439,7 +438,7 @@ onUnmounted(() => { stopped = true })
           <button class="row" @click="begin('restore')"><DatabaseBackup />{{ t('daily.restore') }}<ChevronRight class="end" /></button>
           <button class="row" @click="begin('backup')"><HardDriveDownload />{{ t('daily.backup') }}<ChevronRight class="end" /></button>
         </div>
-        <div class="card"><div class="row">sing-box <small class="end">{{ core?.singBox }}</small></div><div class="row">Xray <small class="end">{{ core?.xray }}</small></div></div>
+        <div v-if="versions" class="card"><div class="row">sing-box <small class="end">{{ versions.singBox }}</small></div><div class="row">Xray <small class="end">{{ versions.xray }}</small></div></div>
       </section>
     </main>
     <aside v-if="!panel && (problem || notice || busy)" role="status" :class="{ warn: problem }">

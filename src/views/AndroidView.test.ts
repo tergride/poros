@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest'
 
 import { createAppI18n } from '@/i18n'
 import ru from '@/i18n/ru.json'
+import { pending } from '@/test/pending'
 
 import AndroidView from './AndroidView.vue'
 
@@ -29,10 +30,58 @@ it.each([
   const result = view.get('[role="status"]')
   expect(result.text()).toContain(ru.android.ready)
   expect(result.findAll('dd').map(row => row.text())).toEqual(['1.2.3', '4.5.6'])
-  expect(result.attributes('aria-busy')).toBe('false')
+  expect(result.attributes('aria-atomic')).toBe('true')
   expect(view.text()).toContain(ru.android.note)
   expect(view.text()).not.toContain(ru.android.connect)
   view.unmount()
+})
+
+it.each([
+  { singBox: { detail: 'private' }, xray: '2.0' },
+  { singBox: '1.0', xray: true },
+  { singBox: '1.0', xray: '  ' },
+])('rejects invalid engine version values and reports the next complete pair', async invalid => {
+  const request = vi.mocked(invoke)
+  request.mockResolvedValueOnce(invalid)
+    .mockResolvedValueOnce({ singBox: ' 1.2.3 ', xray: '4.5.6' })
+    .mockResolvedValueOnce({ phase: 'OFF', available: false, remote: false, seconds: 0 })
+  const view = mount(AndroidView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    const status = view.get('[role="status"]')
+    expect(status.text()).toBe(ru.android.failed)
+    expect(status.find('dl').exists()).toBe(false)
+    await view.get('button').trigger('click')
+    await flushPromises()
+    expect(status.findAll('dd').map(row => row.text())).toEqual(['1.2.3', '4.5.6'])
+  } finally {
+    view.unmount()
+    request.mockReset()
+  }
+})
+
+it('reports loading and replaces the whole result when both versions arrive', async () => {
+  const request = vi.mocked(invoke)
+  const reply = pending<{ singBox: string; xray: string }>()
+  request.mockResolvedValueOnce({ singBox: '1.0', xray: '2.0' })
+    .mockResolvedValueOnce({ phase: 'OFF', available: false, remote: false, seconds: 0 })
+    .mockReturnValueOnce(reply.promise)
+    .mockResolvedValueOnce({ phase: 'OFF', available: false, remote: false, seconds: 0 })
+  const view = mount(AndroidView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    const status = view.get('[role="status"]')
+    await view.get('button').trigger('click')
+    expect(status.text()).toBe(ru.android.loading)
+    expect(status.attributes('aria-busy')).not.toBe('true')
+    expect(view.get('button').attributes('disabled')).toBeDefined()
+    reply.resolve({ singBox: '3.0', xray: '4.0' })
+    await flushPromises()
+    expect(status.findAll('dd').map(row => row.text())).toEqual(['3.0', '4.0'])
+  } finally {
+    view.unmount()
+    request.mockReset()
+  }
 })
 
 it.each(['app.info', 'vpn.start'])('does not resume polling after %s completes on a closed screen', async method => {

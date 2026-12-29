@@ -25,6 +25,19 @@ const library: Library = {
   server: 'Amber', preset: 'all', presets: [],
 }
 
+it('opens the library without displaying malformed engine metadata', async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({ singBox: { internal: 'private' }, xray: '4.5.6' })
+    .mockResolvedValueOnce(library).mockResolvedValueOnce(off)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    expect(view.text()).toContain('Amber')
+    await view.get('nav button:last-child').trigger('click')
+    expect(view.text()).not.toContain('private')
+    expect(view.text()).not.toContain('4.5.6')
+  } finally { view.unmount() }
+})
+
 it.each(['ready', 'expired', 'online', 'share'] as const)('handles a tile press only in the foreground (%s)', async mode => {
   const state = {
     ...off,

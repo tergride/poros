@@ -26,7 +26,7 @@ for (const language of ['ru', 'en']) {
       await expect(result).toHaveAttribute('aria-atomic', 'true')
       await page.getByRole('button', { name: t.check }).click()
       await expect(result.getByRole('definition')).toHaveText(['1.2.4', '4.5.6'])
-      await expect(result).toHaveAttribute('aria-busy', 'false')
+      await expect(result).toContainText(t.ready)
     })
 
     test('Android keeps the VPN off when the selected server has changed', async ({ page }) => {

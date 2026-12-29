@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 
-import type { BackupInfo, Preset } from '@/platform/core-types'
+import type { AppInfo, BackupInfo, Preset } from '@/platform/core-types'
 
 export interface MobileGroup {
   id: string
@@ -118,6 +118,16 @@ export function startVpn(approvedServer?: string) {
 
 export function native<T = void>(method: 'vpn.stop' | 'vpn.state' | 'app.info' | 'vpn.diagnose') {
   return invoke<T>('core_call', { method, params: null })
+}
+
+export type EngineVersions = Pick<AppInfo, 'singBox' | 'xray'>
+
+export async function readEngineVersions(): Promise<EngineVersions | undefined> {
+  const info = await native<Partial<EngineVersions> | null>('app.info')
+  if (typeof info?.singBox !== 'string' || typeof info.xray !== 'string') return
+  const singBox = info.singBox.trim()
+  const xray = info.xray.trim()
+  return singBox && xray ? { singBox, xray } : undefined
 }
 
 export async function readVpnState() {

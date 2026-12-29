@@ -7,15 +7,17 @@ import mark from '@/assets/img/mark.png'
 import portal from '@/assets/img/portal.jpg'
 import wordmark from '@/assets/img/wordmark.png'
 import { isCoreError } from '@/platform/core'
-import type { AppInfo } from '@/platform/core-types'
 
-import { elapsed, native, startVpn } from './mobile/client'
+import { elapsed, type EngineVersions, native, readEngineVersions, startVpn } from './mobile/client'
 import { useVpnStatus } from './mobile/useVpnStatus'
 
 const { t } = useI18n()
-const info = ref<AppInfo>()
-const loading = ref(false)
-const message = ref('android.loading')
+type CheckResult =
+  | { message: 'android.ready'; versions: EngineVersions }
+  | { message: 'android.loading' | 'android.key' | 'android.library' | 'android.data' | 'android.failed'; versions?: never }
+const result = ref<CheckResult>()
+const info = computed(() => result.value?.versions)
+const loading = computed(() => result.value?.message === 'android.loading')
 const { vpn, phase, active, waiting, unavailable, sync, reset } = useVpnStatus()
 const sending = ref(false)
 const starting = ref(false)
@@ -43,23 +45,19 @@ async function toggleVpn() {
 
 async function check() {
   if (loading.value) return
-  loading.value = true
   reset()
-  info.value = undefined
-  message.value = 'android.loading'
+  result.value = { message: 'android.loading' }
   try {
-    const result = await native<AppInfo>('app.info')
-    if (!result.singBox || !result.xray) throw new Error('Missing core versions')
-    info.value = result
-    message.value = 'android.ready'
+    const versions = await readEngineVersions()
+    if (!versions) throw new Error('Missing core versions')
+    result.value = { message: 'android.ready', versions }
     void sync()
   } catch (error) {
     const reason = isCoreError(error) ? error.message : ''
-    message.value = reason === 'key_unavailable' ? 'android.key'
+    const message = reason === 'key_unavailable' ? 'android.key'
       : reason === 'library_missing' ? 'android.library'
         : reason === 'data_damaged' ? 'android.data' : 'android.failed'
-  } finally {
-    loading.value = false
+    result.value = { message }
   }
 }
 
@@ -77,12 +75,12 @@ onUnmounted(() => window.clearTimeout(tapTimer))
       </header>
       <section>
         <h1>{{ t('android.title') }}</h1>
-        <div class="versions" role="status" aria-atomic="true" :aria-busy="loading">
+        <div class="versions" role="status" aria-atomic="true">
           <div class="result" :class="loading ? 'pending' : info ? 'ok' : 'warn'">
             <LoaderCircle v-if="loading" class="loading" :size="20" />
             <CircleCheck v-else-if="info" :size="20" />
             <CircleAlert v-else :size="20" />
-            {{ t(message) }}
+            {{ t(result?.message ?? 'android.loading') }}
           </div>
           <dl v-if="info">
             <dt>sing-box</dt><dd>{{ info.singBox }}</dd>
