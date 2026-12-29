@@ -72,7 +72,9 @@ export VITE_POROS_UNIX_PLATFORM="$platform"
             sudo -n /usr/bin/env POROS_TEST_SCOPED_UTUN=1 "$out/network.test" -test.v -test.run '^TestScopedUtun$' -test.timeout=90s | tee "$out/network.log"
             grep -q '^--- PASS: TestScopedUtun ' "$out/network.log"
         fi
-        grep -q '^--- PASS: TestExternalTunHandoff ' "$out/handoff.log"
+        for case_name in '' /datagram /dual-stack /dual-stack/{udp6,tcp4,tcp6,dns-udp4,dns-udp6,dns-tcp4,dns-tcp6}; do
+            grep -q "^[[:space:]]*--- PASS: TestExternalTunHandoff$case_name (" "$out/handoff.log"
+        done
     fi
     go build -mod=readonly -trimpath -tags "$tags" -ldflags "$flags" -o "$out/PorosCore-$target" .
 )

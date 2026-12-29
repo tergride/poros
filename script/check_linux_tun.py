@@ -3,6 +3,7 @@
 import array
 import fcntl
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -29,6 +30,7 @@ def send_tun(channel):
         for args in (
             ["link", "set", "lo", "up"],
             ["addr", "add", "192.0.2.1/29", "dev", name],
+            ["-6", "addr", "add", "2001:db8:1::1/64", "dev", name, "nodad"],
             ["link", "set", name, "mtu", "1500", "up"],
         ):
             subprocess.run(["/usr/sbin/ip", *args], check=True, timeout=4)
@@ -36,6 +38,18 @@ def send_tun(channel):
         channel.sendmsg([bytes([1])], rights)
     finally:
         os.close(dev)
+
+
+def verify_handoff(code, output):
+    root = "TestExternalTunHandoff"
+    dual = root + "/dual-stack"
+    required = {root, root + "/datagram", dual, dual + "/udp6"}
+    required.update(f"{dual}/{test}{family}" for family in ("4", "6") for test in ("tcp", "dns-udp", "dns-tcp"))
+    passed = {match[1] for line in output.splitlines()
+              if (match := re.fullmatch(r"--- PASS: (\S+) \([0-9]+(?:\.[0-9]+)?s\)", line.strip()))}
+    missing = required - passed
+    if code != 0 or missing:
+        raise RuntimeError(f"TUN handoff did not complete (exit {code}, missing {sorted(missing)})")
 
 
 def main(binary):
@@ -57,12 +71,7 @@ def main(binary):
             try:
                 output, _ = test.communicate(timeout=29)
                 print(output, end="")
-                passed = [line.strip() for line in output.splitlines() if line.strip().startswith("--- PASS: ")]
-                if test.returncode != 0 or not all(
-                    any(line.startswith(f"--- PASS: {name} (") for line in passed)
-                    for name in ("TestExternalTunHandoff", "TestExternalTunHandoff/datagram")
-                ):
-                    raise RuntimeError("TUN handoff did not complete the datagram check")
+                verify_handoff(test.returncode, output)
             finally:
                 if test.poll() is None:
                     test.kill()
