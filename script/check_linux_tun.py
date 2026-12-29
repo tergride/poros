@@ -49,11 +49,20 @@ def main(binary):
     env = {"PATH": "/usr/bin:/bin", "POROS_TEST_TUN_HANDOFF": "1", "HOME": "/nonexistent"}
     command = [binary, "-test.v", "-test.run", "^TestExternalTunHandoff$", "-test.timeout=22s"]
     with client:
-        with subprocess.Popen(command, user=uid, group=gid, extra_groups=[], cwd="/", stdin=client, env=env) as test:
+        with subprocess.Popen(
+            command, user=uid, group=gid, extra_groups=[], cwd="/", stdin=client,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+        ) as test:
             client.close()
             try:
-                if test.wait(timeout=29) != 0:
-                    raise RuntimeError("TUN handoff failed")
+                output, _ = test.communicate(timeout=29)
+                print(output, end="")
+                passed = [line.strip() for line in output.splitlines() if line.strip().startswith("--- PASS: ")]
+                if test.returncode != 0 or not all(
+                    any(line.startswith(f"--- PASS: {name} (") for line in passed)
+                    for name in ("TestExternalTunHandoff", "TestExternalTunHandoff/datagram")
+                ):
+                    raise RuntimeError("TUN handoff did not complete the datagram check")
             finally:
                 if test.poll() is None:
                     test.kill()

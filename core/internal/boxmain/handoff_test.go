@@ -62,7 +62,9 @@ func TestExternalTunHandoff(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(newBoxContext())
 	defer cancel()
-	RegisterTunnel(ctx, p)
+	if err := RegisterTunnel(ctx, p.name, p.open); err != nil {
+		t.Fatal(err)
+	}
 	opts, err := parseConfig(ctx, []byte(`{
 		"inbounds":[{"type":"tun","tag":"tun-in","address":["192.0.2.1/29"],"mtu":1500,"auto_route":false}],
 		"outbounds":[{"type":"direct","tag":"local"}],

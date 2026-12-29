@@ -12,7 +12,6 @@ import (
 	"PorosCore/internal/boxbox"
 	"PorosCore/internal/network"
 
-	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
@@ -20,24 +19,17 @@ import (
 )
 
 type externalTun struct {
-	adapter.PlatformInterface
 	fd   int
 	name string
 }
 
-func (*externalTun) UsePlatformInterface() bool                             { return true }
-func (*externalTun) UnderNetworkExtension() bool                            { return false }
-func (*externalTun) UnderAppStore() bool                                    { return false }
-func (*externalTun) UsePlatformAutoRedirect() bool                          { return false }
-func (*externalTun) ProcessPlatformOptions(option.TunPlatformOptions) error { return nil }
-
-func (p *externalTun) OpenInterface(options *tun.Options, _ option.TunPlatformOptions) (tun.Tun, error) {
-	if p.fd < 3 || options.Name != p.name || options.AutoRoute {
-		return nil, errors.New("unexpected external interface request")
+func (p *externalTun) open(options tun.Options) (tun.Tun, error) {
+	if p.fd < 3 {
+		return nil, errors.New("invalid tunnel descriptor")
 	}
 	options.FileDescriptor = p.fd
 	options.EXP_ExternalConfiguration = true
-	device, err := tun.New(*options)
+	device, err := tun.New(options)
 	if err == nil {
 		p.fd = -1
 		// NativeTun skips this step for imported descriptors. Without it
@@ -134,7 +126,9 @@ func startNetwork(parent, ctx context.Context, session *network.Session, spec *o
 		return nil, nil, errors.New("tunnel is not up")
 	}
 	p := &externalTun{name: name, fd: session.FD}
-	RegisterTunnel(ctx, p)
+	if err := RegisterTunnel(ctx, name, p.open); err != nil {
+		return nil, nil, err
+	}
 	spec.InterfaceName = name
 	spec.AutoRoute = false
 	spec.StrictRoute = false
