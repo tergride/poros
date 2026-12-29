@@ -17,6 +17,7 @@ import {
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
+import { type ConnectionChoice, useConnectionSettings } from './useConnectionSettings'
 import { useNetworkHelper } from './useNetworkHelper'
 
 const modesAskedKey = 'poros.modesAsked'
@@ -40,8 +41,7 @@ function rememberModesAsked(): void {
 /** What the core needs administrator rights for. */
 export type RightsFor = 'tun' | 'killSwitch' | 'spoof'
 
-type PendingTun = { start: boolean; systemProxy?: boolean; target?: ConnectionTarget }
-type Choice = { server: string } | { preset: string } | { tun: boolean }
+type PendingTun = { start: boolean; systemProxy?: boolean; systemRevision?: number; target?: ConnectionTarget }
 
 function switchTarget(requestId: number | undefined, settings: SettingsView): ConnectionTarget | undefined {
   if (requestId === undefined) return
@@ -52,14 +52,15 @@ function switchTarget(requestId: number | undefined, settings: SettingsView): Co
 /** All desktop entry points share the same pending command, including tray actions and resets. */
 export const useConnect = defineStore('connect', () => {
   const core = useCoreStore()
-  const { helperBusy, helperChangeBlocked, manageHelper, requiresConsent } = useNetworkHelper()
+  const writes = useConnectionSettings()
+  const { helperBusy, helperChangeBlocked, manageHelper, requiresConsent } = useNetworkHelper(writes)
   const modesOpen = ref(false)
   const pendingTun = ref<PendingTun | null>(null)
   const resetting = ref(false)
   let adminTarget: ConnectionTarget | undefined
-  let saving: Promise<SettingsView> | undefined
   // The home screen can take commands before the remaining startup reads and automatic restore finish.
   let command = 0
+  let selection = 0
   let switching: number | undefined
   const picking = ref('')
   const active = () => core.running || core.connection.state === ConnectionStarting
@@ -82,18 +83,20 @@ export const useConnect = defineStore('connect', () => {
 
   // A reset or elevation may itself replace the core. Only that command may continue
   // across the new generation, and only until the next action (including Stop).
-  function nextCommand() {
+  function nextCommand(intent: 'change' | 'start' = 'change') {
     clearPending()
     const id = ++command
+    // A new Start replaces the previous launch, but still needs its queued selection.
+    if (intent !== 'start') selection = id
+    const choice = selection
     const generation = core.generation
     const owns = () => command === id
-    return { owns, current: () => owns() && generation === core.generation }
+    const current = () => owns() && generation === core.generation
+    const selected = () => selection === choice && generation === core.generation
+    return { owns, current, selected }
   }
 
-  watch(() => core.generation, () => {
-    clearPending()
-    saving = undefined
-  }, { flush: 'sync' })
+  watch(() => core.generation, clearPending, { flush: 'sync' })
 
   watch(() => core.profileGeneration, () => {
     // An initial unlock must still allow auto-start when there has been no command.
@@ -148,19 +151,19 @@ export const useConnect = defineStore('connect', () => {
   async function confirmTun(): Promise<void> {
     const request = pendingTun.value
     if (!request || helperBusy.value) return
-    const { current } = nextCommand()
+    const { current, selected } = nextCommand()
     if (!canContinue(request.target)) return
     const acceptedWithoutGuard = !core.info?.helperGuard && core.settings?.killSwitch !== KillSwitchOff
     if (!(await manageHelper(core.info?.networkHelper === 'ready' ? 'check' : 'install'))) return
     if (!current() || !canContinue(request.target)) return
     // A changed guard capability can require a different warning.
     if (!acceptedWithoutGuard && needsConsent(request)) return
-    await core.updateSettings({
+    const saved = await writes.save({
       tun: true,
       ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
-      ...(request.systemProxy === undefined ? {} : { systemProxy: request.systemProxy }),
-    })
-    if (!current() || !canContinue(request.target)) return
+      ...writes.systemPatch(request),
+    }, () => selected() && canContinue(request.target))
+    if (!saved || !current()) return
     if (request.systemProxy !== undefined) modesChosen.value = true
     if (request.start) await launch('switch', request.target)
   }
@@ -199,8 +202,15 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function begin(source: 'manual' | 'resume'): Promise<void> {
-    const { current } = nextCommand()
-    if (saving) await saving
+    const { current } = nextCommand('start')
+    if (writes.pending) {
+      try {
+        if (!(await writes.pending)) return
+      } catch (error) {
+        if (current()) throw error
+        return
+      }
+    }
     if (current()) await launch(source)
   }
 
@@ -248,12 +258,13 @@ export const useConnect = defineStore('connect', () => {
 
   async function chooseModes(tun: boolean, systemProxy: boolean): Promise<void> {
     if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
-    const { current } = nextCommand()
-    if (tun && needsConsent({ start: true, systemProxy })) return
+    const { current, selected } = nextCommand()
+    const request = { start: true, ...writes.modes(systemProxy) }
+    if (tun && needsConsent(request)) return
     if (tun && core.info?.networkHelper && !(await manageHelper('check'))) return
-    if (!current() || (tun && needsConsent({ start: true, systemProxy }))) return
-    await core.updateSettings({ tun, systemProxy })
-    if (!current()) return
+    if (!current() || (tun && needsConsent(request))) return
+    const saved = await writes.save({ tun, ...writes.systemPatch(request) }, selected)
+    if (!saved || !current()) return
     modesChosen.value = true
     await launch('manual')
   }
@@ -334,43 +345,32 @@ export const useConnect = defineStore('connect', () => {
 
   /** System works without rights: TUN goes off and the connection starts again with System. */
   async function useSystemInstead(): Promise<void> {
-    const { current } = nextCommand()
+    const { current, selected } = nextCommand()
     tunFailed.value = false
-    await core.updateSettings({ tun: false, systemProxy: true })
-    if (current()) await launch('resume')
+    const saved = await writes.save({ tun: false, systemProxy: true }, selected)
+    if (saved && current()) await launch('resume')
   }
 
   // Saving a choice can cancel a browser login and deliver idle before the save replies.
   // Keep the original request through that transition. The engine validates it against Stop.
-  async function select(choice: Choice, startIfIdle = false): Promise<void> {
+  async function select(choice: ConnectionChoice, startIfIdle = false): Promise<void> {
     const requestId = active() ? core.connection.requestId ?? 0 : switching
-    const { current, owns } = nextCommand()
+    const { current, owns, selected } = nextCommand()
     switching = requestId
     if ('server' in choice) picking.value = choice.server
     try {
-      // Wait for a previous write even if the UI still displays the value just reselected.
-      if (saving) await saving.catch(() => undefined)
-      if (!current() || !core.settings) return
+      if (!core.settings) return
       if ('tun' in choice && choice.tun && core.info?.networkHelper) {
+        if (writes.pending) await writes.pending.catch(() => undefined)
+        if (!current() || !core.settings) return
         const target = switchTarget(requestId, core.settings)
         if (target) target.tun = true
         const request = { start: !!target, target }
         if (needsConsent(request) || !(await manageHelper('check'))) return
         if (!current() || !canContinue(target) || needsConsent(request)) return
       }
-      let settings = core.settings
-      const changed = 'server' in choice ? settings.server !== choice.server
-        : 'preset' in choice ? settings.preset !== choice.preset : settings.tun !== choice.tun
-      if (changed) {
-        const save = core.updateSettings(choice)
-        saving = save
-        try {
-          settings = await save
-        } finally {
-          if (saving === save) saving = undefined
-        }
-      }
-      if (!current()) return
+      const settings = await writes.select(choice, selected)
+      if (!settings || !current()) return
       if ('tun' in choice && !choice.tun) tunFailed.value = false
       if (requestId === undefined) {
         if (startIfIdle && core.connection.state === ConnectionIdle) await launch('manual')
@@ -393,7 +393,7 @@ export const useConnect = defineStore('connect', () => {
   /** The System switch applies in the current session. */
   async function setSystemProxy(on: boolean): Promise<void> {
     if (on && !core.info?.systemProxySupported) return
-    await core.updateSettings({ systemProxy: on })
+    await writes.setSystemProxy(on)
   }
 
   async function chooseServer(id: string, startIfIdle = false): Promise<void> {

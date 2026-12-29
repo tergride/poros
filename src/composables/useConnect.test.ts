@@ -131,7 +131,7 @@ describe('desktop capabilities', () => {
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing' }
     const connect = useConnect()
     await connect.chooseModes(true, false)
-    expect(connect.pendingTun).toEqual({ start: true, systemProxy: false })
+    expect(connect.pendingTun).toMatchObject({ start: true, systemProxy: false })
     connect.pendingTun = null
     await connect.confirmTun()
     expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })

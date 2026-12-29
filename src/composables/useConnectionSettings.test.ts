@@ -1,0 +1,143 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { KillSwitchOff, MethodConnectionStart, MethodConnectionStop, MethodSettingsSet } from '@/platform/core-types'
+import { useCoreStore } from '@/stores/core'
+
+import { useConnect } from './useConnect'
+
+async function modes(tun = false) {
+  const core = useCoreStore()
+  await core.start()
+  await core.updateSettings({ tun, systemProxy: !tun, killSwitch: KillSwitchOff })
+  core.info = { ...core.info!, tunSupported: true, systemProxySupported: true, tunRequiresElevation: true, canElevate: true, networkHelper: '' }
+  return { core, connect: useConnect() }
+}
+
+function delayFirstWrite(core: ReturnType<typeof useCoreStore>) {
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => (release = resolve))
+  const update = core.updateSettings
+  const save = vi.spyOn(core, 'updateSettings').mockImplementationOnce(async (patch) => {
+    await wait
+    return update(patch)
+  })
+  return { save, release }
+}
+
+describe('connection settings shared by dialogs, tray and mode switches', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each(['dialog', 'helper', 'fallback'])('honors reselecting TUN while the %s write is pending', async (entry) => {
+    const original = entry === 'fallback'
+    const { core, connect } = await modes(original)
+    const call = vi.spyOn(core.core(), 'call')
+    const { save, release } = delayFirstWrite(core)
+    if (entry === 'helper') {
+      core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
+      await connect.chooseModes(true, false)
+      call.mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
+    }
+    const first = entry === 'helper' ? connect.confirmTun()
+      : entry === 'dialog' ? connect.chooseModes(true, false) : connect.useSystemInstead()
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+    const last = connect.setTun(original)
+    release()
+    await Promise.all([first, last])
+    expect(core.settings?.tun).toBe(original)
+    expect(save).toHaveBeenLastCalledWith({ tun: original })
+    expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+    expect(connect.adminOpen).toBe(false)
+  })
+
+  it('orders independent System writes even when the first reply is delayed', async () => {
+    const { core, connect } = await modes()
+    const { release } = delayFirstWrite(core)
+    const first = connect.setSystemProxy(false)
+    const latest = connect.setSystemProxy(true)
+    release()
+    await Promise.all([first, latest])
+    expect(core.settings?.systemProxy).toBe(true)
+  })
+
+  it('waits for the mode dialog write before checking rights for a new Start', async () => {
+    const { core, connect } = await modes()
+    const call = vi.spyOn(core.core(), 'call')
+    const { release } = delayFirstWrite(core)
+    const first = connect.chooseModes(true, false)
+    const start = connect.start()
+    release()
+    await Promise.all([first, start])
+    expect(connect.adminOpen).toBe(true)
+    expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+  })
+
+  it.each(['dialog', 'toggle'])('waits for a queued %s choice before starting', async (entry) => {
+    const { core, connect } = await modes()
+    const call = vi.spyOn(core.core(), 'call')
+    const { release } = delayFirstWrite(core)
+    const previous = connect.setSystemProxy(false)
+    const choice = entry === 'dialog' ? connect.chooseModes(true, false) : connect.setTun(true)
+    const start = connect.start()
+    release()
+    await Promise.all([previous, choice, start])
+    expect(core.settings).toMatchObject({ tun: true, systemProxy: false })
+    expect(connect.adminOpen).toBe(true)
+    expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+  })
+
+  it('does not reapply a dialog System choice changed during helper approval', async () => {
+    const { core, connect } = await modes()
+    core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
+    await connect.chooseModes(true, true)
+    const ready = { ...core.info, networkHelper: 'ready' }
+    let installed!: () => void
+    const installing = new Promise<typeof ready>((resolve) => (installed = () => resolve(ready)))
+    vi.spyOn(core.core(), 'call').mockReturnValueOnce(installing)
+    const confirmation = connect.confirmTun()
+    await connect.setSystemProxy(false)
+    installed()
+    await confirmation
+    expect(core.settings).toMatchObject({ tun: true, systemProxy: false })
+  })
+
+  it('discards queued writes and the old failure when the core is replaced', async () => {
+    const { core, connect } = await modes()
+    let fail!: () => void
+    const pending = new Promise<never>((_, reject) => (fail = () => reject(new Error('previous core closed'))))
+    const write = vi.spyOn(core, 'updateSettings').mockReturnValueOnce(pending)
+    const first = connect.setSystemProxy(false)
+    const second = connect.setSystemProxy(true)
+    await core.restartCore(false)
+    fail()
+    const result = await Promise.allSettled([first, second])
+    expect(result.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
+    expect(write).toHaveBeenCalledOnce()
+  })
+
+  it('allows the next setting after a failed write without losing its error', async () => {
+    const { core, connect } = await modes()
+    const error = new Error('system setting failed')
+    vi.spyOn(core, 'updateSettings').mockRejectedValueOnce(error)
+    const first = connect.setSystemProxy(true)
+    const next = connect.setSystemProxy(false)
+    await expect(first).rejects.toBe(error)
+    await next
+    expect(core.settings?.systemProxy).toBe(false)
+  })
+
+  it('lets Stop overtake writes and cancel a queued connection', async () => {
+    const { core, connect } = await modes()
+    const call = vi.spyOn(core.core(), 'call')
+    const { release } = delayFirstWrite(core)
+    const system = connect.setSystemProxy(false)
+    const choice = connect.chooseModes(true, false)
+    await connect.stop()
+    expect(call.mock.calls).toEqual([[MethodConnectionStop]])
+    release()
+    await Promise.all([system, choice])
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
+    expect(call.mock.calls).toEqual([[MethodConnectionStop], [MethodSettingsSet, { systemProxy: false }]])
+  })
+})
