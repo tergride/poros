@@ -6,6 +6,7 @@
 - **Переносимые профили Windows.** Новые профили и настройки хранятся без шифрования. Любой, у кого есть доступ к папке, может прочитать пароли и ключи. Для защиты задайте мастер-пароль в разделе «Настройки → Резервная копия». Poros запросит его один раз при запуске. Пароль копии задаётся отдельно.
 - **Остановка в Windows.** Если Poros не смог подтвердить снятие блокировки Kill switch, нажмите «Стоп» ещё раз. Пока остаются неподтверждённые правила, установка обновления, восстановление из копии и смена защиты профиля недоступны.
 - **Повторный запуск в Windows.** Если Poros не смог проверить, работает ли уже другая копия, он предложит повторить попытку. Вторая копия не откроет профиль.
+- **Обновления Windows.** Если запустить сборку без обновлений, скачанная версия и отчёт о сбое установки сохранятся для следующего запуска обычной сборки. Очистка оставляет посторонние ZIP и временные файлы в папке обновлений.
 - **История трафика.** Если запись на диск временно недоступна, Poros повторяет её до выхода и сохраняет трафик за исходный час. При очистке удаляются все записи старше 90 дней.
 - **Сброс счётчиков.** Если сброс трафика выбранных серверов не удалось сохранить, Poros показывает ошибку и сохраняет прежние значения.
 - **Импорт пресетов и конечных точек.** При одновременном импорте файлов с одинаковым названием Poros сохраняет все копии и добавляет к названиям номера.
@@ -19,6 +20,7 @@
 - **Portable Windows profiles.** New profiles and settings are unencrypted. Anyone with access to the folder can read passwords and keys. To encrypt the data, set a master password in **Settings → Backup**. Poros asks for it once per launch. Backups have their own password setting.
 - **Stopping on Windows.** If Poros cannot confirm that the kill switch released the network, press **Stop** again. Poros waits for confirmation before installing an update, restoring a backup, or changing profile protection.
 - **Opening Poros again on Windows.** If Poros cannot tell whether another copy is running, it asks you to try again and exits before opening a profile.
+- **Windows updates.** Opening a build without an updater preserves the downloaded release and installation failure report for the next regular launch. Cleanup also leaves unrelated ZIP and temporary files in the update folder alone.
 - **Traffic history.** If the disk is temporarily unavailable, Poros retries writes until exit and keeps traffic in its original hour. Cleanup removes all entries older than 90 days.
 - **Resetting counters.** If Poros cannot save a traffic reset for the selected servers, it reports an error and keeps their previous totals.
 - **Preset and endpoint imports.** Importing files with the same name at the same time now saves each copy with a distinct name.

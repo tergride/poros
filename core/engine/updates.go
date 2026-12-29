@@ -1,11 +1,8 @@
 package engine
 
 import (
-	"bufio"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -39,19 +36,12 @@ const (
 	notesMaxBytes   = 64 << 10
 	archiveMaxBytes = 512 << 20
 	downloadTimeout = 30 * time.Minute
-	updateFolder    = "update"
-	// installErrorFile is what updater.exe leaves next to the archive when an install failed.
-	installErrorFile = "install-error.txt"
-	updaterName      = "updater.exe"
-	// readyFile keeps the release whose archive was downloaded and checked, so that a core started again offers it
-	// at once instead of after its first check.
-	readyFile = "ready.json"
+	updaterName     = "updater.exe"
 )
 
 var (
 	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 	sha256Pattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	archivePattern = regexp.MustCompile(`^Poros-(\d+\.\d+\.\d+)-windows-amd64\.zip$`)
 )
 
 // releaseFeed is latest.json of a release.
@@ -134,77 +124,16 @@ type updates struct {
 
 // openUpdates finds out whether this build updates itself and reads the install that failed before this start.
 func (e *Engine) openUpdates(cfg Config) {
-	_, err := os.Stat(filepath.Join(e.programDir, updaterName))
+	info, err := os.Lstat(filepath.Join(e.programDir, updaterName))
 	e.upd.state = UpdateState{
-		Available: versionPattern.MatchString(cfg.Version) && err == nil,
+		Available: versionPattern.MatchString(cfg.Version) && err == nil && info.Mode().IsRegular(),
 		Current:   cfg.Version,
 		State:     UpdateIdle,
 	}
 	e.upd.feedURL = cmp.Or(cfg.UpdateFeed, releasesFeed)
 	e.upd.releasesURL = cmp.Or(cfg.UpdateReleases, releasesAtom)
 	e.upd.ctx, e.upd.cancel = context.WithCancel(context.Background())
-	e.readInstallError()
-	e.readReady()
-}
-
-// readReady takes back a release downloaded before this start, while its archive is whole and still newer. One
-// that failed to install waits for the next check, as readInstallError says.
-func (e *Engine) readReady() {
-	path := filepath.Join(e.updateDir(), readyFile)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	feed, err := parseFeed(data)
-	if err != nil || e.upd.state.InstallError != "" || !e.upd.state.Available ||
-		!newerVersion(feed.Version, e.upd.state.Current) ||
-		archiveIntact(filepath.Join(e.updateDir(), feed.File), feed) != nil {
-		_ = os.Remove(path)
-		return
-	}
-	e.upd.ready = feed
-	e.upd.state.setReady(feed)
-}
-
-// writeReady remembers the release that is ready to install; without the file only the next check finds it again.
-func (e *Engine) writeReady(feed releaseFeed) {
-	data, err := json.Marshal(feed)
-	if err == nil {
-		err = os.WriteFile(filepath.Join(e.updateDir(), readyFile), data, 0o600)
-	}
-	if err != nil {
-		log.Printf("update: remember the release: %v", err)
-	}
-}
-
-func (e *Engine) updateDir() string {
-	return filepath.Join(e.dataDir, updateFolder)
-}
-
-// readInstallError takes the updater's report of a failed install: its reason, and the version from the archive it
-// left. The first automatic check after it stays quiet, since the same install would only fail again.
-func (e *Engine) readInstallError() {
-	path := filepath.Join(e.updateDir(), installErrorFile)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	_ = os.Remove(path)
-	reason, details, _ := strings.Cut(string(data), "\n")
-	reason = strings.TrimSpace(reason)
-	if reason != InstallBusy && reason != InstallDamaged {
-		reason, details = InstallFailed, string(data)
-	}
-	log.Printf("update: the install failed (%s): %s", reason, strings.TrimSpace(details))
-	e.upd.state.InstallError = reason
-	if entries, err := os.ReadDir(e.updateDir()); err == nil {
-		for _, entry := range entries {
-			if match := archivePattern.FindStringSubmatch(entry.Name()); match != nil {
-				e.upd.state.InstallVersion = match[1]
-			}
-		}
-	}
-	e.upd.lastTry = e.now()
+	e.loadUpdateCache()
 }
 
 func (e *Engine) UpdatesState() UpdateState {
@@ -407,9 +336,8 @@ func (e *Engine) fetchArchive(ctx context.Context, feed releaseFeed, feedURL str
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	// The core may run with rights: it writes only into a plain folder, never through a link someone planted.
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return fmt.Errorf("%s is not a plain folder", dir)
+	if err := checkUpdateDir(dir); err != nil {
+		return err
 	}
 	path := filepath.Join(dir, feed.File)
 	dropOtherArchives(dir, feed.File)
@@ -440,57 +368,13 @@ func (e *Engine) fetchArchive(ctx context.Context, feed releaseFeed, feedURL str
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("download the update: %s", response.Status)
 	}
-	temp := path + ".tmp"
-	file, err := os.OpenFile(temp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	err = writeUpdateFile(path, io.LimitReader(response.Body, feed.Size+1), func(temp string) error {
+		return archiveIntact(temp, feed)
+	})
 	if err != nil {
-		return err
-	}
-	_, err = io.Copy(file, io.LimitReader(response.Body, feed.Size+1))
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = archiveIntact(temp, feed)
-	}
-	if err == nil {
-		err = os.Rename(temp, path)
-	}
-	if err != nil {
-		_ = os.Remove(temp)
 		return fmt.Errorf("download the update: %w", err)
 	}
 	return nil
-}
-
-func archiveIntact(path string, feed releaseFeed) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, bufio.NewReader(file))
-	if err != nil {
-		return err
-	}
-	if size != feed.Size || hex.EncodeToString(hash.Sum(nil)) != feed.SHA256 {
-		return errors.New("the update is damaged: its size or SHA-256 differs from the release's")
-	}
-	return nil
-}
-
-// dropOtherArchives removes older releases and broken downloads.
-func dropOtherArchives(dir, keep string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if name != keep && (strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".tmp")) {
-			_ = os.Remove(filepath.Join(dir, name))
-		}
-	}
 }
 
 // Reject an active connection immediately, including a pending sign-in.
@@ -543,10 +427,14 @@ func (e *Engine) InstallUpdate(choice UpdateChoice) (UpdateInstall, error) {
 		return UpdateInstall{}, err
 	}
 	path := filepath.Join(e.updateDir(), e.upd.ready.File)
-	if err := archiveIntact(path, e.upd.ready); err != nil {
+	err := checkUpdateDir(e.updateDir())
+	if err == nil {
+		err = archiveIntact(path, e.upd.ready)
+	}
+	if err != nil {
 		e.cancelInstall()
-		_ = os.Remove(path)
-		_ = os.Remove(filepath.Join(e.updateDir(), readyFile))
+		e.forgetUpdate(e.upd.ready)
+		e.upd.ready = releaseFeed{}
 		e.setUpdates(func(s *UpdateState) {
 			s.State, s.Version, s.Notes = UpdateIdle, "", nil
 			s.Error, s.ErrorText = ReasonUpdateFailed, err.Error()
