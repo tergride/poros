@@ -174,6 +174,66 @@ func TestBackupThereAndBack(t *testing.T) {
 	}
 }
 
+func TestBackupLimitsThePreviewToDeclaredParts(t *testing.T) {
+	source, _, _, _ := backupSource(t)
+	export, err := source.CreateBackup(BackupParts{Parts: backupParts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file backupFile
+	if err := json.Unmarshal([]byte(export.Text), &file); err != nil {
+		t.Fatal(err)
+	}
+	file.Parts = []string{BackupProfiles}
+	file.Endpoints = []endpointRecord{{ID: "omitted"}}
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	e, _ := openTest(t, tempDir(t))
+	check := func(info BackupInfo) {
+		t.Helper()
+		if len(info.Parts) != 1 || info.Parts[0] != BackupProfiles || info.Groups != 1 || info.Servers != 1 ||
+			info.Presets != 0 || info.Endpoints != 0 || info.Codes != 0 {
+			t.Errorf("unexpected summary for profiles alone: %+v", info)
+		}
+	}
+	parsed, err := e.readBackup(string(data), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Settings != nil || parsed.OTP != nil || parsed.Presets != nil || parsed.Endpoints != nil {
+		t.Error("the reader retained data from undeclared sections")
+	}
+	info, err := e.InspectBackup(BackupText{Text: string(data)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(info)
+	if _, err := e.RestoreBackup(BackupRestore{Text: string(data), Parts: []string{BackupOTP}}); reason(err) != ReasonInvalidBackup {
+		t.Fatalf("undeclared OTP section: %v", err)
+	}
+	info, err = e.RestoreBackup(BackupRestore{Text: string(data)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(info)
+
+	sealed, err := sealBackup(file, "test backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := e.PreviewMobile(t.Context(), "backup", string(sealed), "", "test backup", "")
+	if err != nil || preview.Backup == nil || preview.Routing {
+		t.Fatalf("profiles-only mobile preview: %v", err)
+	}
+	check(*preview.Backup)
+	if err := preview.Confirm(preview.Token, true); err == nil {
+		t.Error("mobile accepted an unlisted routing section")
+	}
+}
+
 func TestBackupRestoresOnlyTheChosenParts(t *testing.T) {
 	source, _, _, _ := backupSource(t)
 	file, err := source.CreateBackup(BackupParts{Parts: []string{BackupProfiles, BackupRouting, BackupSettings, BackupOTP}})

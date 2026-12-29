@@ -3,11 +3,8 @@ package engine
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"log"
 	"slices"
 	"strings"
-	"time"
 
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/secrets"
@@ -59,6 +56,28 @@ func checkParts(parts []string) error {
 	return nil
 }
 
+func (file backupFile) has(part string) bool {
+	return slices.Contains(file.Parts, part)
+}
+
+// Keep the same sections for the summary, the retained mobile preview and the transaction.
+func (file backupFile) only(parts []string) backupFile {
+	file.Parts = parts
+	if !file.has(BackupProfiles) {
+		file.Groups, file.Servers = nil, nil
+	}
+	if !file.has(BackupRouting) {
+		file.Presets, file.Endpoints = nil, nil
+	}
+	if !file.has(BackupSettings) {
+		file.Settings = nil
+	}
+	if !file.has(BackupOTP) {
+		file.OTP = nil
+	}
+	return file
+}
+
 // CreateBackup writes the parts asked for, in the order of backupParts.
 func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 	if err := checkParts(p.Parts); err != nil {
@@ -71,23 +90,22 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 			file.Parts = append(file.Parts, part)
 		}
 	}
-	has := func(part string) bool { return slices.Contains(file.Parts, part) }
 	err := e.db.View(func(tx *profileTx) error {
-		if has(BackupSettings) {
+		if file.has(BackupSettings) {
 			settings, err := readSettings(tx)
 			if err != nil {
 				return err
 			}
 			file.Settings = &settings
 		}
-		if has(BackupProfiles) {
+		if file.has(BackupProfiles) {
 			store, err := loadServers(tx)
 			if err != nil {
 				return err
 			}
 			file.Groups, file.Servers = store.groups, store.servers
 		}
-		if has(BackupRouting) {
+		if file.has(BackupRouting) {
 			file.Presets = []copyRecord{}
 			for key := range tx.keys(bucketPresets) {
 				var record copyRecord
@@ -102,7 +120,7 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 			}
 			file.Endpoints = nonNil(endpoints)
 		}
-		if has(BackupOTP) {
+		if file.has(BackupOTP) {
 			entries, err := loadOTP(tx)
 			file.OTP = nonNil(entries)
 			return err
@@ -115,9 +133,11 @@ func (e *Engine) CreateBackup(p BackupParts) (BackupFile, error) {
 	if p.RequireNoSecrets && p.Password == "" && len(file.sensitiveParts()) != 0 {
 		return BackupFile{}, jsonrpc.Failed(ReasonBackupChanged, "the selected backup parts now contain sensitive data")
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
-	if err == nil && p.Password != "" {
+	var data []byte
+	if p.Password != "" {
 		data, err = sealBackup(file, p.Password)
+	} else {
+		data, err = json.MarshalIndent(file, "", "  ")
 	}
 	if err != nil {
 		return BackupFile{}, err
@@ -178,136 +198,11 @@ func (e *Engine) readBackup(text, password string) (backupFile, error) {
 	if err := checkParts(file.Parts); err != nil {
 		return file, err
 	}
-	has := func(part string) bool { return slices.Contains(file.Parts, part) }
-	if has(BackupProfiles) {
-		if err := checkBackupServers(file); err != nil {
-			return file, err
-		}
-	}
-	if has(BackupRouting) {
-		if err := e.checkBackupPresets(file.Presets); err != nil {
-			return file, err
-		}
-		if err := checkBackupEndpoints(file.Endpoints); err != nil {
-			return file, err
-		}
-	}
-	if has(BackupSettings) {
-		if file.Settings == nil {
-			return file, invalidBackup("the settings are missing")
-		}
-		// Whether the preset and the server are there is settled when the parts are in place.
-		check := *file.Settings
-		if check.KillSwitch == legacyKillSwitch {
-			check.KillSwitch = KillSwitchConnected
-		}
-		check.Preset, check.Server = standardPreset, ""
-		if err := e.validateSettings(check); err != nil {
-			return file, invalidBackup("settings: %v", err)
-		}
-	}
-	if has(BackupOTP) {
-		ids := map[string]bool{}
-		for _, entry := range file.OTP {
-			if entry.ID == "" || ids[entry.ID] {
-				return file, invalidBackup("a code of OTP has no ID or the ID of another")
-			}
-			ids[entry.ID] = true
-			if entry.Lost && entry.Secret == "" {
-				continue
-			}
-			if problem := entry.entry().Check(); problem != nil {
-				return file, invalidBackup("OTP: %v", problem)
-			}
-		}
+	file = file.only(file.Parts)
+	if err := e.checkBackup(file); err != nil {
+		return backupFile{}, err
 	}
 	return file, nil
-}
-
-func checkBackupServers(file backupFile) error {
-	groups, servers := map[string]bool{}, map[string]bool{}
-	for _, g := range file.Groups {
-		switch {
-		case g.ID == "" || groups[g.ID]:
-			return invalidBackup("a group has no ID or the ID of another")
-		case g.Kind != GroupSubscription && g.Kind != GroupManual:
-			return invalidBackup("the group %q is of no known kind", g.ID)
-		case g.Servers != len(file.Servers[g.ID]):
-			return invalidBackup("the profile count of group %q does not match its list", g.ID)
-		case g.Kind == GroupSubscription && (g.URL != "" || len(g.Lost) == 0) && checkSubscriptionURL(g.URL) != nil:
-			return invalidBackup("the subscription %q has no valid link", g.ID)
-		}
-		groups[g.ID] = true
-	}
-	for groupID, list := range file.Servers {
-		if !groups[groupID] {
-			return invalidBackup("servers of the group %q, which is not in the backup", groupID)
-		}
-		for _, s := range list {
-			if s.ID == "" || servers[s.ID] {
-				return invalidBackup("a server has no ID or the ID of another")
-			}
-			servers[s.ID] = true
-			// What lost its secrets on another computer comes as it is, and is checked when they are typed in again.
-			if len(stillLost(s.Profile, s.Lost)) > 0 {
-				continue
-			}
-			if err := s.Profile.Validate(); err != nil {
-				return invalidBackup("the server %q: %v", s.Profile.Name, err)
-			}
-		}
-	}
-	return nil
-}
-
-func (e *Engine) checkBackupPresets(presets []copyRecord) error {
-	ids, names := map[string]bool{}, map[string]bool{}
-	for i, record := range presets {
-		name := strings.ToLower(strings.TrimSpace(record.Name))
-		switch {
-		case record.ID == "" || ids[record.ID]:
-			return invalidBackup("a preset has no ID or the ID of another")
-		case name == "" || names[name]:
-			return invalidBackup("a preset has no name or the name of another")
-		}
-		if _, ok := e.builtin(record.ID); ok {
-			return invalidBackup("the preset %q has the ID of a built-in one", record.Name)
-		}
-		ids[record.ID], names[name] = true, true
-		checked, err := e.checkedCopy(PresetCopy{
-			ID: record.ID, Name: record.Name, BasedOn: record.BasedOn, Advanced: record.Advanced,
-			Rules: record.Rules, DNS: record.DNS, DirectDNS: record.DirectDNS, Default: record.Default,
-		})
-		if err != nil {
-			return invalidBackup("the preset %q: %v", record.Name, err)
-		}
-		checked.AddedAt = record.AddedAt
-		presets[i] = checked
-	}
-	return nil
-}
-
-// checkBackupEndpoints checks each endpoint as its save would, and that IDs and names do not repeat.
-func checkBackupEndpoints(endpoints []endpointRecord) error {
-	for i, record := range endpoints {
-		if record.ID == "" || slices.ContainsFunc(endpoints[:i], func(r endpointRecord) bool { return r.ID == record.ID }) {
-			return invalidBackup("an endpoint has no ID or the ID of another")
-		}
-		// Only secrets lost on another computer leave an endpoint on with data it needs: it comes as it is.
-		entry := record.entry()
-		entry.On = entry.On && len(entry.Need) == 0
-		checked, err := checkEndpoint(entry)
-		if err != nil {
-			return invalidBackup("the endpoint %q: %v", record.Profile.Name, err)
-		}
-		if nameTakenBy(endpoints[:i], checked.Profile.Name, record.ID) {
-			return invalidBackup("two endpoints are named %q", checked.Profile.Name)
-		}
-		// Keep the saved On and Need together so a pending endpoint stays out of the active set.
-		endpoints[i].Profile = checked.Profile
-		endpoints[i].Rules = checked.Rules
-	}
-	return nil
 }
 
 func backupInfo(file backupFile) BackupInfo {
@@ -325,138 +220,5 @@ func (e *Engine) InspectBackup(p BackupText) (BackupInfo, error) {
 	if err != nil {
 		return BackupInfo{}, err
 	}
-	return backupInfo(file), nil
-}
-
-// RestoreBackup puts the chosen parts of a backup in place of the current ones, each whole, and leaves the rest. The
-// connection stops first: its server and preset may go. The chosen server and preset that are gone afterwards give
-// way to none and to the standard preset. Rights at sign-in in a backup of an earlier version are left out.
-func (e *Engine) RestoreBackup(p BackupRestore) (BackupInfo, error) {
-	file, err := e.readBackup(p.Text, p.Password)
-	if err != nil {
-		return BackupInfo{}, err
-	}
-	return e.restoreFile(file, p.Parts, nil)
-}
-
-// restoreFile accepts a validated backup. A reviewed import also carries the
-// revision of the catalog against which its summary was calculated.
-func (e *Engine) restoreFile(file backupFile, parts []string, reviewed *uint64) (BackupInfo, error) {
-	if len(parts) == 0 {
-		parts = file.Parts
-	}
-	for _, part := range parts {
-		if !slices.Contains(file.Parts, part) {
-			return BackupInfo{}, invalidBackup("the backup has no part %q", part)
-		}
-	}
-	if reviewed != nil && *reviewed != e.catalogRevision.Load() {
-		return BackupInfo{}, previewExpired()
-	}
-	has := func(part string) bool { return slices.Contains(parts, part) }
-	if err := e.reserveDataChange(ReasonRestoreInProgress, true); err != nil {
-		return BackupInfo{}, err
-	}
-	defer e.finishDataChange(ReasonRestoreInProgress)
-	if err := e.stopForDataChange(false); err != nil {
-		return BackupInfo{}, err
-	}
-	if e.KillSwitchState().GuardUnknown {
-		return BackupInfo{}, jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "stop the connection to verify system block removal before restoring data")
-	}
-
-	// Commit the restored data and any repaired selection before notifying readers.
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-	if reviewed != nil && *reviewed != e.catalogRevision.Load() {
-		return BackupInfo{}, previewExpired()
-	}
-	var previous, settings Settings
-	err := e.db.Update(func(tx *profileTx) error {
-		var err error
-		if previous, err = readSettings(tx); err != nil {
-			return err
-		}
-		if has(BackupProfiles) {
-			for _, bucket := range [][]byte{bucketGroups, bucketServers} {
-				if err := clearBucket(tx, bucket); err != nil {
-					return err
-				}
-			}
-			for i := range file.Groups {
-				servers := nonNil(file.Servers[file.Groups[i].ID])
-				if err := storeGroup(tx, &file.Groups[i], servers); err != nil {
-					return err
-				}
-			}
-		}
-		if has(BackupRouting) {
-			if err := clearBucket(tx, bucketPresets); err != nil {
-				return err
-			}
-			for _, record := range file.Presets {
-				if err := putJSON(tx, bucketPresets, []byte(record.ID), record); err != nil {
-					return err
-				}
-			}
-			if err := putJSON(tx, bucketEndpoints, keyEndpoints, nonNil(file.Endpoints)); err != nil {
-				return err
-			}
-		}
-		if has(BackupOTP) {
-			if err := putJSON(tx, bucketOTP, keyOTP, nonNil(file.OTP)); err != nil {
-				return err
-			}
-		}
-		settings = previous
-		if has(BackupSettings) {
-			settings = *file.Settings
-			settings.OnboardingDone = previous.OnboardingDone || settings.OnboardingDone
-			if settings.KillSwitch == legacyKillSwitch {
-				settings.KillSwitch = KillSwitchConnected
-				if err := tx.mark(keyKillSwitchNotice, true); err != nil {
-					return err
-				}
-			}
-		}
-		if _, found, err := e.presetTx(tx, settings.Preset); err != nil {
-			return err
-		} else if !found {
-			settings.Preset = standardPreset
-		}
-		if settings.Server != "" {
-			if place, err := findServer(tx, settings.Server); err != nil {
-				return err
-			} else if !place.found() {
-				settings.Server = ""
-			}
-		}
-		if has(BackupSettings) {
-			err = e.writeSettings(tx, settings)
-		} else if err = e.validateSettingsTx(tx, settings); err == nil {
-			err = storeSelection(tx, previous, settings)
-		}
-		if err != nil {
-			return fmt.Errorf("the settings after the restore: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return BackupInfo{}, err
-	}
-	if has(BackupProfiles) {
-		e.profileGeneration.Add(1)
-		e.catalogRevision.Add(1)
-		e.forgetResults(nil, true)
-	}
-	e.settingsChanged(previous, settings)
-	if groups, err := e.Groups(); err == nil {
-		e.notify(EventGroupsChanged, groups)
-	}
-	e.notify(EventServersChanged, ServersChanged{})
-	e.announcePresets()
-	e.announceEndpoints()
-	e.announceOTP()
-	log.Printf("backup: restored %s from a backup of %s", strings.Join(parts, ", "), time.UnixMilli(file.Created).Format(time.DateTime))
 	return backupInfo(file), nil
 }

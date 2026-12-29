@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -146,12 +145,12 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(file.Parts, BackupProfiles) {
+		if !file.has(BackupProfiles) {
 			return nil, jsonrpc.Failed("no_profiles", "no profile section")
 		}
 		info := backupInfo(file)
 		p.Backup = &info
-		p.Routing = slices.Contains(file.Parts, BackupRouting) && len(file.Endpoints) == 0
+		p.Routing = file.has(BackupRouting) && len(file.Endpoints) == 0
 		for _, preset := range file.Presets {
 			if !mobileRules(preset) {
 				p.Routing = false
@@ -161,15 +160,11 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 			count(file.Servers[g.ID], g.Settings)
 		}
 		// Drop unrelated desktop secrets before retaining the reviewed sections.
-		file.OTP = nil
-		file.Settings = nil
-		file.Endpoints = nil
-		file.Parts = []string{BackupProfiles}
+		allowed := []string{BackupProfiles}
 		if p.Routing {
-			file.Parts = append(file.Parts, BackupRouting)
-		} else {
-			file.Presets = nil
+			allowed = append(allowed, BackupRouting)
 		}
+		file = file.only(allowed)
 		p.apply = func(routing bool) error {
 			parts := []string{BackupProfiles}
 			if routing {

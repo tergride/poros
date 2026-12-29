@@ -46,6 +46,20 @@ it('preserves imported OTP identities on a partial restore into another instance
   expect(new Set(codes.map((code) => code.id)).size).toBe(2)
 })
 
+it('shows only listed sections and ignores unlisted records when restoring', async () => {
+  const core = createStubCore()
+  const file = JSON.parse((await backup()).text) as StubBackup
+  file.parts = ['otp']
+  const text = JSON.stringify(file)
+  const expected = { parts: ['otp'], groups: 0, servers: 0, codes: 1 }
+  expect(await core.call(MethodBackupInspect, { text })).toMatchObject(expected)
+  await expect(core.call(MethodBackupRestore, { text, parts: ['profiles'] }))
+    .rejects.toMatchObject({ data: { reason: ReasonInvalidBackup } })
+  expect(await core.call(MethodBackupRestore, { text, parts: [] })).toMatchObject(expected)
+  expect(await core.call(MethodGroupsList)).toHaveLength(0)
+  expect(await core.call(MethodOTPList)).toHaveLength(1)
+})
+
 it('publishes the whole restored state before notifying any reader', async () => {
   const core = createStubCore()
   const { text } = await backup()

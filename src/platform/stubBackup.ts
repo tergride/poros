@@ -78,6 +78,9 @@ function checkContents(file: StubBackup) {
       if (!server || !groups.has(server.groupId) || !profile?.type) invalid()
       return server.id
     })
+  } else {
+    delete file.groups
+    delete file.servers
   }
   if (file.parts.includes('routing')) {
     checkRows(file.presets, (preset) => preset.id)
@@ -91,6 +94,9 @@ function checkContents(file: StubBackup) {
     } catch {
       invalid()
     }
+  } else {
+    delete file.presets
+    delete file.endpoints
   }
   if (file.parts.includes('settings')) {
     const settings = file.settings
@@ -98,12 +104,16 @@ function checkContents(file: StubBackup) {
     for (const device of [settings.warpWireGuard, settings.warpMasque]) {
       if (device !== undefined && (!device || typeof device !== 'object' || Array.isArray(device))) invalid()
     }
+  } else {
+    delete file.settings
   }
   if (file.parts.includes('otp')) {
     checkRows(file.otp, (entry) => {
       if (!validStoredOtp(entry)) invalid()
       return entry.id
     })
+  } else {
+    delete file.otp
   }
 }
 
