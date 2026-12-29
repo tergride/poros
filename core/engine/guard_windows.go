@@ -35,7 +35,18 @@ func NewGuard(hostPID int, hostUser, dataDir string) Guard {
 }
 
 func (g *windowsGuard) Find() (GuardLink, error) {
-	link, err := guard.Find(g.hostPID)
+	return guardResult(guard.Find(g.hostPID))
+}
+
+func guardResult(link *guard.Link, err error) (GuardLink, error) {
+	switch guard.ErrorCode(err) {
+	case guard.CodePrivilege:
+		return nil, fmt.Errorf("%w: %w", errGuardRights, err)
+	case guard.CodeTaken:
+		return nil, fmt.Errorf("%w: %w", errGuardTaken, err)
+	case guard.CodeUnconfirmed:
+		return nil, fmt.Errorf("%w: %w", errGuardUnconfirmed, err)
+	}
 	if link == nil {
 		return nil, err
 	}
@@ -91,22 +102,9 @@ func (g *windowsGuard) Arm() (GuardLink, error) {
 	if !elevated() {
 		return nil, errGuardRights
 	}
-	var link *guard.Link
-	var err error
 	if pending := g.pending; pending != nil {
 		g.pending = nil
-		link, err = pending.Arm()
-	} else {
-		link, err = guard.Start(g.hostPID, g.hostUser, g.logPath, g.config())
+		return guardResult(pending.Arm())
 	}
-	switch guard.ErrorCode(err) {
-	case guard.CodePrivilege:
-		return nil, fmt.Errorf("%w: %v", errGuardRights, err)
-	case guard.CodeTaken:
-		return nil, fmt.Errorf("%w: %v", errGuardTaken, err)
-	}
-	if link == nil {
-		return nil, err
-	}
-	return link, nil
+	return guardResult(guard.Start(g.hostPID, g.hostUser, g.logPath, g.config()))
 }

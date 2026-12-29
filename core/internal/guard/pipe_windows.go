@@ -8,12 +8,10 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/tailscale/go-winio"
@@ -22,7 +20,6 @@ import (
 
 const (
 	dialTimeout   = 2 * time.Second
-	readyTimeout  = 15 * time.Second
 	disarmTimeout = 10 * time.Second
 )
 
@@ -109,10 +106,29 @@ type Link struct {
 
 // Find joins the guard of the Poros window hostPID; it is nil when that window has none.
 func Find(hostPID int) (*Link, error) {
-	return dial(PipeName(hostPID))
+	return dial(PipeName(hostPID), 0)
 }
 
-func dial(name string) (*Link, error) {
+// Attach joins a newly started guard. A missing pipe after READY is a failure.
+func Attach(hostPID int, guardPID uint32) (*Link, error) {
+	if guardPID == 0 {
+		return nil, newError(CodeUnconfirmed, "missing kill switch process ID")
+	}
+	return dial(PipeName(hostPID), guardPID)
+}
+
+func dial(name string, expectedPID uint32) (*Link, error) {
+	link, err := openLink(name, expectedPID)
+	if err != nil {
+		return nil, newError(CodeUnconfirmed, "confirm the kill switch: %w", err)
+	}
+	if link == nil && expectedPID != 0 {
+		return nil, newError(CodeUnconfirmed, "the kill switch is on, but its pipe is missing")
+	}
+	return link, nil
+}
+
+func openLink(name string, expectedPID uint32) (*Link, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
 	defer cancel()
 	conn, err := winio.DialPipeAccess(ctx, name, clientAccess)
@@ -122,7 +138,7 @@ func dial(name string) (*Link, error) {
 	if err != nil {
 		return nil, fmt.Errorf("join the kill switch: %w", err)
 	}
-	if err = verifyServer(conn); err != nil {
+	if err = verifyServer(conn, expectedPID); err != nil {
 		conn.Close()
 		return nil, err
 	}
@@ -144,7 +160,7 @@ func dial(name string) (*Link, error) {
 }
 
 // Trust only the guard running the current core executable.
-func verifyServer(conn net.Conn) error {
+func verifyServer(conn net.Conn, expectedPID uint32) error {
 	file, ok := conn.(interface{ Fd() uintptr })
 	if !ok {
 		return errors.New("the kill switch pipe has no handle")
@@ -152,6 +168,9 @@ func verifyServer(conn net.Conn) error {
 	var pid uint32
 	if err := windows.GetNamedPipeServerProcessId(windows.Handle(file.Fd()), &pid); err != nil {
 		return fmt.Errorf("the process of the kill switch pipe: %w", err)
+	}
+	if expectedPID != 0 && pid != expectedPID {
+		return errors.New("the kill switch pipe belongs to another process")
 	}
 	image, err := processImage(pid)
 	if err != nil {
@@ -290,115 +309,4 @@ func (l *Link) Disarm() error {
 // Close lets go of the block; it stays on.
 func (l *Link) Close() error {
 	return l.conn.Close()
-}
-
-// Start starts a guard for the Poros window hostPID of the account hostUser, "" when that is this core's, and joins it
-// once its block is on; a guard already there is joined instead. It needs administrator rights, and the guard writes
-// its log to logPath.
-func Start(hostPID int, hostUser, logPath string, cfg Config) (*Link, error) {
-	if link, err := Find(hostPID); link != nil || err != nil {
-		return link, err
-	}
-	return start(options{hostPID: hostPID, hostUser: hostUser, logPath: logPath, config: cfg})
-}
-
-// Pending is a guard before its first READY. The caller must either arm it once or close it.
-type Pending struct {
-	cmd     *exec.Cmd
-	input   io.WriteCloser
-	output  io.ReadCloser
-	hostPID int
-}
-
-// Prepare pays the process startup cost while the connection is idle. No filters are installed yet.
-func Prepare(hostPID int, hostUser, logPath string, cfg Config) (*Pending, error) {
-	return launch(options{hostPID: hostPID, hostUser: hostUser, logPath: logPath, config: cfg, standby: true})
-}
-
-func start(opts options) (*Link, error) {
-	pending, err := launch(opts)
-	if err != nil {
-		return nil, err
-	}
-	return pending.Arm()
-}
-
-func launch(opts options) (*Pending, error) {
-	if _, err := newConfig(opts.config); err != nil {
-		return nil, err
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return nil, newError(CodeInternal, "locate PorosCore: %v", err)
-	}
-	cmd := exec.Command(self, opts.args()...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	p := &Pending{cmd: cmd, hostPID: opts.hostPID}
-	if opts.standby {
-		p.input, err = cmd.StdinPipe()
-		if err != nil {
-			return nil, newError(CodeInternal, "prepare the kill switch: %v", err)
-		}
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		if p.input != nil {
-			p.input.Close()
-		}
-		return nil, newError(CodeInternal, "start the kill switch: %v", err)
-	}
-	if err = cmd.Start(); err != nil {
-		return nil, newError(CodeInternal, "start the kill switch: %v", err)
-	}
-	p.output = stdout
-	return p, nil
-}
-
-// Close cancels an unused standby guard. Wait for it to release the program file before an update.
-func (p *Pending) Close() {
-	p.input.Close()
-	p.output.Close()
-	timer := time.AfterFunc(disarmTimeout, func() { _ = p.cmd.Process.Kill() })
-	defer timer.Stop()
-	_ = p.cmd.Wait()
-}
-
-// Arm waits for both the Windows block and the authenticated control pipe.
-func (p *Pending) Arm() (*Link, error) {
-	cmd := p.cmd
-	if p.input != nil {
-		// If setup already failed, read the guard's specific ERROR even on a broken pipe.
-		_, _ = p.input.Write([]byte{armSignal})
-		p.input.Close()
-	}
-	answer := make(chan string, 1)
-	go func() {
-		line, _ := bufio.NewReader(p.output).ReadString('\n')
-		answer <- strings.TrimSpace(line)
-	}()
-	var line string
-	select {
-	case line = <-answer:
-	case <-time.After(readyTimeout):
-		cmd.Process.Kill()
-		cmd.Wait()
-		return nil, newError(CodeInternal, "the kill switch did not answer in %v", readyTimeout)
-	}
-	if line != lineReady {
-		waitErr := cmd.Wait()
-		verb, rest, _ := strings.Cut(line, " ")
-		if verb != lineError {
-			return nil, newError(CodeInternal, "the kill switch stopped before it was on: %v", waitErr)
-		}
-		code, message, _ := strings.Cut(rest, " ")
-		return nil, newError(code, "%s", message)
-	}
-	// From here the guard lives on its own: the core neither waits for it nor reads its output.
-	p.output.Close()
-	cmd.Process.Release()
-	link, err := Find(p.hostPID)
-	if err == nil && link == nil {
-		err = newError(CodeInternal, "the kill switch is on, but its pipe is missing")
-	}
-	return link, err
 }

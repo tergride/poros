@@ -24,14 +24,15 @@ type fakeGuard struct {
 	local   *fakeLocalBlock
 	waiting atomic.Bool
 	// taken is the block of another Poros on the computer.
-	taken      bool
-	arms       int
-	disarms    int
-	finds      atomic.Int32
-	failFind   atomic.Bool
-	failDisarm atomic.Bool
-	whileRun   bool
-	engine     *Engine
+	taken        bool
+	arms         int
+	disarms      int
+	finds        atomic.Int32
+	failFind     atomic.Bool
+	loseArmReply bool
+	failDisarm   atomic.Bool
+	whileRun     bool
+	engine       *Engine
 }
 
 type fakeLink struct {
@@ -105,6 +106,9 @@ func (g *fakeGuard) Arm() (GuardLink, error) {
 		g.whileRun = true
 	}
 	g.block = &fakeLink{guard: g, lost: make(chan struct{}), changed: make(chan struct{}, 1)}
+	if g.loseArmReply {
+		return nil, errGuardUnconfirmed
+	}
 	return g.block, nil
 }
 

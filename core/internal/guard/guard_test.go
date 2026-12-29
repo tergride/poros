@@ -220,8 +220,8 @@ func TestGuardDisconnectDuringGreeting(t *testing.T) {
 			conn.Close()
 		}
 	}()
-	if link, err := dial(name); err == nil || link != nil {
-		t.Fatal("an interrupted greeting cannot prove that the guard is absent")
+	if link, err := dial(name, 0); link != nil || ErrorCode(err) != CodeUnconfirmed {
+		t.Fatalf("interrupted greeting: link=%v err=%v code=%s", link, err, ErrorCode(err))
 	}
 }
 
@@ -240,7 +240,7 @@ func startServe(t *testing.T) served {
 
 func (s served) join(t *testing.T) *Link {
 	t.Helper()
-	link, err := dial(s.name)
+	link, err := dial(s.name, 0)
 	if err != nil || link == nil {
 		t.Fatalf("join the guard: %v, %v", link, err)
 	}
@@ -292,7 +292,7 @@ func TestDisarmThroughThePipe(t *testing.T) {
 		t.Errorf("exit code %d", code)
 	}
 	lost(t, next)
-	if link, err := dial(s.name + "-none"); link != nil || err != nil {
+	if link, err := dial(s.name+"-none", 0); link != nil || err != nil {
 		t.Errorf("a window without a guard has none to join: %v, %v", link, err)
 	}
 }

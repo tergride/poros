@@ -34,6 +34,8 @@ const (
 	CodeConfig      = "config"
 	CodeTampered    = "tampered"
 	CodeInternal    = "internal"
+	// The guard may have installed its block even though the control channel failed.
+	CodeUnconfirmed = "unconfirmed"
 	// CodeTaken is the block of another Poros on the computer: two would shut out each other's Poros.
 	CodeTaken = "taken"
 	// CodeCompatible and CodeStrict report how the block works from then on: CodeCompatible lets out the packets
