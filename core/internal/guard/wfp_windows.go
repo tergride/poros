@@ -158,6 +158,7 @@ var (
 	procFwpmTransactionCommit0    = modfwpuclnt.NewProc("FwpmTransactionCommit0")
 	procFwpmTransactionAbort0     = modfwpuclnt.NewProc("FwpmTransactionAbort0")
 	procFwpmProviderAdd0          = modfwpuclnt.NewProc("FwpmProviderAdd0")
+	procFwpmProviderGetByKey0     = modfwpuclnt.NewProc("FwpmProviderGetByKey0")
 	procFwpmSubLayerAdd0          = modfwpuclnt.NewProc("FwpmSubLayerAdd0")
 	procFwpmFilterAdd0            = modfwpuclnt.NewProc("FwpmFilterAdd0")
 	procFwpmFilterDeleteById0     = modfwpuclnt.NewProc("FwpmFilterDeleteById0")
@@ -201,6 +202,11 @@ func fwpmTransactionAbort0(engine uintptr) error {
 
 func fwpmProviderAdd0(engine uintptr, provider *fwpmProvider0) error {
 	r1, _, _ := syscall.SyscallN(procFwpmProviderAdd0.Addr(), engine, uintptr(unsafe.Pointer(provider)), 0)
+	return wfpError(r1)
+}
+
+func fwpmProviderGetByKey0(engine uintptr, key *windows.GUID, provider **fwpmProvider0) error {
+	r1, _, _ := syscall.SyscallN(procFwpmProviderGetByKey0.Addr(), engine, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(provider)))
 	return wfpError(r1)
 }
 

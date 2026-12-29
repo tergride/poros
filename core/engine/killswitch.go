@@ -39,7 +39,8 @@ type Guard interface {
 // LocalBlock covers a guard restart. Only an independent guard can protect a core restart.
 type LocalBlock interface {
 	Lost() <-chan struct{}
-	Disarm()
+	// After a failed release, retry checks the original session.
+	Disarm() error
 }
 
 // GuardLink is the core's line to a block that is on.
@@ -77,15 +78,17 @@ type killSwitch struct {
 	mu    sync.Mutex
 	link  GuardLink
 	local LocalBlock
+	// Retain the identity for a retry without counting it as protection.
+	pendingLocal LocalBlock
 	// The recovery mark outlives a lost block. Only a proxy refusal or an
 	// independent system block can confirm protection while reconnecting.
 	marked, proxy, tun, activating bool
 	// failure is why the kill switch does not hold what its mode asks for, with the details in English.
 	failure, failureText string
 	// A lost acknowledgment is neither proof of protection nor permission to install an update.
-	releaseErr error
-	state      KillSwitchState
-	closed     bool
+	linkReleaseErr, localReleaseErr error
+	state                           KillSwitchState
+	closed                          bool
 	// rearmed is the last try to bring the block back, and rearm the next one, waiting for its turn.
 	rearmed time.Time
 	rearm   *time.Timer
@@ -94,6 +97,10 @@ type killSwitch struct {
 	window     int
 	// handover is a core that is being replaced: it leaves the system proxy and the mark to the next one.
 	handover atomic.Bool
+}
+
+func (k *killSwitch) releaseErr() error {
+	return errors.Join(k.linkReleaseErr, k.localReleaseErr)
 }
 
 func (e *Engine) KillSwitchState() KillSwitchState {
@@ -115,8 +122,8 @@ func (e *Engine) announceKillSwitch() {
 		Error:      e.ks.failure,
 		ErrorText:  e.ks.failureText,
 	}
-	if e.ks.releaseErr != nil {
-		state.Error, state.ErrorText = ReasonKillSwitchReleaseFailed, e.ks.releaseErr.Error()
+	if err := e.ks.releaseErr(); err != nil {
+		state.Error, state.ErrorText = ReasonKillSwitchReleaseFailed, err.Error()
 	}
 	if state == e.ks.state {
 		return
@@ -209,7 +216,7 @@ func (e *Engine) syncStandby(settings Settings) {
 		return
 	}
 	e.ks.mu.Lock()
-	free := !e.ks.closed && e.ks.link == nil && e.ks.local == nil && e.ks.releaseErr == nil
+	free := !e.ks.closed && e.ks.link == nil && e.ks.local == nil && e.ks.releaseErr() == nil
 	e.ks.mu.Unlock()
 	g.setStandby(free && settings.Tun && settings.KillSwitch == KillSwitchConnected &&
 		(e.conn.running == nil || !e.conn.running.tun))
@@ -263,7 +270,11 @@ func (e *Engine) armBlock() error {
 func (e *Engine) armLocalBlock() error {
 	e.ks.mu.Lock()
 	on := e.ks.local != nil
+	pending := e.ks.pendingLocal != nil
 	e.ks.mu.Unlock()
+	if pending {
+		return failure(ReasonKillSwitchReleaseFailed, "local block removal is not confirmed")
+	}
 	if on {
 		return nil
 	}
@@ -297,6 +308,12 @@ func (e *Engine) watchLocalBlock(local LocalBlock) {
 		return
 	}
 	e.ks.local = nil
+	if err := local.Disarm(); err != nil {
+		e.ks.pendingLocal = local
+		e.ks.localReleaseErr = err
+		e.announceKillSwitch()
+		return
+	}
 	e.ks.failure, e.ks.failureText = ReasonKillSwitchFailed, "the local block of Windows went away"
 	e.announceKillSwitch()
 	e.scheduleRearm()
@@ -306,7 +323,7 @@ func (e *Engine) watchLocalBlock(local LocalBlock) {
 func (e *Engine) holdLink(link GuardLink) {
 	log.Print("kill switch: the system block is on")
 	e.ks.link = link
-	e.ks.releaseErr = nil
+	e.ks.linkReleaseErr = nil
 	e.ks.failure, e.ks.failureText = "", ""
 	e.announceKillSwitch()
 	go e.watchLink(link)
@@ -396,32 +413,41 @@ func (e *Engine) disarmBlock() error {
 	e.ks.link = nil
 	local := e.ks.local
 	e.ks.local = nil
-	retry := e.ks.releaseErr != nil
+	if local == nil {
+		local = e.ks.pendingLocal
+	}
+	retry := e.ks.linkReleaseErr != nil
 	e.ks.mu.Unlock()
 	if link == nil && local == nil && !retry {
 		return nil
 	}
 	log.Print("kill switch: turning the system block off")
+	var localErr error
 	if local != nil {
-		local.Disarm()
+		localErr = local.Disarm()
 	}
-	var err error
+	var linkErr error
 	if retry && link == nil {
 		// The old control channel was closed. Only look up this window's guard, never start a new one.
-		link, err = e.guard.Find()
+		link, linkErr = e.guard.Find()
 	}
-	if err == nil && link != nil {
-		err = link.Disarm()
-		if err != nil {
+	if linkErr == nil && link != nil {
+		linkErr = link.Disarm()
+		if linkErr != nil {
 			_ = link.Close()
 		}
 	}
+	err := errors.Join(linkErr, localErr)
 	if err != nil {
 		log.Printf("kill switch: %v", err)
 	}
 	e.ks.mu.Lock()
 	defer e.ks.mu.Unlock()
-	e.ks.releaseErr = err
+	e.ks.pendingLocal = nil
+	if localErr != nil {
+		e.ks.pendingLocal = local
+	}
+	e.ks.linkReleaseErr, e.ks.localReleaseErr = linkErr, localErr
 	e.announceKillSwitch()
 	return err
 }

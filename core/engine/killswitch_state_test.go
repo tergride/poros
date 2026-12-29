@@ -28,7 +28,7 @@ func TestKillSwitchTunNeedsLiveBlock(t *testing.T) {
 			if link == nil || local == nil {
 				t.Fatal("expected both owners of the system block")
 			}
-			loseFirst, loseLast := func() { link.fail("guard stopped") }, local.Disarm
+			loseFirst, loseLast := func() { link.fail("guard stopped") }, local.lose
 			if first == "local" {
 				loseFirst, loseLast = loseLast, loseFirst
 			}

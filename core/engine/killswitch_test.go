@@ -27,6 +27,7 @@ type fakeGuard struct {
 	taken      bool
 	arms       int
 	disarms    int
+	finds      atomic.Int32
 	failDisarm atomic.Bool
 	whileRun   bool
 	engine     *Engine
@@ -42,12 +43,22 @@ type fakeLink struct {
 }
 
 type fakeLocalBlock struct {
-	lost chan struct{}
-	once sync.Once
+	lost       chan struct{}
+	once       sync.Once
+	failDisarm atomic.Bool
+	disarms    atomic.Int32
 }
 
 func (b *fakeLocalBlock) Lost() <-chan struct{} { return b.lost }
-func (b *fakeLocalBlock) Disarm()               { b.once.Do(func() { close(b.lost) }) }
+func (b *fakeLocalBlock) lose()                 { b.once.Do(func() { close(b.lost) }) }
+func (b *fakeLocalBlock) Disarm() error {
+	b.disarms.Add(1)
+	b.lose()
+	if b.failDisarm.Load() {
+		return errors.New("local release failed")
+	}
+	return nil
+}
 
 func (g *fakeGuard) ArmLocal() (LocalBlock, error) {
 	g.mu.Lock()
@@ -60,6 +71,7 @@ func (g *fakeGuard) ArmLocal() (LocalBlock, error) {
 }
 
 func (g *fakeGuard) Find() (GuardLink, error) {
+	g.finds.Add(1)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.block == nil {
@@ -700,6 +712,73 @@ func TestKillSwitchUnconfirmedStopPreventsInstallation(t *testing.T) {
 	}
 	if arms, disarms := g.counts(); arms != 1 || disarms != 2 {
 		t.Fatalf("expected a retry on the existing guard, got %d starts and %d stops", arms, disarms)
+	}
+}
+
+func TestKillSwitchUnconfirmedLocalRelease(t *testing.T) {
+	for _, mode := range []string{"stop", "lost", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			g := &fakeGuard{rights: true}
+			k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+			k.conn.lifecycle.Lock()
+			err := k.armBlock()
+			k.conn.lifecycle.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := g.local
+			local.failDisarm.Store(true)
+			initialFinds := g.finds.Load()
+			if mode == "lost" {
+				local.lose()
+				deadline := time.After(3 * time.Second)
+				for k.KillSwitchState().Error == "" {
+					select {
+					case <-k.blocks:
+					case <-deadline:
+						t.Fatal("local release failure was not observed")
+					}
+				}
+				if block := k.KillSwitchState(); !block.On || block.Error != ReasonKillSwitchReleaseFailed {
+					t.Fatalf("the independent guard should still protect the system: %+v", block)
+				}
+			}
+			g.failDisarm.Store(mode == "both")
+			for i := 0; i < 2; i++ {
+				k.StopConnection()
+				if state := waitState(t, k.states); state.Error != ReasonKillSwitchReleaseFailed {
+					t.Fatalf("stop %d: %+v", i, state)
+				}
+				if block := k.KillSwitchState(); block.On || block.Error != ReasonKillSwitchReleaseFailed {
+					t.Fatalf("pending local cleanup is not an active block: %+v", block)
+				}
+				if reason(k.reserveInstall()) != ReasonKillSwitchReleaseFailed {
+					t.Fatal("update allowed with unconfirmed local release")
+				}
+				g.failDisarm.Store(false)
+			}
+			if g.on() {
+				t.Fatal("local failure prevented the independent guard from stopping")
+			}
+			local.failDisarm.Store(false)
+			k.StopConnection()
+			if state := waitState(t, k.states); state.Error != "" || k.KillSwitchState().Error != "" {
+				t.Fatalf("retry: %+v, %+v", state, k.KillSwitchState())
+			}
+			var expected int32
+			if mode == "both" {
+				expected = 1
+			}
+			if got := g.finds.Load() - initialFinds; got != expected {
+				t.Fatalf("looked up the independent guard %d times, want %d", got, expected)
+			}
+			if g.local != local || local.disarms.Load() < 3 {
+				t.Fatal("retry must check the same local block")
+			}
+			if err := k.reserveInstall(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

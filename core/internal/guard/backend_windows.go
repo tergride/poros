@@ -3,6 +3,7 @@ package guard
 import (
 	"cmp"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log"
 	"net/netip"
@@ -70,13 +71,14 @@ type wfpBackend struct {
 	wg       sync.WaitGroup
 
 	// access guards engine and every field below it.
-	access     sync.Mutex
-	engine     uintptr
-	provider   windows.GUID
-	sublayer   windows.GUID
-	blockAll   []uint64
-	tuns       []tunAdapter
-	tunFilters []uint64
+	access         sync.Mutex
+	engine         uintptr
+	releasePending bool
+	provider       windows.GUID
+	sublayer       windows.GUID
+	blockAll       []uint64
+	tuns           []tunAdapter
+	tunFilters     []uint64
 	// divertFilters are there while the driver of WinDivert is loaded.
 	divertFilters []uint64
 }
@@ -107,9 +109,11 @@ func newBackend() (backend, error) {
 // LocalBlock holds a second dynamic session in the elevated core. Windows removes
 // the guard's session when that process dies, before the core can restart it.
 type LocalBlock struct {
-	stop chan struct{}
-	done chan struct{}
-	once sync.Once
+	stop   chan struct{}
+	done   chan struct{}
+	mu     sync.Mutex
+	active backend
+	err    error
 }
 
 func ArmLocal(c Config) (*LocalBlock, error) {
@@ -130,14 +134,14 @@ func ArmLocal(c Config) (*LocalBlock, error) {
 }
 
 func watchLocalBlock(active backend, events <-chan Event) *LocalBlock {
-	b := &LocalBlock{stop: make(chan struct{}), done: make(chan struct{})}
-	go b.watch(active, events)
+	b := &LocalBlock{stop: make(chan struct{}), done: make(chan struct{}), active: active}
+	go b.watch(events)
 	return b
 }
 
-func (b *LocalBlock) watch(active backend, events <-chan Event) {
+func (b *LocalBlock) watch(events <-chan Event) {
 	defer close(b.done)
-	defer active.Disarm()
+	defer func() { b.err = b.active.Disarm() }()
 	for {
 		select {
 		case <-b.stop:
@@ -153,9 +157,17 @@ func (b *LocalBlock) watch(active backend, events <-chan Event) {
 
 func (b *LocalBlock) Lost() <-chan struct{} { return b.done }
 
-func (b *LocalBlock) Disarm() {
-	b.once.Do(func() { close(b.stop) })
-	<-b.done
+func (b *LocalBlock) Disarm() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stop != nil {
+		close(b.stop)
+		<-b.done
+		b.stop = nil
+	} else if b.err != nil {
+		b.err = b.active.Disarm()
+	}
+	return b.err
 }
 
 func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
@@ -251,15 +263,52 @@ func (b *wfpBackend) Disarm() error {
 // Closing a dynamic session makes the Base Filtering Engine delete every object added through it.
 func (b *wfpBackend) closeEngine() error {
 	if b.engine == 0 {
+		if b.releasePending {
+			// A failed close leaves the handle uncertain. Query the unique
+			// provider from a fresh session instead of closing that handle twice.
+			if err := confirmProviderGone(b.provider); err != nil {
+				return err
+			}
+			b.releasePending = false
+		}
 		return nil
 	}
 	handle := b.engine
 	b.engine = 0
 	if err := fwpmEngineClose0(handle); err != nil {
+		b.releasePending = true
 		log.Printf("guard: close the filtering engine: %v", err)
 		return fmt.Errorf("close the filtering engine: %w", err)
 	}
 	return nil
+}
+
+var errProviderPresent = errors.New("the kill switch provider is still present")
+
+func confirmProviderGone(key windows.GUID) error {
+	if key == (windows.GUID{}) {
+		return errors.New("the kill switch provider is unknown")
+	}
+	var engine uintptr
+	if err := fwpmEngineOpen0(nil, &engine); err != nil {
+		return fmt.Errorf("check kill switch release: %w", err)
+	}
+	var provider *fwpmProvider0
+	err := fwpmProviderGetByKey0(engine, &key, &provider)
+	if provider != nil {
+		fwpmFreeMemory0(unsafe.Pointer(&provider))
+	}
+	if closeErr := fwpmEngineClose0(engine); closeErr != nil {
+		return fmt.Errorf("close the release check: %w", closeErr)
+	}
+	switch err {
+	case windows.Errno(windows.FWP_E_PROVIDER_NOT_FOUND):
+		return nil
+	case nil:
+		return errProviderPresent
+	default:
+		return fmt.Errorf("check the kill switch provider: %w", err)
+	}
 }
 
 func (b *wfpBackend) transaction(fn func() error) error {

@@ -187,7 +187,7 @@ func (e *Engine) armBeforeTunnel() error {
 // A restart never suspends protection or adds an exception for the webview.
 func (e *Engine) loginBlocked(tun bool) bool {
 	e.ks.mu.Lock()
-	blocked := e.ks.link != nil || e.ks.local != nil || e.ks.activating || e.ks.releaseErr != nil
+	blocked := e.ks.link != nil || e.ks.local != nil || e.ks.activating || e.ks.releaseErr() != nil
 	held := e.ks.marked || e.ks.state.On
 	e.ks.mu.Unlock()
 	return blocked || held && (tun || e.sysProxy.Active())

@@ -124,13 +124,45 @@ func TestLocalBlockStopsOnce(t *testing.T) {
 	}
 }
 
+func TestLocalBlockReleaseRetry(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		active := &fakeBackend{closeErr: errors.New("release failed")}
+		events := make(chan Event, 1)
+		b := watchLocalBlock(active, events)
+		if lost {
+			events <- Event{Fatal: true, Code: CodeTampered}
+			select {
+			case <-b.Lost():
+			case <-time.After(5 * time.Second):
+				t.Fatal("local block did not stop")
+			}
+		}
+		if b.Disarm() == nil || b.Disarm() == nil || active.count() != 2 {
+			t.Fatal("an unconfirmed release must stay pending")
+		}
+		active.mu.Lock()
+		active.closeErr = nil
+		active.mu.Unlock()
+		if b.Disarm() != nil || b.Disarm() != nil || active.count() != 3 {
+			t.Fatal("a confirmed release must not be repeated")
+		}
+	}
+}
+
+func TestLocalBlockUnknownProvider(t *testing.T) {
+	b := &wfpBackend{stop: make(chan struct{}), releasePending: true}
+	if b.Disarm() == nil || b.Disarm() == nil || !b.releasePending {
+		t.Fatal("missing ownership information cannot establish release")
+	}
+}
+
 func TestLocalBlocksHaveIndependentLifetimes(t *testing.T) {
 	first, second := &fakeBackend{}, &fakeBackend{}
 	failed, live := make(chan Event, 1), make(chan Event)
 	a := watchLocalBlock(first, failed)
 	b := watchLocalBlock(second, live)
-	t.Cleanup(a.Disarm)
-	t.Cleanup(b.Disarm)
+	t.Cleanup(func() { a.Disarm() })
+	t.Cleanup(func() { b.Disarm() })
 
 	failed <- Event{Fatal: true, Code: CodeTampered}
 	select {
