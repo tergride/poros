@@ -55,6 +55,50 @@ func TestInterfaceChangeFollowsTheObservedSession(t *testing.T) {
 	}
 }
 
+func TestConcurrentTunRequestsShareOneReservation(t *testing.T) {
+	if !windowsTun {
+		t.Skip("only Windows has a system-wide TUN marker")
+	}
+	type result struct {
+		port uint16
+		held marks
+		err  error
+	}
+	start := make(chan struct{})
+	requests := make(chan result, 2)
+	for _, port := range []uint16{2090, 2091} {
+		go func() {
+			<-start
+			held, err := holdMarks(port, true)
+			requests <- result{port, held, err}
+		}()
+	}
+	close(start)
+	owner, other := <-requests, <-requests
+	if owner.err != nil {
+		owner, other = other, owner
+	}
+	t.Cleanup(owner.held.release)
+	t.Cleanup(other.held.release)
+	busy, ok := other.err.(connError)
+	if owner.err != nil || !ok || busy.reason != ReasonTunTaken {
+		t.Fatalf("expected one TUN owner and one busy result, got %v and %v", owner.err, other.err)
+	}
+
+	// Refusing the TUN must leave the other user's local port available.
+	proxy, err := holdMarks(other.port, false)
+	if err != nil {
+		t.Fatalf("the other proxy could not reserve its port: %v", err)
+	}
+	proxy.release()
+	owner.held.release()
+	next, err := holdMarks(other.port, true)
+	if err != nil {
+		t.Fatalf("TUN still busy after its owner disconnected: %v", err)
+	}
+	next.release()
+}
+
 func TestConnectionPreflightKeepsProxy(t *testing.T) {
 	if !windowsTun {
 		t.Skip("only Windows has a system-wide TUN marker")

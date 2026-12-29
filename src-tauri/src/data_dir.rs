@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(windows))]
 use tauri::AppHandle;
 
 #[derive(Clone, serde::Serialize)]
@@ -17,8 +18,7 @@ pub fn portable() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-pub fn resolve(_app: &AppHandle) -> Result<(PathBuf, Option<Conflict>), PathBuf> {
-    let dir = portable().unwrap_or_else(|| PathBuf::from("config"));
+pub fn resolve(dir: PathBuf) -> Result<(PathBuf, Option<Conflict>), PathBuf> {
     ensure_writable(&dir).map_err(|_| dir.clone())?;
     Ok((dir, None))
 }

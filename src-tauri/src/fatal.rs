@@ -117,6 +117,15 @@ pub fn data_dir_unwritable(dir: &Path) -> ! {
     std::process::exit(1)
 }
 
+#[cfg(windows)]
+pub fn instance_unavailable() {
+    native::error(if native::russian() {
+        "Не удалось проверить, запущен ли уже Poros. Подождите несколько секунд и попробуйте снова."
+    } else {
+        "Poros could not check whether it is already running. Wait a few seconds and try again."
+    });
+}
+
 /// This user runs Poros from another folder: one Poros per user, or the two would fight over the port, the TUN and
 /// the proxy of Windows.
 #[cfg(windows)]

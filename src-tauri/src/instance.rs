@@ -4,7 +4,7 @@
 //! folder that another Windows user runs is told as such: its pipe lets in no one else. Another user's Poros in a
 //! folder of their own is none of this: each user has a pipe of their own.
 //!
-//! `POROS_MULTI_INSTANCE=1` lets a build for development run beside the user's Poros: only the folder stays one.
+//! Only debug builds may opt out of the per-user limit with `POROS_MULTI_INSTANCE=1`.
 
 #[cfg(any(windows, test))]
 use std::path::Path;
@@ -54,7 +54,7 @@ pub fn user_pipe_name(sid: &str) -> String {
 
 #[cfg(windows)]
 fn multi_instance() -> bool {
-    std::env::var_os(MULTI_INSTANCE).is_some_and(|value| value == "1")
+    cfg!(debug_assertions) && std::env::var_os(MULTI_INSTANCE).is_some_and(|value| value == "1")
 }
 
 #[cfg(windows)]
@@ -63,14 +63,16 @@ pub use windows::{Incoming, claim};
 #[cfg(windows)]
 mod windows {
     use std::fs::OpenOptions;
-    use std::io::{self, BufRead, Write};
+    use std::io::{self, BufRead, Read, Write};
+    use std::os::windows::io::AsRawHandle;
     use std::path::Path;
     use std::time::Duration;
 
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
     use super::{Claim, multi_instance, pipe_name, user_pipe_name};
     use crate::core_launch::pipe_security;
@@ -102,6 +104,16 @@ mod windows {
         error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
     }
 
+    fn allow_foreground(pipe: &std::fs::File) {
+        let mut pid = 0;
+        // SAFETY: the connected pipe outlives the call and pid is a writable process ID.
+        unsafe {
+            if GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) != 0 && pid != 0 {
+                AllowSetForegroundWindow(pid);
+            }
+        }
+    }
+
     pub(super) fn claim_names(
         folder: &str,
         user: Option<&str>,
@@ -110,9 +122,7 @@ mod windows {
         for _ in 0..40 {
             match OpenOptions::new().write(true).open(folder) {
                 Ok(mut pipe) => {
-                    // The running Poros may bring its window to the front: this start came from the user.
-                    // SAFETY: a plain call without pointers.
-                    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+                    allow_foreground(&pipe);
                     let mut line = serde_json::to_string(args)?;
                     line.push('\n');
                     pipe.write_all(line.as_bytes())?;
@@ -132,8 +142,7 @@ mod windows {
             if let Some(user) = user {
                 match OpenOptions::new().read(true).write(true).open(user) {
                     Ok(pipe) => {
-                        // SAFETY: a plain call without pointers.
-                        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+                        allow_foreground(&pipe);
                         return Ok(Claim::OtherCopy(read_path(pipe)?));
                     }
                     Err(error) if busy(&error) => {
@@ -180,8 +189,13 @@ mod windows {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut line = String::new();
-            let read = io::BufReader::new(pipe).read_line(&mut line);
-            let _ = tx.send(read.map(|_| line.trim().to_owned()));
+            let read = io::BufReader::new(pipe.take(MAX_MESSAGE)).read_line(&mut line);
+            let _ = tx.send(read.and_then(|_| {
+                line.strip_suffix('\n')
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Poros path"))
+            }));
         });
         rx.recv_timeout(READ_TIMEOUT).unwrap_or_else(|_| {
             Err(io::Error::new(
@@ -192,7 +206,9 @@ mod windows {
     }
 
     fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-        let mut security = pipe_security::attributes()?;
+        // Instance handoff never needs a different administrator's token.
+        let sid = pipe_security::user_sid()?;
+        let mut security = pipe_security::from_sddl(&format!("D:P(A;;GA;;;{sid})"))?;
         // SAFETY: the attributes and their descriptor live until create returns.
         unsafe {
             ServerOptions::new()
@@ -260,8 +276,12 @@ mod windows {
             loop {
                 let connected = server.connect().await;
                 // The next instance exists before this one is answered, so the name is never free.
-                let Ok(next) = create(&name, false) else {
-                    return;
+                // Keep the reservation even when Windows cannot allocate the next listener.
+                let next = loop {
+                    match create(&name, false) {
+                        Ok(next) => break next,
+                        Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
+                    }
                 };
                 let client = std::mem::replace(&mut server, next);
                 if connected.is_ok() {
@@ -378,6 +398,54 @@ mod tests {
             tauri::async_runtime::block_on(async { windows::claim_names(&other, None, &[]) })
                 .unwrap();
         assert!(matches!(second, Claim::Primary(_)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn concurrent_folders_elect_one_instance_for_the_user() {
+        let (first, second, user) = names("race");
+        let barrier = std::sync::Barrier::new(2);
+        let start = |folder: &str| {
+            barrier.wait();
+            tauri::async_runtime::block_on(async {
+                match windows::claim_names(folder, Some(&user), &[]).unwrap() {
+                    Claim::Primary(incoming) => incoming.serve(|_| {}),
+                    Claim::OtherCopy(_) => None,
+                    _ => panic!("a different folder must use the account pipe"),
+                }
+            })
+        };
+        let (left, right) = std::thread::scope(|scope| {
+            let other = scope.spawn(|| start(&second));
+            (start(&first), other.join().unwrap())
+        });
+        assert_ne!(left.is_some(), right.is_some());
+        left.or(right).unwrap().abort();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_interrupted_user_reply_cannot_report_a_running_copy() {
+        use tokio::io::AsyncWriteExt;
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        let (folder, _, user) = names("interrupted");
+        tauri::async_runtime::block_on(async {
+            let mut pipe = ServerOptions::new()
+                .first_pipe_instance(true)
+                .reject_remote_clients(true)
+                .create(&user)
+                .unwrap();
+            let reply = tauri::async_runtime::spawn(async move {
+                pipe.connect().await.unwrap();
+                pipe.write_all(b"unfinished").await.unwrap();
+            });
+            let result = windows::claim_names(&folder, Some(&user), &[]);
+            reply.await.unwrap();
+            assert!(
+                matches!(result, Err(error) if error.kind() == std::io::ErrorKind::InvalidData)
+            );
+        });
     }
 
     // A folder pipe only SYSTEM may open stands for the Poros of another Windows user in this folder.

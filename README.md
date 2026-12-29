@@ -70,7 +70,7 @@ On the first launch, choose the interface mode and startup options. On Windows, 
 
 ## Portable
 
-Extract Poros to a writable folder. Poros keeps its data, including the WebView2 profile, in `config` next to `Poros.exe`. If the folder is read-only, Poros explains the problem and exits. You can run one instance per Windows user.
+Extract Poros to a writable folder. Poros keeps its data, including the WebView2 profile, in `config` next to `Poros.exe`. If the folder is read-only, Poros explains the problem and exits. Each Windows user can run one copy of Poros. Opening it again brings the running window back. If another user has TUN enabled, wait for them to disconnect before enabling TUN.
 
 ### Protecting and moving Windows profiles
 

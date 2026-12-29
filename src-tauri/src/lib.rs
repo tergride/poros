@@ -167,12 +167,14 @@ pub fn run() {
     }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // A second start for the same data hands its links to the running Poros, which shows its window; one from
-    // another folder of the user, or in a folder another user runs, says so and ends.
     #[cfg(windows)]
-    let incoming = match data_dir::portable() {
-        Some(dir) => match tauri::async_runtime::block_on(async { instance::claim(&dir, &args) }) {
-            Ok(Claim::Primary(incoming)) => Some(incoming),
+    let (incoming, portable_dir) = {
+        let Some(dir) = data_dir::portable() else {
+            fatal::instance_unavailable();
+            return;
+        };
+        match tauri::async_runtime::block_on(async { instance::claim(&dir, &args) }) {
+            Ok(Claim::Primary(incoming)) => (incoming, dir),
             Ok(Claim::Handed) => return,
             Ok(Claim::OtherCopy(path)) => {
                 fatal::other_copy(&path);
@@ -184,10 +186,10 @@ pub fn run() {
             }
             Err(error) => {
                 eprintln!("poros: one copy per user and folder: {error}");
-                None
+                fatal::instance_unavailable();
+                return;
             }
-        },
-        None => None,
+        }
     };
     let minimized = args.iter().any(|arg| arg == "--minimized");
 
@@ -212,13 +214,17 @@ pub fn run() {
             }
         })
         .setup(move |app| {
-            let (data_dir, data_conflict) = match data_dir::resolve(app.handle()) {
+            #[cfg(windows)]
+            let resolved = data_dir::resolve(portable_dir);
+            #[cfg(not(windows))]
+            let resolved = data_dir::resolve(app.handle());
+            let (data_dir, data_conflict) = match resolved {
                 Ok(dir) => dir,
                 Err(dir) => fatal::data_dir_unwritable(&dir),
             };
             #[cfg(not(windows))]
             let incoming = match instance::claim(&data_dir, &args)? {
-                Claim::Primary(incoming) => Some(incoming),
+                Claim::Primary(incoming) => incoming,
                 Claim::Handed => {
                     app.handle().exit(0);
                     return Ok(());
@@ -310,14 +316,12 @@ pub fn run() {
             }
             watch_page(app.handle().clone());
 
-            if let Some(incoming) = incoming {
-                let handle = app.handle().clone();
-                let server = incoming.serve(move |args| {
-                    add_links(&handle, &args);
-                    show_window(&handle);
-                });
-                *app.state::<Shell>().instance.lock().unwrap() = server;
-            }
+            let handle = app.handle().clone();
+            let server = incoming.serve(move |args| {
+                add_links(&handle, &args);
+                show_window(&handle);
+            });
+            *app.state::<Shell>().instance.lock().unwrap() = server;
             Ok(())
         })
         .build(tauri::generate_context!())
