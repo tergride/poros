@@ -30,6 +30,14 @@ export function useAppLifecycle() {
   useTray()
   useLinks()
 
+  watch(
+    () => core.profileBlocked,
+    (blocked) => {
+      if (blocked) ui.$reset()
+    },
+    { flush: 'sync' },
+  )
+
   // A notice belongs to the screen it came from.
   watch(
     () => route.path,

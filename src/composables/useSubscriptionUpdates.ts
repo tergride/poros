@@ -13,34 +13,40 @@ export function useSubscriptionUpdates() {
   const { t } = useI18n()
 
   async function updateGroup(group: Group): Promise<void> {
-    if (ui.updatingGroups.has(group.id)) return
-    ui.updatingGroups.add(group.id)
+    const active = ui.updatingGroups
+    if (!core.ready || core.profileBlocked || active.has(group.id)) return
+    const generation = core.generation
+    const current = () => generation === core.generation && active === ui.updatingGroups
+    active.add(group.id)
     if (!ui.subscriptionBatch) ui.notice = null
     try {
       const { added, removed, changed } = await core.core().call(MethodSubscriptionsUpdate, { id: group.id })
-      if (core.settings?.showChanges && ui.notice?.tone !== 'warn') {
+      if (current() && core.settings?.showChanges && ui.notice?.tone !== 'warn') {
         ui.notice = { tone: 'info', text: t('list.updated', { added, removed, changed }) }
       }
     } catch (error) {
-      ui.notice = { tone: 'warn', text: t('list.failed', { name: group.name, reason: reason(error) }) }
+      if (current()) ui.notice = { tone: 'warn', text: t('list.failed', { name: group.name, reason: reason(error) }) }
     } finally {
-      ui.updatingGroups.delete(group.id)
+      active.delete(group.id)
     }
   }
 
   async function updateAll(): Promise<void> {
-    if (ui.subscriptionBatch) return
+    if (!core.ready || core.profileBlocked || ui.subscriptionBatch) return
+    const generation = core.generation
     const groups = core.groups.filter((g) => g.kind !== GroupManual && !g.need?.length && !ui.updatingGroups.has(g.id))
     if (!groups.length) return
     ui.notice = null
     ui.subscriptionBatch = { current: 0, total: groups.length }
+    const batch = ui.subscriptionBatch
     try {
       for (const group of groups) {
-        ui.subscriptionBatch.current++
+        if (core.generation !== generation || ui.subscriptionBatch !== batch) break
+        batch.current++
         await updateGroup(group)
       }
     } finally {
-      ui.subscriptionBatch = null
+      if (ui.subscriptionBatch === batch) ui.subscriptionBatch = null
     }
   }
 

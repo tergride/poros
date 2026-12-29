@@ -9,10 +9,11 @@ import { useUiStore } from '@/stores/ui'
 export function useAttempt() {
   const ui = useUiStore()
   const failure = useFailure()
-  return async (action: () => Promise<unknown>): Promise<void> => {
+  return async (action: () => Promise<unknown>, current?: () => boolean): Promise<void> => {
     try {
       await action()
     } catch (error) {
+      if (current && !current()) return
       logError('action failed', error)
       ui.notice = { tone: 'warn', text: failure(error), reason: reasonOf(error) }
     }

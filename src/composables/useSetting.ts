@@ -25,12 +25,11 @@ export function useSettingAction<K extends keyof SettingsFields>(
   return computed({
     get: () => (key in ui.applying ? ui.applying[key] : core.settings![key]) as SettingsFields[K],
     set: (value) => {
-      if (key in ui.applying) return
-      ui.applying = { ...ui.applying, [key]: value }
-      void attempt(() => write(value)).finally(() => {
-        const rest = { ...ui.applying }
-        delete rest[key]
-        ui.applying = rest
+      const applying = ui.applying
+      if (key in applying) return
+      applying[key] = value
+      void attempt(() => write(value), () => ui.applying === applying).finally(() => {
+        delete applying[key]
       })
     },
   })

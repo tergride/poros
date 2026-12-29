@@ -1,5 +1,4 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
 
 import type { IncomingPreset } from '@/composables/usePresetImport'
 import type { Server, SettingsFields } from '@/platform/core-types'
@@ -34,57 +33,60 @@ export interface ProfileEdit {
   target: ProfileTarget
 }
 
-/** The dialogs any screen can open, from the app menu, a button or a link: they live once, in the app shell. */
-export const useUiStore = defineStore('ui', () => {
-  const addSubscription = ref(false)
-  const addPrefill = ref<AddPrefill | null>(null)
-  const linkPreset = ref<IncomingPreset | null>(null)
+interface UiState {
+  addSubscription: boolean
+  addPrefill: AddPrefill | null
+  linkPreset: IncomingPreset | null
   // The preset an import has just replaced: an editor that has it open shows the new one.
-  const replacedPreset = ref<{ id: string } | null>(null)
+  replacedPreset: { id: string } | null
   // The ID of a subscription a link brought again: the dialog offers to update it or to show it.
-  const knownSubscription = ref('')
+  knownSubscription: string
   // A group to open and bring into sight in the list of the mode.
-  const focusGroup = ref('')
+  focusGroup: string
   // The ID of a subscription whose link was saved on another computer: the dialog takes the link again.
-  const linkAgain = ref('')
-  const logs = ref(false)
+  linkAgain: string
+  logs: boolean
   // The address and the links of the local proxy, from the app menu, the portal or the settings.
-  const proxy = ref(false)
-  const notice = ref<Notice | null>(null)
-  const updatingGroups = ref(new Set<string>())
-  const subscriptionBatch = ref<{ current: number; total: number } | null>(null)
+  proxy: boolean
+  notice: Notice | null
+  updatingGroups: Set<string>
+  subscriptionBatch: { current: number; total: number } | null
   // The dialog that moves to the other mode of the interface, opened from the chip of the title bar.
-  const modeDialog = ref(false)
+  modeDialog: boolean
   // A link to one server the advanced mode offers to add.
-  const linkServer = ref<{ link: string; server: Server; profile: Profile | null } | null>(null)
+  linkServer: { link: string; server: Server; profile: Profile | null } | null
   // «New profile» and the profile editor of the advanced mode.
-  const profilePicker = ref<ProfileTarget | null>(null)
-  const profileEdit = ref<ProfileEdit | null>(null)
+  profilePicker: ProfileTarget | null
+  profileEdit: ProfileEdit | null
   // A profile the search picked: «Profiles» shows its group and selects it.
-  const focusServer = ref('')
+  focusServer: string
   // The label of a setting the search picked: its page of «Settings» brings it into sight.
-  const focusSetting = ref('')
+  focusSetting: string
   // The settings the core is applying now, with the values they get: their controls show these until it answers.
-  const applying = ref<Partial<SettingsFields>>({})
-  return {
-    addSubscription,
-    addPrefill,
-    linkPreset,
-    replacedPreset,
-    knownSubscription,
-    focusGroup,
-    linkAgain,
-    logs,
-    proxy,
-    notice,
-    updatingGroups,
-    subscriptionBatch,
-    modeDialog,
-    linkServer,
-    profilePicker,
-    profileEdit,
-    focusServer,
-    focusSetting,
-    applying,
-  }
+  applying: Partial<SettingsFields>
+}
+
+/** The dialogs any screen can open, from the app menu, a button or a link: they live once, in the app shell. */
+export const useUiStore = defineStore('ui', {
+  state: (): UiState => ({
+    addSubscription: false,
+    addPrefill: null,
+    linkPreset: null,
+    replacedPreset: null,
+    knownSubscription: '',
+    focusGroup: '',
+    linkAgain: '',
+    logs: false,
+    proxy: false,
+    notice: null,
+    updatingGroups: new Set<string>(),
+    subscriptionBatch: null,
+    modeDialog: false,
+    linkServer: null,
+    profilePicker: null,
+    profileEdit: null,
+    focusServer: '',
+    focusSetting: '',
+    applying: {},
+  }),
 })
