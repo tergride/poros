@@ -38,7 +38,7 @@ function menu(group?: Group) {
   const wrapper = mount(defineComponent({
     setup() {
       copy = useCopySubscription(group ? selected : undefined)
-      actions = useProfileActions()
+      actions = useProfileActions(() => selected.value?.id)
       return () => h('div')
     },
   }), { global: { plugins: [createAppI18n(['en'])] } })
@@ -87,7 +87,7 @@ it.each(['copyLinks', 'copyDeepLinks', 'exportConfigs'] as const)('discards %s a
   }
 })
 
-it('drops an OpenVPN draft when the view goes away during the import', async () => {
+it('drops an OpenVPN draft when the user leaves the view or the destination group during import', async () => {
   const ui = useUiStore()
   const file = 'client\nremote vpn.example.invalid 1194\nca ca.pem'
   const first = menu()
@@ -97,9 +97,16 @@ it('drops an OpenVPN draft when the view goes away during the import', async () 
   expect(ui.profileEdit).toBeNull()
   expect(ui.notice).toBeNull()
 
-  const second = menu()
+  const group = useCoreStore().groups[0]!
+  const second = menu(group)
   try {
-    await second.actions.addText(file, null)
+    const stale = second.actions.addText(file, group)
+    second.selected.value = null
+    second.selected.value = group
+    await stale
+    expect(ui.profileEdit).toBeNull()
+    expect(ui.notice).toBeNull()
+    await second.actions.addText(file, group)
     expect(ui.profileEdit?.profile?.server).toBe('vpn.example.invalid')
   } finally {
     second.wrapper.unmount()

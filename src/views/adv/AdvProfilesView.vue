@@ -46,7 +46,7 @@ import { useAttempt, useProfileAttempt } from '@/composables/useAttempt'
 import { useClock } from '@/composables/useClock'
 import { useConnect } from '@/composables/useConnect'
 import { useCopySubscription, useProfileActions } from '@/composables/useProfileActions'
-import { useScanScreen } from '@/composables/useScanScreen'
+import { useProfileImport } from '@/composables/useProfileImport'
 import { useSelection } from '@/composables/useSelection'
 import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
 import { useVirtualRows } from '@/composables/useVirtualRows'
@@ -65,16 +65,19 @@ const core = useCoreStore()
 const ui = useUiStore()
 const connect = useConnect()
 const attempt = useAttempt()
-const runProfileAction = useProfileAttempt()
 const { updateGroup, updateAll } = useSubscriptionUpdates()
-const actions = useProfileActions()
-const scanScreen = useScanScreen()
 const { t, locale } = useI18n()
 const now = useClock(60_000)
 
 const groupId = ref('')
 const group = computed<Group | null>(() => core.groups.find((g) => g.id === groupId.value) ?? core.groups[0] ?? null)
+const actions = useProfileActions(() => group.value?.id)
+const runProfileAction = useProfileAttempt(() => group.value?.id)
 const copyLink = useCopySubscription(group)
+const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
+const {
+  importOpen, importText, pickFiles, fromFiles, scanning, fromScreen, fromClipboard, importEntered,
+} = useProfileImport(group, actions.addText)
 watch(
   () => core.groups.map((g) => g.id),
   (ids) => {
@@ -211,8 +214,6 @@ function onKey(event: KeyboardEvent): void {
 // Dialogs.
 const editing = ref<Group | null>(null)
 const newOpen = ref(false)
-const importOpen = ref(false)
-const importText = ref('')
 const removingProfiles = ref<string[]>([])
 const removingGroup = ref<Group | null>(null)
 const moving = ref<string[]>([])
@@ -237,39 +238,6 @@ async function move(): Promise<void> {
   await actions.moveTo(ids, target)
 }
 
-function fromClipboard(): Promise<void> {
-  return runProfileAction(async (current) => {
-    let text: string
-    try {
-      text = await navigator.clipboard.readText()
-    } catch {
-      if (current()) ui.notice = { tone: 'warn', text: t('common.pasteFailed') }
-      return
-    }
-    if (!current()) return
-    if (!text.trim()) {
-      ui.notice = { tone: 'warn', text: t('profiles.clipboardEmpty') }
-      return
-    }
-    await addFrom(text)
-  })
-}
-// The links of the QR codes on the screen go as from the clipboard.
-const scanning = ref(false)
-async function fromScreen(): Promise<void> {
-  scanning.value = true
-  try {
-    await runProfileAction(async (current) => {
-      const texts = await scanScreen(current)
-      if (!current()) return
-      if (texts.length === 0) ui.notice = { tone: 'warn', text: t('qr.notFound') }
-      else await addFrom(texts.join('\n'))
-    })
-  } finally {
-    scanning.value = false
-  }
-}
-
 // A profile's link as a QR code: the same link as «Copy links».
 const qr = ref<{ title: string; link: string; chip: string } | null>(null)
 const qrOpen = computed({ get: () => qr.value !== null, set: (v: boolean) => !v && (qr.value = null) })
@@ -281,39 +249,6 @@ async function showQr(server: Server): Promise<void> {
     if (!current() || mine !== qrRequest || one.value?.id !== server.id) return
     qr.value = { title: serverTitle(server.name, server.country), link: link ?? '', chip: protocolName(server.protocol, t) }
   })
-}
-
-// A subscription's link goes to the dialog of subscriptions, anything else to the servers of a group.
-async function addFrom(text: string): Promise<void> {
-  const trimmed = text.trim()
-  if (/^https?:\/\/\S+$/i.test(trimmed) && !trimmed.includes('\n')) {
-    ui.addPrefill = { url: trimmed, name: '', check: true }
-    ui.addSubscription = true
-    return
-  }
-  await actions.addText(trimmed, group.value)
-}
-const fileInput = ref<HTMLInputElement | null>(null)
-async function fromFiles(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  try {
-    await runProfileAction(async (current) => {
-      for (const file of input.files ?? []) {
-        const text = await file.text()
-        if (!current()) return
-        await actions.addText(text, group.value)
-        if (!current()) return
-      }
-    })
-  } finally {
-    input.value = ''
-  }
-}
-async function importEntered(): Promise<void> {
-  const text = importText.value
-  importOpen.value = false
-  importText.value = ''
-  if (text.trim()) await addFrom(text)
 }
 </script>
 
@@ -410,7 +345,7 @@ async function importEntered(): Promise<void> {
               <Button size="sm"><Download />{{ t('profiles.import') }}<ChevronDown class="size-3.5" /></Button>
             </template>
             <MenuItem :shortcut="keys?.paste" @select="fromClipboard()"><ClipboardPaste />{{ t('profiles.fromClipboard') }}</MenuItem>
-            <MenuItem @select="fileInput?.click()"><FileUp />{{ t('profiles.fromFiles') }}</MenuItem>
+            <MenuItem @select="pickFiles(fileInput)"><FileUp />{{ t('profiles.fromFiles') }}</MenuItem>
             <MenuItem v-if="core.info?.screenScanSupported" :disabled="scanning || !core.ready" :shortcut="keys?.scanQr" data-testid="import-scan" @select="fromScreen()">
               <ScanLine />{{ t('qr.scan') }}
             </MenuItem>

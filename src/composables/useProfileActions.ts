@@ -1,4 +1,4 @@
-import { onScopeDispose, type Ref, watch } from 'vue'
+import { onScopeDispose, type Ref, watch, type WatchSource } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useAttempt, useProfileAttempt } from '@/composables/useAttempt'
@@ -55,12 +55,12 @@ export function useCopySubscription(selected?: Readonly<Ref<Group | null>>) {
 }
 
 /** What the profiles of the advanced mode do with the selected rows: links, copies, moves, tests and their results. */
-export function useProfileActions() {
+export function useProfileActions(selection?: WatchSource) {
   const core = useCoreStore()
   const ui = useUiStore()
   const connect = useConnect()
   const attempt = useAttempt()
-  const run = useProfileAttempt()
+  const run = useProfileAttempt(selection)
   const reason = useReason()
   const { t } = useI18n()
   const client = core.core

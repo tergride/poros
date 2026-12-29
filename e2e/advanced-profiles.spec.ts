@@ -144,6 +144,20 @@ test('moving to a new group uses its ID even if the source has the same name', a
   await expect(rows).toContainText('First')
 })
 
+test('multiple files from the system picker keep their order in one manual group', async ({ page }) => {
+  await toAdvanced(page)
+  await page.getByRole('button', { name: 'Импорт' }).click()
+  const choosing = page.waitForEvent('filechooser')
+  await page.getByRole('menuitem', { name: 'Из файлов…' }).click()
+  await (await choosing).setFiles(['First', 'Second'].map((name) => ({
+    name: name + '.txt', mimeType: 'text/plain', buffer: Buffer.from('trojan://demo@server.invalid:443#' + name),
+  })))
+  const groups = page.getByTestId('group-item')
+  await expect(groups).toHaveCount(2)
+  await groups.nth(1).click()
+  await expect(page.getByTestId('profile-row')).toContainText(['First', 'Second'])
+})
+
 test('profiles come from a pasted text and a link, into a group of the user', async ({ page }) => {
   await toAdvanced(page)
   await page.getByRole('button', { name: 'Импорт' }).click()
