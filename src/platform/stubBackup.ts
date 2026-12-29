@@ -1,5 +1,7 @@
 import type { BackupInfo, EndpointEntry, Group, OTPEntry, PresetCopy, Server, Settings } from './core-types'
 import {
+  GroupManual,
+  GroupSubscription,
   MethodBackupCreate,
   MethodBackupInspect,
   MethodBackupRestore,
@@ -10,6 +12,7 @@ import {
   ReasonInvalidBackup,
 } from './core-types'
 import type { Profile } from './profile-types'
+import { validStoredOtp } from './stubOtp'
 import { failed, type StubMethods } from './stubRpc'
 
 const backupParts = ['profiles', 'routing', 'settings', 'otp']
@@ -38,12 +41,74 @@ interface StubSealed {
   sealed: { password: string; data: string }
 }
 
+function invalid(): never {
+  throw failed(ReasonInvalidBackup, 'the backup data is invalid')
+}
+
+function checkRows<T>(entries: T[] | undefined, idOf: (entry: T) => string): Set<string> {
+  const ids = new Set<string>()
+  if (entries === undefined) return ids
+  if (!Array.isArray(entries)) invalid()
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') invalid()
+    const id = idOf(entry)
+    if (typeof id !== 'string' || !id || ids.has(id)) invalid()
+    ids.add(id)
+  }
+  return ids
+}
+
+// Check the browser representation before replacing even the first selected part.
+function checkContents(file: StubBackup) {
+  if (file.parts.some((part) => !backupParts.includes(part))) invalid()
+  if (file.parts.includes('profiles')) {
+    const groups = checkRows(file.groups, (group) => {
+      if (![GroupManual, GroupSubscription].includes(group.kind) || !group.settings || typeof group.settings !== 'object') invalid()
+      if (typeof group.url !== 'string' || (group.kind === GroupSubscription && !group.url && !group.need?.length)) invalid()
+      if (group.url) {
+        let url: URL
+        try { url = new URL(group.url) } catch { invalid() }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') invalid()
+      }
+      return group.id
+    })
+    checkRows(file.servers, ({ server, profile }) => {
+      if (!server || !groups.has(server.groupId) || !profile?.type) invalid()
+      return server.id
+    })
+  }
+  if (file.parts.includes('routing')) {
+    checkRows(file.presets, (preset) => {
+      if (!Array.isArray(preset.rules) || typeof preset.name !== 'string') invalid()
+      return preset.id
+    })
+    checkRows(file.endpoints, (entry) => {
+      if (!entry.profile?.type || !Array.isArray(entry.need) || !Array.isArray(entry.rules)) invalid()
+      return entry.id
+    })
+  }
+  if (file.parts.includes('settings')) {
+    const settings = file.settings
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) invalid()
+    for (const device of [settings.warpWireGuard, settings.warpMasque]) {
+      if (device !== undefined && (!device || typeof device !== 'object' || Array.isArray(device))) invalid()
+    }
+  }
+  if (file.parts.includes('otp')) {
+    checkRows(file.otp, (entry) => {
+      if (!validStoredOtp(entry)) invalid()
+      return entry.id
+    })
+  }
+}
+
 function readBackup(text: string, password?: string): StubBackup {
   let file: StubBackup
   try {
     file = JSON.parse(text) as StubBackup
     const sealed = (file as Partial<StubSealed>)?.sealed
     if (sealed) {
+      if (typeof sealed.password !== 'string' || typeof sealed.data !== 'string') invalid()
       if (!password) throw failed(ReasonBackupPassword, 'the backup is sealed with a password')
       if (password !== sealed.password) throw failed(ReasonBackupPasswordWrong, 'the password does not open the backup')
       file = JSON.parse(sealed.data) as StubBackup
@@ -55,6 +120,7 @@ function readBackup(text: string, password?: string): StubBackup {
   if (file?.kind !== 'poros-backup' || file.v !== 1 || !Array.isArray(file.parts)) {
     throw failed(ReasonInvalidBackup, 'the file is no backup of Poros')
   }
+  checkContents(file)
   return file
 }
 
@@ -114,6 +180,7 @@ export function createStubBackup(
     [MethodBackupSensitiveParts]: () => sensitiveParts(source()),
     [MethodBackupCreate]: ({ parts, password, requireNoSecrets }) => {
       if (parts.length === 0) throw failed(ReasonInvalidBackup, 'a backup needs a part')
+      if (parts.some((part) => !backupParts.includes(part))) invalid()
       const data = source()
       const { groups, servers, profiles, presets, settings, endpoints, otp } = data
       const has = (part: string) => parts.includes(part)

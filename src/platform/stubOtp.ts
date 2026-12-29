@@ -43,6 +43,12 @@ function problemOf(entry: OTPEntry): OTPProblem | null {
   return null
 }
 
+export function validStoredOtp(entry: OTPEntry): boolean {
+  if (typeof entry.name !== 'string' || typeof entry.secret !== 'string') return false
+  if (entry.lost && !entry.secret) return true
+  return Number.isInteger(entry.digits) && Number.isInteger(entry.period) && !problemOf(entry)
+}
+
 const fresh = (secret: string): OTPEntry => ({ id: '', name: '', account: '', secret, kind: OTPKindTOTP, algorithm: OTPSHA1, digits: 6, period: 30, counter: 0 })
 
 function parseLink(line: string): OTPEntry | OTPProblem {
@@ -143,10 +149,9 @@ export function createStubOtp(announce: (codes: OTPCode[]) => void, nextId: () =
     },
     get: (id: string): OTPEntry => ({ ...entries[index(id)]! }),
     all: (): OTPEntry[] => entries.map((e) => ({ ...e })),
-    // A backup puts its codes in place of these.
+    announce: changed,
     replace(next: OTPEntry[]): void {
       entries = next.map((e) => ({ ...e }))
-      changed()
     },
     has: (id: string) => entries.some((e) => e.id === id),
     parse: parseOtp,

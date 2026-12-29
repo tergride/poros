@@ -306,6 +306,7 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     methods,
     get connection() { return connection },
     get active() { return applied.active },
+    get guardUnknown() { return !!block.guardUnknown },
     get needsStop() { return connection.state !== ConnectionIdle || block.on || !!block.activating || !!block.guardUnknown },
     loseGuard() { setBlock({ ...noBlock, guardUnknown: true, error: ReasonKillSwitchFailed }) },
     refresh: refreshConnection,

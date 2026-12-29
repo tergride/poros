@@ -61,6 +61,7 @@ import {
   SecretWireGuard,
   MethodSettingsSet,
   ReasonInvalidValue,
+  ReasonKillSwitchReleaseFailed,
   KillSwitchConnected,
   KillSwitchOff,
   ReasonNotFound,
@@ -101,11 +102,16 @@ function createEngine(host: StubHost): StubEngine {
     { kind: CleanupShortcuts, count: 1 },
     { kind: CleanupNetworks, count: 1, rights: true },
   ]
-  let nextId = 1
-  const otp = createStubOtp((codes) => emit(EventOTPChanged, codes), () => String(nextId++))
-  const endpoints = createStubEndpoints((list) => emit(EventEndpointsChanged, list), () => String(nextId++))
+  let serial = 1
+  const restored = new Set<string>()
+  function nextId(): string {
+    while (restored.delete(String(serial))) serial++
+    return String(serial++)
+  }
+  const otp = createStubOtp((codes) => emit(EventOTPChanged, codes), nextId)
+  const endpoints = createStubEndpoints((list) => emit(EventEndpointsChanged, list), nextId)
   const catalog = createStubCatalog({
-    nextId: () => String(nextId++),
+    nextId,
     get selected() { return settings.server },
     select(server, announce) {
       if (settings.server === server) return announce()
@@ -169,7 +175,7 @@ function createEngine(host: StubHost): StubEngine {
       rules,
       dns: draft.dns.trim(),
       directDns: draft.directDns.trim(),
-      id: draft.id || String(nextId++),
+      id: draft.id || nextId(),
       inherited: base.inherited,
     }
     copies = draft.id ? copies.map((c) => (c.id === draft.id ? copy : c)) : [...copies, copy]
@@ -200,13 +206,23 @@ function createEngine(host: StubHost): StubEngine {
 
   function restore(file: StubBackup, chosen: string[]): void {
     if (session.connection.state !== ConnectionIdle) session.stop()
-    if (chosen.includes('profiles')) catalog.restore(file)
+    if (session.guardUnknown) throw failed(ReasonKillSwitchReleaseFailed, 'stop to confirm the previous guard state')
+
+    if (chosen.includes('profiles')) {
+      catalog.restore(file)
+      for (const group of file.groups ?? []) restored.add(group.id)
+      for (const { server } of file.servers ?? []) restored.add(server.id)
+    }
     if (chosen.includes('routing')) {
       copies = file.presets ?? []
-      emit(EventPresetsChanged, presetList())
       endpoints.replace(file.endpoints ?? [])
+      for (const preset of copies) restored.add(preset.id)
+      for (const endpoint of file.endpoints ?? []) restored.add(endpoint.id)
     }
-    if (chosen.includes('otp')) otp.replace(file.otp ?? [])
+    if (chosen.includes('otp')) {
+      otp.replace(file.otp ?? [])
+      for (const code of file.otp ?? []) restored.add(code.id)
+    }
     const next = chosen.includes('settings') && file.settings ? { ...defaultSettings, ...file.settings } : { ...settings }
     next.onboardingDone ||= settings.onboardingDone
     if (next.killSwitch === 'always') {
@@ -215,9 +231,14 @@ function createEngine(host: StubHost): StubEngine {
     }
     if (!presetList().some((p) => p.id === next.preset)) next.preset = 'all'
     if (next.server && !catalog.servers.some((s) => s.id === next.server)) next.server = ''
+    const previous = settings
     settings = next
     emit(EventSettingsChanged, settingsView(settings))
+    session.settingsChanged(previous)
     catalog.announce()
+    emit(EventPresetsChanged, presetList())
+    endpoints.announce()
+    otp.announce()
   }
 
   const methods: StubMethods = {

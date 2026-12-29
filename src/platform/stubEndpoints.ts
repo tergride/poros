@@ -209,9 +209,9 @@ export function createStubEndpoints(changed: (list: Endpoint[]) => void, nextId:
     },
     /** The endpoints a connection runs with, in their order. */
     on: (): EndpointEntry[] => records.filter((r) => r.on && r.need.length === 0),
+    announce,
     replace(next: EndpointEntry[]): void {
       records = structuredClone(next)
-      announce()
     },
     all: (): EndpointEntry[] => structuredClone(records),
   }
