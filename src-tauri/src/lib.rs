@@ -1,6 +1,7 @@
 mod applog;
 mod browser_login;
 mod clipboard;
+mod commands;
 mod core_launch;
 mod core_process;
 mod core_profile;
@@ -16,19 +17,19 @@ mod system;
 mod tray;
 mod update;
 mod weblink;
+mod window_sink;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use serde_json::{Value, json};
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use crate::core_process::{Core, CoreConfig, CoreError, CoreState, CoreStatus, Sink};
+use crate::core_process::{Core, CoreConfig};
 use crate::instance::Claim;
-use crate::system::{CleanupItem, Integration, UrlScheme};
+use crate::window_sink::{WindowSink, WindowSync};
 
 /// The version of a release build, from `POROS_VERSION` at build time; a local build has none.
 pub const VERSION: &str = match option_env!("POROS_VERSION") {
@@ -43,10 +44,7 @@ struct Shell {
     close_to_tray: AtomicBool,
     /// `poros://` links from the command line and from later starts, until the interface takes them.
     links: Mutex<Vec<String>>,
-    /// What was last written into the system, to write only changes.
-    integration: Mutex<Option<Integration>>,
-    settings_revision: Revision,
-    connection_revision: Revision,
+    sync: WindowSync,
     data_conflict: Option<data_dir::Conflict>,
     /// Poros is on its way out: nothing starts any more.
     exiting: AtomicBool,
@@ -55,276 +53,6 @@ struct Shell {
     instance: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     /// The shortcuts of Windows from the settings.
     hotkeys: hotkeys::Hotkeys,
-}
-
-// A reply to a startup query can arrive after a change event or a restart.
-// Serialize its last check with invalidation so the newer change always wins.
-#[derive(Default)]
-struct Revision(Mutex<u64>);
-
-impl Revision {
-    fn advance(&self) -> u64 {
-        let mut current = self.0.lock().unwrap();
-        *current += 1;
-        *current
-    }
-
-    fn apply(&self, revision: u64, action: impl FnOnce()) {
-        let current = self.0.lock().unwrap();
-        if *current == revision {
-            action();
-        }
-    }
-}
-
-#[tauri::command]
-fn app_show(app: AppHandle) {
-    show_window(&app);
-}
-
-#[tauri::command]
-fn app_hide(app: AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
-}
-
-#[tauri::command]
-fn app_exit(app: AppHandle) {
-    app.exit(0);
-}
-
-#[tauri::command]
-fn app_data_conflict(shell: tauri::State<'_, Shell>) -> Option<data_dir::Conflict> {
-    shell.data_conflict.clone()
-}
-
-// Clipboard retries, file access and launching Explorer can all stall the window's message loop.
-async fn blocking_io(
-    action: impl FnOnce() -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(action)
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-/// A line from the interface for the log: an error it showed the user.
-#[tauri::command]
-async fn app_log(text: String) {
-    let _ =
-        tauri::async_runtime::spawn_blocking(move || applog::write(&format!("interface: {text}")))
-            .await;
-}
-
-/// Opens the folder of the logs in Explorer.
-#[tauri::command]
-async fn app_open_logs() -> Result<(), String> {
-    blocking_io(applog::open_dir).await
-}
-
-/// Opens the data folder in Explorer.
-#[tauri::command]
-async fn app_open_data() -> Result<(), String> {
-    blocking_io(applog::open_data_dir).await
-}
-
-/// Opens a web page of a subscription's provider in the browser of the system: an http or https address only.
-#[tauri::command]
-async fn app_open_url(url: String) -> Result<(), String> {
-    blocking_io(move || weblink::open(&url)).await
-}
-
-/// Keeps the window out of snapshots of the screen while the core scans it for QR codes, and lets it back in.
-#[tauri::command]
-fn app_capture_exclude(app: AppHandle, on: bool) -> Result<(), String> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "there is no window".to_string())?;
-    screen::exclude_from_capture(&window, on).map_err(|e| e.to_string())
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-async fn desktop_ui<T: Send + 'static>(
-    app: AppHandle,
-    action: impl FnOnce(&AppHandle) -> std::io::Result<T> + Send + 'static,
-) -> Result<T, String> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let handle = app.clone();
-    app.run_on_main_thread(move || {
-        let _ = tx.send(action(&handle));
-    })
-    .map_err(|error| error.to_string())?;
-    rx.await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
-}
-
-/// Only the native dialog selects a destination. Cancellation never writes a file.
-#[tauri::command]
-async fn app_save_file(
-    app: AppHandle,
-    name: String,
-    kind: String,
-    text: String,
-) -> Result<Option<String>, String> {
-    #[cfg(windows)]
-    let owner = app
-        .get_webview_window("main")
-        .and_then(|w| w.hwnd().ok())
-        .map_or(0, |h| h.0 as isize);
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-    let owner = {
-        let _ = &app;
-        0
-    };
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let task = {
-        let Some(path) = desktop_ui(app, move |app| savefile::choose(app, &name, &kind)).await?
-        else {
-            return Ok(None);
-        };
-        tauri::async_runtime::spawn_blocking(move || {
-            savefile::write_private(&path, &text)?;
-            Ok::<_, std::io::Error>(Some(path))
-        })
-    };
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let task = tauri::async_runtime::spawn_blocking(move || {
-        savefile::save(owner, &name, &kind, "*.json", &text)
-    });
-    task.await
-        .map_err(|e| e.to_string())?
-        .map(|path| path.map(|p| p.display().to_string()))
-        .map_err(|e| e.to_string())
-}
-
-/// The actions whose shortcut Windows refused: another program holds it.
-#[tauri::command]
-fn hotkeys_failed(shell: tauri::State<'_, Shell>) -> Vec<String> {
-    shell.hotkeys.failed()
-}
-
-/// Puts text on the clipboard; the tray copies codes of OTP with it while the window is hidden.
-#[tauri::command]
-async fn app_copy(app: AppHandle, text: String) -> Result<(), String> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        desktop_ui(app, move |_| clipboard::write(&text)).await
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = app;
-        blocking_io(move || clipboard::write(&text).map_err(|e| e.to_string())).await
-    }
-}
-
-#[tauri::command]
-fn url_scheme_get() -> Result<UrlScheme, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    system::url_scheme(&exe).map_err(|e| e.to_string())
-}
-
-/// Takes `poros://` links for this copy or gives them up; the answer is what Windows holds afterwards.
-#[tauri::command]
-fn url_scheme_set(on: bool) -> Result<UrlScheme, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    system::set_url_scheme(&exe, on).map_err(|e| e.to_string())
-}
-
-/// The traces of the shell outside the folder: the start with Windows and `poros://` links of this copy.
-#[tauri::command]
-fn cleanup_scan() -> Result<Vec<CleanupItem>, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    system::cleanup_scan(&exe).map_err(|e| e.to_string())
-}
-
-/// Removes the traces of the shell after the core turned the start with Windows off; the answer is what stays.
-#[tauri::command]
-fn cleanup_run() -> Result<Vec<CleanupItem>, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let left = system::cleanup_run(&exe);
-    applog::write(&format!(
-        "shell: cleanup: {} kinds of traces stay",
-        left.len()
-    ));
-    for item in &left {
-        applog::write(&format!(
-            "shell: cleanup: {}: {}",
-            item.kind,
-            item.error.as_deref().unwrap_or_default()
-        ));
-    }
-    Ok(left)
-}
-
-/// The links that came since the last call; `app-links` tells the interface that there are new ones.
-#[tauri::command]
-fn take_links(shell: tauri::State<'_, Shell>) -> Vec<String> {
-    std::mem::take(&mut *shell.links.lock().unwrap())
-}
-
-#[tauri::command]
-async fn core_call(
-    core: tauri::State<'_, Core>,
-    generation: u64,
-    method: String,
-    params: Option<Value>,
-) -> Result<Value, CoreError> {
-    check_window_method(&method)?;
-    core.call(generation, &method, params.unwrap_or(Value::Null))
-        .await
-}
-
-fn check_window_method(method: &str) -> Result<(), CoreError> {
-    if method.starts_with("vpn.browser")
-        || matches!(
-            method,
-            "hello" | "updates.install" | "updates.cancelInstall" | "app.handOver"
-        )
-    {
-        return Err(CoreError::local(-32601, "unknown method"));
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn core_status(core: tauri::State<'_, Core>) -> CoreStatus {
-    core.status()
-}
-
-/// Restarts the core with administrator rights for TUN.
-#[tauri::command]
-async fn core_elevate(core: tauri::State<'_, Core>, revision: u64) -> Result<(), CoreError> {
-    applog::write("shell: asking for administrator rights");
-    let result = core.elevate(revision).await;
-    if let Err(error) = &result {
-        applog::write(&format!(
-            "shell: the core did not get the rights: {}",
-            error.message
-        ));
-    }
-    result
-}
-
-/// Restarts the core without rights; it also brings back a core that gave up.
-#[tauri::command]
-async fn core_restart(core: tauri::State<'_, Core>, revision: u64) -> Result<(), CoreError> {
-    core.restart(revision).await
-}
-
-#[tauri::command]
-async fn core_profile_access(
-    core: tauri::State<'_, Core>,
-    revision: u64,
-    request: core_profile::ProfileRequest,
-) -> Result<(), CoreError> {
-    core.open_profile(revision, request).await
-}
-
-/// Puts the data file the core cannot read aside and starts a core on clean data; the user asked for it.
-#[tauri::command]
-async fn core_reset_data(core: tauri::State<'_, Core>, revision: u64) -> Result<(), CoreError> {
-    core.reset_data(revision).await
 }
 
 /// How often the shell looks whether the page in the window still runs, and how long it waits for the answer.
@@ -401,123 +129,6 @@ fn add_links(app: &AppHandle, args: &[String]) {
     let _ = app.emit_to("main", "app-links", ());
 }
 
-/// The settings the shell acts on: the close button, and autostart once the first setup is done.
-fn apply_settings(app: &AppHandle, settings: &Value) {
-    let Some(shell) = app.try_state::<Shell>() else {
-        return;
-    };
-    let flag = |name: &str| settings.get(name).and_then(Value::as_bool).unwrap_or(false);
-    shell
-        .close_to_tray
-        .store(flag("closeToTray"), Ordering::Relaxed);
-    let keys = settings.get("hotkeys");
-    shell.hotkeys.set(
-        hotkeys::ACTIONS
-            .iter()
-            .map(|action| {
-                let text = keys
-                    .and_then(|k| k.get(*action))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                (action.to_string(), text.to_string())
-            })
-            .collect(),
-    );
-    if !flag("onboardingDone") {
-        return;
-    }
-    let integration = Integration {
-        autostart: flag("autostart"),
-        start_minimized: flag("startMinimized"),
-    };
-    let mut applied = shell.integration.lock().unwrap();
-    if applied.as_ref() == Some(&integration) {
-        return;
-    }
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    match system::apply(&exe, integration) {
-        Ok(()) => *applied = Some(integration),
-        Err(error) => {
-            eprintln!("poros: autostart: {error}");
-            applog::write(&format!("shell: autostart: {error}"));
-        }
-    }
-}
-
-/// Core events and state changes go to the interface as `core-event` and `core-status`; the shell takes what it
-/// needs from them on the way.
-struct WindowSink(AppHandle);
-
-impl Sink for WindowSink {
-    fn event(&self, generation: u64, method: &str, params: Value) {
-        match method {
-            "settings.changed" => {
-                self.0.state::<Shell>().settings_revision.advance();
-                apply_settings(&self.0, &params);
-            }
-            "connection.changed" => {
-                self.0.state::<Shell>().connection_revision.advance();
-                browser_login::sync(&self.0, generation, &params);
-                tray::set_look(&self.0, tray::Look::of(&params));
-            }
-            _ => {}
-        }
-        let _ = self.0.emit_to(
-            "main",
-            "core-event",
-            json!({ "generation": generation, "method": method, "params": params }),
-        );
-    }
-
-    fn status(&self, status: &CoreStatus) {
-        let shell = self.0.state::<Shell>();
-        let settings_revision = shell.settings_revision.advance();
-        let connection_revision = shell.connection_revision.advance();
-        if status.state == CoreState::Ready && status.reason.is_none() {
-            let app = self.0.clone();
-            let generation = status.generation;
-            // Setup registers Core after starting its supervisor.
-            let _ = self.0.run_on_main_thread(move || {
-                if app.state::<Shell>().exiting.load(Ordering::Relaxed) {
-                    return;
-                }
-                let core = app.state::<Core>().inner().clone();
-                tauri::async_runtime::spawn(async move {
-                    let shell = app.state::<Shell>();
-                    if let Ok(settings) = core.call(generation, "settings.get", Value::Null).await {
-                        shell.settings_revision.apply(settings_revision, || {
-                            apply_settings(&app, &settings);
-                        });
-                    }
-                    if let Ok(connection) =
-                        core.call(generation, "connection.state", Value::Null).await
-                    {
-                        shell.connection_revision.apply(connection_revision, || {
-                            tray::set_look(&app, tray::Look::of(&connection));
-                        });
-                    }
-                });
-            });
-        } else if status.state != CoreState::Ready {
-            browser_login::clear(&self.0);
-            tray::set_look(&self.0, tray::Look::Off);
-            if status.needs_input() {
-                let app = self.0.clone();
-                let _ = self.0.run_on_main_thread(move || {
-                    if !app.state::<Shell>().exiting.load(Ordering::Relaxed)
-                        && app.state::<Core>().status().needs_input()
-                    {
-                        show_window(&app);
-                    }
-                });
-            }
-        }
-        let _ = self.0.emit_to("main", "core-status", status);
-    }
-}
-
 /// The first size of the window, in logical pixels: 1180×760, made smaller to fit the screen above the taskbar, as
 /// at 150% on a 1080p screen, where the bottom of the window would be under the taskbar, but not below its minimum.
 fn window_size(work_area: Option<(f64, f64)>) -> (f64, f64) {
@@ -580,42 +191,8 @@ pub fn run() {
     };
     let minimized = args.iter().any(|arg| arg == "--minimized");
 
-    let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
-        browser_login::app_browser_login,
-        app_show,
-        app_hide,
-        app_exit,
-        app_data_conflict,
-        update::app_update,
-        app_log,
-        app_open_logs,
-        app_open_data,
-        app_open_url,
-        app_copy,
-        app_capture_exclude,
-        hotkeys_failed,
-        app_save_file,
-        take_links,
-        url_scheme_get,
-        url_scheme_set,
-        cleanup_scan,
-        cleanup_run,
-        core_call,
-        core_status,
-        core_elevate,
-        core_restart,
-        core_profile_access,
-        core_reset_data
-    ];
     let app = tauri::Builder::default()
-        .invoke_handler(move |invoke| {
-            // External login pages have no access to the shell or the core.
-            if invoke.message.webview_ref().label() != "main" {
-                invoke.resolver.reject("unavailable");
-                return true;
-            }
-            commands(invoke)
-        })
+        .invoke_handler(commands::invoke)
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -683,9 +260,7 @@ pub fn run() {
             app.manage(Shell {
                 close_to_tray: AtomicBool::new(false),
                 links: Mutex::new(Vec::new()),
-                integration: Mutex::new(None),
-                settings_revision: Revision::default(),
-                connection_revision: Revision::default(),
+                sync: WindowSync::default(),
                 data_conflict,
                 exiting: AtomicBool::new(false),
                 instance: Mutex::new(None),
@@ -777,42 +352,6 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_window_cannot_call_shell_only_methods() {
-        for method in [
-            "hello",
-            "app.handOver",
-            "vpn.browserLogin",
-            "vpn.browserResult",
-            "vpn.browserFuture",
-            "updates.install",
-            "updates.cancelInstall",
-        ] {
-            let error = check_window_method(method).expect_err(method);
-            assert_eq!(error.code, -32601, "{method}");
-            assert!(error.data.is_none());
-        }
-        for method in ["app.info", "connection.state", "killSwitch.state"] {
-            check_window_method(method).expect(method);
-        }
-    }
-
-    #[test]
-    fn late_state_replies_cannot_undo_newer_events() {
-        let settings = Revision::default();
-        let connection = Revision::default();
-        let initial_settings = settings.advance();
-        let initial_connection = connection.advance();
-        let mut applied = Vec::new();
-        connection.advance();
-        settings.apply(initial_settings, || applied.push("settings"));
-        connection.apply(initial_connection, || applied.push("stale connection"));
-        let restarted = settings.advance();
-        settings.apply(initial_settings, || applied.push("old core"));
-        settings.apply(restarted, || applied.push("new core"));
-        assert_eq!(applied, ["settings", "new core"]);
-    }
 
     #[test]
     fn the_window_fits_above_the_taskbar() {
