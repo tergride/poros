@@ -42,15 +42,18 @@ class CheckScreenTest {
                 check(shell("am start -W -n $target/.MainActivity").contains("Status: ok"))
                 val end = SystemClock.elapsedRealtime() + 30_000
                 var last: VersionScreen? = null
+                val observed = linkedSetOf<String>()
                 while (true) {
                     if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
                     val screen = readVersionScreen(automation.rootInActiveWindow)
                     if (screen != null) {
                         last = screen
+                        if (screen.window !in windows && observed.size < 12) observed.add(screen.summary())
                         if (screen.versions && windows.add(screen.window)) break
                     }
                     if (SystemClock.elapsedRealtime() >= end) {
-                        fail("Missing versions in a new window at step $step (previous=$windows, last=$last)")
+                        fail("Missing versions in a new window at step $step " +
+                            "(previous=$windows, observed=$observed, last=$last)")
                     }
                     SystemClock.sleep(350)
                 }

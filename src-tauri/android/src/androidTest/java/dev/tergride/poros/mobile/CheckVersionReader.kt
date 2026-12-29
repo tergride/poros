@@ -32,7 +32,7 @@ class CheckVersionReader : AccessibilityService() {
     private fun inspect() {
         if (!File(cacheDir, "reader-enabled").isFile) return
         val screen = readVersionScreen(rootInActiveWindow)
-        if (screen != null) publish("window=${screen.window} nodes=${screen.nodes} versions=${screen.versions}")
+        if (screen != null) publish(screen.summary())
         if (screen?.versions != true && --remaining > 0) handler.postDelayed(sample, 250)
     }
 
