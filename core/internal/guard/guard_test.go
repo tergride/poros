@@ -305,6 +305,11 @@ func TestDisarmRequiresConfirmation(t *testing.T) {
 		{"partial", "OFF"},
 		{"unexpected", "OFF unknown\n"},
 		{"failed", "FAIL internal close failed\n"},
+		{"duplicate", "OFF\nOFF\n"},
+		{"incomplete tail", "OFF\nFA"},
+		{"status after release", "OFF\nSTRICT\n"},
+		{"unknown before release", "OK\nOFF\n"},
+		{"failure without a message", "FAIL internal\nOFF\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client, peer := net.Pipe()

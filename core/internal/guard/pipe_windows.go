@@ -131,7 +131,7 @@ func dial(name string) (*Link, error) {
 	_ = conn.SetReadDeadline(time.Now().Add(dialTimeout))
 	line, err := reader.ReadSlice('\n')
 	_ = conn.SetReadDeadline(time.Time{})
-	if err != nil || strings.TrimSpace(string(line)) != lineOn {
+	if err != nil || string(line) != lineOn+"\n" {
 		conn.Close()
 		return nil, errors.New("the kill switch did not confirm its state")
 	}
@@ -190,6 +190,7 @@ func imageOf(process windows.Handle) (string, error) {
 }
 
 func (l *Link) read() {
+	defer l.conn.Close()
 	defer close(l.lost)
 	for {
 		line, err := l.reader.ReadSlice('\n')
@@ -198,22 +199,29 @@ func (l *Link) read() {
 		}
 		report := strings.TrimSuffix(string(line), "\n")
 		verb, rest, _ := strings.Cut(report, " ")
-		switch verb {
-		case lineOff:
-			l.released = report == lineOff
-		case lineFail:
-			_, message, _ := strings.Cut(rest, " ")
+		switch {
+		case report == lineOff, verb == lineFail:
+			if verb == lineFail {
+				_, message, _ := strings.Cut(rest, " ")
+				l.mu.Lock()
+				l.reason = message
+				l.mu.Unlock()
+			}
+			// A second report or even a partial line contradicts the final acknowledgment.
+			_ = l.conn.SetReadDeadline(time.Now().Add(disarmTimeout))
+			_, err := l.reader.ReadByte()
+			l.released = report == lineOff && err == io.EOF
+			return
+		case report == lineCompatible, report == lineStrict:
 			l.mu.Lock()
-			l.reason = message
-			l.mu.Unlock()
-		case lineCompatible, lineStrict:
-			l.mu.Lock()
-			l.compatible = verb == lineCompatible
+			l.compatible = report == lineCompatible
 			l.mu.Unlock()
 			select {
 			case l.changed <- struct{}{}:
 			default:
 			}
+		case verb != lineWarn:
+			return
 		}
 	}
 }
@@ -249,10 +257,21 @@ func (l *Link) releaseResult() error {
 	return nil
 }
 
+func writeLine(conn net.Conn, line string, deadline time.Time) error {
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	packet := line + "\n"
+	n, err := io.WriteString(conn, packet)
+	if err == nil && n != len(packet) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 func (l *Link) Disarm() error {
 	defer l.conn.Close()
-	_ = l.conn.SetWriteDeadline(time.Now().Add(time.Second))
-	if _, err := io.WriteString(l.conn, lineDisarm+"\n"); err != nil {
+	if err := writeLine(l.conn, lineDisarm, time.Now().Add(time.Second)); err != nil {
 		select {
 		case <-l.lost:
 			return l.releaseResult()

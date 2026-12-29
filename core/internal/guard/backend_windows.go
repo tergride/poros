@@ -502,6 +502,9 @@ func (b *wfpBackend) verify() error {
 	if len(b.blockAll) != len(blockLayers) {
 		return fmt.Errorf("guard has %d block filters, want %d", len(b.blockAll), len(blockLayers))
 	}
+	if b.engine == 0 {
+		return errors.New("the kill switch session is closed")
+	}
 	for i, id := range b.blockAll {
 		var filter *fwpmFilter0
 		if err := fwpmFilterGetById0(b.engine, id, &filter); err != nil {

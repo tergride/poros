@@ -58,6 +58,34 @@ func TestGuardReportsToCoresTogether(t *testing.T) {
 	}
 }
 
+func TestGuardRequiresACompleteDisarmCommand(t *testing.T) {
+	for _, command := range []string{"disarm", " disarm\n", "disarm \n", "disarm\r\n"} {
+		t.Run(command, func(t *testing.T) {
+			conn, peer := net.Pipe()
+			defer peer.Close()
+			s := &server{clients: map[net.Conn]struct{}{conn: {}}, disarm: make(chan struct{}, 1)}
+			done := make(chan struct{})
+			go func() {
+				s.read(conn)
+				close(done)
+			}()
+			_ = peer.SetWriteDeadline(time.Now().Add(time.Second))
+			if _, err := io.WriteString(peer, command); err != nil {
+				t.Fatal(err)
+			}
+			peer.Close()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("the reader did not stop after disconnect")
+			}
+			if len(s.disarm) != 0 {
+				t.Fatalf("malformed command %q stopped the guard", command)
+			}
+		})
+	}
+}
+
 type shortReport struct{ net.Conn }
 
 func (shortReport) Write(data []byte) (int, error) { return len(data) - 1, nil }

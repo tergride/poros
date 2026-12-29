@@ -29,6 +29,13 @@ func TestBlockVerificationRequiresAllLayers(t *testing.T) {
 	}
 }
 
+func TestBlockVerificationRejectsAClosedSession(t *testing.T) {
+	b := &wfpBackend{blockAll: make([]uint64, len(blockLayers))}
+	if err := b.verify(); err == nil {
+		t.Fatal("filter IDs outlived their session")
+	}
+}
+
 func TestBlockVerificationChecksCurrentSession(t *testing.T) {
 	b := &wfpBackend{provider: windows.GUID{Data1: 1}, sublayer: windows.GUID{Data1: 2}}
 	want := fwpmFilter0{

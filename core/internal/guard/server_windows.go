@@ -2,10 +2,8 @@ package guard
 
 import (
 	"bufio"
-	"io"
 	"log"
 	"net"
-	"strings"
 	"sync"
 	"time"
 )
@@ -50,9 +48,10 @@ func (s *server) read(conn net.Conn) {
 		s.mu.Unlock()
 		conn.Close()
 	}()
-	scanner := bufio.NewScanner(conn)
-	for scanner.Scan() {
-		if strings.TrimSpace(scanner.Text()) != lineDisarm {
+	reader := bufio.NewReaderSize(conn, len(lineDisarm)+1)
+	for {
+		line, err := reader.ReadSlice('\n')
+		if err != nil || string(line) != lineDisarm+"\n" {
 			return
 		}
 		select {
@@ -65,11 +64,8 @@ func (s *server) read(conn net.Conn) {
 // A partial line would corrupt the next report. Closing the pipe makes the core
 // recheck the guard instead of displaying stale protection.
 func sendReport(conn net.Conn, line string, deadline time.Time) bool {
-	if conn.SetWriteDeadline(deadline) == nil {
-		packet := line + "\n"
-		if n, err := io.WriteString(conn, packet); err == nil && n == len(packet) {
-			return true
-		}
+	if writeLine(conn, line, deadline) == nil {
+		return true
 	}
 	conn.Close()
 	return false

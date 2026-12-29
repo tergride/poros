@@ -166,7 +166,8 @@ func (o options) args() []string {
 
 // Lines of the guard's stdout before the block is on, and of its pipe after: ON greets a core that joins, a core
 // may ask to disarm, and WARN and FAIL report. COMPATIBLE and STRICT tell how the block works from then on: a core
-// that joins hears COMPATIBLE after ON while that holds. Only OFF confirms a successful release.
+// that joins hears COMPATIBLE after ON while that holds. Each line ends with LF.
+// Only OFF immediately followed by the end of the stream confirms release.
 const (
 	armSignal      = 'A'
 	lineReady      = "READY"
