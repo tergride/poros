@@ -467,7 +467,7 @@ function createEngine(host: StubHost): StubEngine {
       keepServerChosen('')
       return null
     },
-    [MethodSubscriptionsAdd]: ({ url, name }) => {
+    [MethodSubscriptionsAdd]: ({ url, name, selectIfEmpty }) => {
       const link = url.trim()
       const host = subscriptionHost(link)
       if (groups.some((g) => g.url === link)) throw failed(ReasonDuplicate, 'this subscription is already added')
@@ -487,7 +487,13 @@ function createEngine(host: StubHost): StubEngine {
       const added = stubServers.map(({ measured: _, ...s }) =>
         addServer({ type: s.protocol, name: s.name, server: s.host, server_port: s.port, [s.protocol]: {} }, sub.id),
       )
+      const previous = settings
+      if (selectIfEmpty && !settings.server && added[0]) settings = { ...settings, server: added[0].id }
       changed(sub.id)
+      if (settings !== previous) {
+        emit(EventSettingsChanged, settingsView(settings))
+        session.settingsChanged(previous)
+      }
       return { ...noChanges(sub), added: added.length, addedNames: added.map((s) => s.name) }
     },
     [MethodSubscriptionsReveal]: ({ id }) => ({ url: subscription(id).url }),

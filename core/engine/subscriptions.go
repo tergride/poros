@@ -55,11 +55,42 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 	now := e.now().UnixMilli()
 	rec := groupRecord{ID: newID(), Kind: GroupSubscription, URL: link, Name: strings.TrimSpace(req.Name), AddedAt: now}
 	servers, update := e.applySubscription(&rec, doc, info, nil, now)
-	if err := e.storeGroup(rec, servers); err != nil {
+	if err := e.addSubscriptionGroup(ctx, rec, servers, req.SelectIfEmpty); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	e.catalogChanged(rec.ID)
 	return update, nil
+}
+
+// The caller holds writeMu. A selection made during the download takes precedence.
+func (e *Engine) addSubscriptionGroup(ctx context.Context, rec groupRecord, servers []serverRecord, selectIfEmpty bool) error {
+	var before, after Settings
+	err := e.db.Update(func(tx *profileTx) error {
+		if err := storeGroup(tx, &rec, servers); err != nil {
+			return err
+		}
+		if selectIfEmpty && len(servers) != 0 {
+			var err error
+			if before, err = readSettings(tx); err != nil {
+				return err
+			}
+			after = before
+			if before.Server == "" {
+				after.Server = servers[0].ID
+				if err := storeSelection(tx, before, after); err != nil {
+					return err
+				}
+			}
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return err
+	}
+	e.catalogChanged(rec.ID)
+	if before.Server != after.Server {
+		e.settingsChanged(before, after)
+	}
+	return nil
 }
 
 func validHTTPURL(link string) bool {

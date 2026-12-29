@@ -3,13 +3,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CodeStartFailed } from './core'
 import {
   ConnectionIdle,
+  EventGroupsChanged,
   EventNetworkChanged,
+  EventServersChanged,
+  EventSettingsChanged,
   EventUpdatesChanged,
   MethodConnectionStart,
   MethodConnectionState,
   MethodNetworkCheck,
   MethodNetworkState,
   MethodServersList,
+  MethodSettingsGet,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
   MethodUpdatesCheck,
@@ -22,6 +26,27 @@ import { createStubCore } from './stubCore'
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+it('selects the first imported server only on request and keeps the existing choice', async () => {
+  const core = createStubCore()
+  await core.call(MethodSubscriptionsAdd, { url: 'https://provider.invalid/one', name: '' })
+  expect((await core.call(MethodSettingsGet)).server).toBe('')
+  const events: string[] = []
+  core.on(EventGroupsChanged, () => events.push('groups'))
+  core.on(EventServersChanged, () => events.push('servers'))
+  core.on(EventSettingsChanged, () => events.push('settings'))
+  const add = (path: string) => core.call(MethodSubscriptionsAdd, {
+    url: 'https://provider.invalid/' + path, name: '', selectIfEmpty: true,
+  })
+  const { group } = await add('two')
+  const servers = await core.call(MethodServersList, { groupId: group.id })
+  expect((await core.call(MethodSettingsGet)).server).toBe(servers[0]!.id)
+  expect(events).toEqual(['groups', 'servers', 'settings'])
+  events.length = 0
+  await add('three')
+  expect((await core.call(MethodSettingsGet)).server).toBe(servers[0]!.id)
+  expect(events).toEqual(['groups', 'servers'])
 })
 
 it('cannot continue a previous selection until the new core has received Start', async () => {

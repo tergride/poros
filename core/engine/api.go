@@ -1144,6 +1144,8 @@ type SubscriptionLink struct {
 type AddSubscription struct {
 	URL  string `json:"url"`
 	Name string `json:"name"`
+	// SelectIfEmpty selects the first imported server only if there is no selection at commit time.
+	SelectIfEmpty bool `json:"selectIfEmpty,omitempty"`
 }
 
 // ByID names one object.

@@ -1654,6 +1654,10 @@ export interface SubscriptionLink {
 export interface AddSubscription {
   url: string;
   name: string;
+  /**
+   * SelectIfEmpty selects the first imported server only if there is no selection at commit time.
+   */
+  selectIfEmpty?: boolean;
 }
 /**
  * ByID names one object.

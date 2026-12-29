@@ -7,7 +7,7 @@ import { Button, Input, vTooltip } from '@/components/ui'
 import { useFailure } from '@/composables/useReason'
 import { useScanScreen } from '@/composables/useScanScreen'
 import type { SubscriptionUpdate } from '@/platform/core-types'
-import { MethodServersList, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { MethodSubscriptionsAdd } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // The empty list accepts a link on paste. The add dialog lets the user name it first.
@@ -41,12 +41,9 @@ async function add(again = true): Promise<void> {
   failure.value = ''
   added.value = null
   try {
-    const update = await core.core().call(MethodSubscriptionsAdd, { url: text, name: props.name ?? '' })
-    added.value = update
-    if (!core.server) {
-      const first = (await core.core().call(MethodServersList, { groupId: update.group.id }))[0]
-      if (first) await core.updateSettings({ server: first.id })
-    }
+    added.value = await core.core().call(MethodSubscriptionsAdd, {
+      url: text, name: props.name ?? '', selectIfEmpty: true,
+    })
   } catch (error) {
     lastFailed = true
     failure.value = describe(error)
