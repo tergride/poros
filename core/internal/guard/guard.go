@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -199,6 +200,15 @@ func openLog(path string) *os.File {
 	return f
 }
 
+func windowClosed(window <-chan struct{}) bool {
+	select {
+	case <-window:
+		return true
+	default:
+		return false
+	}
+}
+
 // Only the core that launched a standby guard can arm it. Until then, losing that core or its
 // window ends the guard without taking the global marker or advertising a block on the pipe.
 func waitForArm(input io.Reader, window <-chan struct{}) bool {
@@ -212,8 +222,33 @@ func waitForArm(input io.Reader, window <-chan struct{}) bool {
 	case <-window:
 		return false
 	case ok := <-armed:
-		return ok
+		return ok && !windowClosed(window)
 	}
+}
+
+// The caller disarms the backend unless a live window owns the new listener.
+func (h *host) activate(active backend, cfg *config, events chan<- Event) (net.Listener, bool, error) {
+	if windowClosed(h.gone) {
+		return nil, false, nil
+	}
+	compatible, err := active.Arm(cfg, events)
+	if err != nil {
+		return nil, false, err
+	}
+	if windowClosed(h.gone) {
+		return nil, false, nil
+	}
+	confirmed := time.Now().UTC()
+	listener, err := listen(PipeName(h.pid), pipeSecurity(h.userSID))
+	if err != nil {
+		return nil, false, newError(CodeInternal, "open the guard's pipe: %v", err)
+	}
+	if windowClosed(h.gone) {
+		closeListener(listener)
+		return nil, false, nil
+	}
+	log.Printf("guard: on for the Poros window %d, confirmed at %s, compatible=%t", h.pid, confirmed.Format(time.RFC3339Nano), compatible)
+	return listener, compatible, nil
 }
 
 // Run never returns. Until the block is on, stdout carries one line: READY, or ERROR <code> <message>. From then on
@@ -273,18 +308,14 @@ func Run(args []string) {
 		}
 		fail(newError(CodeInternal, "hold the marker of the block: %v", err))
 	}
-	compatible, err := active.Arm(cfg, events)
-	if err != nil {
+	listener, compatible, err := window.activate(active, cfg, events)
+	if listener == nil {
 		active.Disarm()
-		fail(err)
+		if err != nil {
+			fail(err)
+		}
+		os.Exit(0)
 	}
-	confirmed := time.Now().UTC()
-	listener, err := listen(PipeName(opts.hostPID), pipeSecurity(window.userSID))
-	if err != nil {
-		active.Disarm()
-		fail(newError(CodeInternal, "open the guard's pipe: %v", err))
-	}
-	log.Printf("guard: on for the Poros window %d, confirmed at %s, compatible=%t", opts.hostPID, confirmed.Format(time.RFC3339Nano), compatible)
 	fmt.Fprintln(stdout, lineReady)
 
 	signals := make(chan os.Signal, 1)

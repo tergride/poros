@@ -83,11 +83,17 @@ func TestStandbyNeedsItsCoreAndWindow(t *testing.T) {
 
 type fakeBackend struct {
 	mu       sync.Mutex
+	onArm    func()
 	disarms  int
 	closeErr error
 }
 
-func (b *fakeBackend) Arm(*config, chan<- Event) (bool, error) { return false, nil }
+func (b *fakeBackend) Arm(*config, chan<- Event) (bool, error) {
+	if b.onArm != nil {
+		b.onArm()
+	}
+	return false, nil
+}
 
 func (b *fakeBackend) Disarm() error {
 	b.mu.Lock()
@@ -430,6 +436,45 @@ func TestFailureReachesTheCores(t *testing.T) {
 	}
 	if code := s.exitCode(t); code != 3 || s.backend.count() != 1 {
 		t.Errorf("exit code %d, disarms %d", code, s.backend.count())
+	}
+}
+
+func TestGuardWindowLostDuringStartup(t *testing.T) {
+	for _, order := range []string{"before arm", "during arm"} {
+		t.Run(order, func(t *testing.T) {
+			window := &host{gone: make(chan struct{})}
+			if order == "before arm" {
+				close(window.gone)
+			}
+			active := &fakeBackend{onArm: func() {
+				if order == "before arm" {
+					t.Fatal("started filtering for a closed window")
+				}
+				close(window.gone)
+			}}
+			listener, _, err := window.activate(active, &config{}, nil)
+			if listener != nil {
+				closeListener(listener)
+				t.Fatal("a closed window received a guard listener")
+			}
+			if err != nil {
+				t.Fatalf("window loss should cancel startup before opening the pipe: %v", err)
+			}
+		})
+	}
+}
+
+func TestGuardWindowLostWhileDetached(t *testing.T) {
+	s := startServe(t)
+	link := s.join(t)
+	link.Close()
+	lost(t, link)
+	if s.backend.count() != 0 {
+		t.Fatal("closing the last control pipe released the window's block")
+	}
+	close(s.window)
+	if code := s.exitCode(t); code != 0 || s.backend.count() != 1 {
+		t.Fatalf("lost window: exit %d, disarms %d", code, s.backend.count())
 	}
 }
 

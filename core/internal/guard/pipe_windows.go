@@ -44,6 +44,7 @@ func listen(name, sddl string) (net.Listener, error) {
 const clientAccess = windows.GENERIC_READ | windows.FILE_WRITE_DATA
 
 type host struct {
+	pid     int
 	gone    chan struct{}
 	userSID string
 }
@@ -61,7 +62,7 @@ func openHost(pid int, userSID string) (*host, error) {
 			return nil, newError(CodeInternal, "the account of the process %d: %v", pid, err)
 		}
 	}
-	h := &host{gone: make(chan struct{}), userSID: sid}
+	h := &host{pid: pid, gone: make(chan struct{}), userSID: sid}
 	go func() {
 		defer windows.CloseHandle(process)
 		windows.WaitForSingleObject(process, windows.INFINITE)
