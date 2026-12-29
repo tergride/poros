@@ -86,35 +86,6 @@ type helloParams struct {
 	Profile json.RawMessage `json:"profile,omitempty"`
 }
 
-// Conn is one peer. Writes are serialized, so handlers and Notify can run at the same time.
-type Conn struct {
-	rw      io.ReadWriteCloser
-	writeMu sync.Mutex
-}
-
-func NewConn(rw io.ReadWriteCloser) *Conn {
-	return &Conn{rw: rw}
-}
-
-// Notify sends an event. A failed write is not reported: Serve sees the broken stream on its next read.
-func (c *Conn) Notify(method string, params any) {
-	if err := c.write(notification{JSONRPC: "2.0", Method: method, Params: params}); err != nil {
-		log.Printf("jsonrpc: notify %s: %v", method, err)
-	}
-}
-
-func (c *Conn) write(v any) error {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	_, err = c.rw.Write(data)
-	return err
-}
-
 // EOF is not a delimiter: a dropped channel must not commit an unfinished request.
 func splitRequest(data []byte, atEOF bool) (int, []byte, error) {
 	if i := bytes.IndexByte(data, '\n'); i >= 0 {
@@ -147,7 +118,7 @@ func (c *Conn) ServeWithOpen(ctx context.Context, token string, open func(json.R
 		cancel()
 		// A peer that closed only its write side can still read replies to earlier requests.
 		running.Wait()
-		c.rw.Close()
+		c.close()
 	}()
 
 	scanner := bufio.NewScanner(c.rw)
@@ -157,6 +128,9 @@ func (c *Conn) ServeWithOpen(ctx context.Context, token string, open func(json.R
 	authenticated := false
 
 	for scanner.Scan() {
+		if c.closed.Load() {
+			return io.ErrClosedPipe
+		}
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
 			continue
@@ -191,9 +165,11 @@ func (c *Conn) ServeWithOpen(ctx context.Context, token string, open func(json.R
 			if err != nil {
 				return err
 			}
+			if err := c.reply(req.ID, result, nil); err != nil {
+				return err
+			}
 			handlers = ready
 			authenticated = true
-			c.reply(req.ID, result, nil)
 			continue
 		}
 
@@ -235,22 +211,4 @@ func (c *Conn) handle(ctx context.Context, id json.RawMessage, method string, pa
 		return
 	}
 	c.reply(id, result, nil)
-}
-
-func (c *Conn) reply(id json.RawMessage, result any, rpcErr *Error) {
-	if len(id) == 0 {
-		id = json.RawMessage("null")
-	}
-	resp := response{JSONRPC: "2.0", ID: id, Error: rpcErr}
-	if rpcErr == nil {
-		data, err := json.Marshal(result)
-		if err != nil {
-			resp.Error = &Error{Code: CodeInternal, Message: err.Error()}
-		} else {
-			resp.Result = data
-		}
-	}
-	if err := c.write(resp); err != nil {
-		log.Printf("jsonrpc: reply: %v", err)
-	}
 }
