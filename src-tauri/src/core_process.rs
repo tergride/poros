@@ -17,15 +17,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 
 use crate::core_launch::{self, Arguments, ElevationError, Process};
 use crate::core_profile::{self, ProfileRequest, ProfileSession};
 pub(crate) use crate::core_rpc::CODE_TIMEOUT;
 pub use crate::core_rpc::CoreError;
-use crate::core_rpc::{CODE_NOT_RUNNING, Link, Rpc};
+use crate::core_rpc::{Link, Rpc};
+
+mod replacement;
+use replacement::Request;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A core that replaces another first waits up to 20 seconds for it to exit.
@@ -104,13 +107,6 @@ pub struct CoreConfig {
     pub data_dir: PathBuf,
 }
 
-/// A request to replace the core: with rights for TUN, or without them.
-struct Request {
-    elevated: bool,
-    profile: Option<ProfileRequest>,
-    reply: oneshot::Sender<Result<(), CoreError>>,
-}
-
 struct Shared {
     rpc: Rpc,
     status: Mutex<CoreStatus>,
@@ -118,7 +114,7 @@ struct Shared {
     delivery: Mutex<()>,
     sink: Box<dyn Sink>,
     stop: watch::Sender<bool>,
-    requests: mpsc::UnboundedSender<Request>,
+    requests: mpsc::Sender<Request>,
     supervisor: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
@@ -127,7 +123,13 @@ impl Shared {
         self.report(state, elevated, error, None);
     }
 
-    fn report(&self, state: CoreState, elevated: bool, error: Option<String>, reason: Option<&'static str>) {
+    fn report(
+        &self,
+        state: CoreState,
+        elevated: bool,
+        error: Option<String>,
+        reason: Option<&'static str>,
+    ) {
         let _delivery = self.delivery.lock().unwrap();
         let status = {
             let mut current = self.status.lock().unwrap();
@@ -187,13 +189,19 @@ fn describe(status: &CoreStatus) -> String {
 #[derive(Clone)]
 pub struct Core {
     shared: Arc<Shared>,
-    data_dir: PathBuf,
 }
 
 impl Core {
     /// Starts the core and keeps it running: a core that exits is started again, a few times in a row at most.
     pub fn start(config: CoreConfig, sink: impl Sink) -> Self {
-        let (requests, received) = mpsc::unbounded_channel();
+        let (core, received) = Self::channel(sink);
+        let task = tauri::async_runtime::spawn(supervise(config, core.shared.clone(), received));
+        *core.shared.supervisor.lock().unwrap() = Some(task);
+        core
+    }
+
+    fn channel(sink: impl Sink) -> (Self, mpsc::Receiver<Request>) {
+        let (requests, received) = mpsc::channel(1);
         let shared = Arc::new(Shared {
             rpc: Rpc::new(),
             status: Mutex::new(CoreStatus::default()),
@@ -203,10 +211,7 @@ impl Core {
             requests,
             supervisor: Mutex::new(None),
         });
-        let data_dir = config.data_dir.clone();
-        let task = tauri::async_runtime::spawn(supervise(config, shared.clone(), received));
-        *shared.supervisor.lock().unwrap() = Some(task);
-        Self { shared, data_dir }
+        (Self { shared }, received)
     }
 
     pub fn status(&self) -> CoreStatus {
@@ -222,85 +227,9 @@ impl Core {
         }
     }
 
-    /// Replaces the core with one that has administrator rights after the UAC prompt. When the user
-    /// declines, the error has `CODE_ELEVATION_CANCELLED` and the running core stays. The status tells when the
-    /// new core is ready.
-    pub async fn elevate(&self) -> Result<(), CoreError> {
-        self.replace(true, None).await
-    }
-
-    /// Replaces the core with one without rights; it also brings back a core that gave up after failing.
-    pub async fn restart(&self) -> Result<(), CoreError> {
-        self.replace(false, None).await
-    }
-
-    /// Puts a data file the core cannot read aside, as poros.db.damaged-<seconds>, and starts a core on clean data.
-    /// The old file stays for the user; nothing is deleted.
-    pub async fn reset_data(&self) -> Result<(), CoreError> {
-        if self.status().reason != Some(REASON_DATA_DAMAGED) {
-            return Err(CoreError::local(
-                CODE_START_FAILED,
-                "the data file is not damaged",
-            ));
-        }
-        let file = self.data_dir.join(DATA_FILE);
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|since| since.as_secs())
-            .unwrap_or_default();
-        let aside = self.data_dir.join(format!("{DATA_FILE}.damaged-{stamp}"));
-        move_damaged_data(&file, &aside).map_err(|err| {
-            CoreError::local(
-                CODE_START_FAILED,
-                format!("cannot move {}: {err}", file.display()),
-            )
-        })?;
-        self.restart().await
-    }
-
-    pub async fn open_profile(&self, request: ProfileRequest) -> Result<(), CoreError> {
-        let state = self.status();
-        if !request.allowed(state.state == CoreState::Ready, state.reason) {
-            return Err(CoreError::local(
-                CODE_START_FAILED,
-                "unexpected profile request",
-            ));
-        }
-        self.replace(false, Some(request)).await
-    }
-
-    async fn replace(
-        &self,
-        elevated: bool,
-        profile: Option<ProfileRequest>,
-    ) -> Result<(), CoreError> {
-        let (reply, answer) = oneshot::channel();
-        let request = Request {
-            elevated,
-            profile,
-            reply,
-        };
-        if *self.shared.stop.borrow() || self.shared.requests.send(request).is_err() {
-            return Err(CoreError::local(CODE_NOT_RUNNING, "the core is stopped"));
-        }
-        answer
-            .await
-            .unwrap_or_else(|_| Err(CoreError::local(CODE_NOT_RUNNING, "the core is stopped")))
-    }
-
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CoreError> {
         self.shared.rpc.call(method, params).await
     }
-}
-
-fn move_damaged_data(file: &Path, aside: &Path) -> std::io::Result<()> {
-    // Two resets can share a timestamp. Reserve the name before rename can overwrite an older copy.
-    std::fs::File::create_new(aside)?;
-    if let Err(err) = std::fs::rename(file, aside) {
-        let _ = std::fs::remove_file(aside);
-        return Err(err);
-    }
-    Ok(())
 }
 
 type Tail = Arc<Mutex<VecDeque<String>>>;
@@ -352,11 +281,7 @@ fn exited(exit: core_launch::Exit, stderr: &Mutex<VecDeque<String>>, data_dir: &
     }
 }
 
-async fn supervise(
-    config: CoreConfig,
-    shared: Arc<Shared>,
-    mut requests: mpsc::UnboundedReceiver<Request>,
-) {
+async fn supervise(config: CoreConfig, shared: Arc<Shared>, mut requests: mpsc::Receiver<Request>) {
     let mut stop = shared.stop.subscribe();
     let mut restarts = 0;
     let mut next: Option<Prepared> = None;
@@ -369,7 +294,10 @@ async fn supervise(
         let prepared = match next.take() {
             Some(prepared) => prepared,
             None => match prepare(&config, false, None).await {
-                Ok(prepared) => prepared,
+                Ok(prepared) => {
+                    shared.set_status(CoreState::Starting, prepared.process.via_uac(), None);
+                    prepared
+                }
                 Err(err) => {
                     shared.set_status(CoreState::Down, false, Some(err.message));
                     match wait_for_request(&config, &shared, &mut stop, &mut requests).await {
@@ -380,7 +308,6 @@ async fn supervise(
             },
         };
         let via_uac = prepared.process.via_uac();
-        shared.set_status(CoreState::Starting, via_uac, None);
         let (outcome, ready_for) = run_once(
             &config,
             &shared,
@@ -447,8 +374,8 @@ async fn supervise(
         tokio::select! {
             _ = tokio::time::sleep(delay) => {}
             _ = stopped(&mut stop) => return,
-            Some(request) = requests.recv() => {
-                next = answer(&config, request).await;
+            Some(request) = Request::receive(&shared, &mut requests) => {
+                next = request.run(&config, &shared, None).await;
             }
         }
     }
@@ -468,7 +395,7 @@ async fn wait_for_request(
     config: &CoreConfig,
     shared: &Shared,
     stop: &mut watch::Receiver<bool>,
-    requests: &mut mpsc::UnboundedReceiver<Request>,
+    requests: &mut mpsc::Receiver<Request>,
 ) -> Option<Prepared> {
     loop {
         tokio::select! {
@@ -476,42 +403,11 @@ async fn wait_for_request(
                 shared.set_status(CoreState::Down, false, None);
                 return None;
             }
-            request = requests.recv() => {
-                let request = request?;
-                if let Some(prepared) = answer(config, request).await {
+            request = Request::receive(shared, requests) => {
+                if let Some(prepared) = request?.run(config, shared, None).await {
                     return Some(prepared);
                 }
             }
-        }
-    }
-}
-
-/// Starts the core a request asks for, with none running, and replies how it went.
-async fn answer(config: &CoreConfig, request: Request) -> Option<Prepared> {
-    if request.reply.is_closed() {
-        return None;
-    }
-    if request
-        .profile
-        .as_ref()
-        .and_then(ProfileRequest::change)
-        .is_some()
-    {
-        let _ = request.reply.send(Err(CoreError::local(
-            CODE_NOT_RUNNING,
-            "open the profile first",
-        )));
-        return None;
-    }
-    match prepare(config, request.elevated, None).await {
-        Ok(mut prepared) => {
-            prepared.profile = request.profile;
-            let _ = request.reply.send(Ok(()));
-            Some(prepared)
-        }
-        Err(err) => {
-            let _ = request.reply.send(Err(err));
-            None
         }
     }
 }
@@ -594,68 +490,12 @@ async fn prepare(
     })
 }
 
-async fn replace_running(
-    config: &CoreConfig,
-    shared: &Shared,
-    link: &Link,
-    pid: Option<u32>,
-    request: Request,
-) -> Option<Prepared> {
-    if request.reply.is_closed() {
-        return None;
-    }
-    let change = request.profile.as_ref().and_then(ProfileRequest::change);
-    if let Some(stop) = change {
-        let reserve = json!({"protection":"prepare", "stop":stop});
-        if let Err(error) = shared.rpc.call("app.handOver", reserve).await {
-            if error.code == CODE_TIMEOUT {
-                let _ = shared
-                    .rpc
-                    .call("app.handOver", json!({"protection":"cancel"}))
-                    .await;
-            }
-            let _ = request.reply.send(Err(error));
-            return None;
-        }
-    } else if request.profile.is_some() {
-        let _ = request.reply.send(Err(CoreError::local(
-            CODE_START_FAILED,
-            "the profile is already open",
-        )));
-        return None;
-    }
-
-    match prepare(config, request.elevated, pid).await {
-        Ok(mut next) => {
-            if change.is_none() {
-                // An ordinary handover leaves the proxy and the guard to the next core.
-                let _ = shared.rpc.ask(link, "app.handOver").await;
-            }
-            next.profile = request.profile;
-            shared.rpc.detach();
-            shared.set_status(CoreState::Starting, next.process.via_uac(), None);
-            let _ = request.reply.send(Ok(()));
-            Some(next)
-        }
-        Err(err) => {
-            if change.is_some() {
-                let _ = shared
-                    .rpc
-                    .call("app.handOver", json!({"protection":"cancel"}))
-                    .await;
-            }
-            let _ = request.reply.send(Err(err));
-            None
-        }
-    }
-}
-
 /// Returns why the core ended and how long it was ready, excluding startup and shutdown.
 async fn run_once(
     config: &CoreConfig,
     shared: &Arc<Shared>,
     stop: &mut watch::Receiver<bool>,
-    requests: &mut mpsc::UnboundedReceiver<Request>,
+    requests: &mut mpsc::Receiver<Request>,
     prepared: Prepared,
     session: &mut ProfileSession,
 ) -> (Outcome, Duration) {
@@ -734,8 +574,8 @@ async fn run_once(
                     _ = &mut reader_task => break "the core closed its channel".to_string().into(),
                     _ = &mut writer_task => break "cannot write to the core channel".to_string().into(),
                     _ = stopped(stop) => break "stopped".to_string().into(),
-                    Some(request) = requests.recv() => {
-                        if let Some(next) = replace_running(config, shared, &link, process.pid(), request).await {
+                    Some(request) = Request::receive(shared, requests) => {
+                        if let Some(next) = request.run(config, shared, Some((&link, process.pid()))).await {
                             break Outcome { reason: "replaced".to_string(), kind: None, next: Some(next) };
                         }
                     }
@@ -918,7 +758,9 @@ mod channel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core_rpc::CALL_TIMEOUT;
+    use crate::core_rpc::{CALL_TIMEOUT, CODE_NOT_RUNNING};
+    #[cfg(windows)]
+    use serde_json::json;
 
     struct Channel(mpsc::UnboundedSender<(String, Value)>);
 
@@ -954,19 +796,7 @@ mod tests {
 
     fn idle_core() -> (Core, mpsc::UnboundedReceiver<(String, Value)>) {
         let (events, received) = mpsc::unbounded_channel();
-        let (requests, _) = mpsc::unbounded_channel();
-        let core = Core {
-            shared: Arc::new(Shared {
-                rpc: Rpc::new(),
-                status: Mutex::new(CoreStatus::default()),
-                delivery: Mutex::new(()),
-                sink: Box::new(Channel(events)),
-                stop: watch::channel(false).0,
-                requests,
-                supervisor: Mutex::new(None),
-            }),
-            data_dir: PathBuf::new(),
-        };
+        let (core, _) = Core::channel(Channel(events));
         (core, received)
     }
 
@@ -996,21 +826,6 @@ mod tests {
         let (core, _) = idle_core();
         core.shutdown().await;
         assert!(*core.shared.stop.subscribe().borrow());
-    }
-
-    #[test]
-    fn resetting_damaged_data_never_overwrites_a_previous_copy() {
-        let dir = std::env::temp_dir().join(format!("poros-reset-{}", random_hex(4).unwrap()));
-        std::fs::create_dir(&dir).unwrap();
-        let file = dir.join(DATA_FILE);
-        let aside = dir.join("poros.db.damaged-1");
-        std::fs::write(&file, b"first").unwrap();
-        move_damaged_data(&file, &aside).unwrap();
-        std::fs::write(&file, b"second").unwrap();
-        assert!(move_damaged_data(&file, &aside).is_err());
-        assert_eq!(std::fs::read(&aside).unwrap(), b"first");
-        assert_eq!(std::fs::read(&file).unwrap(), b"second");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     impl Sink for Channel {
@@ -1204,6 +1019,85 @@ mod tests {
             .expect_err("a stopped core");
         assert_eq!(error.code, CODE_NOT_RUNNING);
         std::fs::remove_dir_all(&data_dir).expect("the stopped core must release its data folder");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_queued_profile_change_cannot_follow_a_restart() {
+        let Some(program) = std::env::var_os("POROS_TEST_CORE") else {
+            return;
+        };
+        let (core, data_dir, _events) = start_test_core(program);
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        let generation = core.status().generation;
+        let change = ProfileRequest::Change {
+            mode: crate::core_profile::Mode::Password,
+            password: random_hex(16).unwrap(),
+            stop: false,
+        };
+        let (restart, stale) = tokio::join!(core.restart(), core.open_profile(change));
+        restart.unwrap();
+        wait_ready(&core, false, HANDOVER_TIMEOUT).await;
+        let info = core.call("app.info", Value::Null).await.unwrap();
+        let current = core.status().generation;
+        core.shutdown().await;
+        std::fs::remove_dir_all(data_dir).unwrap();
+        assert!(
+            stale.is_err(),
+            "a second process accepted an earlier profile change"
+        );
+        assert_eq!(current, generation + 1);
+        assert_eq!(info["profileProtection"], "plain");
+    }
+
+    #[tokio::test]
+    async fn a_reset_cannot_follow_a_second_damage_prompt() {
+        let (events, _) = mpsc::unbounded_channel();
+        let (core, mut requests) = Core::channel(Channel(events));
+        let damaged = || {
+            core.shared
+                .report(CoreState::Down, false, None, Some(REASON_DATA_DAMAGED))
+        };
+        damaged();
+        let (result, ()) = tokio::join!(core.reset_data(), async {
+            let stale = requests.recv().await.unwrap();
+            core.shared.set_status(CoreState::Starting, false, None);
+            damaged();
+            assert!(core.shared.requests.try_send(stale).is_ok());
+            requests.close();
+            assert!(
+                Request::receive(&core.shared, &mut requests)
+                    .await
+                    .is_none()
+            );
+        });
+        assert_eq!(result.unwrap_err().code, CODE_NOT_RUNNING);
+    }
+
+    #[tokio::test]
+    async fn a_reset_requires_a_live_supervisor_and_a_successful_launch() {
+        let dir = std::env::temp_dir().join(format!("poros-reset-{}", random_hex(4).unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(DATA_FILE);
+        std::fs::write(&file, b"damaged").unwrap();
+        let config = CoreConfig {
+            program: dir.join("missing-core"),
+            data_dir: dir.clone(),
+        };
+        let (events, _) = mpsc::unbounded_channel();
+        let (core, mut requests) = Core::channel(Channel(events));
+        core.shared
+            .report(CoreState::Down, false, None, Some(REASON_DATA_DAMAGED));
+        let (result, ()) = tokio::join!(core.reset_data(), async {
+            let request = Request::receive(&core.shared, &mut requests).await.unwrap();
+            assert!(request.run(&config, &core.shared, None).await.is_none());
+        });
+        assert_eq!(result.unwrap_err().code, CODE_START_FAILED);
+        assert_eq!(std::fs::read(&file).unwrap(), b"damaged");
+        core.shutdown().await;
+        assert_eq!(core.reset_data().await.unwrap_err().code, CODE_NOT_RUNNING);
+        assert_eq!(std::fs::read(&file).unwrap(), b"damaged");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(windows)]

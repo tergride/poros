@@ -1,0 +1,235 @@
+//! Replacement decisions belong to the supervisor status the caller observed.
+//! The supervisor is the only writer of that status and the only owner of the data path.
+use std::path::Path;
+
+use serde_json::json;
+use tokio::sync::{mpsc, oneshot};
+
+use super::{
+    CODE_START_FAILED, CODE_TIMEOUT, Core, CoreConfig, CoreError, CoreState, DATA_FILE, Prepared,
+    REASON_DATA_DAMAGED, Shared, prepare,
+};
+use crate::core_profile::ProfileRequest;
+use crate::core_rpc::{CODE_NOT_RUNNING, Link};
+
+enum Action {
+    Restart,
+    Elevate,
+    ResetData,
+    Profile(ProfileRequest),
+}
+
+pub(super) struct Request {
+    revision: u64,
+    action: Action,
+    reply: oneshot::Sender<Result<(), CoreError>>,
+}
+
+fn stopped() -> CoreError {
+    CoreError::local(CODE_NOT_RUNNING, "the core is stopped")
+}
+
+impl Core {
+    pub async fn elevate(&self) -> Result<(), CoreError> {
+        self.replace(Action::Elevate).await
+    }
+
+    pub async fn restart(&self) -> Result<(), CoreError> {
+        self.replace(Action::Restart).await
+    }
+
+    pub async fn reset_data(&self) -> Result<(), CoreError> {
+        self.replace(Action::ResetData).await
+    }
+
+    pub async fn open_profile(&self, request: ProfileRequest) -> Result<(), CoreError> {
+        self.replace(Action::Profile(request)).await
+    }
+
+    async fn replace(&self, action: Action) -> Result<(), CoreError> {
+        if *self.shared.stop.borrow() {
+            return Err(stopped());
+        }
+        let status = self.status();
+        let ready = status.state == CoreState::Ready;
+        match &action {
+            Action::ResetData if status.reason != Some(REASON_DATA_DAMAGED) => {
+                return Err(CoreError::local(
+                    CODE_START_FAILED,
+                    "the data file is not damaged",
+                ));
+            }
+            Action::Profile(request) if !request.allowed(ready, status.reason) => {
+                return Err(CoreError::local(
+                    CODE_START_FAILED,
+                    "unexpected profile request",
+                ));
+            }
+            Action::Elevate if status.needs_input() => {
+                return Err(CoreError::local(CODE_NOT_RUNNING, "open the profile first"));
+            }
+            _ => {}
+        }
+        let (reply, answer) = oneshot::channel();
+        let request = Request {
+            revision: status.revision,
+            action,
+            reply,
+        };
+        self.shared
+            .requests
+            .try_send(request)
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Closed(_) => stopped(),
+                mpsc::error::TrySendError::Full(_) => {
+                    CoreError::local(CODE_START_FAILED, "a core replacement is already queued")
+                }
+            })?;
+        answer.await.unwrap_or_else(|_| Err(stopped()))
+    }
+}
+
+impl Request {
+    pub(super) async fn receive(
+        shared: &Shared,
+        requests: &mut mpsc::Receiver<Self>,
+    ) -> Option<Self> {
+        while let Some(request) = requests.recv().await {
+            if request.reply.is_closed() {
+                continue;
+            }
+            if *shared.stop.borrow() {
+                let _ = request.reply.send(Err(stopped()));
+                return None;
+            }
+            if request.revision == shared.status.lock().unwrap().revision {
+                return Some(request);
+            }
+            let _ = request.reply.send(Err(CoreError::local(
+                CODE_NOT_RUNNING,
+                "the core changed before the request was handled",
+            )));
+        }
+        None
+    }
+
+    pub(super) async fn run(
+        self,
+        config: &CoreConfig,
+        shared: &Shared,
+        running: Option<(&Link, Option<u32>)>,
+    ) -> Option<Prepared> {
+        let Self { action, reply, .. } = self;
+        let change = match &action {
+            Action::Profile(profile) => profile.change(),
+            _ => None,
+        };
+        if let Some(stop) = change {
+            let reserve = json!({"protection":"prepare", "stop":stop});
+            if let Err(error) = shared.rpc.call("app.handOver", reserve).await {
+                if error.code == CODE_TIMEOUT {
+                    cancel_change(shared).await;
+                }
+                let _ = reply.send(Err(error));
+                return None;
+            }
+        }
+
+        let elevated = matches!(action, Action::Elevate);
+        let pid = running.and_then(|(_, pid)| pid);
+        let mut next = match prepare(config, elevated, pid).await {
+            Ok(next) => next,
+            Err(error) => {
+                if change.is_some() {
+                    cancel_change(shared).await;
+                }
+                let _ = reply.send(Err(error));
+                return None;
+            }
+        };
+        if reply.is_closed() || *shared.stop.borrow() {
+            next.process.kill().await;
+            if change.is_some() {
+                cancel_change(shared).await;
+            }
+            let _ = reply.send(Err(stopped()));
+            return None;
+        }
+        match action {
+            Action::ResetData => {
+                // Go waits for hello before opening the file. A launch failure leaves it in place.
+                if let Err(error) = preserve_damaged_data(&config.data_dir) {
+                    next.process.kill().await;
+                    let _ = reply.send(Err(error));
+                    return None;
+                }
+            }
+            Action::Profile(profile) => next.profile = Some(profile),
+            Action::Restart | Action::Elevate => {
+                if let Some((link, _)) = running {
+                    // A normal handover keeps the proxy and the guard for the next core.
+                    let _ = shared.rpc.ask(link, "app.handOver").await;
+                }
+            }
+        }
+        if running.is_some() {
+            shared.rpc.detach();
+        }
+        shared.set_status(CoreState::Starting, next.process.via_uac(), None);
+        let _ = reply.send(Ok(()));
+        Some(next)
+    }
+}
+
+async fn cancel_change(shared: &Shared) {
+    let _ = shared
+        .rpc
+        .call("app.handOver", json!({"protection":"cancel"}))
+        .await;
+}
+
+fn preserve_damaged_data(data_dir: &Path) -> Result<(), CoreError> {
+    let file = data_dir.join(DATA_FILE);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .unwrap_or_default();
+    let aside = data_dir.join(format!("{DATA_FILE}.damaged-{stamp}"));
+    move_damaged_data(&file, &aside).map_err(|err| {
+        CoreError::local(
+            CODE_START_FAILED,
+            format!("cannot move {}: {err}", file.display()),
+        )
+    })
+}
+
+fn move_damaged_data(file: &Path, aside: &Path) -> std::io::Result<()> {
+    // Two resets can share a timestamp. Reserve the name before rename can overwrite an older copy.
+    std::fs::File::create_new(aside)?;
+    if let Err(err) = std::fs::rename(file, aside) {
+        let _ = std::fs::remove_file(aside);
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::random_hex;
+    use super::*;
+
+    #[test]
+    fn resetting_damaged_data_never_overwrites_a_previous_copy() {
+        let dir = std::env::temp_dir().join(format!("poros-reset-{}", random_hex(4).unwrap()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(DATA_FILE);
+        let aside = dir.join("poros.db.damaged-1");
+        std::fs::write(&file, b"first").unwrap();
+        move_damaged_data(&file, &aside).unwrap();
+        std::fs::write(&file, b"second").unwrap();
+        assert!(move_damaged_data(&file, &aside).is_err());
+        assert_eq!(std::fs::read(&aside).unwrap(), b"first");
+        assert_eq!(std::fs::read(&file).unwrap(), b"second");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
