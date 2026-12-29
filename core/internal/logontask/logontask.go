@@ -4,6 +4,7 @@
 package logontask
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -23,6 +24,17 @@ func RemovalMarked(dataDir string) bool {
 	return err == nil
 }
 
-func clearRemoval(dataDir string) {
-	_ = os.Remove(filepath.Join(dataDir, removalFile))
+func clearRemoval(dataDir string) error {
+	path := filepath.Join(dataDir, removalFile)
+	info, err := os.Lstat(path)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("unexpected sign-in task marker type")
+		}
+		err = os.Remove(path)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }

@@ -234,24 +234,21 @@ func systemTempTrace() trace {
 	}
 }
 
-// logonTaskTrace is the task of rights at sign-in that earlier versions made. A user without rights may not see it:
-// the mark for its removal tells of it then. A core with rights sees every task, so a mark without its task is left
-// from a task that removed itself at sign-in, and goes.
+// The task may be invisible without elevation. A remaining marker is
+// also a trace, even if the task already removed itself at sign-in.
 func (e *Engine) logonTaskTrace(core string) trace {
 	return trace{
 		kind:   CleanupLogonTask,
 		rights: true,
 		find: func() (int, error) {
-			if logontask.Exists(core) {
+			if logontask.RemovalMarked(e.dataDir) {
 				return 1, nil
 			}
-			if !logontask.RemovalMarked(e.dataDir) {
-				return 0, nil
+			present, err := logontask.Exists(core)
+			if present || (errors.Is(err, windows.ERROR_ACCESS_DENIED) && !elevated()) {
+				return 1, nil
 			}
-			if elevated() {
-				return 0, logontask.Remove(core, e.dataDir)
-			}
-			return 1, nil
+			return 0, err
 		},
 		remove: func() error { return logontask.Remove(core, e.dataDir) },
 	}

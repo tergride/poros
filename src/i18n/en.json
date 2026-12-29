@@ -2418,7 +2418,7 @@
       "proxyRecovery": "Windows proxy recovery at the next sign-in",
       "shortcuts": "Shortcuts on the desktop and in the Start menu",
       "tempFiles": "Temporary files",
-      "logonTask": "Task Scheduler task of earlier Poros versions for rights at sign-in",
+      "logonTask": "Legacy Windows sign-in task or its pending removal marker",
       "tunDevice": "TUN adapter left after a crash",
       "firewall": "Windows firewall rules for the Poros programs",
       "networks": "The poros-net network in the Windows network list",

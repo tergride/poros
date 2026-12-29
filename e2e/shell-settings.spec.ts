@@ -129,6 +129,7 @@ test('the cleanup lists what Poros left outside its folder and removes it with r
   const dialog = page.getByRole('dialog', { name: 'Удаление следов Poros' })
   await expect(dialog).toContainText('Папка с программой и данными останется')
   await expect(dialog.getByTestId('cleanup-shortcuts')).toHaveText('Ярлыки на рабочем столе и в меню «Пуск»')
+  await expect(dialog.getByTestId('cleanup-logonTask')).toContainText('Старое задание запуска Poros при входе или отметка на удаление')
   await expect(dialog.getByTestId('cleanup-networks')).toContainText('Сеть poros-net в списке сетей Windows')
   await expect(dialog).toContainText('Для отмеченных нужны права администратора')
   await shot(page, 'settings-cleanup')

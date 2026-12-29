@@ -3,10 +3,9 @@
 package logontask
 
 func Remove(core, dataDir string) error {
-	clearRemoval(dataDir)
-	return nil
+	return clearRemoval(dataDir)
 }
 
-func Exists(core string) bool {
-	return false
+func Exists(core string) (bool, error) {
+	return false, nil
 }

@@ -1,5 +1,6 @@
 import type { CleanupItem } from './core-types'
 import {
+  CleanupLogonTask,
   CleanupNetworks,
   CleanupShortcuts,
   CleanupSystemProxy,
@@ -81,6 +82,7 @@ function createEngine(host: StubHost): StubEngine {
   // What a Poros leaves outside its folder: a shortcut of the archive and the network of a TUN that ran.
   let traces: CleanupItem[] = [
     { kind: CleanupShortcuts, count: 1 },
+    { kind: CleanupLogonTask, count: 1, rights: true },
     { kind: CleanupNetworks, count: 1, rights: true },
   ]
   let serial = 1
