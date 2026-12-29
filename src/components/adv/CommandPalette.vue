@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router'
 
 import { useAppActions } from '@/composables/useAppActions'
+import { useUpdates } from '@/composables/useUpdates'
 import { serverTitle } from '@/lib/format'
 import { score, settingLabels } from '@/lib/palette'
 import { useCoreStore } from '@/stores/core'
@@ -18,6 +19,7 @@ const core = useCoreStore()
 const ui = useUiStore()
 const router = useRouter()
 const app = useAppActions()
+const updates = useUpdates()
 const { t, te, locale, getLocaleMessage } = useI18n()
 
 type GroupId = 'settings' | 'actions' | 'profiles' | 'presets'
@@ -94,7 +96,7 @@ const actionItems = computed<Item[]>(() => [
   { key: 'update-all', group: 'actions', icon: Radar, title: t('profiles.updateAll'), hint: keys.value?.updateAll ?? '', run: closed(app.updateAll) },
   { key: 'test-all', group: 'actions', icon: Gauge, title: t('adv.palette.testAll'), hint: '', run: closed(app.testAll) },
   { key: 'reset', group: 'actions', icon: RefreshCw, title: t('settings.help.reset'), hint: keys.value?.reset ?? '', run: closed(app.reset) },
-  ...(core.updates.available
+  ...(updates.available
     ? [{ key: 'updates', group: 'actions' as const, icon: Download, title: t('menu.checkUpdates'), hint: '', run: closed(app.checkUpdates) }]
     : []),
 ])

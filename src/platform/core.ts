@@ -362,8 +362,10 @@ export const localProxyPort = 2090
 
 /** Local errors returned by the desktop shell. */
 export const CodeNotRunning = -33000
+export const CodeTimeout = -33001
 export const CodeElevationCancelled = -33002
 export const CodeStartFailed = -33003
+export const CodeUpdateFailed = -33004
 
 type ParamsArg<M extends CoreMethod> = CoreMethods[M]['params'] extends undefined
   ? []

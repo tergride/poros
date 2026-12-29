@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Download, History, RefreshCw } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import OptionRow from '@/components/settings/OptionRow.vue'
@@ -11,7 +11,7 @@ import { useReason } from '@/composables/useReason'
 import { useSetting } from '@/composables/useSetting'
 import { useUpdates } from '@/composables/useUpdates'
 import { formatAgo } from '@/lib/format'
-import { UpdateChecking, UpdateDownloading, UpdateReady } from '@/platform/core-types'
+import { UpdateChecking, UpdateDownloading } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 // The rows of «Help» about updates: this build, the check, and checking by itself. title names the first row.
@@ -25,6 +25,7 @@ const reason = useReason()
 const attempt = useAttempt()
 // Why "Restart and update" did not hand over to the updater; Poros runs on.
 const installFailure = ref('')
+watch([() => core.generation, () => core.updates.version], () => { installFailure.value = '' })
 
 async function install(): Promise<void> {
   installFailure.value = ''
@@ -50,7 +51,7 @@ const updateHint = computed(() => {
   if (!state.available) return t('settings.help.noUpdater', { version: current })
   if (state.state === UpdateChecking) return t('settings.help.checking')
   if (state.state === UpdateDownloading) return t('settings.help.downloading', { version: state.version })
-  if (state.state === UpdateReady) return t('settings.help.ready', { version: state.version })
+  if (updates.ready) return t('settings.help.ready', { version: state.version })
   if (state.error) return t('settings.help.checkFailed', { version: current })
   if (state.checkedAt && updates.checkedByHand) return t('settings.help.latest', { version: current })
   if (state.checkedAt) {
@@ -66,10 +67,10 @@ const busy = computed(() => core.updates.state === UpdateChecking || core.update
     <Button variant="ghost" class="max-[1079px]:px-2" @click="updates.notesOpen = true">
       <History class="max-[1079px]:hidden" />{{ t('updates.whatsNew') }}
     </Button>
-    <Button v-if="core.updates.state === UpdateReady" variant="primary" @click="install()">
+    <Button v-if="updates.ready" :disabled="updates.installing" variant="primary" @click="install()">
       <RefreshCw />{{ t('updates.install') }}
     </Button>
-    <Button v-else-if="core.updates.available" :disabled="busy" @click="attempt(() => updates.check())">
+    <Button v-else-if="core.updates.available" :disabled="busy || !updates.available || updates.installing" @click="attempt(() => updates.check())">
       <Download />{{ t('settings.help.check') }}
     </Button>
   </OptionRow>

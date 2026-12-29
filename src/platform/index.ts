@@ -9,7 +9,10 @@ import type { CleanupItem } from './core-types'
 import { createStubCore } from './stubCore'
 
 export type { CoreClient, CoreError, CoreEvent, CoreMethod, CoreStatus, ProfileAccess, ProfileIssue, ProtectionMode } from './core'
-export { CodeElevationCancelled, CodeStartFailed, StatusDataDamaged, StatusKeyUnavailable, StatusNotAnswering, isCoreError, isProfileIssue } from './core'
+export {
+  CodeElevationCancelled, CodeNotRunning, CodeStartFailed, CodeTimeout, CodeUpdateFailed,
+  StatusDataDamaged, StatusKeyUnavailable, StatusNotAnswering, isCoreError, isProfileIssue,
+} from './core'
 
 const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 

@@ -1482,6 +1482,7 @@
     "core_timeout": "ядро Poros не ответило вовремя",
     "elevation_cancelled": "права администратора не даны",
     "core_start_failed": "ядро Poros не запустилось",
+    "updater_unavailable": "установщик занят или недоступен",
     "not_found": "этого уже нет",
     "unknown_preset": "такого пресета нет",
     "preset_name_taken": "пресет с таким названием уже есть",

@@ -1482,6 +1482,7 @@
     "core_timeout": "the Poros core did not answer in time",
     "elevation_cancelled": "administrator rights were not given",
     "core_start_failed": "the Poros core did not start",
+    "updater_unavailable": "the updater is busy or unavailable",
     "not_found": "this is gone already",
     "unknown_preset": "there is no such preset",
     "preset_name_taken": "a preset of this name exists already",

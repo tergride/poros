@@ -169,8 +169,8 @@ const lostGroup = computed(() => {
       {{ t('updates.whatsNew') }}
     </button>
     <template #actions>
-      <Button size="sm" variant="primary" @click="installUpdate()"><RefreshCw />{{ t('updates.install') }}</Button>
-      <Button size="sm" variant="ghost" @click="updates.putOff()">{{ t('common.later') }}</Button>
+      <Button size="sm" :disabled="updates.installing" variant="primary" @click="installUpdate()"><RefreshCw />{{ t('updates.install') }}</Button>
+      <Button size="sm" :disabled="updates.installing" variant="ghost" @click="updates.putOff()">{{ t('common.later') }}</Button>
     </template>
   </Banner>
   <Banner v-if="updates.failure" data-testid="update-failed">

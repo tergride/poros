@@ -50,8 +50,9 @@ const uiMode = useUiMode()
 // The menu's check: on the help page, where its result shows.
 const updates = useUpdates()
 async function checkUpdates(): Promise<void> {
+  const current = core.requestGuard()
   await router.push('/settings/help')
-  if (core.updates.available) await attempt(() => updates.check())
+  if (current()) await attempt(() => updates.check())
 }
 
 async function addSubscription(): Promise<void> {
@@ -64,7 +65,7 @@ async function addSubscription(): Promise<void> {
   <div class="flex h-full flex-col">
     <TitleBar
       :menu="withMenu"
-      :can-update="core.updates.available"
+      :can-update="updates.available"
       :elevated="core.status.elevated"
       :kill-switch="showKillSwitch ? core.settings?.killSwitch : undefined"
       :kill-switch-helper="core.helperBlocking"

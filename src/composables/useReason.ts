@@ -1,14 +1,15 @@
 import { useI18n } from 'vue-i18n'
 
-import { isCoreError } from '@/platform'
+import { CodeElevationCancelled, CodeNotRunning, CodeStartFailed, CodeTimeout, CodeUpdateFailed, isCoreError } from '@/platform'
 import { CoreSnapshotError } from '@/stores/core'
 
-/** The shell's own failures: no core to ask, no answer in time, a declined UAC prompt, no core started. */
+/** Native errors have no Go reason and can include local paths. */
 export const shellReasons: Record<number, string> = {
-  [-33000]: 'core_down',
-  [-33001]: 'core_timeout',
-  [-33002]: 'elevation_cancelled',
-  [-33003]: 'core_start_failed',
+  [CodeNotRunning]: 'core_down',
+  [CodeTimeout]: 'core_timeout',
+  [CodeElevationCancelled]: 'elevation_cancelled',
+  [CodeStartFailed]: 'core_start_failed',
+  [CodeUpdateFailed]: 'updater_unavailable',
 }
 
 // Reasons whose core message tells what to fix: what the provider answered, which entry is wrong.
