@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { onScopeDispose, type Ref, ref, watch, type WatchSource } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { reasonOf, useFailure } from '@/composables/useReason'
@@ -42,62 +42,88 @@ async function base64Of(blob: Blob): Promise<string> {
   return btoa(binary)
 }
 
-/**
- * Adds a preset from a poros://route/ link, a picture of its QR code or its file. The core reads the picture and the
- * file; what goes wrong is told in error, in the words of what the user gave. A name of the user's preset adds
- * nothing: it waits in taken for the question of SameNamePresetDialog.
- */
-export function usePresetImport() {
+/** Only the current dialog and process may act on a preset reply. */
+export function usePresetRequest(dialog: WatchSource) {
   const core = useCoreStore()
   const failure = useFailure()
   const { t } = useI18n()
   const busy = ref(false)
   const error = ref('')
+  let revision = 0
+
+  function clear(): void {
+    revision++
+    busy.value = false
+    error.value = ''
+  }
+  watch([dialog, () => core.generation], clear, { flush: 'sync' })
+  onScopeDispose(clear)
+
+  function guard() {
+    const active = core.requestGuard()
+    const before = revision
+    return () => before === revision && active()
+  }
+
+  async function run(action: (current: () => boolean) => Promise<void>, fromFile = false): Promise<void> {
+    if (busy.value) return
+    const id = ++revision
+    const current = guard()
+    if (!current()) return
+    busy.value = true
+    error.value = ''
+    try {
+      await action(current)
+    } catch (failed) {
+      if (!current()) return
+      error.value = fromFile && reasonOf(failed) === ReasonInvalidLink ? t('settings.presets.notPresetFile') : failure(failed)
+    } finally {
+      if (id === revision) busy.value = false
+    }
+  }
+
+  return { busy, error, guard, run }
+}
+
+/** A matching preset name waits for confirmation before import. */
+export function usePresetImport(open: Readonly<Ref<boolean>>, added: (preset: Preset) => void) {
+  const core = useCoreStore()
+  const { t } = useI18n()
+  const { busy, error, run } = usePresetRequest(open)
   const taken = ref<IncomingPreset | null>(null)
 
-  async function linkOnPicture(picture: Blob): Promise<string> {
-    if (picture.size > maxPicture) throw new Error(t('reason.bad_picture'))
-    const { texts } = await core.core().call(MethodQRRead, { image: await base64Of(picture) })
+  async function readFile(file: File, current: () => boolean): Promise<string | null> {
+    if (isPresetFile(file)) {
+      if (file.size > maxPresetFile) throw new Error(t('settings.presets.notPresetFile'))
+      return file.text()
+    }
+    if (!pictureTypes.includes(file.type)) throw new Error(t('settings.presets.wrongFile'))
+    if (file.size > maxPicture) throw new Error(t('reason.bad_picture'))
+    const image = await base64Of(file)
+    if (!current()) return null
+    const { texts } = await core.core().call(MethodQRRead, { image })
     const link = presetLinkIn(texts)
     if (!link) throw new Error(t('settings.presets.noCode'))
     return link
   }
 
-  async function add(find: () => Promise<string>, fromFile = false): Promise<Preset | null> {
-    if (busy.value) return null
-    busy.value = true
-    error.value = ''
-    try {
-      const link = await find()
+  function add(input: File | string): void {
+    if (!open.value || taken.value) return
+    void run(async (current) => {
+      const link = typeof input === 'string' ? input.trim() : await readFile(input, current)
+      if (link === null || !current()) return
       const preview = await core.core().call(MethodPresetsRead, { link })
+      if (!current()) return
       if (preview.same) {
         taken.value = { ...preview, link }
-        return null
+        return
       }
-      return await core.core().call(MethodPresetsImport, { link })
-    } catch (failed) {
-      error.value = fromFile && reasonOf(failed) === ReasonInvalidLink ? t('settings.presets.notPresetFile') : failure(failed)
-      return null
-    } finally {
-      busy.value = false
-    }
+      const preset = await core.core().call(MethodPresetsImport, { link })
+      if (current()) added(preset)
+    }, typeof input !== 'string' && isPresetFile(input))
   }
 
-  const fromText = (text: string) => add(() => Promise.resolve(text.trim()))
-
-  function fromFile(file: File): Promise<Preset | null> {
-    if (isPresetFile(file)) {
-      return add(async () => {
-        if (file.size > maxPresetFile) throw new Error(t('settings.presets.notPresetFile'))
-        return file.text()
-      }, true)
-    }
-    if (pictureTypes.includes(file.type)) return add(() => linkOnPicture(file))
-    error.value = t('settings.presets.wrongFile')
-    return Promise.resolve(null)
-  }
-
-  return { busy, error, taken, fromText, fromFile }
+  return { busy, error, taken, add }
 }
 
 /** Keeps a file dropped outside every drop zone from opening in the window in place of Poros. */

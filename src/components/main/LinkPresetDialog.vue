@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { Info, Layers, Plus } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import SameNamePresetDialog from '@/components/presets/SameNamePresetDialog.vue'
 import { Button, Dialog } from '@/components/ui'
+import { usePresetRequest } from '@/composables/usePresetImport'
 import { usePresetSummary } from '@/composables/usePresetSummary'
-import { useFailure } from '@/composables/useReason'
 import type { Preset } from '@/platform/core-types'
 import { MethodPresetsImport } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -16,11 +16,9 @@ import { useUiStore } from '@/stores/ui'
 // the user's preset it is the question of SameNamePresetDialog.
 const core = useCoreStore()
 const ui = useUiStore()
-const reason = useFailure()
 const summaryOf = usePresetSummary()
 const { t } = useI18n()
-const busy = ref(false)
-const failure = ref('')
+const { busy, error: failure, run } = usePresetRequest(() => ui.linkPreset)
 
 const open = computed({
   get: () => ui.linkPreset !== null && !ui.linkPreset.same,
@@ -28,8 +26,6 @@ const open = computed({
     if (!shown) ui.linkPreset = null
   },
 })
-
-watch(open, () => (failure.value = ''))
 
 const preset = computed(() => ui.linkPreset?.preset)
 const summary = computed(() => (preset.value ? summaryOf(preset.value) : ''))
@@ -39,19 +35,13 @@ function answered(saved: Preset, replaced: boolean): void {
   if (replaced) ui.notice = { tone: 'info', text: t('settings.presets.replaced', { name: saved.name }) }
 }
 
-async function add(): Promise<void> {
+function add(): void {
   const link = ui.linkPreset?.link
-  if (!link || busy.value) return
-  busy.value = true
-  failure.value = ''
-  try {
+  if (!link) return
+  void run(async (current) => {
     await core.core().call(MethodPresetsImport, { link })
-    open.value = false
-  } catch (error) {
-    failure.value = reason(error)
-  } finally {
-    busy.value = false
-  }
+    if (current()) open.value = false
+  })
 }
 </script>
 

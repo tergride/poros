@@ -15,24 +15,17 @@ import type { Preset } from '@/platform/core-types'
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ added: [preset: Preset, replaced: boolean] }>()
 const { t } = useI18n()
-const { busy, error, taken, fromText, fromFile } = usePresetImport()
+const { busy, error, taken, add } = usePresetImport(open, (preset) => finish(preset, false))
 const link = ref('')
 const dragging = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const content = ref<HTMLElement | null>(null)
 
-watch(open, (now) => {
-  if (!now) return
+watch(open, () => {
   link.value = ''
-  error.value = ''
   taken.value = null
   dragging.value = false
 })
-
-async function done(adding: Promise<Preset | null>): Promise<void> {
-  const preset = await adding
-  if (preset) finish(preset, false)
-}
 
 function finish(preset: Preset, replaced: boolean): void {
   open.value = false
@@ -41,13 +34,13 @@ function finish(preset: Preset, replaced: boolean): void {
 }
 
 function addLink(): void {
-  if (link.value.trim()) void done(fromText(link.value))
+  if (link.value.trim()) add(link.value)
 }
 
 // A file of another kind is still tried, so that the dialog says what it takes.
 function take(files: FileList | null | undefined): void {
   const file = importableIn(files) ?? files?.[0]
-  if (file) void done(fromFile(file))
+  if (file) add(file)
 }
 
 function picked(event: Event): void {
@@ -94,7 +87,7 @@ function pasted(event: ClipboardEvent): void {
   const file = importableIn(event.clipboardData?.files)
   if (file) {
     event.preventDefault()
-    void done(fromFile(file))
+    add(file)
     return
   }
   const text = event.clipboardData?.getData('text/plain').trim() ?? ''

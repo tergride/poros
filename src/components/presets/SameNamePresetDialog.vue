@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { Layers, Plus, RefreshCw } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog } from '@/components/ui'
-import type { IncomingPreset } from '@/composables/usePresetImport'
+import { type IncomingPreset, usePresetRequest } from '@/composables/usePresetImport'
 import { usePresetSummary } from '@/composables/usePresetSummary'
 import { useFailure } from '@/composables/useReason'
 import { useRestartNeeded } from '@/composables/useRestartNeeded'
@@ -23,13 +23,7 @@ const restart = useRestartNeeded()
 const failed = useFailure()
 const summary = usePresetSummary()
 const { t } = useI18n()
-const busy = ref(false)
-const failure = ref('')
-
-watch(
-  () => props.incoming,
-  () => (failure.value = ''),
-)
+const { busy, error: failure, guard, run } = usePresetRequest(() => props.incoming)
 
 const same = computed(() => props.incoming?.same)
 const open = computed({
@@ -43,41 +37,37 @@ const inUse = computed(() => !!same.value && restart.presetInUse(same.value.id))
 
 // A question under another reads again what its answer changed. Synchronously, while busy still tells the change of
 // the answer given here: that one has nothing more to ask.
-let reading = 0
 watch(
   () => core.presets,
-  async () => {
+  async (_, __, onCleanup) => {
     const link = props.incoming?.link
-    if (!link || !same.value || busy.value) return
-    const turn = ++reading
+    const current = guard()
+    if (!link || !same.value || busy.value || !current()) return
+    let cancelled = false
+    onCleanup(() => { cancelled = true })
     try {
       const read = await core.core().call(MethodPresetsRead, { link })
-      if (turn === reading && !busy.value && props.incoming?.link === link) emit('refreshed', { ...read, link })
+      if (!cancelled && current()) emit('refreshed', { ...read, link })
     } catch (error) {
-      failure.value = failed(error)
+      if (!cancelled && current()) failure.value = failed(error)
     }
   },
   { flush: 'sync' },
 )
 
-async function answer(replace: boolean): Promise<void> {
+function answer(replace: boolean): void {
   const incoming = props.incoming
   const old = incoming?.same
-  if (!incoming || !old || busy.value) return
-  busy.value = true
-  failure.value = ''
-  try {
+  if (!incoming || !old) return
+  void run(async (current) => {
     const { link } = incoming
     const preset = replace
       ? await core.core().call(MethodPresetsReplace, { id: old.id, link })
       : await core.core().call(MethodPresetsImport, { link })
+    if (!current()) return
     if (replace) ui.replacedPreset = { id: preset.id }
     emit('done', preset, replace)
-  } catch (error) {
-    failure.value = failed(error)
-  } finally {
-    busy.value = false
-  }
+  })
 }
 </script>
 
