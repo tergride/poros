@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import SameNamePresetDialog from '@/components/presets/SameNamePresetDialog.vue'
 import { Button, Dialog } from '@/components/ui'
-import { usePresetRequest } from '@/composables/usePresetImport'
+import { useDialogRequest } from '@/composables/useDialogRequest'
 import { usePresetSummary } from '@/composables/usePresetSummary'
 import type { Preset } from '@/platform/core-types'
 import { MethodPresetsImport } from '@/platform/core-types'
@@ -18,7 +18,7 @@ const core = useCoreStore()
 const ui = useUiStore()
 const summaryOf = usePresetSummary()
 const { t } = useI18n()
-const { busy, error: failure, run } = usePresetRequest(() => ui.linkPreset)
+const { busy, error: failure, run } = useDialogRequest(() => ui.linkPreset)
 
 const open = computed({
   get: () => ui.linkPreset !== null && !ui.linkPreset.same,

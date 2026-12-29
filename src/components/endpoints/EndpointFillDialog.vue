@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { KeyRound } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import ProfileField from '@/components/adv/ProfileField.vue'
 import { Banner, Button, Dialog } from '@/components/ui'
+import { useDialogRequest } from '@/composables/useDialogRequest'
 import { useEndpointDraft } from '@/composables/useEndpointDraft'
 import { useProfileForms } from '@/composables/useProfileForms'
 import { partOf } from '@/lib/profileForm'
@@ -14,18 +15,26 @@ import { SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInOTP, SignInPa
 // The data for signing in an endpoint's file came without: only the fields of what it needs, written into the draft
 // of the editor. Later puts them back as they were; Done saves the endpoint, which stays as on or off as it was.
 const open = defineModel<boolean>('open', { default: false })
-const { entry, failure, save } = useEndpointDraft()
+const { entry, failure, dirty, save } = useEndpointDraft()
 const { forms, load, formOf } = useProfileForms()
 const { t } = useI18n()
-const busy = ref(false)
-let before = ''
+const { busy, error, run } = useDialogRequest(() => [open.value, entry.value])
+let before: { target: typeof entry.value; profile: string } | undefined
 
-watch(open, (now) => {
-  if (!now || !entry.value) return
-  before = JSON.stringify(entry.value.profile)
+watch([open, entry], ([now, target]) => {
+  if (!now) {
+    before = undefined
+    return
+  }
+  if (!target || (before && target !== before.target)) {
+    before = undefined
+    open.value = false
+    return
+  }
+  before = { target, profile: JSON.stringify(target.profile) }
   failure.value = ''
   void load().catch(() => undefined)
-})
+}, { immediate: true, flush: 'sync' })
 
 const keyOf: Record<string, string> = {
   [SignInUsername]: 'username',
@@ -50,17 +59,15 @@ const fields = computed<Field[]>(() => {
 })
 
 function later(): void {
-  if (entry.value && before) entry.value.profile = JSON.parse(before) as Profile
+  if (entry.value && entry.value === before?.target) entry.value.profile = JSON.parse(before.profile) as Profile
   open.value = false
 }
 
-async function done(): Promise<void> {
-  busy.value = true
-  try {
-    if (await save()) open.value = false
-  } finally {
-    busy.value = false
-  }
+function done(): void {
+  if (!open.value || !before || before.target !== entry.value) return
+  void run(async (current) => {
+    if (await save() && current() && !dirty.value) open.value = false
+  })
 }
 </script>
 
@@ -72,7 +79,7 @@ async function done(): Promise<void> {
       <div v-if="profile" class="grid grid-cols-2 items-start gap-x-4 gap-y-3">
         <ProfileField v-for="field in fields" :key="field.path" :field="field" :profile="profile" reason="" server-id="" />
       </div>
-      <Banner v-if="failure">{{ failure }}</Banner>
+      <Banner v-if="failure || error">{{ failure || error }}</Banner>
     </div>
     <template #footer>
       <Button variant="ghost" class="sp" data-testid="endpoint-fill-later" @click="later">{{ t('endpoints.later') }}</Button>

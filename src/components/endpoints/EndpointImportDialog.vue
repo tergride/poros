@@ -4,7 +4,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog } from '@/components/ui'
-import { useFailure } from '@/composables/useReason'
+import { useDialogRequest } from '@/composables/useDialogRequest'
 import type { Endpoint } from '@/platform/core-types'
 import { MethodEndpointsImport } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -14,37 +14,28 @@ import { useCoreStore } from '@/stores/core'
 const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ added: [endpoint: Endpoint] }>()
 const core = useCoreStore()
-const failureOf = useFailure()
+const { busy, error, run } = useDialogRequest(open)
 const { t } = useI18n()
-const busy = ref(false)
-const error = ref('')
 const dragging = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 
-watch(open, (now) => {
-  if (!now) return
-  error.value = ''
-  dragging.value = false
-})
+watch(open, () => { dragging.value = false })
 
-async function take(file: File | undefined): Promise<void> {
-  if (!file || busy.value) return
-  busy.value = true
-  error.value = ''
-  try {
-    const endpoint = await core.core().call(MethodEndpointsImport, { text: await file.text() })
+function take(file: File | undefined): void {
+  if (!file || !open.value) return
+  void run(async (current) => {
+    const text = await file.text()
+    if (!current()) return
+    const endpoint = await core.core().call(MethodEndpointsImport, { text })
+    if (!current()) return
     open.value = false
     emit('added', endpoint)
-  } catch (failure) {
-    error.value = failureOf(failure)
-  } finally {
-    busy.value = false
-  }
+  })
 }
 
 function picked(event: Event): void {
   const input = event.target as HTMLInputElement
-  void take(input.files?.[0])
+  take(input.files?.[0])
   input.value = ''
 }
 
@@ -68,7 +59,7 @@ function drop(event: DragEvent): void {
   event.preventDefault()
   event.stopPropagation()
   dragging.value = false
-  void take(event.dataTransfer?.files[0])
+  take(event.dataTransfer?.files[0])
 }
 </script>
 

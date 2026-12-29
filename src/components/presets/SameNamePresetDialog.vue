@@ -4,7 +4,8 @@ import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog } from '@/components/ui'
-import { type IncomingPreset, usePresetRequest } from '@/composables/usePresetImport'
+import { useDialogRequest } from '@/composables/useDialogRequest'
+import type { IncomingPreset } from '@/composables/usePresetImport'
 import { usePresetSummary } from '@/composables/usePresetSummary'
 import { useFailure } from '@/composables/useReason'
 import { useRestartNeeded } from '@/composables/useRestartNeeded'
@@ -23,7 +24,7 @@ const restart = useRestartNeeded()
 const failed = useFailure()
 const summary = usePresetSummary()
 const { t } = useI18n()
-const { busy, error: failure, guard, run } = usePresetRequest(() => props.incoming)
+const { busy, error: failure, guard, run } = useDialogRequest(() => props.incoming)
 
 const same = computed(() => props.incoming?.same)
 const open = computed({

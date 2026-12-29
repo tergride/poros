@@ -4,7 +4,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Banner, Button, Dialog, RadioGroup, RadioItem } from '@/components/ui'
-import { useFailure } from '@/composables/useReason'
+import { useDialogRequest } from '@/composables/useDialogRequest'
 import { appControls } from '@/platform'
 import type { Endpoint } from '@/platform/core-types'
 import { MethodEndpointsExport } from '@/platform/core-types'
@@ -17,33 +17,25 @@ const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{ endpoint: Endpoint | null }>()
 const core = useCoreStore()
 const ui = useUiStore()
-const failureOf = useFailure()
 const { t } = useI18n()
 const signIn = ref('without')
-const failure = ref('')
-const busy = ref(false)
+const { busy, error: failure, run } = useDialogRequest(() => [open.value, props.endpoint, signIn.value])
 
-watch(open, (now) => {
-  if (!now) return
+watch([open, () => props.endpoint, () => core.generation], () => {
   signIn.value = 'without'
-  failure.value = ''
-})
+}, { flush: 'sync' })
 
-async function save(): Promise<void> {
-  if (!props.endpoint || busy.value) return
-  busy.value = true
-  failure.value = ''
-  try {
-    const file = await core.core().call(MethodEndpointsExport, { id: props.endpoint.id, signIn: signIn.value === 'with' })
+function save(): void {
+  const endpoint = props.endpoint
+  if (!open.value || !endpoint) return
+  void run(async (current) => {
+    const file = await core.core().call(MethodEndpointsExport, { id: endpoint.id, signIn: signIn.value === 'with' })
+    if (!current()) return
     const where = await appControls.saveFile(file.name, t('endpoints.fileKind'), file.text)
-    if (where === null) return
+    if (!current() || where === null) return
     open.value = false
     ui.notice = { tone: 'info', text: t('endpoints.saved', { path: where }) }
-  } catch (error) {
-    failure.value = failureOf(error)
-  } finally {
-    busy.value = false
-  }
+  })
 }
 </script>
 

@@ -1,7 +1,8 @@
-import { onScopeDispose, type Ref, ref, watch, type WatchSource } from 'vue'
+import { type Ref, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { reasonOf, useFailure } from '@/composables/useReason'
+import { useDialogRequest } from '@/composables/useDialogRequest'
+import { reasonOf } from '@/composables/useReason'
 import type { Preset, PresetPreview } from '@/platform/core-types'
 import { MethodPresetsImport, MethodPresetsRead, MethodQRRead, ReasonInvalidLink } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -42,54 +43,11 @@ async function base64Of(blob: Blob): Promise<string> {
   return btoa(binary)
 }
 
-/** Only the current dialog and process may act on a preset reply. */
-export function usePresetRequest(dialog: WatchSource) {
-  const core = useCoreStore()
-  const failure = useFailure()
-  const { t } = useI18n()
-  const busy = ref(false)
-  const error = ref('')
-  let revision = 0
-
-  function clear(): void {
-    revision++
-    busy.value = false
-    error.value = ''
-  }
-  watch([dialog, () => core.generation], clear, { flush: 'sync' })
-  onScopeDispose(clear)
-
-  function guard() {
-    const active = core.requestGuard()
-    const before = revision
-    return () => before === revision && active()
-  }
-
-  async function run(action: (current: () => boolean) => Promise<void>, fromFile = false): Promise<void> {
-    if (busy.value) return
-    const id = ++revision
-    const current = guard()
-    if (!current()) return
-    busy.value = true
-    error.value = ''
-    try {
-      await action(current)
-    } catch (failed) {
-      if (!current()) return
-      error.value = fromFile && reasonOf(failed) === ReasonInvalidLink ? t('settings.presets.notPresetFile') : failure(failed)
-    } finally {
-      if (id === revision) busy.value = false
-    }
-  }
-
-  return { busy, error, guard, run }
-}
-
 /** A matching preset name waits for confirmation before import. */
 export function usePresetImport(open: Readonly<Ref<boolean>>, added: (preset: Preset) => void) {
   const core = useCoreStore()
   const { t } = useI18n()
-  const { busy, error, run } = usePresetRequest(open)
+  const { busy, error, run } = useDialogRequest(open)
   const taken = ref<IncomingPreset | null>(null)
 
   async function readFile(file: File, current: () => boolean): Promise<string | null> {
@@ -109,6 +67,9 @@ export function usePresetImport(open: Readonly<Ref<boolean>>, added: (preset: Pr
 
   function add(input: File | string): void {
     if (!open.value || taken.value) return
+    const describe = (failed: unknown) => typeof input !== 'string' && isPresetFile(input) && reasonOf(failed) === ReasonInvalidLink
+      ? t('settings.presets.notPresetFile')
+      : undefined
     void run(async (current) => {
       const link = typeof input === 'string' ? input.trim() : await readFile(input, current)
       if (link === null || !current()) return
@@ -120,7 +81,7 @@ export function usePresetImport(open: Readonly<Ref<boolean>>, added: (preset: Pr
       }
       const preset = await core.core().call(MethodPresetsImport, { link })
       if (current()) added(preset)
-    }, typeof input !== 'string' && isPresetFile(input))
+    }, describe)
   }
 
   return { busy, error, taken, add }
