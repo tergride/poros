@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
-import { CodeElevationCancelled, isCoreError } from '@/platform'
 import {
   ConnectionIdle,
   ConnectionRunning,
@@ -10,12 +9,10 @@ import {
   KillSwitchOff,
   MethodConnectionStart,
   MethodConnectionStop,
-  ReasonKillSwitchNeedsElevation,
-  ReasonNeedsElevation,
-  ReasonSpoofNeedsElevation,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
+import { type RightsFor, useConnectionRights } from './useConnectionRights'
 import { type ConnectionChoice, useConnectionSettings } from './useConnectionSettings'
 import { useNetworkHelper } from './useNetworkHelper'
 
@@ -37,8 +34,7 @@ function rememberModesAsked(): void {
   }
 }
 
-/** What the core needs administrator rights for. */
-export type RightsFor = 'tun' | 'killSwitch' | 'spoof'
+export type { RightsFor } from './useConnectionRights'
 
 /** All desktop entry points share the same pending command, including tray actions and resets. */
 export const useConnect = defineStore('connect', () => {
@@ -51,6 +47,10 @@ export const useConnect = defineStore('connect', () => {
   } = useNetworkHelper(writes)
   const modesOpen = ref(false)
   const resetting = ref(false)
+  const {
+    restartBusy, tunFailed, killSwitchFailed, spoofFailed, rightsNeeded,
+    wantsRightsAtLaunch, refusedTunSwitch, gainRights, failedWithout,
+  } = useConnectionRights(resetting)
   let adminTarget: ConnectionTarget | undefined
   // The home screen can take commands before the remaining startup reads and automatic restore finish.
   let command = 0
@@ -59,10 +59,6 @@ export const useConnect = defineStore('connect', () => {
   const picking = ref('')
   const active = () => core.running || core.connection.state === ConnectionStarting
   const adminOpen = ref(false)
-  const tunFailed = ref(false)
-  const killSwitchFailed = ref(false)
-  // A forged TLS handshake needs rights only for some servers, which the core alone knows: the start tells.
-  const spoofFailed = ref(false)
   // The modes were chosen in this run; they count for the next launches once a connection came of them, so that a
   // start that failed does not make the next launch connect on its own.
   const modesChosen = ref(false)
@@ -101,37 +97,14 @@ export const useConnect = defineStore('connect', () => {
     // An initial unlock must still allow auto-start when there has been no command.
     if (command) command++
     resetting.value = modesChosen.value = false
-    tunFailed.value = killSwitchFailed.value = spoofFailed.value = false
   }, { flush: 'sync' })
 
   watch(
     () => core.connection,
     (state) => {
-      tunFailed.value = state.error === ReasonNeedsElevation && !!core.info?.tunRequiresElevation && core.info.canElevate
-      spoofFailed.value = state.error === ReasonSpoofNeedsElevation && !!core.info?.canElevate
       if (state.state === ConnectionRunning && modesChosen.value) rememberModesAsked()
     },
   )
-  watch(
-    () => core.killSwitch,
-    (block) => {
-      if (block.error === ReasonKillSwitchNeedsElevation && core.info?.canElevate) killSwitchFailed.value = true
-      else if (block.on && !block.error) killSwitchFailed.value = false
-    },
-  )
-  watch(
-    () => core.settings?.killSwitch,
-    (mode) => {
-      if (mode === KillSwitchOff) killSwitchFailed.value = false
-    },
-  )
-
-  /** What a start lacks rights for: only TUN, which the kill switch needs them for too. */
-  function rightsNeeded(): RightsFor | null {
-    const settings = core.settings
-    if (!settings || !core.info?.tunRequiresElevation || !core.info.canElevate || core.status.elevated) return null
-    return settings.tun ? 'tun' : null
-  }
 
   async function confirmTun(): Promise<void> {
     const request = pendingTun.value
@@ -157,11 +130,7 @@ export const useConnect = defineStore('connect', () => {
       else await core.core().call(MethodConnectionStart)
     } catch (error) {
       if (before !== command || generation !== core.generation) return
-      // A refused switch to TUN leaves the proxy running, so no connection event carries the failure.
-      if (core.running && !core.connection.tun && core.settings?.tun) {
-        tunFailed.value = rightsNeeded() === 'tun' && isCoreError(error) && error.data?.reason === ReasonNeedsElevation
-        if (tunFailed.value) return
-      }
+      if (refusedTunSwitch(error)) return
       throw error
     }
   }
@@ -210,7 +179,7 @@ export const useConnect = defineStore('connect', () => {
     if (!settings?.onboardingDone || command || core.connection.state !== ConnectionIdle) return
     const restore = settings.autoConnect && !!settings.server && core.info?.resumeServer === settings.server
     const reason = restore ? rightsNeeded() : null
-    if (reason || (core.info?.canElevate && settings.runAsAdmin && !core.status.elevated)) {
+    if (reason || wantsRightsAtLaunch()) {
       await elevate(restore, reason)
     } else if (restore) {
       await connect()
@@ -223,7 +192,7 @@ export const useConnect = defineStore('connect', () => {
   }
 
   async function resetConnection(): Promise<void> {
-    if (resetting.value) return
+    if (restartBusy.value) return
     const { owns } = nextCommand()
     const profile = core.profileGeneration
     const unchanged = writes.selectionGuard()
@@ -254,35 +223,12 @@ export const useConnect = defineStore('connect', () => {
     await launch('manual')
   }
 
-  /** Restarts the core with rights after the UAC prompt; false when the user declined, and the old core runs on. */
-  async function gainRights(): Promise<boolean> {
-    if (!core.info?.canElevate) return false
-    const profile = core.profileGeneration
-    try {
-      await core.restartCore(true)
-    } catch (error) {
-      if (profile !== core.profileGeneration) return false
-      if (isCoreError(error) && error.code === CodeElevationCancelled) return false
-      throw error
-    }
-    if (profile !== core.profileGeneration) return false
-    tunFailed.value = false
-    killSwitchFailed.value = false
-    spoofFailed.value = false
-    return true
-  }
-
-  function failedWithout(reason: RightsFor | null): void {
-    if (reason === 'tun') tunFailed.value = true
-    if (reason === 'killSwitch') killSwitchFailed.value = true
-    if (reason === 'spoof') spoofFailed.value = true
-  }
-
   /**
    * Restarts the core with rights after the UAC prompt and connects if asked to. A refusal leaves the banner of
    * what needed them; rights that were only wanted, `reason` null, leave a connection that runs without them.
    */
   async function elevate(thenConnect: boolean, reason: RightsFor | null, target?: ConnectionTarget): Promise<void> {
+    if (restartBusy.value) return
     const { owns } = nextCommand()
     if (!canContinue(target)) return
     const unchanged = writes.selectionGuard()
@@ -405,6 +351,7 @@ export const useConnect = defineStore('connect', () => {
     stop,
     resetConnection,
     resetting,
+    restartBusy,
     chooseModes,
     elevateFromDialog,
     elevateAndConnect,

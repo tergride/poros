@@ -66,7 +66,7 @@ async function copyDebugInfo(): Promise<void> {
       <Switch v-model="debugLog" data-testid="debug-log" />
     </OptionRow>
     <OptionRow :title="t('settings.help.reset')" :hint="t('settings.help.resetHint')">
-      <Button :disabled="connect.resetting" @click="attempt(connect.resetConnection)"><RefreshCw :class="connect.resetting && 'animate-spin'" />{{ t('settings.help.resetButton') }}</Button>
+      <Button :disabled="connect.restartBusy" @click="attempt(connect.resetConnection)"><RefreshCw :class="connect.resetting && 'animate-spin'" />{{ t('settings.help.resetButton') }}</Button>
     </OptionRow>
     <template v-if="advanced">
       <OptionRow :title="t('settings.help.debugInfo')" :hint="t('settings.help.debugInfoHint')">

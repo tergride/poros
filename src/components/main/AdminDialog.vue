@@ -25,7 +25,7 @@ const { t } = useI18n()
     <template #footer>
       <Button variant="ghost" class="sp" @click="connect.adminOpen = false">{{ t('common.cancel') }}</Button>
       <Button @click="attempt(() => connect.tryWithoutRights())">{{ t('admin.tryWithout') }}</Button>
-      <Button variant="primary" data-testid="admin-restart" @click="attempt(() => connect.elevateFromDialog())">
+      <Button variant="primary" data-testid="admin-restart" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateFromDialog())">
         <ShieldCheck />{{ t('admin.restart') }}
       </Button>
     </template>

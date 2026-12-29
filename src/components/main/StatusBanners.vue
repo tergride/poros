@@ -109,7 +109,7 @@ const lostGroup = computed(() => {
   <Banner v-if="connect.tunFailed" data-testid="tun-failed">
     {{ t('admin.failed') }}
     <template #actions>
-      <Button size="sm" @click="attempt(() => connect.elevateAndConnect())">{{ t('admin.restart') }}</Button>
+      <Button size="sm" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateAndConnect())">{{ t('admin.restart') }}</Button>
       <Button size="sm" @click="attempt(() => connect.useSystemInstead())">{{ t('admin.useSystemShort') }}</Button>
       <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.tunFailed = false"><X /></Button>
     </template>
@@ -117,14 +117,14 @@ const lostGroup = computed(() => {
   <Banner v-if="connect.spoofFailed && !connect.tunFailed" data-testid="spoof-failed">
     {{ t('admin.spoofFailed') }}
     <template #actions>
-      <Button size="sm" @click="attempt(() => connect.elevateForSpoof())">{{ t('admin.restart') }}</Button>
+      <Button size="sm" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateForSpoof())">{{ t('admin.restart') }}</Button>
       <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.spoofFailed = false"><X /></Button>
     </template>
   </Banner>
   <Banner v-if="connect.killSwitchFailed && !connect.tunFailed" data-testid="kill-switch-failed">
     {{ t('admin.killSwitchFailed') }}
     <template #actions>
-      <Button size="sm" @click="attempt(() => connect.elevateForKillSwitch())">{{ t('admin.restart') }}</Button>
+      <Button size="sm" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateForKillSwitch())">{{ t('admin.restart') }}</Button>
       <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.killSwitchFailed = false"><X /></Button>
     </template>
   </Banner>

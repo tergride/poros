@@ -789,6 +789,73 @@ describe('rights at launch', () => {
     }
   })
 
+  it.each(['elevateAndConnect', 'elevateForSpoof', 'resetConnection'] as const)(
+    'ignores a second %s while an elevation is pending without losing the first start',
+    async (again) => {
+      const core = await prepare({ tun: true })
+      const connect = useConnect()
+      let approve!: () => void
+      const wait = new Promise<void>((resolve) => (approve = resolve))
+      const restart = vi.spyOn(core, 'restartCore').mockImplementation(() => wait)
+      const call = vi.spyOn(core.core(), 'call').mockResolvedValue(core.connection)
+      try {
+        const first = connect.elevateAndConnect()
+        expect(connect.restartBusy).toBe(true)
+        const second = connect[again]()
+        approve()
+        await Promise.all([first, second])
+        expect(connect.restartBusy).toBe(false)
+        expect(restart.mock.calls).toEqual([[true]])
+        expect(call.mock.calls).toEqual([[MethodConnectionStart]])
+      } finally {
+        restart.mockRestore()
+        call.mockRestore()
+      }
+    },
+  )
+
+  it('does not interrupt a reset for a request from a warning banner', async () => {
+    const core = await prepare({})
+    const connect = useConnect()
+    let finish!: () => void
+    const wait = new Promise<void>((resolve) => (finish = resolve))
+    const restart = vi.spyOn(core, 'restartCore').mockImplementation(() => wait)
+    try {
+      const first = connect.resetConnection()
+      const second = connect.elevateForKillSwitch()
+      expect(connect.restartBusy).toBe(true)
+      finish()
+      await Promise.all([first, second])
+      expect(restart.mock.calls).toEqual([[false]])
+      expect(connect.restartBusy).toBe(false)
+    } finally {
+      restart.mockRestore()
+    }
+  })
+
+  it('lets Stop cancel a pending elevation without restarting or reviving its warning', async () => {
+    const core = await prepare({ tun: true })
+    const connect = useConnect()
+    let decline!: () => void
+    const prompt = new Promise<never>((_, reject) => {
+      decline = () => reject(Object.assign(new Error('declined'), { code: CodeElevationCancelled }))
+    })
+    const restart = vi.spyOn(core, 'restartCore').mockReturnValueOnce(prompt)
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      const first = connect.elevateAndConnect()
+      await connect.stop()
+      decline()
+      await first
+      expect(call.mock.calls).toEqual([[MethodConnectionStop]])
+      expect(connect.tunFailed).toBe(false)
+      expect(connect.restartBusy).toBe(false)
+    } finally {
+      restart.mockRestore()
+      call.mockRestore()
+    }
+  })
+
   it('runs with rights from the launch and connects in the new core', async () => {
     const core = await prepare({ runAsAdmin: true })
     core.info!.resumeServer = core.settings!.server
