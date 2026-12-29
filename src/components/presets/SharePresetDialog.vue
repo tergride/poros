@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog, Input, vTooltip } from '@/components/ui'
-import { useAttempt } from '@/composables/useAttempt'
+import { useProfileAttempt } from '@/composables/useAttempt'
 import { reasonOf } from '@/composables/useReason'
 import { qrPath, qrPng } from '@/lib/qr'
 import { appControls } from '@/platform'
@@ -18,39 +18,35 @@ const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{ preset: Preset | null }>()
 
 const core = useCoreStore()
-const attempt = useAttempt()
+const selection = () => [open.value, props.preset?.id] as const
+const attempt = useProfileAttempt(selection)
 const { t } = useI18n()
 const link = ref('')
 const rows = ref<string[]>([])
 const tooLong = ref(false)
 const copied = ref<'' | 'link' | 'qr'>('')
 const saved = ref('')
-let serial = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
 watch(
-  () => [open.value, props.preset?.id] as const,
+  () => [...selection(), core.generation, core.ready] as const,
   async ([now, id], _, onCleanup) => {
-    const mine = serial
-    onCleanup(() => {
-      serial++
-      clearTimeout(timer)
-    })
+    onCleanup(() => clearTimeout(timer))
     link.value = ''
     rows.value = []
     tooLong.value = false
     copied.value = ''
     saved.value = ''
     if (!now || !id) return
-    await attempt(async () => {
+    await attempt(async (current) => {
       try {
         const exported = await core.core().call(MethodPresetsExport, { id })
-        if (mine !== serial) return
+        if (!current()) return
         link.value = exported.link
         const qr = await core.core().call(MethodQREncode, { text: exported.link })
-        if (mine === serial) rows.value = qr.rows
+        if (current()) rows.value = qr.rows
       } catch (error) {
-        if (mine !== serial) return
+        if (!current()) return
         if (reasonOf(error) !== ReasonQRTooLong) throw error
         tooLong.value = true
       }
@@ -70,27 +66,24 @@ function flash(what: 'link' | 'qr'): void {
 }
 
 const copyLink = () =>
-  attempt(async () => {
-    const mine = serial
+  attempt(async (current) => {
     await appControls.copy(link.value)
-    if (mine === serial) flash('link')
+    if (current()) flash('link')
   })
 
 const copyQr = () =>
-  attempt(async () => {
-    const mine = serial
+  attempt(async (current) => {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': qrPng(rows.value) })])
-    if (mine === serial) flash('qr')
+    if (current()) flash('qr')
   })
 
 const exportJson = () =>
-  attempt(async () => {
+  attempt(async (current) => {
     if (!props.preset) return
-    const mine = serial
     const file = await core.core().call(MethodPresetsFile, { id: props.preset.id })
-    if (mine !== serial) return
+    if (!current()) return
     const where = await appControls.saveFile(file.name, t('settings.presets.fileKind'), file.text)
-    if (where && mine === serial) saved.value = where
+    if (where && current()) saved.value = where
   })
 </script>
 

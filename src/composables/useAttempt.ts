@@ -1,4 +1,4 @@
-import { onScopeDispose } from 'vue'
+import { onScopeDispose, watch, type WatchSource } from 'vue'
 
 import { reasonOf, useFailure } from '@/composables/useReason'
 import { logError } from '@/lib/logError'
@@ -23,15 +23,18 @@ export function useAttempt() {
   }
 }
 
-/** Keep profile actions and their failures local to the current view and core. */
-export function useProfileAttempt() {
+/** Keep actions and failures local to the same core, view and optional selection. */
+export function useProfileAttempt(selection?: WatchSource) {
   const core = useCoreStore()
   const attempt = useAttempt()
   let disposed = false
+  let revision = 0
+  if (selection) watch(selection, () => { revision++ }, { flush: 'sync' })
   onScopeDispose(() => { disposed = true })
   return async (action: (current: () => boolean) => Promise<unknown>): Promise<void> => {
     const active = core.requestGuard()
-    const current = () => !disposed && active()
+    const before = revision
+    const current = () => !disposed && before === revision && active()
     if (current()) await attempt(() => action(current), current)
   }
 }

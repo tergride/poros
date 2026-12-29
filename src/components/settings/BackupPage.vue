@@ -9,7 +9,7 @@ import ProfileProtection from '@/components/settings/ProfileProtection.vue'
 import RestoreDialog from '@/components/settings/RestoreDialog.vue'
 import SettingsCard from '@/components/settings/SettingsCard.vue'
 import { Banner, Button, Switch } from '@/components/ui'
-import { useAttempt } from '@/composables/useAttempt'
+import { useProfileAttempt } from '@/composables/useAttempt'
 import { useBackupExport } from '@/composables/useBackupExport'
 import { reasonOf, useFailure } from '@/composables/useReason'
 import { useSettingsPage } from '@/composables/useSettingsBlock'
@@ -30,7 +30,6 @@ import { useUiStore } from '@/stores/ui'
 // parts to keep and to put back. The file holds the keys of the servers as they are, unless a password seals it whole.
 const core = useCoreStore()
 const ui = useUiStore()
-const attempt = useAttempt()
 const failure = useFailure()
 const { t, locale } = useI18n()
 const advanced = useSettingsPage() !== null
@@ -44,16 +43,25 @@ const encrypt = ref(false)
 const password = ref('')
 const repeat = ref('')
 const sealed = computed(() => secret.value && encrypt.value)
-const ready = computed(() => !sealed.value || (password.value !== '' && password.value === repeat.value))
+const creating = ref(false)
+const ready = computed(() => !creating.value && (!sealed.value || (password.value !== '' && password.value === repeat.value)))
+const attempt = useProfileAttempt(() => [chosen.value, encrypt.value, password.value, repeat.value])
 
 async function create(): Promise<void> {
-  await attempt(async () => {
-    const file = await createBackup(sealed.value ? password.value : undefined)
-    const path = await appControls.saveFile(file.name, t('settings.backup.kind'), file.text)
-    if (!path) return
-    ui.notice = { tone: 'info', text: t('settings.backup.saved', { path }) }
-    password.value = repeat.value = ''
-  })
+  if (!ready.value) return
+  creating.value = true
+  try {
+    await attempt(async (current) => {
+      const file = await createBackup(sealed.value ? password.value : undefined)
+      if (!current()) return
+      const path = await appControls.saveFile(file.name, t('settings.backup.kind'), file.text)
+      if (!path || !current()) return
+      ui.notice = { tone: 'info', text: t('settings.backup.saved', { path }) }
+      password.value = repeat.value = ''
+    })
+  } finally {
+    creating.value = false
+  }
 }
 
 // The chosen file: what it holds, then the dialog that restores it.
