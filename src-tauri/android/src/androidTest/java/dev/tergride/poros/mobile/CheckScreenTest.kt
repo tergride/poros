@@ -3,7 +3,6 @@ package dev.tergride.poros.mobile
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.fail
@@ -11,14 +10,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-
-internal const val checkPackage = "dev.tergride.poros.check"
-private val engineVersions = listOf("sing-box", "Xray").map { Regex("""$it\s+[vV]?\d+\.\d+""") }
-
-internal fun hasEngineVersions(labels: List<String>): Boolean {
-    val text = labels.joinToString(" ")
-    return engineVersions.all { it.containsMatchIn(text) }
-}
 
 @RunWith(AndroidJUnit4::class)
 class CheckScreenTest {
@@ -32,6 +23,7 @@ class CheckScreenTest {
         val marker = File(runner.targetContext.cacheDir, "versions-ready")
         // Hold one accessibility connection across Activity replacement, like a screen reader.
         val automation = runner.uiAutomation
+        val windows = mutableSetOf<Int>()
         fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
             .bufferedReader().use { it.readText() }
         try {
@@ -49,43 +41,16 @@ class CheckScreenTest {
                 }
                 check(shell("am start -W -n $target/.MainActivity").contains("Status: ok"))
                 val end = SystemClock.elapsedRealtime() + 30_000
-                var nodes = 0
-                var webChildren = -1
-                var focused: Boolean? = null
-                val structure = mutableListOf<String>()
+                var last: VersionScreen? = null
                 while (true) {
                     if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
-                    val root = automation.rootInActiveWindow
-                    if (root != null && root.packageName == target) {
-                        val labels = mutableListOf<String>()
-                        nodes = 0
-                        structure.clear()
-                        fun collect(node: AccessibilityNodeInfo) {
-                            if (++nodes > 250) return
-                            val refreshed = node.refresh()
-                            // Report empty virtual subtrees without recording page content.
-                            if (structure.size < 24) {
-                                val type = node.className?.toString()?.substringAfterLast('.')
-                                structure.add(if (refreshed) "$type:${node.childCount}" else "$type:stale")
-                            }
-                            if (!refreshed) return
-                            if (node.isVisibleToUser) {
-                                (node.text ?: node.contentDescription)?.let { labels.add(it.toString()) }
-                                if (node.className?.toString() == "android.webkit.WebView") {
-                                    webChildren = node.childCount
-                                    // Exercise screen-reader navigation into a newly attached renderer.
-                                    if (focused == null && webChildren == 0) {
-                                        focused = node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
-                                    }
-                                }
-                            }
-                            for (i in 0 until node.childCount) node.getChild(i)?.let { collect(it) }
-                        }
-                        collect(root)
-                        if (hasEngineVersions(labels)) break
+                    val screen = readVersionScreen(automation.rootInActiveWindow)
+                    if (screen != null) {
+                        last = screen
+                        if (screen.versions && windows.add(screen.window)) break
                     }
                     if (SystemClock.elapsedRealtime() >= end) {
-                        fail("Missing versions at step $step (nodes=$nodes, webChildren=$webChildren, focus=$focused) $structure")
+                        fail("Missing versions in a new window at step $step (previous=$windows, last=$last)")
                     }
                     SystemClock.sleep(350)
                 }
