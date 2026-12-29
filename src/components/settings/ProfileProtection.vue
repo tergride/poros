@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { LockKeyhole } from '@lucide/vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import OptionRow from '@/components/settings/OptionRow.vue'
@@ -24,6 +24,7 @@ const reason = useReason()
 const stopFailures = [ReasonProfileBusy, ReasonStopFailed, ReasonStopTimeout, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed]
 const { t } = useI18n()
 const enabled = computed(() => core.info?.profileProtection === 'password')
+const manage = useTemplateRef<InstanceType<typeof Button>>('manage')
 const stopRequired = ref(false)
 const active = computed(() => core.needsStop || stopRequired.value)
 const stopNotice = computed(() => {
@@ -58,6 +59,12 @@ async function apply(stop: boolean): Promise<void> {
   try {
     await core.changeProtection(mode.value === 'plain' ? { mode: 'plain' } : { mode: 'password', password: password.value }, stop)
     close()
+    // Removing protection also removes the button that opened the dialog.
+    if (!enabled.value) {
+      await nextTick()
+      const target: unknown = manage.value?.$el
+      if (target instanceof HTMLButtonElement) target.focus()
+    }
   } catch (cause) {
     const failure = reasonOf(cause)
     if (failure === ReasonProfileBusy && !stop) stopRequired.value = true
@@ -75,7 +82,7 @@ async function apply(stop: boolean): Promise<void> {
       <Button v-if="enabled" size="sm" variant="ghost" :disabled="!core.ready" data-testid="profile-disable" @click="mode = 'plain'">
         {{ t('profile.disable') }}
       </Button>
-      <Button size="sm" :disabled="!core.ready" data-testid="profile-manage" @click="mode = 'password'">
+      <Button ref="manage" size="sm" :disabled="!core.ready" data-testid="profile-manage" @click="mode = 'password'">
         <LockKeyhole />{{ enabled ? t('profile.change') : t('profile.enable') }}
       </Button>
     </OptionRow>

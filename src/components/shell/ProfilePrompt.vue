@@ -78,6 +78,7 @@ async function submit(): Promise<void> {
       v-model:repeat="repeat"
       :busy="busy"
       :unlock="unlock"
+      initial-focus
       @keydown.enter.prevent="submit"
     />
     <p v-if="issue === 'profile_password' || failed" class="text-sm text-warn" role="alert">{{ failed ? t('profile.failed') : t('profile.wrong') }}</p>
