@@ -5,11 +5,20 @@ import { defineComponent, h, ref } from 'vue'
 
 import { createAppI18n } from '@/i18n'
 import * as platform from '@/platform'
-import { type Group, GroupManual, MethodSubscriptionsAdd, MethodSubscriptionsReveal } from '@/platform/core-types'
+import {
+  type Group,
+  GroupManual,
+  MethodGroupsAdd,
+  MethodServersExport,
+  MethodServersMove,
+  MethodSubscriptionsAdd,
+  MethodSubscriptionsReveal,
+} from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
+import { useUiStore } from '@/stores/ui'
 
-import { useCopySubscription } from './useProfileActions'
+import { useCopySubscription, useProfileActions } from './useProfileActions'
 
 beforeEach(async () => {
   setActivePinia(createPinia())
@@ -25,13 +34,15 @@ afterEach(() => vi.restoreAllMocks())
 function menu(group?: Group) {
   const selected = ref<Group | null>(group ?? null)
   let copy!: ReturnType<typeof useCopySubscription>
+  let actions!: ReturnType<typeof useProfileActions>
   const wrapper = mount(defineComponent({
     setup() {
       copy = useCopySubscription(group ? selected : undefined)
+      actions = useProfileActions()
       return () => h('div')
     },
   }), { global: { plugins: [createAppI18n(['en'])] } })
-  return { wrapper, copy, selected }
+  return { wrapper, copy, selected, actions }
 }
 
 it('requests a link only when copying an existing subscription with a saved URL', async () => {
@@ -49,6 +60,63 @@ it('requests a link only when copying an existing subscription with a saved URL'
     expect(call).toHaveBeenCalledWith(MethodSubscriptionsReveal, { id: group.id })
     expect(platform.appControls.copy).toHaveBeenCalledOnce()
     expect(platform.appControls.copy).toHaveBeenCalledWith('https://example.invalid/list')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each(['copyLinks', 'copyDeepLinks', 'exportConfigs'] as const)('discards %s across a core replacement', async (action) => {
+  const core = useCoreStore()
+  const ids = core.servers.slice(0, 2).map((server) => server.id)
+  expect(ids).toHaveLength(2)
+  const { wrapper, actions } = menu()
+  try {
+    const call = vi.spyOn(core.core(), 'call')
+    const pending = actions[action](ids)
+    core.generation++
+    await pending
+    if (action === 'exportConfigs') {
+      expect(call.mock.calls.filter(([method]) => method === MethodServersExport)).toHaveLength(1)
+    }
+    expect(platform.appControls.copy).not.toHaveBeenCalled()
+    expect(useUiStore().notice).toBeNull()
+    await actions[action](ids)
+    expect(platform.appControls.copy).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('drops an OpenVPN draft when the view goes away during the import', async () => {
+  const ui = useUiStore()
+  const file = 'client\nremote vpn.example.invalid 1194\nca ca.pem'
+  const first = menu()
+  const pending = first.actions.addText(file, null)
+  first.wrapper.unmount()
+  await pending
+  expect(ui.profileEdit).toBeNull()
+  expect(ui.notice).toBeNull()
+
+  const second = menu()
+  try {
+    await second.actions.addText(file, null)
+    expect(ui.profileEdit?.profile?.server).toBe('vpn.example.invalid')
+  } finally {
+    second.wrapper.unmount()
+  }
+})
+
+it('does not move the selection into a group created by an earlier core', async () => {
+  const core = useCoreStore()
+  const { wrapper, actions } = menu()
+  try {
+    const call = vi.spyOn(core.core(), 'call')
+    const pending = actions.moveTo([core.servers[0]!.id], { groupId: '', newGroup: 'Target' })
+    expect(call).toHaveBeenCalledWith(MethodGroupsAdd, { name: 'Target' })
+    core.generation++
+    await pending
+    expect(call.mock.calls.some(([method]) => method === MethodServersMove)).toBe(false)
+    expect(useUiStore().notice).toBeNull()
   } finally {
     wrapper.unmount()
   }

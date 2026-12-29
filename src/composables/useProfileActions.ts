@@ -1,7 +1,7 @@
 import { onScopeDispose, type Ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { useAttempt } from '@/composables/useAttempt'
+import { useAttempt, useProfileAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useReason } from '@/composables/useReason'
 import { appControls } from '@/platform'
@@ -39,21 +39,19 @@ export function useCopySubscription(selected?: Readonly<Ref<Group | null>>) {
   if (selected) watch(selected, cancel, { flush: 'sync' })
   onScopeDispose(cancel)
 
-  return (group: Group) => attempt(async () => {
+  return (group: Group) => {
     const before = ++request
-    const generation = core.generation
-    const current = () => before === request && core.ready && core.generation === generation &&
+    const active = core.requestGuard()
+    const current = () => before === request && active() &&
       (!selected || selected.value === group) && core.groups.includes(group) && hasSubscriptionLink(group)
-    if (!current()) return
-    try {
+    return attempt(async () => {
+      if (!current()) return
       const { url } = await core.core().call(MethodSubscriptionsReveal, { id: group.id })
       if (!current() || !url) return
       await appControls.copy(url)
       if (current()) ui.notice = { tone: 'info', text: t('list.copied') }
-    } catch (error) {
-      if (current()) throw error
-    }
-  })
+    }, current)
+  }
 }
 
 /** What the profiles of the advanced mode do with the selected rows: links, copies, moves, tests and their results. */
@@ -62,79 +60,84 @@ export function useProfileActions() {
   const ui = useUiStore()
   const connect = useConnect()
   const attempt = useAttempt()
+  const run = useProfileAttempt()
   const reason = useReason()
   const { t } = useI18n()
-  const call = core.core
+  const client = core.core
 
   const tell = (text: string) => (ui.notice = { tone: 'info', text })
 
-  async function copy(text: string, what: string): Promise<void> {
+  async function copy(current: () => boolean, text: string, what: string): Promise<void> {
+    if (!current()) return
     await appControls.copy(text)
-    tell(what)
+    if (current()) tell(what)
+  }
+
+  function copyLinks(method: typeof MethodServersLinks | typeof MethodServersDeepLinks, ids: string[]) {
+    return run(async (current) => {
+      const { links } = await client().call(method, { ids })
+      await copy(current, links.join('\n'), t('profiles.copiedLinks', links.length))
+    })
   }
 
   return {
-    copyText: (text: string) => attempt(() => copy(text, t('list.copied'))),
-    copyLinks: (ids: string[]) =>
-      attempt(async () => {
-        const { links } = await call().call(MethodServersLinks, { ids })
-        await copy(links.join('\n'), t('profiles.copiedLinks', links.length))
-      }),
-    copyDeepLinks: (ids: string[]) =>
-      attempt(async () => {
-        const { links } = await call().call(MethodServersDeepLinks, { ids })
-        await copy(links.join('\n'), t('profiles.copiedLinks', links.length))
-      }),
+    copyText: (text: string) => run((current) => copy(current, text, t('list.copied'))),
+    copyLinks: (ids: string[]) => copyLinks(MethodServersLinks, ids),
+    copyDeepLinks: (ids: string[]) => copyLinks(MethodServersDeepLinks, ids),
     // One config stands alone; several come as a JSON list of them, each as its core reads it.
     exportConfigs: (ids: string[]) =>
-      attempt(async () => {
+      run(async (current) => {
         const configs = []
-        for (const id of ids) configs.push(await call().call(MethodServersExport, { id }))
+        for (const id of ids) {
+          configs.push(await client().call(MethodServersExport, { id }))
+          if (!current()) return
+        }
         const text = configs.length === 1 ? configs[0]!.json : `[\n${configs.map((c) => c.json).join(',\n')}\n]`
-        await copy(text, t('profiles.copiedConfigs', configs.length))
+        await copy(current, text, t('profiles.copiedConfigs', configs.length))
       }),
     copyResult: (server: Server) =>
-      attempt(async () => {
+      run(async (current) => {
         const parts = [server.name]
         if (server.latency > 0) parts.push(t('ping.ms', { n: server.latency }))
         if (server.latency < 0) parts.push(t('ping.none'))
         if (server.speedDown) parts.push(`↓ ${server.speedDown}`)
         if (server.speedUp) parts.push(`↑ ${server.speedUp}`)
         if (server.exitIp) parts.push(`IP ${server.exitIp}${server.exitCountry ? ` ${server.exitCountry}` : ''}`)
-        await copy(parts.join(' · '), t('profiles.copiedResult'))
+        await copy(current, parts.join(' · '), t('profiles.copiedResult'))
       }),
-    clone: (ids: string[]) => attempt(() => call().call(MethodServersClone, { ids })),
+    clone: (ids: string[]) => run(() => client().call(MethodServersClone, { ids })),
     moveTo: (ids: string[], target: ProfileTarget) =>
-      attempt(async () => {
-        const groupId = target.newGroup ? (await call().call(MethodGroupsAdd, { name: target.newGroup })).id : target.groupId
-        await call().call(MethodServersMove, { ids, groupId })
+      run(async (current) => {
+        const groupId = target.newGroup ? (await client().call(MethodGroupsAdd, { name: target.newGroup })).id : target.groupId
+        if (current()) await client().call(MethodServersMove, { ids, groupId })
       }),
-    remove: (ids: string[]) => attempt(() => call().call(MethodServersRemove, { ids })),
+    remove: (ids: string[]) => run(() => client().call(MethodServersRemove, { ids })),
     resolve: (ids: string[]) =>
-      attempt(async () => {
-        const { resolved } = await call().call(MethodServersResolve, { groupId: '', ids })
-        tell(t('profiles.resolved', resolved))
+      run(async (current) => {
+        const { resolved } = await client().call(MethodServersResolve, { groupId: '', ids })
+        if (current()) tell(t('profiles.resolved', resolved))
       }),
-    clearResults: (ids: string[]) => attempt(() => call().call(MethodServersClearResults, { groupId: '', ids })),
-    resetTraffic: (ids: string[]) => attempt(() => call().call(MethodServersResetTraffic, { groupId: '', ids })),
+    clearResults: (ids: string[]) => run(() => client().call(MethodServersClearResults, { groupId: '', ids })),
+    resetTraffic: (ids: string[]) => run(() => client().call(MethodServersResetTraffic, { groupId: '', ids })),
     start: (id: string) => attempt(() => connect.chooseServer(id, true)),
     /**
      * Adds the servers of a text: to a new group of newGroup's name, to the group if it is the user's, else to the
      * first group of the user's, else to a new «My servers». What did not become servers is told beside the count.
      */
     addText: (text: string, group: Group | null, newGroup = '') =>
-      attempt(async () => {
+      run(async (current) => {
         const target = newGroup ? undefined : group?.kind === GroupManual ? group : core.groups.find((g) => g.kind === GroupManual)
         let added: ServersAdded
         try {
-          added = await call().call(
+          added = await client().call(
             MethodServersAdd,
             target ? { groupId: target.id, newGroup: '', text } : { groupId: '', newGroup: newGroup || t('profiles.myServers'), text },
           )
         } catch (error) {
-          ui.notice = { tone: 'warn', text: t('profiles.addFailed', { reason: reason(error) }) }
+          if (current()) ui.notice = { tone: 'warn', text: t('profiles.addFailed', { reason: reason(error) }) }
           return
         }
+        if (!current()) return
         // An .ovpn with its keys in files of their own opens in the editor, where they are chosen.
         if (added.draft) {
           const into = target ? { groupId: target.id, newGroup: '' } : { groupId: '', newGroup: newGroup || t('profiles.myServers') }
@@ -145,7 +148,7 @@ export function useProfileActions() {
         const skipped = added.skips.reduce((sum, skip) => sum + skip.count, 0)
         tell(skipped ? t('profiles.addedSkipped', { added: t('servers.count', added.ids.length), skipped }) : t('profiles.added', { added: t('servers.count', added.ids.length) }))
       }),
-    newGroup: (name: string) => attempt(() => call().call(MethodGroupsAdd, { name })),
+    newGroup: (name: string) => run(() => client().call(MethodGroupsAdd, { name })),
     /** Opens the editor on a server. */
     edit: (id: string) => {
       ui.profileEdit = { id, profile: null, target: { groupId: '', newGroup: '' } }

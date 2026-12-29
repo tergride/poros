@@ -1,5 +1,8 @@
+import { onScopeDispose } from 'vue'
+
 import { reasonOf, useFailure } from '@/composables/useReason'
 import { logError } from '@/lib/logError'
+import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
 /**
@@ -17,5 +20,18 @@ export function useAttempt() {
       logError('action failed', error)
       ui.notice = { tone: 'warn', text: failure(error), reason: reasonOf(error) }
     }
+  }
+}
+
+/** Keep profile actions and their failures local to the current view and core. */
+export function useProfileAttempt() {
+  const core = useCoreStore()
+  const attempt = useAttempt()
+  let disposed = false
+  onScopeDispose(() => { disposed = true })
+  return async (action: (current: () => boolean) => Promise<unknown>): Promise<void> => {
+    const active = core.requestGuard()
+    const current = () => !disposed && active()
+    if (current()) await attempt(() => action(current), current)
   }
 }

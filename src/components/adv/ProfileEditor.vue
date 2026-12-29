@@ -198,18 +198,22 @@ async function save(): Promise<void> {
   const edit = ui.profileEdit
   const profile = clean()
   if (!edit || !profile || !canSave.value) return
+  const active = core.requestGuard()
+  const current = () => active() && ui.profileEdit === edit
+  if (!current()) return
   saving.value = true
   failure.value = ''
   try {
     // A new profile for a group that does not exist yet makes the group first, once.
     if (!edit.id && !edit.target.groupId) {
       const group = await core.core().call(MethodGroupsAdd, { name: edit.target.newGroup.trim() || t('profiles.myServers') })
+      if (!current()) return
       edit.target.groupId = group.id
     }
     await core.core().call(MethodServersSave, { id: edit.id, groupId: edit.target.groupId, profile })
-    ui.profileEdit = null
+    if (current()) ui.profileEdit = null
   } catch (error) {
-    failure.value = reason(error)
+    if (current()) failure.value = reason(error)
   } finally {
     saving.value = false
   }

@@ -42,7 +42,7 @@ import NewGroupDialog from '@/components/adv/NewGroupDialog.vue'
 import QrDialog from '@/components/adv/QrDialog.vue'
 import SubscriptionQuota from '@/components/main/SubscriptionQuota.vue'
 import { Button, ContextMenu, ContextMenuItem, ContextMenuSeparator, Dialog, Flag, Input, Menu, MenuItem, MenuSeparator, Select, Textarea, vTooltip } from '@/components/ui'
-import { useAttempt } from '@/composables/useAttempt'
+import { useAttempt, useProfileAttempt } from '@/composables/useAttempt'
 import { useClock } from '@/composables/useClock'
 import { useConnect } from '@/composables/useConnect'
 import { useCopySubscription, useProfileActions } from '@/composables/useProfileActions'
@@ -65,6 +65,7 @@ const core = useCoreStore()
 const ui = useUiStore()
 const connect = useConnect()
 const attempt = useAttempt()
+const runProfileAction = useProfileAttempt()
 const { updateGroup, updateAll } = useSubscriptionUpdates()
 const actions = useProfileActions()
 const scanScreen = useScanScreen()
@@ -154,14 +155,14 @@ const updatedText = computed(() => {
 const updating = computed(() => ui.updatingGroups.has(group.value?.id ?? ''))
 
 function clean(kind: 'unavailable' | 'duplicates' | 'insecure'): Promise<void> {
-  return attempt(async () => {
+  return runProfileAction(async (current) => {
     const { ids } = await core.core().call(MethodServersClean, {
       groupId: group.value?.id ?? '',
       unavailable: kind === 'unavailable',
       duplicates: kind === 'duplicates',
       insecure: kind === 'insecure',
     })
-    ui.notice = { tone: 'info', text: t('profiles.cleaned', ids.length) }
+    if (current()) ui.notice = { tone: 'info', text: t('profiles.cleaned', ids.length) }
   })
 }
 
@@ -236,27 +237,31 @@ async function move(): Promise<void> {
   await actions.moveTo(ids, target)
 }
 
-async function fromClipboard(): Promise<void> {
-  let text: string
-  try {
-    text = await navigator.clipboard.readText()
-  } catch {
-    ui.notice = { tone: 'warn', text: t('common.pasteFailed') }
-    return
-  }
-  if (!text.trim()) {
-    ui.notice = { tone: 'warn', text: t('profiles.clipboardEmpty') }
-    return
-  }
-  await addFrom(text)
+function fromClipboard(): Promise<void> {
+  return runProfileAction(async (current) => {
+    let text: string
+    try {
+      text = await navigator.clipboard.readText()
+    } catch {
+      if (current()) ui.notice = { tone: 'warn', text: t('common.pasteFailed') }
+      return
+    }
+    if (!current()) return
+    if (!text.trim()) {
+      ui.notice = { tone: 'warn', text: t('profiles.clipboardEmpty') }
+      return
+    }
+    await addFrom(text)
+  })
 }
 // The links of the QR codes on the screen go as from the clipboard.
 const scanning = ref(false)
 async function fromScreen(): Promise<void> {
   scanning.value = true
   try {
-    await attempt(async () => {
+    await runProfileAction(async (current) => {
       const texts = await scanScreen()
+      if (!current()) return
       if (texts.length === 0) ui.notice = { tone: 'warn', text: t('qr.notFound') }
       else await addFrom(texts.join('\n'))
     })
@@ -271,9 +276,9 @@ const qrOpen = computed({ get: () => qr.value !== null, set: (v: boolean) => !v 
 let qrRequest = 0
 async function showQr(server: Server): Promise<void> {
   const mine = ++qrRequest
-  await attempt(async () => {
+  await runProfileAction(async (current) => {
     const [link] = (await core.core().call(MethodServersLinks, { ids: [server.id] })).links
-    if (mine !== qrRequest || one.value?.id !== server.id) return
+    if (!current() || mine !== qrRequest || one.value?.id !== server.id) return
     qr.value = { title: serverTitle(server.name, server.country), link: link ?? '', chip: protocolName(server.protocol, t) }
   })
 }
@@ -291,8 +296,18 @@ async function addFrom(text: string): Promise<void> {
 const fileInput = ref<HTMLInputElement | null>(null)
 async function fromFiles(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
-  for (const file of input.files ?? []) await actions.addText(await file.text(), group.value)
-  input.value = ''
+  try {
+    await runProfileAction(async (current) => {
+      for (const file of input.files ?? []) {
+        const text = await file.text()
+        if (!current()) return
+        await actions.addText(text, group.value)
+        if (!current()) return
+      }
+    })
+  } finally {
+    input.value = ''
+  }
 }
 async function importEntered(): Promise<void> {
   const text = importText.value

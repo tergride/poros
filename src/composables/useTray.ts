@@ -52,9 +52,10 @@ export function useTray(): void {
   })
 
   // A dialog that opens in a hidden window would wait unseen; so would a failure told only in the window.
-  async function withWindow(action: () => Promise<void>): Promise<void> {
+  async function withWindow(action: () => Promise<void>, current?: () => boolean): Promise<void> {
     const previous = ui.notice
-    await attempt(action)
+    await attempt(action, current)
+    if (current && !current()) return
     if (connect.modesOpen || connect.adminOpen || !core.ready || (ui.notice?.tone === 'warn' && ui.notice !== previous)) await appControls.show()
   }
 
@@ -63,21 +64,29 @@ export function useTray(): void {
     await appControls.show()
   }
 
-  const actions: TrayActions = {
-    connect: () => void withWindow(connect.start),
-    disconnect: () => void withWindow(connect.stop),
-    choosePreset: (id) => void withWindow(() => connect.choosePreset(id)),
-    showPresets: () => void showAt('/settings/presets'),
-    // The code of the moment, or the next HOTP one; the shell writes the clipboard, as the window may be hidden.
-    copyOtp: (id) =>
-      void withWindow(async () => {
-        const code = await core.core().call(MethodOTPCode, { id })
-        await appControls.copy(code.code)
-      }),
-    setTun: (on) => void withWindow(() => connect.setTun(on)),
-    setSystemProxy: (on) => void withWindow(() => connect.setSystemProxy(on)),
-    show: () => void appControls.show(),
-    exit: () => void appControls.exit(),
+  function menuActions(): TrayActions {
+    const current = core.requestGuard()
+    const run = (action: () => Promise<void>) => {
+      if (current()) void withWindow(action)
+    }
+    return {
+      connect: () => run(connect.start),
+      disconnect: () => run(connect.stop),
+      choosePreset: (id) => run(() => connect.choosePreset(id)),
+      showPresets: () => void showAt('/settings/presets'),
+      // Requesting a HOTP advances the counter, so even the first call needs a current menu.
+      copyOtp: (id) => {
+        if (!current()) return
+        void withWindow(async () => {
+          const code = await core.core().call(MethodOTPCode, { id })
+          if (current()) await appControls.copy(code.code)
+        }, current)
+      },
+      setTun: (on) => run(() => connect.setTun(on)),
+      setSystemProxy: (on) => run(() => connect.setSystemProxy(on)),
+      show: () => void appControls.show(),
+      exit: () => void appControls.exit(),
+    }
   }
 
   const trayState = (): TrayState | null =>
@@ -99,6 +108,7 @@ export function useTray(): void {
   onScopeDispose(hotkeys.onAction((action) => {
     const state = trayState()
     if (!state || state.coreDown) return
+    const actions = menuActions()
     const { settings, connection } = state
     switch (action) {
       case 'presets':
@@ -122,6 +132,7 @@ export function useTray(): void {
 
   onScopeDispose(onTrayMenu(() => {
     const state = trayState()
+    const actions = menuActions()
     const items = state ? trayMenu(state, actions, words) : trayFallback(core.status.state === 'down', actions, words)
     void popupMenu(items).catch(() => undefined)
   }))

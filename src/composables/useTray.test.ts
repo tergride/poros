@@ -6,7 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { createAppI18n } from '@/i18n'
 import * as platform from '@/platform'
-import { ConnectionRunning, MethodSubscriptionsAdd } from '@/platform/core-types'
+import { ConnectionRunning, MethodOTPCode, MethodSubscriptionsAdd } from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
 
@@ -99,6 +99,39 @@ it('opens the current menu only on request and keeps Exit working across traffic
     if (quit?.kind !== 'item') throw new Error('no Exit')
     quit.action?.()
     expect(exit).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('does not use a previous tray menu or copy an OTP received after a restart', async () => {
+  const { wrapper, core, open, popup } = mountTray()
+  const copy = vi.spyOn(platform.appControls, 'copy').mockResolvedValue()
+  try {
+    await core.start()
+    const otp = { id: 'one', name: 'Entry', account: '', kind: 'hotp', digits: 6, period: 0, code: '123456', until: 0 }
+    core.otp = [otp]
+    const call = vi.spyOn(core.core(), 'call').mockResolvedValue(otp)
+    const openCode = () => {
+      open()
+      const items = popup.mock.calls.at(-1)![0]
+      const menu = items.find((item) => item.kind === 'submenu' && item.items[0]?.kind === 'item' && item.items[0].text === otp.name)
+      const code = menu?.kind === 'submenu' && menu.items[0]
+      if (!code || code.kind !== 'item' || !code.action) throw new Error('no OTP entry')
+      return code.action
+    }
+    const previous = openCode()
+    previous()
+    expect(call).toHaveBeenCalledWith(MethodOTPCode, { id: otp.id })
+    core.generation++
+    await vi.advanceTimersByTimeAsync(0)
+    expect(copy).not.toHaveBeenCalled()
+    previous()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(call).toHaveBeenCalledOnce()
+    openCode()()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(copy).toHaveBeenCalledExactlyOnceWith(otp.code)
   } finally {
     wrapper.unmount()
   }

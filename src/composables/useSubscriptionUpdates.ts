@@ -14,9 +14,8 @@ export function useSubscriptionUpdates() {
 
   async function updateGroup(group: Group): Promise<void> {
     const active = ui.updatingGroups
-    if (!core.ready || core.profileBlocked || active.has(group.id)) return
-    const generation = core.generation
-    const current = () => generation === core.generation && active === ui.updatingGroups
+    const current = core.requestGuard()
+    if (!current() || active.has(group.id)) return
     active.add(group.id)
     if (!ui.subscriptionBatch) ui.notice = null
     try {
@@ -32,8 +31,8 @@ export function useSubscriptionUpdates() {
   }
 
   async function updateAll(): Promise<void> {
-    if (!core.ready || core.profileBlocked || ui.subscriptionBatch) return
-    const generation = core.generation
+    const current = core.requestGuard()
+    if (!current() || ui.subscriptionBatch) return
     const groups = core.groups.filter((g) => g.kind !== GroupManual && !g.need?.length && !ui.updatingGroups.has(g.id))
     if (!groups.length) return
     ui.notice = null
@@ -41,7 +40,7 @@ export function useSubscriptionUpdates() {
     const batch = ui.subscriptionBatch
     try {
       for (const group of groups) {
-        if (core.generation !== generation || ui.subscriptionBatch !== batch) break
+        if (!current() || ui.subscriptionBatch !== batch) break
         batch.current++
         await updateGroup(group)
       }

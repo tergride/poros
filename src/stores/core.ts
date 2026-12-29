@@ -82,6 +82,13 @@ export const useCoreStore = defineStore('core', () => {
     return client.value
   }
 
+  // A command carrying profile data must finish against the core that received it.
+  function requestGuard(): () => boolean {
+    if (!ready.value || profileBlocked.value) return () => false
+    const epoch = generation.value
+    return () => !disposed && epoch === generation.value && ready.value && !profileBlocked.value
+  }
+
   function loadServers(keepLatency = false): Promise<void> {
     tests.flush()
     return catalog.loadServers(core(), keepLatency)
@@ -302,6 +309,7 @@ export const useCoreStore = defineStore('core', () => {
     loadFailed,
     ready,
     core,
+    requestGuard,
     start,
     load,
     updateSettings,
