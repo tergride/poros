@@ -117,6 +117,13 @@ func readGuardReply(c net.Conn, op byte) (bool, error) {
 	return false, fmt.Errorf("unexpected network status %d", reply[0])
 }
 
+func expectFinalStatus(c net.Conn, status byte) error {
+	if err := expect(c, status); err != nil {
+		return err
+	}
+	return guardEnd(c)
+}
+
 func guardEnd(c net.Conn) error {
 	// A pipe can already have its peer's final EOF queued when the deadline is set.
 	if err := c.SetReadDeadline(time.Now().Add(time.Second)); err != nil && !errors.Is(err, io.ErrClosedPipe) {
@@ -159,10 +166,7 @@ func bindGuard(c net.Conn, path string) *GuardLink {
 	g := &GuardLink{guardChannel: guardChannel{c: c, path: path, lost: make(chan struct{})}}
 	activeGuard.Store(g)
 	go func() {
-		g.releaseErr = expect(c, 'D')
-		if g.releaseErr == nil {
-			g.releaseErr = guardEnd(c)
-		}
+		g.releaseErr = expectFinalStatus(c, 'D')
 		c.Close()
 		activeGuard.CompareAndSwap(g, nil)
 		close(g.lost)

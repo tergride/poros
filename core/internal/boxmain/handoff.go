@@ -110,8 +110,7 @@ func CreateNetwork(parent context.Context, content []byte, guarded bool, created
 	}
 	box, cancel, err := startNetwork(parent, ctx, session, spec, opts, created)
 	if err != nil {
-		_ = session.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, errors.Join(err, session.Close())
 	}
 	return box, cancel, session, nil
 }

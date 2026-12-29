@@ -91,13 +91,15 @@ func Manage(ctx context.Context, action string) error {
 }
 
 type Session struct {
-	conn    *net.UnixConn
-	direct  *net.UnixConn
-	sockets sync.Mutex
-	done    chan error
-	lost    chan struct{}
-	shared  bool
-	FD      int
+	conn      *net.UnixConn
+	direct    *net.UnixConn
+	sockets   sync.Mutex
+	done      chan error
+	lost      chan struct{}
+	shared    bool
+	closeOnce sync.Once
+	closeErr  error
+	FD        int
 }
 
 func Open(ctx context.Context, r Request) (*Session, error) {
@@ -207,9 +209,10 @@ func receive(conn *net.UnixConn) (int, error) {
 	unix.CloseOnExec(fds[0])
 	return fds[0], nil
 }
+
 func (s *Session) Activate() error {
 	s.conn.SetDeadline(time.Now().Add(35 * time.Second))
-	if _, err := s.conn.Write([]byte{2}); err != nil {
+	if err := writeControl(s.conn, 2); err != nil {
 		return err
 	}
 	if err := expect(s.conn, 3); err != nil {
@@ -221,7 +224,7 @@ func (s *Session) Activate() error {
 		s.shared = true
 	}
 	go func() {
-		err := expect(s.conn, 4)
+		err := expectFinalStatus(s.conn, 4)
 		if s.shared {
 			s.done <- err
 		}
@@ -229,8 +232,16 @@ func (s *Session) Activate() error {
 	}()
 	return nil
 }
+
 func (s *Session) Lost() <-chan struct{} { return s.lost }
+
 func (s *Session) Close() error {
+	// Both a process exit and a shared helper's final reply are delivered only once.
+	s.closeOnce.Do(func() { s.closeErr = s.close() })
+	return s.closeErr
+}
+
+func (s *Session) close() error {
 	if s.direct != nil {
 		s.direct.Close()
 	}
