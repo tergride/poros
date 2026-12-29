@@ -2,9 +2,9 @@ import { expect, it } from 'vitest'
 
 import {
   EventGroupsChanged, EventServersChanged, EventSettingsChanged,
-  MethodGroupsAdd, MethodGroupsConfigure, MethodGroupsRemove,
-  MethodServersAdd, MethodServersClean, MethodServersClone, MethodServersList, MethodServersMove,
-  MethodServersRemove, MethodSettingsGet, MethodSettingsSet, MethodSubscriptionsAdd,
+  MethodGroupsAdd, MethodGroupsConfigure, MethodGroupsList, MethodGroupsRemove,
+  MethodServersAdd, MethodServersClean, MethodServersClone, MethodServersGet, MethodServersList, MethodServersMove,
+  MethodServersRemove, MethodServersSave, MethodSettingsGet, MethodSettingsSet, MethodSubscriptionsAdd,
   ReasonInvalidValue, ReasonNotFound,
 } from './core-types'
 import { createStubCore } from './stubCore'
@@ -65,6 +65,31 @@ it.each(['clone', 'move'] as const)('rejects a partial %s without changing serve
     : core.call(MethodServersMove, { ids, groupId: target.id })
   await expect(change).rejects.toMatchObject({ data: { reason: ReasonNotFound } })
   expect(await list()).toEqual(before)
+})
+
+it('creates a destination with all its servers and never announces an empty intermediate group', async () => {
+  const core = createStubCore()
+  const source = await add(core, 'Source')
+  const id = source.ids[0]!
+  const { profile } = await core.call(MethodServersGet, { id })
+  const updates: number[][] = []
+  core.on(EventGroupsChanged, (list) => updates.push(list.map((g) => g.servers)))
+  await expect(core.call(MethodServersMove, { groupId: '', newGroup: 'Partial', ids: [id, 'missing'] }))
+    .rejects.toMatchObject({ data: { reason: ReasonNotFound } })
+  await expect(core.call(MethodServersSave, { id, groupId: '', newGroup: 'Renamed', profile }))
+    .rejects.toMatchObject({ data: { reason: ReasonInvalidValue } })
+  await expect(core.call(MethodServersMove, { groupId: source.group.id, newGroup: 'Other', ids: [id] }))
+    .rejects.toMatchObject({ data: { reason: ReasonInvalidValue } })
+  expect(await core.call(MethodGroupsList)).toHaveLength(1)
+  expect(updates).toEqual([])
+
+  const saved = await core.call(MethodServersSave, { id: '', groupId: '', newGroup: ' Saved ', profile })
+  const ids = [saved.id, id]
+  expect(await core.call(MethodServersMove, { groupId: '', newGroup: ' Source ', ids })).toEqual({ ids })
+  const groups = await core.call(MethodGroupsList)
+  expect(groups.map((group) => group.name)).toEqual(['Source', 'Saved', 'Source'])
+  expect(updates).toEqual([[1, 1], [0, 0, 2]])
+  expect((await core.call(MethodServersList, { groupId: groups[2]!.id })).map((s) => s.id)).toEqual(ids)
 })
 
 it('never moves a group proxy into the group using it', async () => {

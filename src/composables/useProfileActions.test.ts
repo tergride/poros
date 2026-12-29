@@ -106,16 +106,17 @@ it('drops an OpenVPN draft when the view goes away during the import', async () 
   }
 })
 
-it('does not move the selection into a group created by an earlier core', async () => {
+it('moves to a new group in one request, even if the core changes before the answer', async () => {
   const core = useCoreStore()
   const { wrapper, actions } = menu()
   try {
     const call = vi.spyOn(core.core(), 'call')
-    const pending = actions.moveTo([core.servers[0]!.id], { groupId: '', newGroup: 'Target' })
-    expect(call).toHaveBeenCalledWith(MethodGroupsAdd, { name: 'Target' })
+    const ids = [core.servers[0]!.id]
+    const pending = actions.moveTo(ids, { groupId: '', newGroup: 'Target' })
     core.generation++
     await pending
-    expect(call.mock.calls.some(([method]) => method === MethodServersMove)).toBe(false)
+    expect(call).toHaveBeenCalledWith(MethodServersMove, { ids, groupId: '', newGroup: 'Target' })
+    expect(call.mock.calls.some(([method]) => method === MethodGroupsAdd)).toBe(false)
     expect(useUiStore().notice).toBeNull()
   } finally {
     wrapper.unmount()

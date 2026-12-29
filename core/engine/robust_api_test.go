@@ -194,7 +194,12 @@ func contractMethods() map[string]contractMethod {
 		id := ids[f.r.IntN(len(ids))]
 		req := SaveServer{ID: id, Profile: f.pool.profiles[id]}
 		if f.chance(0.3) {
-			req.ID, req.GroupID = "", f.pickID(f.pool.manual)
+			req.ID = ""
+			if f.chance(0.3) {
+				req.NewGroup = "New"
+			} else {
+				req.GroupID = f.pickID(f.pool.manual)
+			}
 		}
 		return req
 	}
@@ -302,6 +307,9 @@ func contractMethods() map[string]contractMethod {
 		MethodServersRemove: {params: ServerIDs{}, base: serverIDs},
 		MethodServersClone:  {params: ServerIDs{}, base: serverIDs},
 		MethodServersMove: {params: MoveServers{}, base: func(f *contractFuzz) any {
+			if f.chance(0.3) {
+				return MoveServers{IDs: f.someIDs(f.pool.storeServers), NewGroup: "New"}
+			}
 			return MoveServers{IDs: f.someIDs(f.pool.storeServers), GroupID: f.pickID(f.pool.manual)}
 		}},
 		MethodServersLinks:     {params: ServerIDs{}, base: serverIDs},

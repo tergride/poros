@@ -119,6 +119,12 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
     errorText: '',
     settings: { ...noGroupSettings },
   })
+  function manualTarget(groupId: string, name = ''): StoredGroup {
+    if (groupId && name) throw failed(ReasonInvalidValue, 'choose one destination group')
+    if (groupId) return manual(groupId)
+    if (!name.trim()) throw failed(ReasonInvalidValue, 'a group needs a name')
+    return newGroup(name.trim())
+  }
   const addServer = (p: Profile, groupId: string, after = -1): Server => {
     const server = serverOf(p, host.nextId(), groupId)
     profiles.set(server.id, p)
@@ -201,9 +207,8 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
     ...measurements.methods,
     [MethodGroupsList]: () => groupList(),
     [MethodGroupsAdd]: ({ name }) => {
-      if (!name.trim()) throw failed(ReasonInvalidValue, 'a group needs a name')
-      const group = newGroup(name.trim())
-      groups = [...groups, group]
+      const group = manualTarget('', name)
+      groups.push(group)
       changed()
       return groupList().find((g) => g.id === group.id)!
     },
@@ -300,13 +305,8 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
       const read = lines.map(readShareLink)
       const found = read.filter((p): p is Profile => p !== null)
       if (found.length === 0) throw failed(ReasonNoServers, 'the text holds no servers')
-      if (!groupId && !newName.trim()) throw failed(ReasonInvalidValue, 'a group needs a name')
-      let group: StoredGroup
-      if (groupId) group = manual(groupId)
-      else {
-        group = newGroup(newName.trim())
-        groups = [...groups, group]
-      }
+      const group = manualTarget(groupId, groupId ? '' : newName)
+      if (!groupId) groups.push(group)
       const ids = found.map((p) => addServer(p, group.id).id)
       const broken = read.length - found.length
       const skips: SkipReason[] = broken ? [{ reason: 'the link could not be read', unsupported: false, count: broken, names: [] }] : []
@@ -317,7 +317,8 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
       const server = findServer(id)
       return { server: { ...server }, profile: structuredClone(profiles.get(id)!) }
     },
-    [MethodServersSave]: ({ id, groupId, profile }) => {
+    [MethodServersSave]: ({ id, groupId, newGroup: name, profile }) => {
+      if (id && name) throw failed(ReasonInvalidValue, 'a server update cannot create a group')
       if (!forms.forms.some((f) => f.type === profile.type)) throw failed(ReasonServerUnsupported, `unknown server type "${profile.type}"`)
       const problem = checkProfile(profile).problem
       if (problem) throw failed(ReasonInvalidValue, problem.text)
@@ -328,7 +329,11 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
         saved = { ...serverOf(profile, id, old.groupId), latency: old.latency, ...(need && { need }) }
         profiles.set(id, profile)
         servers = servers.map((s) => (s.id === id ? saved : s))
-      } else saved = addServer(profile, manual(groupId).id)
+      } else {
+        const target = manualTarget(groupId, name)
+        if (!groupId) groups.push(target)
+        saved = addServer(profile, target.id)
+      }
       changed(saved.groupId)
       host.edited([saved.id])
       return { ...saved }
@@ -344,8 +349,9 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
       if (copies.length) changed(...new Set(copies.map((s) => s.groupId)))
       return { ids: copies.map((s) => s.id) }
     },
-    [MethodServersMove]: ({ ids, groupId }) => {
-      const target = manual(groupId)
+    [MethodServersMove]: ({ ids, groupId, newGroup: name }) => {
+      if (name && !ids.length) throw failed(ReasonInvalidValue, 'choose servers for the new group')
+      const target = manualTarget(groupId, name)
       // Validate the entire batch before moving the first row.
       const sources = ids.map(findServer)
       for (const server of sources) {
@@ -354,6 +360,7 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
           throw failed(ReasonInvalidValue, 'a group proxy must belong to another group')
         }
       }
+      if (!groupId) groups.push(target)
       const touched = new Set<string>()
       const edited: string[] = []
       const moved = sources.map((server) => {

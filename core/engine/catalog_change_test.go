@@ -124,6 +124,72 @@ func TestCatalogChangeOnlyRewritesSelection(t *testing.T) {
 	}
 }
 
+func TestCatalogCreatesGroupWithItsServers(t *testing.T) {
+	e, events := openTest(t, tempDir(t))
+	source, err := e.AddServers(AddServers{NewGroup: "Local", Text: vless("a.example", "A")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := source.IDs[0]
+	server, err := e.Server(ByID{ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choose(t, e, id)
+	*events = nil
+	if _, err := e.MoveServers(MoveServers{IDs: []string{id, "missing"}, NewGroup: "Invalid"}); reason(err) != ReasonNotFound {
+		t.Fatalf("missing source: %v", err)
+	}
+	if _, err := e.MoveServers(MoveServers{NewGroup: "Empty"}); reason(err) != ReasonInvalidValue {
+		t.Fatalf("empty move: %v", err)
+	}
+	if _, err := e.MoveServers(MoveServers{IDs: source.IDs, GroupID: source.Group.ID, NewGroup: "Other"}); reason(err) != ReasonInvalidValue {
+		t.Fatalf("ambiguous move: %v", err)
+	}
+	if _, err := e.SaveServer(SaveServer{ID: id, NewGroup: "Other", Profile: server.Profile}); reason(err) != ReasonInvalidValue {
+		t.Fatalf("a server update cannot create a group: %v", err)
+	}
+	if _, err := e.SaveServer(SaveServer{NewGroup: "  ", Profile: server.Profile}); reason(err) != ReasonInvalidValue {
+		t.Fatalf("missing group name: %v", err)
+	}
+	if groups, err := e.Groups(); err != nil || len(groups) != 1 || groups[0].Servers != 1 || len(*events) != 0 {
+		t.Fatalf("rejected changes modified the catalog: %v, %v", groups, err)
+	}
+
+	saved, err := e.SaveServer(SaveServer{NewGroup: " Saved ", Profile: server.Profile})
+	if err != nil || saved.GroupID == source.Group.ID || saved.ID == id {
+		t.Fatalf("save to a new group: %v", err)
+	}
+	if len(*events) != 2 || (*events)[0].method != EventGroupsChanged || (*events)[1].params != (ServersChanged{saved.GroupID}) {
+		t.Fatalf("expected one catalog update for the save: %v", *events)
+	}
+	*events = nil
+	moved, err := e.MoveServers(MoveServers{IDs: []string{id, saved.ID}, NewGroup: " Local "})
+	if err != nil || !slices.Equal(moved.IDs, []string{id, saved.ID}) || chosenServer(t, e) != id {
+		t.Fatalf("move should preserve the IDs and choice: %v", err)
+	}
+	if len(*events) != 4 || (*events)[0].method != EventGroupsChanged {
+		t.Fatalf("expected one catalog update and three group changes: %v", *events)
+	}
+	groups, ok := (*events)[0].params.([]Group)
+	if !ok || len(groups) != 3 {
+		t.Fatal("expected the committed groups in the first event")
+	}
+	for _, group := range groups {
+		switch group.ID {
+		case source.Group.ID, saved.GroupID:
+			if group.Servers != 0 || (group.ID == saved.GroupID && group.Name != "Saved") {
+				t.Fatal("incorrect source after the move")
+			}
+		default:
+			rows, err := e.Servers(ServersQuery{GroupID: group.ID})
+			if err != nil || group.Name != "Local" || group.Servers != 2 || !slices.Equal(ids(rows), moved.IDs) {
+				t.Fatal("new group missing servers at publication")
+			}
+		}
+	}
+}
+
 func TestCatalogChangeRollsBackOnWriteFailure(t *testing.T) {
 	e, events := openTest(t, tempDir(t))
 	for _, name := range []string{"one", "two"} {

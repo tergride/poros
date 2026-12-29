@@ -106,11 +106,7 @@ export function useProfileActions() {
         await copy(current, parts.join(' · '), t('profiles.copiedResult'))
       }),
     clone: (ids: string[]) => run(() => client().call(MethodServersClone, { ids })),
-    moveTo: (ids: string[], target: ProfileTarget) =>
-      run(async (current) => {
-        const groupId = target.newGroup ? (await client().call(MethodGroupsAdd, { name: target.newGroup })).id : target.groupId
-        if (current()) await client().call(MethodServersMove, { ids, groupId })
-      }),
+    moveTo: (ids: string[], target: ProfileTarget) => run(() => client().call(MethodServersMove, { ids, ...target })),
     remove: (ids: string[]) => run(() => client().call(MethodServersRemove, { ids })),
     resolve: (ids: string[]) =>
       run(async (current) => {

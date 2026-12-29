@@ -1568,13 +1568,13 @@ export interface ServerProfile {
   profile: profile.Profile;
 }
 /**
- * SaveServer stores the settings of a server. With an ID they replace those of that server, which a subscription's
- * next update replaces in turn with the provider's; without one the server is new and goes to GroupID, a group of
- * the user's.
+ * SaveServer updates the server with ID in its current group. A new server goes
+ * to GroupID or creates the manual group named by NewGroup in the same write.
  */
 export interface SaveServer {
   id: string;
   groupId: string;
+  newGroup?: string;
   profile: profile.Profile;
 }
 /**
@@ -1635,12 +1635,13 @@ export const CoreSingBox = "sing-box";
  */
 export const CoreXray = "xray";
 /**
- * MoveServers moves servers to a group of the user's, after those it holds. Servers of a subscription are copied
- * instead, as its next update would bring them back.
+ * MoveServers appends servers to GroupID or creates NewGroup with the batch.
+ * Servers from subscriptions are copied so the provider can still update the originals.
  */
 export interface MoveServers {
   ids: string[];
   groupId: string;
+  newGroup?: string;
 }
 /**
  * SubscriptionLink is returned only for an explicit copy or reveal.

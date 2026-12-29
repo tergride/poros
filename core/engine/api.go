@@ -1079,13 +1079,13 @@ type ServerProfile struct {
 	Profile profile.Profile `json:"profile"`
 }
 
-// SaveServer stores the settings of a server. With an ID they replace those of that server, which a subscription's
-// next update replaces in turn with the provider's; without one the server is new and goes to GroupID, a group of
-// the user's.
+// SaveServer updates the server with ID in its current group. A new server goes
+// to GroupID or creates the manual group named by NewGroup in the same write.
 type SaveServer struct {
-	ID      string          `json:"id"`
-	GroupID string          `json:"groupId"`
-	Profile profile.Profile `json:"profile"`
+	ID       string          `json:"id"`
+	GroupID  string          `json:"groupId"`
+	NewGroup string          `json:"newGroup,omitempty"`
+	Profile  profile.Profile `json:"profile"`
 }
 
 // ServerForms is what the profile editor draws: the form of each type of profile and the choices of «New profile».
@@ -1128,11 +1128,12 @@ const (
 	CoreXray    = "xray"
 )
 
-// MoveServers moves servers to a group of the user's, after those it holds. Servers of a subscription are copied
-// instead, as its next update would bring them back.
+// MoveServers appends servers to GroupID or creates NewGroup with the batch.
+// Servers from subscriptions are copied so the provider can still update the originals.
 type MoveServers struct {
-	IDs     []string `json:"ids"`
-	GroupID string   `json:"groupId"`
+	IDs      []string `json:"ids"`
+	GroupID  string   `json:"groupId"`
+	NewGroup string   `json:"newGroup,omitempty"`
 }
 
 // SubscriptionLink is returned only for an explicit copy or reveal.

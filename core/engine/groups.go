@@ -145,15 +145,22 @@ func (e *Engine) storeGroup(rec groupRecord, servers []serverRecord) error {
 	return e.db.Update(func(tx *profileTx) error { return storeGroup(tx, &rec, servers) })
 }
 
+func (e *Engine) newManualGroup(name string) (groupRecord, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return groupRecord{}, jsonrpc.Failed(ReasonInvalidValue, "a group needs a name")
+	}
+	return groupRecord{ID: newID(), Kind: GroupManual, Name: name, AddedAt: e.now().UnixMilli()}, nil
+}
+
 // AddGroup creates a group of the user's, empty.
 func (e *Engine) AddGroup(req AddGroup) (Group, error) {
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		return Group{}, jsonrpc.Failed(ReasonInvalidValue, "a group needs a name")
-	}
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	rec := groupRecord{ID: newID(), Kind: GroupManual, Name: name, AddedAt: e.now().UnixMilli()}
+	rec, err := e.newManualGroup(req.Name)
+	if err != nil {
+		return Group{}, err
+	}
 	if err := e.storeGroup(rec, []serverRecord{}); err != nil {
 		return Group{}, err
 	}

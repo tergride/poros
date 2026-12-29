@@ -82,22 +82,15 @@ func (e *Engine) AddServers(req AddServers) (ServersAdded, error) {
 		}
 		return ServersAdded{}, jsonrpc.Failed(ReasonNoServers, "%s", message)
 	}
-	newGroup := strings.TrimSpace(req.NewGroup)
-	if req.GroupID == "" && newGroup == "" {
-		return ServersAdded{}, jsonrpc.Failed(ReasonInvalidValue, "a group needs a name")
+	if req.GroupID != "" {
+		// servers.add has always given the existing group precedence.
+		req.NewGroup = ""
 	}
-
 	added := ServersAdded{IDs: []string{}, Skips: skipReasons(doc.Skipped)}
 	err = e.changeServers(func(s *serverStore) error {
-		g := -1
-		if req.GroupID != "" {
-			var err error
-			if g, err = s.manualGroup(req.GroupID); err != nil {
-				return err
-			}
-		} else {
-			s.groups = append(s.groups, groupRecord{ID: newID(), Kind: GroupManual, Name: newGroup, AddedAt: e.now().UnixMilli()})
-			g = len(s.groups) - 1
+		g, err := e.manualTarget(s, req.GroupID, req.NewGroup)
+		if err != nil {
+			return err
 		}
 		id := s.groups[g].ID
 		for _, p := range doc.Profiles {
@@ -128,6 +121,9 @@ func isSubscriptionURL(text string) bool {
 
 // SaveServer stores a changed server, or a new one in a group of the user's, once its profile is valid.
 func (e *Engine) SaveServer(req SaveServer) (Server, error) {
+	if req.ID != "" && req.NewGroup != "" {
+		return Server{}, jsonrpc.Failed(ReasonInvalidValue, "a server update cannot create a group")
+	}
 	if err := req.Profile.Validate(); err != nil {
 		reason := ReasonInvalidValue
 		if errors.Is(err, profile.ErrUnsupported) {
@@ -159,7 +155,7 @@ func (e *Engine) SaveServer(req SaveServer) (Server, error) {
 			}
 			s.servers[groupID][i] = r
 		} else {
-			g, err := s.manualGroup(req.GroupID)
+			g, err := e.manualTarget(s, req.GroupID, req.NewGroup)
 			if err != nil {
 				return err
 			}
@@ -216,9 +212,12 @@ func (e *Engine) CloneServers(req ServerIDs) (ServerIDs, error) {
 
 // MoveServers moves servers to the end of a group of the user's; those of a subscription are copied there.
 func (e *Engine) MoveServers(req MoveServers) (ServerIDs, error) {
+	if req.NewGroup != "" && len(req.IDs) == 0 {
+		return ServerIDs{}, jsonrpc.Failed(ReasonInvalidValue, "choose servers for the new group")
+	}
 	moved := ServerIDs{IDs: []string{}}
 	err := e.changeServers(func(s *serverStore) error {
-		target, err := s.manualGroup(req.GroupID)
+		target, err := e.manualTarget(s, req.GroupID, req.NewGroup)
 		if err != nil {
 			return err
 		}
@@ -252,5 +251,8 @@ func (e *Engine) MoveServers(req MoveServers) (ServerIDs, error) {
 		}
 		return nil
 	})
-	return moved, err
+	if err != nil {
+		return ServerIDs{}, err
+	}
+	return moved, nil
 }

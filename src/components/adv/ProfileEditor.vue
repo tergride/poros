@@ -12,7 +12,7 @@ import { protocolName } from '@/lib/format'
 import { cleanProfile, fieldState, getAt, holds, isSet, jsonErrorLine, sameProfile, securityOf } from '@/lib/profileForm'
 import { profileProblemText } from '@/lib/profileProblem'
 import type { ServerCheck } from '@/platform/core-types'
-import { CoreXray, MethodGroupsAdd, MethodServersCheck, MethodServersGet, MethodServersSave } from '@/platform/core-types'
+import { CoreXray, MethodServersCheck, MethodServersGet, MethodServersSave } from '@/platform/core-types'
 import type { Field, FieldCondition, Profile } from '@/platform/profile-types'
 import { FieldSecurity, TabAdvanced, TabCommon, TabMux, TabSecurity, TabTransport } from '@/platform/profile-types'
 import { useCoreStore } from '@/stores/core'
@@ -204,13 +204,11 @@ async function save(): Promise<void> {
   saving.value = true
   failure.value = ''
   try {
-    // A new profile for a group that does not exist yet makes the group first, once.
-    if (!edit.id && !edit.target.groupId) {
-      const group = await core.core().call(MethodGroupsAdd, { name: edit.target.newGroup.trim() || t('profiles.myServers') })
-      if (!current()) return
-      edit.target.groupId = group.id
-    }
-    await core.core().call(MethodServersSave, { id: edit.id, groupId: edit.target.groupId, profile })
+    const { groupId, newGroup } = edit.target
+    await core.core().call(MethodServersSave, {
+      id: edit.id, groupId, profile,
+      ...(!edit.id && !groupId && { newGroup: newGroup.trim() || t('profiles.myServers') }),
+    })
     if (current()) ui.profileEdit = null
   } catch (error) {
     if (current()) failure.value = reason(error)

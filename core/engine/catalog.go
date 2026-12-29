@@ -42,8 +42,19 @@ func (s *serverStore) locate(id string) (int, int) {
 	return -1, -1
 }
 
-// manualGroup is the index of a group of the user's.
-func (s *serverStore) manualGroup(id string) (int, error) {
+// A new destination belongs to this edit. save writes it only with its servers.
+func (e *Engine) manualTarget(s *serverStore, id, name string) (int, error) {
+	if id == "" {
+		group, err := e.newManualGroup(name)
+		if err != nil {
+			return -1, err
+		}
+		s.groups = append(s.groups, group)
+		return len(s.groups) - 1, nil
+	}
+	if name != "" {
+		return -1, jsonrpc.Failed(ReasonInvalidValue, "choose one destination group")
+	}
 	g := s.groupIndex(id)
 	switch {
 	case g < 0:
