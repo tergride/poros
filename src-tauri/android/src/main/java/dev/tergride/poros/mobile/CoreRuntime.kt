@@ -33,6 +33,7 @@ internal class CoreRuntime(
     private var loaded = false
 
     inner class Client(private val dir: File) {
+        val files = MobileFiles()
         private var closed = false
 
         fun run(action: () -> String, reply: (String) -> Unit) {
@@ -79,9 +80,9 @@ internal class CoreRuntime(
                 if (closed) return@execute
                 closed = true
                 beforeRelease()
-                if (clients.remove(this) && clients.isEmpty()) {
+                if (clients.remove(this)) {
                     try {
-                        release()
+                        if (clients.isEmpty()) release() else files.discardPreview()
                     } catch (_: LinkageError) {
                         loaded = false
                     }

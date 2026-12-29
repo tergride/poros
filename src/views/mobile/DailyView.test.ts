@@ -477,7 +477,33 @@ it('discards an unconfirmed preview and removes the entered text', async () => {
     expect(view.find('textarea').exists()).toBe(false)
     await view.get('.sheet .plain').trigger('click')
     await flushPromises()
-    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'discard' } })
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'discard', token: samples.text.token } })
     expect(view.text()).toContain(ru.daily.welcome)
   } finally { view.unmount() }
+})
+
+it.each(['visible', 'reading'] as const)('discards only the current preview when the view closes while %s', async phase => {
+  let complete!: (preview: Preview) => void
+  const request = vi.mocked(invoke).mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ ...library, groups: [], servers: [], server: '' })
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockImplementationOnce(() => new Promise<Preview>(resolve => { complete = resolve }))
+    .mockResolvedValueOnce({})
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  await flushPromises()
+  await view.get('.home .secondary').trigger('click')
+  if (phase === 'visible') {
+    complete(previewSample('text'))
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain('Москва')
+  }
+  const push = vi.spyOn(history, 'pushState')
+  try {
+    view.unmount()
+    if (phase === 'reading') complete(previewSample('text'))
+    await flushPromises()
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action: 'discard', token: samples.text.token } })
+    expect(request).toHaveBeenCalledTimes(5)
+    expect(push).not.toHaveBeenCalled()
+  } finally { push.mockRestore() }
 })

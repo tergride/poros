@@ -71,7 +71,8 @@ class ServiceStartTest {
                 val preview = JSONObject(String(NativeCore.call(request.toString().toByteArray()), Charsets.UTF_8))
                 check(preview.getInt("count") == 1 && preview.getInt("unsupported") == 0)
                 check(!preview.toString().contains(link))
-                NativeCore.call("""{"action":"discard"}""".toByteArray())
+                val discard = JSONObject().put("action", "discard").put("token", preview.getString("token"))
+                NativeCore.call(discard.toString().toByteArray())
             }
             if (InstrumentationRegistry.getArguments().getString("handover") == "external") {
                 for (next in listOf("mobile", "wifi")) {

@@ -65,9 +65,7 @@ internal class QrCamera(
     private fun finish(result: String) {
         if (closed) return
         closed = true
-        if (busy) {
-            client.run({ String(NativeCore.call("""{"action":"discard"}""".toByteArray())) }) {}
-        }
+        if (busy) client.run(client.files::discardPreview) {}
         preview.removeCallbacks(timeout)
         preview.surfaceTextureListener = null
         camera?.close()
@@ -163,7 +161,7 @@ internal class QrCamera(
                 check(frame.compress(Bitmap.CompressFormat.JPEG, 92, output))
                 val request = JSONObject().put("action", "preview").put("kind", "qr")
                     .put("text", Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
-                MobileFiles.execute(owner.contentResolver, request, null)
+                client.files.execute(owner.contentResolver, request, null)
             } finally {
                 frame.recycle()
             }

@@ -445,7 +445,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         }
         session.run({
             if (action == "library") AppRouting(app).load()
-            MobileFiles.execute(app.contentResolver, request, uri)
+            session.files.execute(app.contentResolver, request, uri)
         }) { result ->
             pending.set(false)
             try {

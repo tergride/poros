@@ -14,7 +14,8 @@ import { isCoreError } from '@/platform/core'
 import type { AppInfo } from '@/platform/core-types'
 
 import { elapsed, favorites, filterGroups, mobile, native, startVpn } from './client'
-import type { AppList, AppMode, Library, MobileGroup, MobileServer, PresetResult, PresetView, Preview, RouteAction, VpnEvent, VpnState } from './client'
+import type { AppList, AppMode, Library, MobileGroup, MobileServer, PresetResult, PresetView, PreviewRequest, RouteAction, VpnEvent, VpnState } from './client'
+import { useMobileImport } from './useMobileImport'
 
 const { t, te, locale } = useI18n()
 const tabs = [
@@ -31,13 +32,8 @@ const core = ref<AppInfo>()
 const vpn = ref<VpnState>()
 const advanced = ref(false)
 const events = ref<VpnEvent[]>([])
-const preview = ref<Preview>()
-const incoming = ref('')
-const shareCurrent = computed(() => incoming.value === vpn.value?.pendingImport)
-const routing = ref(false)
-const text = ref('')
-const name = ref('')
-const password = ref('')
+const imports = useMobileImport(panel, () => vpn.value?.pendingImport)
+const { preview, incoming, shareCurrent, routing, text, name, password } = imports
 const search = ref('')
 const onlyStarred = ref(false)
 const stars = ref(favorites())
@@ -169,20 +165,10 @@ function close() {
 function back() {
   if (!busy.value) panel.value = ''
 }
-watch(panel, (next, previous) => {
-  if (previous === 'incoming' && next !== 'review' && next !== 'linkType') {
-    void mobile({ action: 'discardShare', token: incoming.value }).catch(() => {})
-  }
+watch(panel, next => {
   if (next !== 'journal') events.value = []
   if (next !== 'apps') appList.value = undefined
   if (next !== 'editRoutes' && next !== 'deletePreset') draft.value = undefined
-  password.value = ''
-  if (next !== 'server' && next !== 'subscription') text.value = name.value = ''
-  if (previous === 'review' || (previous === 'linkType' && next !== 'review')) {
-    if (preview.value) void mobile({ action: 'discard' }).catch(() => {})
-    preview.value = undefined
-  }
-  if (next !== 'review') routing.value = false
 })
 
 function openPreset(id: string) {
@@ -261,38 +247,34 @@ function begin(next: Panel) {
   if (active.value || waiting.value) { problem.value = t('daily.errors.disconnect_first'); return }
   show(next)
 }
-function review(request: Parameters<typeof mobile>[0]) {
+function review(request: PreviewRequest) {
   if (active.value || waiting.value) { problem.value = t('daily.errors.disconnect_first'); return }
   return run(async () => {
-    preview.value = await mobile<Preview>(request)
-    show(preview.value.kind === 'link' || preview.value.kind === 'subscriptionLink' ? 'linkType' : 'review')
+    const next = await imports.review(request)
+    if (next) show(next)
   })
 }
 function paste() {
   return run(async () => {
-    const clip = await mobile<{ text: string }>({ action: 'paste' })
-    if (!clip.text) { problem.value = t('daily.emptyClipboard'); return }
-    text.value = clip.text
+    if (await imports.paste() === false) problem.value = t('daily.emptyClipboard')
   })
 }
 function apply() {
-  const p = preview.value
-  if (!p) return
   return run(async () => {
-    await mobile({ action: 'confirm', token: p.token, routing: routing.value })
-    preview.value = undefined
+    const count = await imports.confirm()
+    if (count === undefined) return
     show('')
     search.value = ''
     onlyStarred.value = false
     latency.value = {}
     await refresh()
     navigate('servers')
-    notice.value = t('daily.applied', { n: p.count })
+    notice.value = t('daily.applied', { n: count })
   })
 }
 function save() {
   return run(async () => {
-    await mobile({ action: 'backup', password: password.value })
+    if (!await imports.save()) return
     show('')
     notice.value = t('daily.saved')
   })

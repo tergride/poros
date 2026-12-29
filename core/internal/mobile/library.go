@@ -58,6 +58,16 @@ func (h *Host) Call(data []byte) []byte {
 	return out
 }
 
+// A late action from a replaced screen must not consume a newer preview.
+func (h *Host) takePreview(token string) *engine.MobilePreview {
+	p := h.preview
+	if p == nil || token == "" || p.Token != token {
+		return nil
+	}
+	h.preview = nil
+	return p
+}
+
 func (h *Host) call(ctx context.Context, r request) (any, error) {
 	e := h.core
 	switch r.Action {
@@ -98,11 +108,9 @@ func (h *Host) call(ctx context.Context, r request) (any, error) {
 		h.preview = p
 		return p, nil
 	case "discard":
-		h.preview = nil
+		h.takePreview(r.Token)
 	case "confirm":
-		p := h.preview
-		h.preview = nil
-		if err := p.Confirm(r.Token, r.Routing); err != nil {
+		if err := h.takePreview(r.Token).Confirm(r.Token, r.Routing); err != nil {
 			return nil, err
 		}
 	case "select":

@@ -83,17 +83,21 @@ export interface VpnState {
   policyError: boolean
 }
 
-type Request =
-  | { action: 'library' | 'discard' | 'paste' | 'applications' | 'vpnSettings' | 'journal' | 'clearJournal' }
-  | { action: 'applyApps', mode: AppMode, packages: string[], reconnect: boolean, blockConfirmed: boolean }
+export type PreviewRequest =
   | { action: 'open', kind: 'text' | 'backup' | 'qr', password?: string, name?: string }
   | { action: 'camera', title: string }
   | { action: 'preview', kind: 'server' | 'subscription', text: string, name: string }
   | { action: 'preview', kind: 'update', id: string }
   | { action: 'resolveLink', kind: 'server' | 'subscription', token: string }
+  | { action: 'reviewShare', token: string }
+
+type Request =
+  | PreviewRequest
+  | { action: 'library' | 'paste' | 'applications' | 'vpnSettings' | 'journal' | 'clearJournal' }
+  | { action: 'applyApps', mode: AppMode, packages: string[], reconnect: boolean, blockConfirmed: boolean }
   | { action: 'backup', password: string }
   | { action: 'confirm', token: string, routing: boolean }
-  | { action: 'reviewShare' | 'discardShare' | 'claimTile', token: string }
+  | { action: 'discard' | 'discardShare' | 'claimTile', token: string }
   | { action: 'preset' | 'removePreset', id: string }
   | { action: 'savePreset', edit: PresetEdit }
   | { action: 'select', id?: string, preset?: string }

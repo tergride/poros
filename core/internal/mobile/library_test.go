@@ -41,7 +41,7 @@ func TestMobileSharedLinkToken(t *testing.T) {
 	if link.Kind != "link" || link.Token == "" {
 		t.Fatal("missing choice")
 	}
-	send(request{Action: "discard"})
+	send(request{Action: "discard", Token: link.Token})
 	if send(request{Action: "resolveLink", Kind: "server", Token: link.Token}).Error != "preview_expired" {
 		t.Fatal("resolved discarded link")
 	}
@@ -52,6 +52,14 @@ func TestMobileSharedLinkToken(t *testing.T) {
 	}
 	if send(request{Action: "confirm", Token: link.Token}).Error != "preview_expired" {
 		t.Fatal("link choice saved without preview")
+	}
+	send(request{Action: "discard", Token: link.Token})
+	send(request{Action: "discard"})
+	if send(request{Action: "confirm", Token: preview.Token}).Error != "" {
+		t.Fatal("an earlier request consumed the new preview")
+	}
+	if send(request{Action: "confirm", Token: preview.Token}).Error != "preview_expired" {
+		t.Fatal("applied a preview twice")
 	}
 }
 
@@ -258,7 +266,7 @@ func TestQRPreviewAndDiscard(t *testing.T) {
 		t.Fatal("expected redacted preview")
 	}
 	token := host.preview.Token
-	send(request{Action: "discard"})
+	send(request{Action: "discard", Token: token})
 	if send(request{Action: "confirm", Token: token}) != `{"error":"preview_expired"}` ||
 		!strings.Contains(send(request{Action: "library"}), `"servers":[]`) {
 		t.Fatal("discarded preview was applied")

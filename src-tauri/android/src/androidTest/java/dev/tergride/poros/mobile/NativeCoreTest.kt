@@ -83,6 +83,48 @@ class NativeCoreTest {
         }
     }
 
+    private fun openProfile(dir: File): CoreRuntime.Client {
+        val client = CoreRuntime.shared.Client(dir)
+        val ready = ArrayBlockingQueue<String>(1)
+        client.info { ready.offer(it) }
+        assertTrue(JSONObject(checkNotNull(ready.poll(15, TimeUnit.SECONDS))).has("singBox"))
+        return client
+    }
+
+    @Test
+    fun previewCleanupIsScopedToItsClient() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "preview").toFile()
+        fun request(client: CoreRuntime.Client, action: String, data: JSONObject = JSONObject()): JSONObject {
+            val answer = ArrayBlockingQueue<String>(1)
+            client.run({
+                client.files.execute(context.contentResolver, data.put("action", action), null)
+            }) { answer.offer(it) }
+            return JSONObject(checkNotNull(answer.poll(15, TimeUnit.SECONDS)))
+        }
+        fun preview(client: CoreRuntime.Client): String {
+            val link = "vless://${UUID.randomUUID()}@edge.example:443?security=tls#Test"
+            return request(client, "preview", JSONObject().put("kind", "text").put("text", link)).getString("token")
+        }
+
+        val current = openProfile(dir)
+        try {
+            fun confirm(token: String) = request(current, "confirm", JSONObject().put("token", token))
+            val previous = openProfile(dir)
+            val closed = try { preview(previous) } finally { previous.close() }
+            assertEquals("preview_expired", confirm(closed).getString("error"))
+
+            val late = openProfile(dir)
+            val (stale, selected) = try { preview(late) to preview(current) } finally { late.close() }
+            assertEquals("preview_expired", confirm(stale).getString("error"))
+            assertTrue(!confirm(selected).has("error"))
+            assertEquals("preview_expired", confirm(selected).getString("error"))
+            assertEquals(1, request(current, "library").getJSONArray("servers").length())
+        } finally {
+            current.close()
+        }
+    }
+
     @Test
     fun importRequiresConfirmationAndSurvivesReopening() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -102,19 +144,11 @@ class NativeCoreTest {
             return token
         }
         fun profile() = Files.createTempDirectory(context.cacheDir.toPath(), "mobile").toFile()
-        val core = CoreRuntime.shared
-        fun open(dir: File): CoreRuntime.Client {
-            val client = core.Client(dir)
-            val ready = ArrayBlockingQueue<String>(1)
-            client.info { ready.offer(it) }
-            assertTrue(JSONObject(checkNotNull(ready.poll(15, TimeUnit.SECONDS))).has("singBox"))
-            return client
-        }
         fun call(action: String, data: JSONObject = JSONObject()): JSONObject {
             val request = data.put("action", action).toString().toByteArray()
             return JSONObject(String(NativeCore.call(request), Charsets.UTF_8))
         }
-        val first = open(profile())
+        val first = openProfile(profile())
         val id = UUID.randomUUID()
         val password = UUID.randomUUID().toString()
         val link = "vless://$id@edge.example:443?security=tls#Москва"
@@ -133,7 +167,7 @@ class NativeCoreTest {
         }
         assertTrue(!file.contains(id.toString()))
         val destination = profile()
-        val target = open(destination)
+        val target = openProfile(destination)
         try {
             assertEquals(0, call("library").getJSONArray("servers").length())
             val restore = JSONObject().put("kind", "backup").put("text", file)
@@ -145,7 +179,7 @@ class NativeCoreTest {
         } finally {
             target.close()
         }
-        val again = open(destination)
+        val again = openProfile(destination)
         try {
             val servers = call("library").getJSONArray("servers")
             assertEquals(1, servers.length())

@@ -7,20 +7,37 @@ import android.util.Base64
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 
-internal object MobileFiles {
-    private const val LIMIT = 16 * 1024 * 1024
+internal class MobileFiles {
+    companion object {
+        private const val LIMIT = 16 * 1024 * 1024
 
-    fun intent(request: JSONObject): Intent {
-        val save = request.getString("action") == "backup"
-        return Intent(if (save) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = when {
-                save -> "application/json"
-                request.optString("kind") == "qr" -> "image/*"
-                else -> "*/*"
+        fun intent(request: JSONObject): Intent {
+            val save = request.getString("action") == "backup"
+            return Intent(if (save) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = when {
+                    save -> "application/json"
+                    request.optString("kind") == "qr" -> "image/*"
+                    else -> "*/*"
+                }
+                if (save) putExtra(Intent.EXTRA_TITLE, "Poros-backup.json")
             }
-            if (save) putExtra(Intent.EXTRA_TITLE, "Poros-backup.json")
         }
+    }
+
+    // The runtime worker serializes requests from all screens, but each screen
+    // can discard only the last preview it received.
+    private var previewToken: String? = null
+
+    fun discardPreview(): String {
+        val token = previewToken ?: return "{}"
+        previewToken = null
+        return call(JSONObject().put("action", "discard").put("token", token))
+    }
+
+    private fun call(request: JSONObject): String {
+        val raw = request.toString().toByteArray()
+        return try { String(NativeCore.call(raw), Charsets.UTF_8) } finally { raw.fill(0) }
     }
 
     // Only the URI returned by Android is used. Neither file paths nor the
@@ -43,8 +60,14 @@ internal object MobileFiles {
                 else String(data, Charsets.UTF_8).removePrefix("\uFEFF")
             request.put("action", "preview").put("text", text)
         }
-        val raw = request.toString().toByteArray()
-        val result = try { String(NativeCore.call(raw), Charsets.UTF_8) } finally { raw.fill(0) }
+        val result = call(request)
+        when (action) {
+            "preview", "open", "resolveLink" -> {
+                val token = JSONObject(result).optString("token")
+                if (token.isNotEmpty()) previewToken = token
+            }
+            "discard", "confirm" -> if (previewToken == request.optString("token")) previewToken = null
+        }
         if (action != "backup") return result
         val file = JSONObject(result)
         if (file.has("error")) return result
