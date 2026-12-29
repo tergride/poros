@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.AndroidJUnitRunner
@@ -60,6 +61,26 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
         return result.get(4, TimeUnit.SECONDS)
     }
 
+    override fun prepareLaunch(fromIcon: Boolean): String {
+        val icon = if (fromIcon) uiAutomation.findCheckIcon() else null
+        val prior = query<String> { _, result ->
+            val activity = previousActivity?.get()
+            val old = when {
+                previousActivity == null -> "none"
+                activity == null -> "collected"
+                activity.isDestroyed -> "destroyed"
+                activity.isFinishing -> "finishing"
+                else -> "alive"
+            }
+            val attached = if (previousWeb == null) "none" else previousWeb?.get()?.isAttachedToWindow?.toString() ?: "collected"
+            result.complete("previous=$old attached=$attached")
+        }
+        if (icon != null) {
+            check(icon.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK.id)) { "Poros icon unavailable" }
+        }
+        return prior
+    }
+
     // Never pass page contents or a dynamic script across the bridge.
     private fun versionsVisible(web: WebView, receive: (Boolean) -> Unit) {
         web.evaluateJavascript(
@@ -85,25 +106,30 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
         error("The version screen did not finish rendering")
     }
 
-    override fun inspect(screen: VersionScreen?, accessible: Boolean): String {
+    override fun inspect(screen: VersionScreen, accessible: Boolean, resumed: Boolean): String {
         check(Build.VERSION.SDK_INT >= 34)
         val state = query<String> { view, result ->
-            val activity = checkNotNull(resumedActivity())
-            val web = checkNotNull(view)
+            val activity = checkNotNull(resumedActivity()) { "Expected one resumed Poros Activity during inspection" }
+            val web = checkNotNull(view) { "No attached Poros WebView during inspection" }
+            if (resumed) {
+                check(previousActivity?.get() === activity && previousWeb?.get() === web) {
+                    "Android reassigned the last window ID to a different Activity or WebView"
+                }
+            }
             val lifetime = "activity=${state(previousActivity, activity)} web=${state(previousWeb, web)}"
             previousActivity = WeakReference(activity)
             previousWeb = WeakReference(web)
             val root = web.createAccessibilityNodeInfo()
             root.setQueryFromAppProcessEnabled(web, true)
             val inside = readVersionScreen(root)
-            val summary = "window=${screen?.window ?: -1} outside=${screen?.nodes ?: 0} accessible=$accessible " +
+            val summary = "window=${screen.window} outside=${screen.nodes} accessible=$accessible " +
                 "inside=${inside?.nodes ?: 0} versions=${inside?.versions == true} " +
-                "sameWindow=${inside != null && inside.window == screen?.window} " +
+                "sameWindow=${inside != null && inside.window == screen.window} " +
                 "shown=${web.isShown} focused=${web.hasWindowFocus()} progress=${web.progress} $lifetime " +
-                "outsideStage=${screen?.stage ?: "none"} insideStage=${inside?.stage ?: "none"}"
+                "outsideStage=${screen.stage} insideStage=${inside?.stage ?: "none"}"
             versionsVisible(web) { ready -> result.complete("$summary dom=$ready") }
         }
-        if (accessible || screen == null || !state.endsWith("dom=true")) return state
+        if (accessible || !state.endsWith("dom=true")) return state
         fun afterChange(): Boolean {
             SystemClock.sleep(1050)
             uiAutomation.clearCache()
