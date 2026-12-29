@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 import java.io.File
 
 internal interface WindowProbe {
+    fun awaitDom(deadline: Long)
     fun inspect(screen: VersionScreen?, accessible: Boolean): String
 }
 
@@ -26,6 +27,7 @@ class CheckScreenTest {
         val runner = InstrumentationRegistry.getInstrumentation()
         val marker = File(runner.targetContext.cacheDir, "versions-ready")
         val probe = runner as? WindowProbe
+        val afterDom = InstrumentationRegistry.getArguments().getString("afterDom") == "true"
         val report = File(runner.targetContext.cacheDir, "versions-window")
         // Hold one accessibility connection across Activity replacement, like a screen reader.
         val automation = runner.uiAutomation
@@ -47,6 +49,8 @@ class CheckScreenTest {
                 }
                 check(shell("am start -W -n $target/.MainActivity").contains("Status: ok"))
                 val end = SystemClock.elapsedRealtime() + 30_000
+                if (afterDom) requireNotNull(probe).awaitDom(end)
+                var first: VersionScreen? = null
                 var last: VersionScreen? = null
                 val observed = linkedSetOf<String>()
                 while (true) {
@@ -54,6 +58,7 @@ class CheckScreenTest {
                     val screen = readVersionScreen(automation.rootInActiveWindow)
                     if (screen != null) {
                         last = screen
+                        if (first == null && screen.window !in windows) first = screen
                         if (screen.window !in windows && observed.size < 12) observed.add(screen.summary())
                         if (screen.versions && windows.add(screen.window)) break
                     }
@@ -63,8 +68,11 @@ class CheckScreenTest {
                 val accessible = windows.size == step + 1
                 val failure = "Missing versions in a new window at step $step " +
                     "(previous=$windows, observed=$observed, last=$last)"
-                if (probe != null) report.writeText(probe.inspect(last, accessible))
-                else if (!accessible) fail(failure)
+                if (probe != null) {
+                    val mode = if (afterDom) "dom" else "immediate"
+                    val stage = first?.takeIf { it.window == last?.window }?.stage ?: "none"
+                    report.writeText(probe.inspect(last, accessible) + " mode=$mode first=$stage")
+                } else if (!accessible) fail(failure)
                 // The caller records the rendered frame while this Activity stays in front.
                 marker.writeText(step.toString())
                 val deadline = SystemClock.elapsedRealtime() + 40_000

@@ -33,14 +33,13 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
         return null
     }
 
-    private fun <T> query(action: (WebView, CompletableFuture<T>) -> Unit): T {
+    private fun <T> query(action: (WebView?, CompletableFuture<T>) -> Unit): T {
         val result = CompletableFuture<T>()
         Handler(Looper.getMainLooper()).post {
             try {
                 val activity = ActivityLifecycleMonitorRegistry.getInstance()
-                    .getActivitiesInStage(Stage.RESUMED).single()
-                val web = checkNotNull(activity.window.decorView.browser())
-                check(web.isAttachedToWindow)
+                    .getActivitiesInStage(Stage.RESUMED).singleOrNull()
+                val web = activity?.window?.decorView?.browser()?.takeIf { it.isAttachedToWindow }
                 action(web, result)
             } catch (e: Exception) {
                 result.completeExceptionally(e)
@@ -49,23 +48,44 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
         return result.get(4, TimeUnit.SECONDS)
     }
 
+    // Never pass page contents or a dynamic script across the bridge.
+    private fun versionsVisible(web: WebView, receive: (Boolean) -> Unit) {
+        web.evaluateJavascript(
+            """document.visibilityState === 'visible' &&
+                   document.querySelectorAll('.versions dl dd').length === 2 &&
+                   Array.from(document.querySelectorAll('.versions dl dd')).every(
+                     e => e.getBoundingClientRect().height > 0 && /\d+\.\d+/.test(e.textContent))"""
+        ) { ready -> receive(ready == "true") }
+    }
+
+    override fun awaitDom(deadline: Long) {
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val ready = query<Boolean> { web, result ->
+                if (web == null || !web.isShown || !web.hasWindowFocus() || web.progress != 100) {
+                    result.complete(false)
+                } else {
+                    versionsVisible(web) { result.complete(it) }
+                }
+            }
+            if (ready) return
+            SystemClock.sleep(100)
+        }
+        error("The version screen did not finish rendering")
+    }
+
     override fun inspect(screen: VersionScreen?, accessible: Boolean): String {
         check(Build.VERSION.SDK_INT >= 34)
-        val state = query<String> { web, result ->
+        val state = query<String> { view, result ->
+            val web = checkNotNull(view)
             val root = web.createAccessibilityNodeInfo()
             root.setQueryFromAppProcessEnabled(web, true)
             val inside = readVersionScreen(root)
             val summary = "window=${screen?.window ?: -1} outside=${screen?.nodes ?: 0} accessible=$accessible " +
                 "inside=${inside?.nodes ?: 0} versions=${inside?.versions == true} " +
                 "sameWindow=${inside != null && inside.window == screen?.window} " +
-                "shown=${web.isShown} focused=${web.hasWindowFocus()} progress=${web.progress}"
-            // Never pass page contents or a dynamic script across the bridge.
-            web.evaluateJavascript(
-                """document.visibilityState === 'visible' &&
-                   document.querySelectorAll('.versions dl dd').length === 2 &&
-                   Array.from(document.querySelectorAll('.versions dl dd')).every(
-                     e => e.getBoundingClientRect().height > 0 && /\d+\.\d+/.test(e.textContent))"""
-            ) { ready -> result.complete("$summary dom=${ready == "true"}") }
+                "shown=${web.isShown} focused=${web.hasWindowFocus()} progress=${web.progress} " +
+                "outsideStage=${screen?.stage ?: "none"} insideStage=${inside?.stage ?: "none"}"
+            versionsVisible(web) { ready -> result.complete("$summary dom=$ready") }
         }
         if (accessible || screen == null || !state.endsWith("dom=true")) return state
         fun afterChange(): Boolean {
@@ -75,12 +95,12 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
             return next != null && next.window == screen.window && next.versions
         }
         query<Unit> { web, result ->
-            web.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+            checkNotNull(web).sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
             result.complete(Unit)
         }
         val notice = afterChange()
         val clicked = !notice && query<Boolean> { web, result ->
-            web.evaluateJavascript(
+            checkNotNull(web).evaluateJavascript(
                 """(() => {
                      const b = document.querySelector('.versions ~ button:enabled')
                      if (!b?.querySelector('svg.lucide-refresh-cw') || document.querySelector('.state')) return false
