@@ -16,7 +16,7 @@ on [sing-box](https://github.com/SagerNet/sing-box) and [Xray-core](https://gith
 
 **English** · [Русский](README.ru.md)
 
-[Download](#download) · [What it does](#what-it-does) · [For developers](#for-developers) · [License](#license)
+[Download](#download) · [What it does](#what-it-does) · [Portable profiles](#protecting-and-moving-windows-profiles) · [For developers](#for-developers) · [License](#license)
 
 <img src="e2e/visual.spec.ts-snapshots/main-connected-chromium-win32.png" width="860" alt="Poros in simple mode, connected">
 
@@ -34,7 +34,7 @@ on [sing-box](https://github.com/SagerNet/sing-box) and [Xray-core](https://gith
 > [!NOTE]
 > - Poros needs 64-bit Windows 10 or 11 and is tested on Windows 11. It also needs the WebView2 Runtime, which Windows 11 has built in; without it Poros offers the download page.
 > - The files are not signed, so Windows SmartScreen may stop the first start: **More info → Run anyway**.
-> - TUN needs administrator rights, and Poros asks for them through UAC when it needs them. Only the core gets them; the window runs without them. The system proxy works without rights.
+> - The local proxy and the system proxy work under a standard Windows account. TUN requires administrator rights. When needed, Poros asks through UAC to elevate the core. The window keeps running with your usual permissions.
 
 ## What it does
 
@@ -43,7 +43,7 @@ On the first launch, choose the interface mode and startup options. On Windows, 
 - **Simple mode:** subscriptions and servers with latency tests, TUN and the system proxy each on its own, routing presets with your own lists, an IP and DNS leak check.
 - **Advanced mode:** your own groups and profiles, the profile editor, chains, routing rules, OpenVPN, OpenVPN|BY, OpenConnect, and WireGuard endpoints, DNS with FakeIP exceptions, WARP, settings for inbounds, TUN, protocols, network and security, connections, the log and traffic statistics.
 - **Protocols:** VLESS with REALITY and XHTTP, VMess, Trojan, Shadowsocks and ShadowTLS, Hysteria and Hysteria2, TUIC, AnyTLS, WireGuard, Naive, SSH, Snell, SOCKS and HTTP, OpenVPN, OpenVPN|BY with the Belarusian BTLS, belt and bash, OpenConnect, MASQUE. Subscriptions come as links, base64, Clash YAML and sing-box or Xray JSON.
-- **Kill switch.** In While connected mode, Poros blocks VPN traffic if the server connection drops or restarts. Direct routes in the preset keep working through Poros. This feature is experimental on macOS with TUN. When you start TUN, traffic may go directly to the network until the filters are active. On Windows, a separate process holds the TUN block across core restarts while the Poros window is open. With the WinDivert driver loaded, compatibility mode allows TCP and UDP packets reinjected by the System process for zapret and GoodbyeDPI. The title bar shows when this mode is active. Press Stop or quit Poros to release the block. You can also turn off the kill switch in Settings.
+- **Kill switch.** In While connected mode, Poros blocks VPN traffic if the server connection drops or restarts. Direct routes in the preset keep working through Poros. This feature is experimental on macOS with TUN. When you start TUN, traffic may go directly to the network until the filters are active. On Windows, a separate process holds the TUN block across core restarts while the Poros window is open. With the WinDivert driver loaded, compatibility mode allows TCP and UDP packets reinjected by the System process for zapret and GoodbyeDPI. The title bar shows when this mode is active. To release the block, press **Stop**, quit Poros, or turn off the kill switch in Settings. If Poros cannot confirm that Windows released the block, press **Stop** again. Updates can proceed once Poros confirms that all its filters have been removed.
 - **System without TUN.** Poros prepares the server connection before enabling the system proxy. Traffic may go directly to the network until the OS confirms the change. Only apps that honor the system proxy settings use this proxy.
 - **Restore connection on startup.** Poros reconnects to the same server if the connection was active when you quit. It stays disconnected after you press Stop or on the first launch without a saved state. Minimizing to the tray keeps Poros running.
 - **Tools:** OTP codes, QR codes, a speed test, Ctrl+K search, hotkeys, backups.
@@ -70,13 +70,23 @@ On the first launch, choose the interface mode and startup options. On Windows, 
 
 ## Portable
 
-Poros has no installer. Its data, the WebView2 profile included, stays in `config` next to `Poros.exe`. To remove Poros, press **Remove traces** in the Help settings, then delete the folder. This removes what Poros added to Windows outside its folder: the start with Windows, `poros://` links, the Task Scheduler task for rights at sign-in, its shortcuts, Windows firewall rules for its programs, the network of its TUN in the network list. Administrator rights are asked for only when something needs them. The folder stays as it is, and Poros exits. If the folder is read-only, Poros says so and exits. One Poros runs per Windows user.
+Extract Poros to a writable folder. Poros keeps its data, including the WebView2 profile, in `config` next to `Poros.exe`. If the folder is read-only, Poros explains the problem and exits. You can run one instance per Windows user.
 
-**New Windows profiles are unencrypted by default.** Anyone with access to the folder can read server credentials, subscription links, keys and OTP secrets. To encrypt profiles and settings, including names and addresses, go to **Settings → Backup → Set master password**. Poros asks for this password once each time it starts. Keep it safe. There is no password recovery. Logs and traffic history are separate, and backups have their own password setting.
+### Protecting and moving Windows profiles
+
+**New Windows profiles are unencrypted by default.** Anyone with access to the folder can read server credentials, subscription links, keys and OTP secrets.
+
+To encrypt profiles and settings, including names and addresses, go to **Settings → Backup → Set master password**. Enter it once per launch, including when Poros starts with Windows. Restarting the core within the same session does not prompt you again. A forgotten password cannot be recovered.
+
+If a connection is active, choose **Stop and apply** to change protection. Stopping releases the kill switch, so traffic may go directly to the network. Cancel to keep the current connection and protection settings. Logs and traffic history are separate. Backups have their own password setting.
 
 To move a profile to another Windows account or PC, exit Poros and copy the folder. The new account needs write access to the folder and the master password if you set one. Only one instance can use the same folder at a time.
 
-If an older version protected credentials with Windows DPAPI, open the folder on the original PC first. Poros asks you to choose a storage mode before migrating those credentials. If they cannot be read, Poros leaves the data file unchanged. Keep a password-protected backup before upgrading. Older versions do not support the new format.
+Before upgrading, make a password-protected backup. If an earlier version protected credentials with Windows DPAPI, open the folder on the original PC first. Poros asks you to choose between unencrypted storage and a master password before migrating those credentials. If Poros cannot read them, it leaves the data file unchanged. Earlier versions do not support the new format.
+
+### Removing Poros
+
+In **Settings → Help**, select **Remove traces**. This removes the Windows startup entry, `poros://` registration, the scheduled task for elevation at sign-in, shortcuts, firewall rules for Poros, and the TUN network entry. Windows may ask for administrator rights. Poros then exits and leaves its folder intact. Keep a copy of any data you need before deleting the folder.
 
 ## Updates
 
