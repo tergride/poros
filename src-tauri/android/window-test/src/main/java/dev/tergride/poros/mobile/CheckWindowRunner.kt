@@ -1,5 +1,6 @@
 package dev.tergride.poros.mobile
 
+import android.app.Activity
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,11 +14,21 @@ import androidx.test.runner.AndroidJUnitRunner
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 // This runner targets only the synthetic version screen. The default tests observe it from outside.
 internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
+    private var previousActivity: WeakReference<Activity>? = null
+    private var previousWeb: WeakReference<WebView>? = null
+
+    private fun state(previous: WeakReference<*>?, current: Any): String = when {
+        previous == null -> "initial"
+        previous.get() === current -> "reused"
+        else -> "new"
+    }
+
     override fun onStart() {
         check(Build.VERSION.SDK_INT >= 34 && Build.HARDWARE in setOf("ranchu", "goldfish"))
         check(targetContext.packageName == checkPackage && File(targetContext.cacheDir, "vpn-test-mode").isFile)
@@ -33,13 +44,14 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
         return null
     }
 
+    private fun resumedActivity() = ActivityLifecycleMonitorRegistry.getInstance()
+        .getActivitiesInStage(Stage.RESUMED).singleOrNull()
+
     private fun <T> query(action: (WebView?, CompletableFuture<T>) -> Unit): T {
         val result = CompletableFuture<T>()
         Handler(Looper.getMainLooper()).post {
             try {
-                val activity = ActivityLifecycleMonitorRegistry.getInstance()
-                    .getActivitiesInStage(Stage.RESUMED).singleOrNull()
-                val web = activity?.window?.decorView?.browser()?.takeIf { it.isAttachedToWindow }
+                val web = resumedActivity()?.window?.decorView?.browser()?.takeIf { it.isAttachedToWindow }
                 action(web, result)
             } catch (e: Exception) {
                 result.completeExceptionally(e)
@@ -76,14 +88,18 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
     override fun inspect(screen: VersionScreen?, accessible: Boolean): String {
         check(Build.VERSION.SDK_INT >= 34)
         val state = query<String> { view, result ->
+            val activity = checkNotNull(resumedActivity())
             val web = checkNotNull(view)
+            val lifetime = "activity=${state(previousActivity, activity)} web=${state(previousWeb, web)}"
+            previousActivity = WeakReference(activity)
+            previousWeb = WeakReference(web)
             val root = web.createAccessibilityNodeInfo()
             root.setQueryFromAppProcessEnabled(web, true)
             val inside = readVersionScreen(root)
             val summary = "window=${screen?.window ?: -1} outside=${screen?.nodes ?: 0} accessible=$accessible " +
                 "inside=${inside?.nodes ?: 0} versions=${inside?.versions == true} " +
                 "sameWindow=${inside != null && inside.window == screen?.window} " +
-                "shown=${web.isShown} focused=${web.hasWindowFocus()} progress=${web.progress} " +
+                "shown=${web.isShown} focused=${web.hasWindowFocus()} progress=${web.progress} $lifetime " +
                 "outsideStage=${screen?.stage ?: "none"} insideStage=${inside?.stage ?: "none"}"
             versionsVisible(web) { ready -> result.complete("$summary dom=$ready") }
         }

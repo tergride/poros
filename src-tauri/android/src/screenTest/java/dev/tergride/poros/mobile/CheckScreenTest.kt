@@ -22,12 +22,18 @@ class CheckScreenTest {
 
     @Test
     fun versionsExposedOnRepeatedLaunch() {
-        val count = InstrumentationRegistry.getArguments().getString("reopens")?.toIntOrNull() ?: -1
+        val arguments = InstrumentationRegistry.getArguments()
+        val count = arguments.getString("reopens")?.toIntOrNull() ?: -1
         assumeTrue(count in 0..25)
         val runner = InstrumentationRegistry.getInstrumentation()
         val marker = File(runner.targetContext.cacheDir, "versions-ready")
         val probe = runner as? WindowProbe
-        val afterDom = InstrumentationRegistry.getArguments().getString("afterDom") == "true"
+        val afterDom = arguments.getString("afterDom") == "true"
+        val launcher = arguments.getString("launcher") == "true"
+        require(!launcher || probe != null)
+        val launch = if (launcher) "launcher" else "component"
+        val intent = if (launcher) "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER " else ""
+        val start = "am start -W ${intent}-n $target/.MainActivity"
         val report = File(runner.targetContext.cacheDir, "versions-window")
         // Hold one accessibility connection across Activity replacement, like a screen reader.
         val automation = runner.uiAutomation
@@ -47,7 +53,7 @@ class CheckScreenTest {
                         SystemClock.sleep(200)
                     }
                 }
-                check(shell("am start -W -n $target/.MainActivity").contains("Status: ok"))
+                check(shell(start).contains("Status: ok"))
                 val end = SystemClock.elapsedRealtime() + 30_000
                 if (afterDom) requireNotNull(probe).awaitDom(end)
                 var first: VersionScreen? = null
@@ -71,7 +77,7 @@ class CheckScreenTest {
                 if (probe != null) {
                     val mode = if (afterDom) "dom" else "immediate"
                     val stage = first?.takeIf { it.window == last?.window }?.stage ?: "none"
-                    report.writeText(probe.inspect(last, accessible) + " mode=$mode first=$stage")
+                    report.writeText(probe.inspect(last, accessible) + " mode=$mode first=$stage launch=$launch")
                 } else if (!accessible) fail(failure)
                 // The caller records the rendered frame while this Activity stays in front.
                 marker.writeText(step.toString())
