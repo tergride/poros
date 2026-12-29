@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { ChevronRight, Plus } from '@lucide/vue'
-import { watchDebounced } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog, Input, Segmented, Select } from '@/components/ui'
+import { useProfileRequest } from '@/composables/useAttempt'
+import { useOtpPreview } from '@/composables/useOtpInput'
 import { useOtpProblem } from '@/composables/useOtpProblem'
 import { useFailure } from '@/composables/useReason'
 import { isCoreError } from '@/platform'
 import {
   MethodOTPGet,
-  MethodOTPParse,
+  type OTPEntry,
   MethodOTPSave,
   OTPKindHOTP,
   OTPKindTOTP,
@@ -42,7 +43,7 @@ const digits = ref(6)
 const period = ref('30')
 const counter = ref('0')
 const more = ref(false)
-const error = ref('')
+const loaded = ref(false)
 const saving = ref(false)
 // A name typed by hand stays when the link changes.
 let named = false
@@ -53,6 +54,8 @@ let opened = ''
 const changed = () => snapshot() !== opened
 
 const editing = computed(() => props.editId !== '')
+const request = useProfileRequest(() => [open.value, props.editId])
+const { parsed, error } = useOtpPreview(() => open.value && !editing.value ? link.value : '')
 const kinds = computed(() => [
   { value: OTPKindTOTP, label: t('adv.tools.totp') },
   { value: OTPKindHOTP, label: t('adv.tools.hotpChoice') },
@@ -71,69 +74,63 @@ function reset(): void {
   named = false
 }
 
-watch(open, async (now) => {
-  if (!now) return
-  reset()
-  opened = snapshot()
-  if (!editing.value) return
-  try {
-    const entry = await core.core().call(MethodOTPGet, { id: props.editId })
-    secret.value = entry.secret
+function fill(entry: OTPEntry): void {
+  secret.value = entry.secret
+  if (!named) {
     name.value = entry.name
     account.value = entry.account
-    kind.value = entry.kind
-    algorithm.value = entry.algorithm
-    digits.value = entry.digits
-    period.value = String(entry.period || 30)
-    counter.value = String(entry.counter)
+  }
+  kind.value = entry.kind
+  algorithm.value = entry.algorithm
+  digits.value = entry.digits
+  period.value = String(entry.period || 30)
+  counter.value = String(entry.counter)
+}
+
+watch([open, () => props.editId], async ([now, id]) => {
+  reset()
+  saving.value = false
+  loaded.value = now && !id
+  opened = snapshot()
+  if (!now || !id) return
+  const current = request()
+  if (!current()) return
+  try {
+    const entry = await core.core().call(MethodOTPGet, { id })
+    if (!current()) return
+    fill(entry)
     more.value = true
     opened = snapshot()
+    loaded.value = true
   } catch (e) {
-    error.value = failure(e)
+    if (current()) error.value = failure(e)
   }
-})
+}, { immediate: true })
 
-watchDebounced(
-  link,
-  async (text) => {
-    if (editing.value) return
-    secret.value = ''
-    error.value = ''
-    if (!text.trim()) return
-    const parsed = await core.core().call(MethodOTPParse, { text })
-    if (parsed.problems.length > 0) {
-      // One line here: its number says nothing.
-      error.value = problemText({ ...parsed.problems[0]!, line: 0 })
-      return
-    }
-    if (parsed.entries.length !== 1) {
-      error.value = t('adv.tools.many')
-      return
-    }
-    const entry = parsed.entries[0]!
-    secret.value = entry.secret
-    if (!named) {
-      name.value = entry.name
-      account.value = entry.account
-    }
-    kind.value = entry.kind
-    algorithm.value = entry.algorithm
-    digits.value = entry.digits
-    period.value = String(entry.period || 30)
-    counter.value = String(entry.counter)
-  },
-  { debounce: 150 },
-)
+watch(parsed, (result) => {
+  if (editing.value) return
+  secret.value = ''
+  if (!result) return
+  if (result.problems.length > 0) {
+    // One line here: its number says nothing.
+    error.value = problemText({ ...result.problems[0]!, line: 0 })
+  } else if (result.entries.length !== 1) {
+    error.value = t('adv.tools.many')
+  } else {
+    fill(result.entries[0]!)
+  }
+}, { flush: 'sync' })
 
 function typedName(value: string): void {
   name.value = value
   named = true
 }
 
-const ready = computed(() => secret.value.trim() !== '' && (editing.value || error.value === '') && !saving.value)
+const ready = computed(() => loaded.value && secret.value.trim() !== '' && !saving.value)
 
 async function save(): Promise<void> {
-  if (!ready.value) return
+  const current = request()
+  if (!current() || !ready.value) return
   saving.value = true
   error.value = ''
   try {
@@ -148,11 +145,11 @@ async function save(): Promise<void> {
       period: kind.value === OTPKindTOTP ? Number(period.value) : 0,
       counter: kind.value === OTPKindHOTP ? Number(counter.value) : 0,
     })
-    open.value = false
+    if (current()) open.value = false
   } catch (e) {
-    error.value = isCoreError(e) && e.data?.problem ? problemText(e.data.problem) : failure(e)
+    if (current()) error.value = isCoreError(e) && e.data?.problem ? problemText(e.data.problem) : failure(e)
   } finally {
-    saving.value = false
+    if (current()) saving.value = false
   }
 }
 </script>
@@ -166,7 +163,7 @@ async function save(): Promise<void> {
     :can-save="ready"
     @save="save()"
   >
-    <div class="grid gap-3" data-testid="otp-dialog">
+    <fieldset :disabled="saving || !loaded" class="grid min-w-0 gap-3" data-testid="otp-dialog">
       <div class="grid grid-cols-2 gap-x-4 gap-y-3">
         <label v-if="editing" class="col-span-2 grid gap-1.5">
           <span class="text-xs text-t3">{{ t('adv.tools.secret') }}</span>
@@ -224,7 +221,7 @@ async function save(): Promise<void> {
         </div>
       </div>
       <p v-if="error" class="rounded-[10px] border border-line bg-s1 px-3.5 py-2.5 text-[13px] text-warn" data-testid="otp-error">{{ error }}</p>
-    </div>
+    </fieldset>
     <template #footer="{ close }">
       <Button variant="ghost" class="sp" data-testid="otp-cancel" @click="close()">{{ t('common.cancel') }}</Button>
       <Button variant="primary" :disabled="!ready" data-testid="otp-save" @click="save()">

@@ -9,10 +9,11 @@ import QrDialog from '@/components/adv/QrDialog.vue'
 import { Button, Dialog, Menu, MenuItem, MenuSeparator } from '@/components/ui'
 import { useProfileAttempt, useProfileRequest } from '@/composables/useAttempt'
 import { useClock } from '@/composables/useClock'
+import { useOtpImport } from '@/composables/useOtpInput'
 import { useScanScreen } from '@/composables/useScanScreen'
 import { groupCode, hiddenCode, secondsLeft } from '@/lib/otp'
 import { appControls } from '@/platform'
-import { MethodOTPImport, MethodOTPLink, MethodOTPMove, MethodOTPRemove, OTPKindHOTP, type OTPCode } from '@/platform/core-types'
+import { MethodOTPLink, MethodOTPMove, MethodOTPRemove, OTPKindHOTP, type OTPCode } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -24,6 +25,7 @@ const ui = useUiStore()
 const attempt = useProfileAttempt()
 const request = useProfileRequest()
 const scanScreen = useScanScreen()
+const importCodes = useOtpImport()
 const { t } = useI18n()
 const now = useClock(1000)
 
@@ -112,10 +114,7 @@ async function scan(): Promise<void> {
         ui.notice = { tone: 'warn', text: t('qr.notFound') }
         return
       }
-      const result = await core.core().call(MethodOTPImport, { text: links.join('\n') })
-      if (!current()) return
-      const added = t('adv.tools.added', result.added)
-      ui.notice = { tone: 'info', text: result.duplicates ? `${added} ${t('adv.tools.duplicates', result.duplicates)}` : added }
+      await importCodes(links.join('\n'), current)
     } finally {
       if (current()) scanning.value = false
     }

@@ -1,44 +1,37 @@
 <script setup lang="ts">
 import { Download, FileUp } from '@lucide/vue'
-import { watchDebounced } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog, Textarea } from '@/components/ui'
-import { useAttempt } from '@/composables/useAttempt'
+import { useProfileAttempt } from '@/composables/useAttempt'
+import { useOtpImport, useOtpPreview } from '@/composables/useOtpInput'
 import { useOtpProblem } from '@/composables/useOtpProblem'
-import { MethodOTPImport, MethodOTPParse, type OTPParsed } from '@/platform/core-types'
-import { useCoreStore } from '@/stores/core'
-import { useUiStore } from '@/stores/ui'
 
 // Codes pasted or read from a file, one per line: the core reads them as they come and names a line it cannot take,
 // and «Import» adds the rest.
 const open = defineModel<boolean>('open', { default: false })
-const core = useCoreStore()
-const ui = useUiStore()
-const attempt = useAttempt()
+const importCodes = useOtpImport()
 const problemText = useOtpProblem()
 const { t } = useI18n()
 
 const text = ref('')
-const parsed = ref<OTPParsed | null>(null)
+const { parsed, error } = useOtpPreview(() => open.value ? text.value : '')
 const fileInput = ref<HTMLInputElement | null>(null)
+const fileRequest = ref(0)
+const reading = ref(false)
+const importing = ref(false)
+const attempt = useProfileAttempt(() => [open.value, text.value, fileRequest.value])
+const ready = computed(() => !!parsed.value?.entries.length && !reading.value && !importing.value)
 watch(open, () => {
   text.value = ''
-  parsed.value = null
+  importing.value = false
 })
-
-watchDebounced(
-  text,
-  async (value) => {
-    parsed.value = value.trim() ? await core.core().call(MethodOTPParse, { text: value }) : null
-  },
-  { debounce: 150 },
-)
+watch([text, open], () => { reading.value = false }, { flush: 'sync' })
 
 const state = computed(() => {
   const p = parsed.value
-  if (!p) return ''
+  if (!p) return error.value
   const found = t('adv.tools.found', p.entries.length)
   if (p.problems.length === 0) return found
   const lines = p.problems.slice(0, 3).map(problemText).join(' ')
@@ -46,17 +39,32 @@ const state = computed(() => {
 })
 
 async function fromFile(): Promise<void> {
-  const file = fileInput.value?.files?.[0]
-  if (file) text.value = await file.text()
-  if (fileInput.value) fileInput.value.value = ''
+  const input = fileInput.value
+  const file = input?.files?.[0]
+  if (!input || !file || importing.value) return
+  input.value = ''
+  fileRequest.value++
+  await attempt(async (current) => {
+    reading.value = true
+    try {
+      const content = await file.text()
+      if (current()) text.value = content
+    } finally {
+      if (current()) reading.value = false
+    }
+  })
 }
 
 async function importAll(): Promise<void> {
-  await attempt(async () => {
-    const result = await core.core().call(MethodOTPImport, { text: text.value })
-    open.value = false
-    const added = t('adv.tools.added', result.added)
-    ui.notice = { tone: 'info', text: result.duplicates ? `${added} ${t('adv.tools.duplicates', result.duplicates)}` : added }
+  if (!ready.value) return
+  await attempt(async (current) => {
+    importing.value = true
+    try {
+      await importCodes(text.value, current)
+      if (current()) open.value = false
+    } finally {
+      if (current()) importing.value = false
+    }
   })
 }
 </script>
@@ -67,6 +75,7 @@ async function importAll(): Promise<void> {
     <div class="grid gap-2.5">
       <Textarea
         v-model="text"
+        :disabled="importing"
         mono
         class="h-[180px] resize-none"
         spellcheck="false"
@@ -76,7 +85,7 @@ async function importAll(): Promise<void> {
       />
       <p
         v-if="state"
-        :class="['rounded-[10px] border border-line bg-s1 px-3.5 py-2.5 text-[13px]', parsed?.problems.length ? 'text-warn' : 'text-t1']"
+        :class="['rounded-[10px] border border-line bg-s1 px-3.5 py-2.5 text-[13px]', error || parsed?.problems.length ? 'text-warn' : 'text-t1']"
         data-testid="otp-import-state"
       >
         {{ state }}
@@ -85,9 +94,9 @@ async function importAll(): Promise<void> {
       <input ref="fileInput" type="file" class="hidden" accept=".txt,.json" @change="fromFile" />
     </div>
     <template #footer>
-      <Button variant="ghost" class="sp" @click="fileInput?.click()"><FileUp />{{ t('adv.tools.fromFile') }}</Button>
+      <Button variant="ghost" class="sp" :disabled="importing" @click="fileInput?.click()"><FileUp />{{ t('adv.tools.fromFile') }}</Button>
       <Button variant="ghost" @click="open = false">{{ t('common.cancel') }}</Button>
-      <Button variant="primary" :disabled="!parsed?.entries.length" data-testid="otp-import" @click="importAll()">{{ t('adv.tools.importButton') }}</Button>
+      <Button variant="primary" :disabled="!ready" data-testid="otp-import" @click="importAll()">{{ t('adv.tools.importButton') }}</Button>
     </template>
   </Dialog>
 </template>
