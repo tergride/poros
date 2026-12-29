@@ -34,7 +34,7 @@ import {
   Zap,
 } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import GroupEditor from '@/components/adv/GroupEditor.vue'
@@ -47,20 +47,18 @@ import { useClock } from '@/composables/useClock'
 import { useConnect } from '@/composables/useConnect'
 import { useCopySubscription, useProfileActions } from '@/composables/useProfileActions'
 import { useProfileImport } from '@/composables/useProfileImport'
-import { useSelection } from '@/composables/useSelection'
+import { useProfileQr } from '@/composables/useProfileQr'
+import { useProfileRows } from '@/composables/useProfileRows'
 import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
-import { useVirtualRows } from '@/composables/useVirtualRows'
 import { inField, isShortcut } from '@/lib/shortcuts'
 import { formatAgo, formatBytes, latencyTone, protocolName, serverTitle } from '@/lib/format'
 import { webLink } from '@/lib/provider'
 import { appControls } from '@/platform'
 import type { Group, Server } from '@/platform/core-types'
-import { GroupManual, MethodGroupsRemove, MethodServersClean, MethodServersLinks } from '@/platform/core-types'
+import { GroupManual, MethodGroupsRemove, MethodServersClean } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
-// The profiles of the advanced mode: the groups on the left, the servers of one in a table selected as a list of
-// Windows, with a menu on the right button and a bar for several rows.
 const core = useCoreStore()
 const ui = useUiStore()
 const connect = useConnect()
@@ -69,8 +67,9 @@ const { updateGroup, updateAll } = useSubscriptionUpdates()
 const { t, locale } = useI18n()
 const now = useClock(60_000)
 
-const groupId = ref('')
-const group = computed<Group | null>(() => core.groups.find((g) => g.id === groupId.value) ?? core.groups[0] ?? null)
+const {
+  groupId, group, query, rows, visible, before, after, start, selection, picked, one, onRowClick, onKey,
+} = useProfileRows(useTemplateRef<HTMLElement>('rowsRoot'), (id) => { void actions.start(id) })
 const actions = useProfileActions(() => group.value?.id)
 const runProfileAction = useProfileAttempt(() => group.value?.id)
 const copyLink = useCopySubscription(group)
@@ -78,13 +77,6 @@ const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 const {
   importOpen, importText, pickFiles, fromFiles, scanning, fromScreen, fromClipboard, importEntered,
 } = useProfileImport(group, actions.addText)
-watch(
-  () => core.groups.map((g) => g.id),
-  (ids) => {
-    if (!ids.includes(groupId.value)) groupId.value = ids[0] ?? ''
-  },
-  { immediate: true },
-)
 const manual = computed(() => group.value?.kind === GroupManual)
 // A subscription whose link was saved on another computer takes the link again instead of an update.
 const needsLink = (g: Group) => g.kind !== GroupManual && !!g.need?.length
@@ -95,45 +87,6 @@ const announce = computed(() => group.value?.announce.trim() ?? '')
 const webPage = computed(() => webLink(group.value?.webPageUrl ?? ''))
 const support = computed(() => webLink(group.value?.supportUrl ?? ''))
 const openUrl = (url: string) => attempt(() => appControls.openUrl(url))
-
-const query = ref('')
-const rows = computed(() => {
-  const needle = query.value.trim().toLowerCase()
-  const list = core.byGroup.get(group.value?.id ?? '') ?? []
-  return needle ? list.filter((s) => s.name.toLowerCase().includes(needle) || s.host.toLowerCase().includes(needle)) : list
-})
-const { visible, before, after, start, reveal } = useVirtualRows(useTemplateRef<HTMLElement>('rowsRoot'), rows, 36)
-watch([groupId, query], () => reveal(0), { flush: 'post' })
-const selection = useSelection(computed(() => rows.value.map((s) => s.id)))
-// A group a link pointed at, out of the search's way.
-watch(
-  () => ui.focusGroup,
-  (id) => {
-    if (!id || !core.groups.some((g) => g.id === id)) return
-    ui.focusGroup = ''
-    groupId.value = id
-    query.value = ''
-  },
-  { immediate: true },
-)
-// A profile the search picked: its group, the row selected and in sight.
-watch(
-  () => ui.focusServer,
-  async (id) => {
-    const server = core.byId.get(id)
-    if (!server) return
-    ui.focusServer = ''
-    groupId.value = server.groupId
-    query.value = ''
-    await nextTick()
-    selection.click(id)
-    reveal(rows.value.findIndex((s) => s.id === id))
-  },
-  { immediate: true },
-)
-const picked = computed(() => rows.value.filter((s) => selection.isSelected(s.id)))
-const one = computed(() => (picked.value.length === 1 ? picked.value[0]! : null))
-watch(groupId, () => selection.clear())
 
 const running = (s: Server) => core.running && core.connection.serverId === s.id
 const bytes = (value: number) => formatBytes(value, locale.value, (unit) => t(`units.${unit}`))
@@ -169,10 +122,6 @@ function clean(kind: 'unavailable' | 'duplicates' | 'insecure'): Promise<void> {
   })
 }
 
-// The rows: a click as in Windows, a double click connects, the right button keeps the selection or takes the row.
-function onRowClick(event: MouseEvent, s: Server): void {
-  selection.click(s.id, { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey })
-}
 // The shortcuts of the window that act on this screen, while no field has the cursor and no dialog is open.
 const keys = computed(() => core.settings?.menuKeys)
 useEventListener(window, 'keydown', (event: KeyboardEvent) => {
@@ -187,28 +136,6 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 })
 function testGroup(): Promise<void> {
   return attempt(() => core.testServers(group.value?.id ?? ''))
-}
-
-// The table on the keyboard, as a list of Windows: the arrows, Home and End move the selection and take a range with
-// Shift, Enter connects to the one selected profile as a double click does.
-const moves: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity }
-function onKey(event: KeyboardEvent): void {
-  const ctrl = event.ctrlKey || event.metaKey
-  if (ctrl && event.key.toLowerCase() === 'a') {
-    event.preventDefault()
-    selection.selectAll()
-    return
-  }
-  if (ctrl || event.altKey) return
-  const delta = moves[event.key]
-  if (delta !== undefined) {
-    event.preventDefault()
-    const id = selection.step(delta, { shift: event.shiftKey })
-    void nextTick(() => reveal(rows.value.findIndex((s) => s.id === id)))
-  } else if (event.key === 'Enter' && one.value) {
-    event.preventDefault()
-    void actions.start(one.value.id)
-  }
 }
 
 // Dialogs.
@@ -238,18 +165,7 @@ async function move(): Promise<void> {
   await actions.moveTo(ids, target)
 }
 
-// A profile's link as a QR code: the same link as «Copy links».
-const qr = ref<{ title: string; link: string; chip: string } | null>(null)
-const qrOpen = computed({ get: () => qr.value !== null, set: (v: boolean) => !v && (qr.value = null) })
-let qrRequest = 0
-async function showQr(server: Server): Promise<void> {
-  const mine = ++qrRequest
-  await runProfileAction(async (current) => {
-    const [link] = (await core.core().call(MethodServersLinks, { ids: [server.id] })).links
-    if (!current() || mine !== qrRequest || one.value?.id !== server.id) return
-    qr.value = { title: serverTitle(server.name, server.country), link: link ?? '', chip: protocolName(server.protocol, t) }
-  })
-}
+const { qr, qrOpen, showQr } = useProfileQr(one)
 </script>
 
 <template>
@@ -471,7 +387,7 @@ async function showQr(server: Server): Promise<void> {
             <ContextMenuItem data-testid="edit-profile" @select="actions.edit(one!.id)"><SquarePen />{{ t('profiles.edit') }}</ContextMenuItem>
             <ContextMenuItem @select="actions.clone([one!.id])"><Copy />{{ t('profiles.clone') }}</ContextMenuItem>
             <ContextMenuSeparator :label="t('profiles.share')" />
-            <ContextMenuItem data-testid="profile-qr" @select="showQr(one!)"><QrCode />{{ t('qr.menu') }}</ContextMenuItem>
+            <ContextMenuItem data-testid="profile-qr" @select="showQr()"><QrCode />{{ t('qr.menu') }}</ContextMenuItem>
             <ContextMenuItem @select="actions.exportConfigs([one!.id])"><Download />{{ t('profiles.exportConfig') }}</ContextMenuItem>
             <ContextMenuItem @select="actions.copyLinks([one!.id])"><Link />{{ t('profiles.copyLinks') }}</ContextMenuItem>
             <ContextMenuItem @select="actions.copyDeepLinks([one!.id])"><Share2 />{{ t('profiles.copyDeepLink') }}</ContextMenuItem>
