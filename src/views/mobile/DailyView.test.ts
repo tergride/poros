@@ -354,6 +354,97 @@ it('keeps preset and DNS read-only while the VPN is running', async () => {
   } finally { view.unmount() }
 })
 
+it.each([
+  ['applications', 'replace'], ['applications', 'close'], ['applications', 'failure'],
+  ['journal', 'replace'], ['journal', 'close'], ['journal', 'failure'],
+] as const)('ignores a late %s result after a view change (%s)', async (action, change) => {
+  localStorage.setItem('poros-advanced', 'true')
+  let finish!: () => void
+  const result = action === 'applications' ? { mode: 'all', packages: [], apps: [] } : { entries: [] }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce({ phase: 'OFF' })
+    .mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => change === 'failure' ? reject(new Error('late')) : resolve(result)
+    }))
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  let closed = false
+  const push = vi.spyOn(history, 'pushState')
+  try {
+    await flushPromises()
+    await view.get('nav button:last-child').trigger('click')
+    const row = (label: string) => view.findAll('.page button').find(button => button.text().startsWith(label))!
+    await row(action === 'applications' ? ru.daily.apps : ru.daily.journal).trigger('click')
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'mobile.call', params: { action } })
+    if (change !== 'close') await row(ru.daily.protection).trigger('click')
+    else {
+      view.unmount()
+      closed = true
+    }
+    finish()
+    await flushPromises()
+    if (closed) expect(push).not.toHaveBeenCalled()
+    else {
+      expect(view.get('.sheet h2').text()).toBe(ru.daily.protection)
+      expect(view.find('.sheet [role=alert]').exists()).toBe(false)
+    }
+  } finally {
+    if (!closed) view.unmount()
+    push.mockRestore()
+    localStorage.removeItem('poros-advanced')
+  }
+})
+
+it('does not reuse a diagnosis after the VPN has disconnected', async () => {
+  let complete!: () => void
+  const active = { phase: 'ON' }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce(active)
+    .mockImplementationOnce(() => new Promise(resolve => { complete = () => resolve({ ip: '192.0.2.3', ms: 73 }) }))
+    .mockResolvedValueOnce({ phase: 'OFF' }).mockResolvedValueOnce(active)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.home .row.muted').trigger('click')
+    expect(request).toHaveBeenLastCalledWith('core_call', { method: 'vpn.diagnose', params: null })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(view.get('.sheet').text()).toContain(ru.daily.needVpn)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    complete()
+    await flushPromises()
+    expect(view.get('.sheet').text()).not.toContain('192.0.2.3')
+    expect(view.get('.stats').text()).not.toContain('73 ' + ru.daily.ms)
+  } finally { view.unmount() }
+})
+
+it('requires a new confirmation after lockdown changes during app selection', async () => {
+  const active = { phase: 'ON', mode: 'all', alwaysOn: true, lockdown: true }
+  const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)
+    .mockResolvedValueOnce(active).mockResolvedValueOnce({
+      mode: 'all', packages: [], apps: [{ name: 'Maps', id: 'app.maps' }], invalid: false,
+    }).mockResolvedValueOnce({ ...active, lockdown: false }).mockResolvedValueOnce(active)
+  const view = mount(DailyView, { global: { plugins: [createAppI18n(['ru'])] } })
+  try {
+    await flushPromises()
+    await view.get('.home .card .row:last-child').trigger('click')
+    await flushPromises()
+    await view.get('.app-picker .modes button:nth-child(2)').trigger('click')
+    await view.get('.app-picker input[type=checkbox]').setValue(true)
+    await view.get('.app-picker .primary').trigger('click')
+    await view.get('.app-picker input[type=checkbox]').setValue(true)
+    expect(view.get('.app-picker .primary').attributes('disabled')).toBeUndefined()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(view.text()).not.toContain(ru.daily.confirmBlock)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(view.text()).toContain(ru.daily.confirmBlock)
+    expect(view.get('.app-picker .primary').attributes('disabled')).toBeDefined()
+    expect(request).toHaveBeenCalledTimes(6)
+  } finally { view.unmount() }
+})
+
 it('cannot save a missing or empty allowlist and requires a separate lockdown confirmation', async () => {
   const active = { phase: 'ON', mode: 'only', count: 1, alwaysOn: true, lockdown: true }
   const request = vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(library)

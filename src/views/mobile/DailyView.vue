@@ -14,8 +14,11 @@ import { isCoreError } from '@/platform/core'
 import type { AppInfo } from '@/platform/core-types'
 
 import { elapsed, favorites, filterGroups, mobile, native, startVpn } from './client'
-import type { AppList, AppMode, Library, MobileGroup, MobileServer, PresetResult, PresetView, PreviewRequest, RouteAction, VpnEvent, VpnState } from './client'
+import type { Library, MobileGroup, MobileServer, PresetResult, PresetView, PreviewRequest, RouteAction } from './client'
+import { useMobileApps } from './useMobileApps'
 import { useMobileImport } from './useMobileImport'
+import { type Panel, useMobilePanel } from './useMobilePanel'
+import { useMobileVpn } from './useMobileVpn'
 
 const { t, te, locale } = useI18n()
 const tabs = [
@@ -23,54 +26,30 @@ const tabs = [
   { id: 'routes', icon: Layers }, { id: 'more', icon: SlidersHorizontal },
 ] as const
 type Tab = typeof tabs[number]['id']
-type Panel = 'add' | 'subscription' | 'server' | 'linkType' | 'review' | 'backup' | 'restore' | 'remove' | 'connect' | 'change' | 'diagnose' | 'protection'
-  | 'apps' | 'editRoutes' | 'deletePreset' | 'journal' | 'stats' | 'incoming' | ''
 const tab = ref<Tab>('home')
-const panel = ref<Panel>('')
+const busy = ref(false)
+const sheets = useMobilePanel(busy)
+const { panel } = sheets
 const library = ref<Library>()
 const core = ref<AppInfo>()
-const vpn = ref<VpnState>()
 const advanced = ref(false)
-const events = ref<VpnEvent[]>([])
-const imports = useMobileImport(panel, () => vpn.value?.pendingImport)
+const problem = ref('')
+const connection = useMobileVpn(sheets, () => { problem.value = t('android.stateError') })
+const { vpn, phase, active, waiting, events, diagnosis, sync } = connection
+const apps = useMobileApps(sheets, vpn, active)
+const { scope, modes, appList, mode, packages, appSearch, confirmApps, blockConfirmed, split, blocked, missing, filteredApps, canApply } = apps
+const imports = useMobileImport(sheets, () => vpn.value?.pendingImport)
 const { preview, incoming, shareCurrent, routing, text, name, password } = imports
 const search = ref('')
 const onlyStarred = ref(false)
 const stars = ref(favorites())
-const busy = ref(false)
-const problem = ref('')
 const notice = ref('')
 const target = ref<MobileGroup>()
 const change = ref<{ id?: string, preset?: string }>()
 const latency = ref<Record<string, number>>({})
-const diagnosis = ref<{ ip: string, ms: number }>()
 const screen = ref<HTMLElement>()
-const phase = computed(() => vpn.value?.phase ?? 'OFF')
-const active = computed(() => ['STARTING', 'ON', 'RETRYING', 'OFFLINE'].includes(phase.value))
-const waiting = computed(() => ['PERMISSION', 'STOPPING'].includes(phase.value))
 const first = computed(() => library.value && !library.value.groups.length)
-const scope = computed(() => {
-  const mode = vpn.value?.mode ?? 'all'
-  return mode === 'all' ? t('daily.allApps') : mode === 'unknown' ? t('daily.unknown')
-    : t('daily.modes.' + mode) + ' · ' + vpn.value?.count
-})
 const systemStatus = (value?: boolean | null) => t('daily.' + (value == null ? 'unknown' : value ? 'on' : 'off'))
-const modes = ['all', 'only', 'except'] as const
-const appList = ref<AppList>()
-const mode = ref<AppMode>('all')
-const packages = ref(new Set<string>())
-const appSearch = ref('')
-const confirmApps = ref(false)
-const blockConfirmed = ref(false)
-const split = computed(() => mode.value !== 'all')
-const missing = computed(() => {
-  const installed = new Set(appList.value?.apps.map(app => app.id))
-  return [...packages.value].filter(id => !installed.has(id))
-})
-const filteredApps = computed(() => {
-  const query = appSearch.value.trim().toLocaleLowerCase()
-  return appList.value?.apps.filter(app => [app.name, app.id].some(value => value.toLocaleLowerCase().includes(query)))
-})
 const selected = computed(() => library.value?.servers.find(s => s.id === library.value?.server))
 const pendingServer = computed(() => panel.value === 'change' && change.value?.id
   ? library.value?.servers.find(s => s.id === change.value?.id) : selected.value)
@@ -97,8 +76,6 @@ const volume = (bytes: number) => {
   const scale = bytes >= 1073741824 ? 3 : bytes >= 1048576 ? 2 : 1
   return (bytes / (1024 ** scale)).toLocaleString(locale.value, { maximumFractionDigits: 1 }) + ' ' + ['','KB','MB','GB'][scale]
 }
-let timer: number | undefined
-let revision = 0
 let stopped = false
 let lastToggle = -Infinity
 
@@ -118,23 +95,6 @@ async function run(task: () => Promise<void>) {
   finally { busy.value = false }
 }
 
-async function sync() {
-  const current = ++revision
-  window.clearTimeout(timer)
-  try {
-    const next = await native<VpnState>('vpn.state')
-    if (current !== revision || stopped) return
-    if (next.phase !== 'ON') diagnosis.value = undefined
-    vpn.value = next
-  } catch {
-    if (current === revision) problem.value = t('android.stateError')
-  } finally {
-    if (current === revision && !document.hidden && !stopped) timer = window.setTimeout(sync, 1000)
-  }
-}
-function resume() {
-  if (!document.hidden) void sync()
-}
 async function refresh() {
   library.value = await mobile<Library>({ action: 'library' })
 }
@@ -154,26 +114,21 @@ function navigate(next: Tab) {
 }
 function show(next: Panel) {
   problem.value = notice.value = ''
-  if (next && !panel.value) history.pushState({ sheet: true }, '')
-  if (!next && panel.value) history.back()
-  panel.value = next
+  sheets.show(next)
 }
 function close() {
   if (busy.value) return
   show(panel.value === 'deletePreset' ? 'editRoutes' : '')
 }
-function back() {
-  if (!busy.value) panel.value = ''
-}
 watch(panel, next => {
-  if (next !== 'journal') events.value = []
-  if (next !== 'apps') appList.value = undefined
   if (next !== 'editRoutes' && next !== 'deletePreset') draft.value = undefined
 })
 
 function openPreset(id: string) {
   return run(async () => {
-    const view = await mobile<PresetView>({ action: 'preset', id })
+    const result = await sheets.request(mobile<PresetView>({ action: 'preset', id }))
+    if (!result) return
+    const view = result.value
     if (view.builtin) view.name = t('daily.copyName', { name: presetName(id, view.name) })
     draft.value = view
     direction.value = 'proxy'
@@ -209,34 +164,12 @@ function removePreset() {
 
 function openApps() {
   return run(async () => {
-    const list = await mobile<AppList>({ action: 'applications' })
-    list.apps.sort((a, b) => a.name.localeCompare(b.name, locale.value))
-    appList.value = list
-    appSearch.value = ''
-    mode.value = list.mode
-    packages.value = new Set(list.packages)
-    confirmApps.value = blockConfirmed.value = false
-    show('apps')
+    if (await apps.load()) show('apps')
   })
 }
 function applyApps() {
-  if (split.value && (!packages.value.size || missing.value.length)) return
-  const saved = appList.value
-  if (saved && !saved.invalid && !vpn.value?.policyError && saved.mode === mode.value
-    && (!split.value || (saved.packages.length === packages.value.size && saved.packages.every(id => packages.value.has(id))))) {
-    show('')
-    return
-  }
-  if (!confirmApps.value && (active.value || (split.value && vpn.value?.lockdown))) {
-    confirmApps.value = true
-    return
-  }
   return run(async () => {
-    try {
-      await mobile({ action: 'applyApps', mode: mode.value, packages: split.value ? [...packages.value] : [],
-        reconnect: active.value && confirmApps.value, blockConfirmed: blockConfirmed.value })
-      show('')
-    } finally { await sync() }
+    if (await apps.apply(sync)) show('')
   })
 }
 function vpnSettings() {
@@ -395,30 +328,16 @@ function toggleAdvanced() {
 }
 function readJournal(clear = false) {
   return run(async () => {
-    const result = await mobile<{ entries: VpnEvent[] }>({ action: clear ? 'clearJournal' : 'journal' })
-    events.value = result.entries
-    show('journal')
+    if (await connection.readJournal(clear)) show('journal')
   })
 }
 function diagnose() {
   show('diagnose')
-  if (phase.value === 'ON') void run(async () => {
-    diagnosis.value = await native<{ ip: string, ms: number }>('vpn.diagnose')
-  })
+  if (phase.value === 'ON') void run(connection.diagnose)
 }
 
-onMounted(() => {
-  document.addEventListener('visibilitychange', resume)
-  window.addEventListener('popstate', back)
-  void initialize()
-})
-onUnmounted(() => {
-  document.removeEventListener('visibilitychange', resume)
-  window.removeEventListener('popstate', back)
-  stopped = true
-  ++revision
-  window.clearTimeout(timer)
-})
+onMounted(() => { void initialize() })
+onUnmounted(() => { stopped = true })
 </script>
 
 <template>
@@ -562,14 +481,14 @@ onUnmounted(() => {
       <div class="scroll stack">
         <div class="modes">
           <button v-for="item in modes" :key="item" :aria-pressed="item === mode" :disabled="busy"
-            @click="mode = item; confirmApps = blockConfirmed = false">{{ t('daily.modes.' + item) }}</button>
+            @click="apps.edit(item)">{{ t('daily.modes.' + item) }}</button>
         </div>
         <p v-if="appList.invalid" class="warn">{{ t('daily.errors.invalid_apps') }}</p>
-        <p class="hint" :class="{ warn: split && vpn?.lockdown }"><Info />{{ t('daily.' + (split && vpn?.lockdown ? 'blockedApps.' : 'appHint.') + mode) }}</p>
+        <p class="hint" :class="{ warn: blocked }"><Info />{{ t('daily.' + (blocked ? 'blockedApps.' : 'appHint.') + mode) }}</p>
         <template v-if="confirmApps">
           <p class="warn">{{ t('daily.restart') }}</p>
-          <label v-if="split && vpn?.lockdown" class="row"><input v-model="blockConfirmed" type="checkbox" />{{ t('daily.confirmBlock') }}</label>
-          <button class="plain" :disabled="busy" @click="confirmApps = blockConfirmed = false">{{ t('daily.editApps') }}</button>
+          <label v-if="blocked" class="row"><input v-model="blockConfirmed" type="checkbox" />{{ t('daily.confirmBlock') }}</label>
+          <button class="plain" :disabled="busy" @click="apps.edit()">{{ t('daily.editApps') }}</button>
         </template>
         <template v-else-if="split">
           <label class="search"><Search /><input v-model="appSearch" type="search" :placeholder="t('daily.findApp')" :aria-label="t('daily.findApp')" /></label>
@@ -589,7 +508,7 @@ onUnmounted(() => {
       <footer class="stack">
         <p v-if="problem" role="alert" class="warn">{{ problem }}</p>
         <p v-else-if="split && !packages.size" class="warn">{{ t('daily.pickApp') }}</p>
-        <button class="primary" :disabled="busy || waiting || (split && (!packages.size || !!missing.length || (confirmApps && !!vpn?.lockdown && !blockConfirmed)))" @click="applyApps">
+        <button class="primary" :disabled="busy || waiting || !canApply" @click="applyApps">
           {{ t(confirmApps ? 'daily.reconnect' : 'daily.done') }}
         </button>
       </footer>

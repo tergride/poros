@@ -1,13 +1,14 @@
-import { computed, onScopeDispose, type Ref, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 
 import { mobile, type Preview, type PreviewRequest } from './client'
+import type { MobilePanel } from './useMobilePanel'
 
 async function discard(token: string, action: 'discard' | 'discardShare' = 'discard') {
   try { await mobile({ action, token }) }
   catch { /* The owning Android screen may already be gone. */ }
 }
 
-export function useMobileImport(panel: Readonly<Ref<string>>, pendingShare: () => string | undefined) {
+export function useMobileImport({ panel, request }: MobilePanel, pendingShare: () => string | undefined) {
   const preview = ref<Preview>()
   const incoming = ref('')
   const shareCurrent = computed(() => incoming.value === pendingShare())
@@ -15,10 +16,8 @@ export function useMobileImport(panel: Readonly<Ref<string>>, pendingShare: () =
   const text = ref('')
   const name = ref('')
   const password = ref('')
-  let revision = 0
 
   function clear(next = '') {
-    revision++
     password.value = ''
     if (next !== 'server' && next !== 'subscription') text.value = name.value = ''
     if (next !== 'review') routing.value = false
@@ -36,39 +35,33 @@ export function useMobileImport(panel: Readonly<Ref<string>>, pendingShare: () =
   }, { flush: 'sync' })
   onScopeDispose(() => clear())
 
-  async function review(request: PreviewRequest) {
-    const current = revision
-    const result = await mobile<Preview>(request)
-    if (current !== revision) {
-      void discard(result.token)
-      return
-    }
-    preview.value = result
-    return result.kind === 'link' || result.kind === 'subscriptionLink' ? 'linkType' : 'review'
+  async function review(input: PreviewRequest) {
+    const result = await request(mobile<Preview>(input), preview => { void discard(preview.token) })
+    if (!result) return
+    const next = result.value
+    preview.value = next
+    return next.kind === 'link' || next.kind === 'subscriptionLink' ? 'linkType' : 'review'
   }
 
   async function confirm() {
     const selected = preview.value
     if (!selected || panel.value !== 'review') return
-    await mobile({ action: 'confirm', token: selected.token, routing: routing.value })
-    if (preview.value !== selected) return
+    const result = await request(mobile({ action: 'confirm', token: selected.token, routing: routing.value }))
+    if (!result || preview.value !== selected) return
     preview.value = undefined
     return selected.count
   }
 
   async function paste() {
-    const current = revision
-    const clip = await mobile<{ text: string }>({ action: 'paste' })
-    if (current !== revision) return
-    if (!clip.text) return false
-    text.value = clip.text
+    const clip = await request(mobile<{ text: string }>({ action: 'paste' }))
+    if (!clip) return
+    if (!clip.value.text) return false
+    text.value = clip.value.text
     return true
   }
 
   async function save() {
-    const current = revision
-    await mobile({ action: 'backup', password: password.value })
-    return current === revision
+    return !!await request(mobile({ action: 'backup', password: password.value }))
   }
 
   return { preview, incoming, shareCurrent, routing, text, name, password, review, confirm, paste, save }
