@@ -12,8 +12,10 @@ import RoutingCommon from '@/components/presets/RoutingCommon.vue'
 import RoutingDraftPage from '@/components/presets/RoutingDraftPage.vue'
 import RoutingWarp from '@/components/presets/RoutingWarp.vue'
 import SharePresetDialog from '@/components/presets/SharePresetDialog.vue'
+import DraftLeaveDialog from '@/components/shell/DraftLeaveDialog.vue'
 import { Banner, Button, Dialog, Input, Menu, MenuItem, MenuSeparator, Tabs, TabsList, TabsTrigger } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
+import { useDraftLeave } from '@/composables/useDraftLeave'
 import { providePresetDraft } from '@/composables/usePresetDraft'
 import type { Preset } from '@/platform/core-types'
 import { MethodPresetsRemove } from '@/platform/core-types'
@@ -97,26 +99,12 @@ async function remove(): Promise<void> {
   })
 }
 
-// The question before leaving with changes: the answer resolves the navigation it holds.
-const asking = ref<((go: boolean) => void) | null>(null)
-function ask(): Promise<boolean> | boolean {
-  asking.value?.(false)
-  asking.value = null
-  if (saving.value) return false
-  if (!dirty.value) return true
-  return new Promise((resolve) => (asking.value = resolve))
-}
-function answer(choice: 'save' | 'leave' | 'stay'): void {
-  const resolve = asking.value
-  asking.value = null
-  if (!resolve) return
-  if (choice === 'leave') {
-    editor.discard()
-    resolve(true)
-  } else if (choice === 'save') {
-    void save().then(resolve)
-  } else resolve(false)
-}
+const { ask, asking, answer } = useDraftLeave({
+  dirty: () => dirty.value,
+  busy: () => saving.value,
+  save,
+  discard: editor.discard,
+})
 onBeforeRouteLeave(ask)
 onBeforeRouteUpdate(ask)
 </script>
@@ -215,12 +203,6 @@ onBeforeRouteUpdate(ask)
         <Button variant="danger" data-testid="preset-remove-confirm" @click="remove">{{ t('common.remove') }}</Button>
       </template>
     </Dialog>
-    <Dialog :open="asking !== null" :title="t('adv.unsaved.title')" @update:open="(o) => !o && answer('stay')">
-      <p class="text-t2">{{ t('adv.unsaved.text') }}</p>
-      <template #footer>
-        <Button variant="ghost" class="sp" data-testid="unsaved-leave" @click="answer('leave')">{{ t('adv.unsaved.leave') }}</Button>
-        <Button variant="primary" data-testid="unsaved-save" @click="answer('save')"><Check />{{ t('common.save') }}</Button>
-      </template>
-    </Dialog>
+    <DraftLeaveDialog :open="asking" @answer="answer" />
   </div>
 </template>

@@ -2,6 +2,49 @@ import { type Page, expect, test } from '@playwright/test'
 
 import { shot, toAdvanced } from './desktopHelpers'
 
+test('adding or importing another endpoint asks before replacing an unfinished edit', async ({ page }) => {
+  await toAdvanced(page)
+  await page.getByTestId('rail-routing').click()
+  await page.getByTestId('routing-tab-endpoints').click()
+  await page.getByTestId('endpoint-add').first().click()
+  await page.getByTestId('endpoint-add-openvpn').click()
+  await page.getByTestId('endpoint-name').fill('Draft')
+  await page.getByTestId('endpoint-add').first().click()
+  await page.getByTestId('endpoint-add-openvpn').click()
+  await expect(page.getByTestId('unsaved-save')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('endpoint-name')).toHaveValue('Draft')
+  await page.getByTestId('endpoint-import').click()
+  await expect(page.getByTestId('unsaved-save')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('endpoint-name')).toHaveValue('Draft')
+  await page.getByTestId('endpoint-add').first().click()
+  await page.getByTestId('endpoint-add-openvpn').click()
+  await page.getByTestId('unsaved-leave').click()
+  await expect(page.getByTestId('endpoint-name')).toHaveValue('OpenVPN')
+})
+
+test('saving a new endpoint on leave continues to the original destination', async ({ page }) => {
+  await toAdvanced(page)
+  const profile = { type: 'openvpn', name: 'Test', server: 'lab.invalid', server_port: 1194, openvpn: {} }
+  await page.getByRole('button', { name: 'Импорт' }).click()
+  await page.getByRole('menuitem', { name: 'Ввести ссылку…' }).click()
+  await page.getByTestId('import-text').fill(`poros://add/${Buffer.from(JSON.stringify(profile)).toString('base64url')}`)
+  await page.getByTestId('import-add').click()
+  await page.getByTestId('rail-routing').click()
+  await page.getByTestId('routing-tab-endpoints').click()
+  await page.getByTestId('endpoint-add').first().click()
+  await page.getByTestId('endpoint-add-copy').filter({ hasText: 'Test' }).click()
+  await expect(page.getByTestId('endpoint-name')).toHaveValue('Test')
+  await page.getByTestId('rail-tools').click()
+  await page.getByTestId('unsaved-save').click()
+  await expect(page).toHaveURL(/#\/adv\/tools\/otp$/)
+  await page.getByTestId('rail-routing').click()
+  await page.getByTestId('routing-tab-endpoints').click()
+  await expect(page.getByTestId('routing-endpoint')).toHaveCount(1)
+  await expect(page.getByTestId('endpoint-name')).toHaveValue('Test')
+})
+
 test('a WireGuard peer can run alongside the server using only explicit rules', async ({ page }) => {
   await toAdvanced(page)
   const peer = {

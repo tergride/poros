@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   ArrowRightLeft,
-  Check,
   Download,
   Gauge,
   Globe,
@@ -37,7 +36,9 @@ import StartPage from '@/components/settings/StartPage.vue'
 import SubsPage from '@/components/settings/SubsPage.vue'
 import TestsPage from '@/components/settings/TestsPage.vue'
 import TunPage from '@/components/settings/TunPage.vue'
-import { Button, Dialog, Input } from '@/components/ui'
+import DraftLeaveDialog from '@/components/shell/DraftLeaveDialog.vue'
+import { Input } from '@/components/ui'
+import { useDraftLeave } from '@/composables/useDraftLeave'
 import { provideSettingsPage } from '@/composables/useSettingsBlock'
 import { findLabel } from '@/lib/palette'
 import { useCoreStore } from '@/stores/core'
@@ -108,26 +109,11 @@ watch(
   { immediate: true },
 )
 
-// The question before leaving with changes not applied: the answer resolves the navigation it holds. A refused card
-// keeps the page, with the reason in the card.
-const asking = ref<((go: boolean) => void) | null>(null)
-function ask(): Promise<boolean> | boolean {
-  asking.value?.(false)
-  asking.value = null
-  if (!settingsPage.dirty) return true
-  return new Promise((resolve) => (asking.value = resolve))
-}
-function answer(choice: 'apply' | 'leave' | 'stay'): void {
-  const resolve = asking.value
-  asking.value = null
-  if (!resolve) return
-  if (choice === 'leave') {
-    settingsPage.discard()
-    resolve(true)
-  } else if (choice === 'apply') {
-    void settingsPage.apply().then(resolve)
-  } else resolve(false)
-}
+const { ask, asking, answer } = useDraftLeave({
+  dirty: () => settingsPage.dirty,
+  save: settingsPage.apply,
+  discard: settingsPage.discard,
+})
 onBeforeRouteLeave(ask)
 onBeforeRouteUpdate(ask)
 </script>
@@ -161,12 +147,6 @@ onBeforeRouteUpdate(ask)
       </div>
     </div>
 
-    <Dialog :open="asking !== null" :title="t('adv.unapplied.title')" @update:open="(open) => !open && answer('stay')">
-      <p class="text-t2">{{ t('adv.unapplied.text') }}</p>
-      <template #footer>
-        <Button variant="ghost" class="sp" data-testid="unsaved-leave" @click="answer('leave')">{{ t('adv.unsaved.leave') }}</Button>
-        <Button variant="primary" data-testid="unsaved-apply" @click="answer('apply')"><Check />{{ t('settings.block.apply') }}</Button>
-      </template>
-    </Dialog>
+    <DraftLeaveDialog :open="asking" apply @answer="answer" />
   </div>
 </template>

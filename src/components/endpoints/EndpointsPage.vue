@@ -12,8 +12,10 @@ import EndpointImportDialog from '@/components/endpoints/EndpointImportDialog.vu
 import RuleDialog from '@/components/presets/RuleDialog.vue'
 import RuleList from '@/components/presets/RuleList.vue'
 import PresetListsDialog from '@/components/settings/PresetListsDialog.vue'
+import DraftLeaveDialog from '@/components/shell/DraftLeaveDialog.vue'
 import { Banner, Button, Dialog, Input, Menu, MenuItem, MenuSeparator, Switch, Tabs, TabsContent, TabsList, TabsTrigger, vTooltip } from '@/components/ui'
-import { useAttempt } from '@/composables/useAttempt'
+import { useProfileAttempt, useProfileRequest } from '@/composables/useAttempt'
+import { useDraftLeave } from '@/composables/useDraftLeave'
 import { provideEndpointDraft } from '@/composables/useEndpointDraft'
 import { useProfileForms } from '@/composables/useProfileForms'
 import { protocolName } from '@/lib/format'
@@ -30,7 +32,6 @@ const core = useCoreStore()
 const ui = useUiStore()
 const route = useRoute()
 const router = useRouter()
-const attempt = useAttempt()
 const { forms, load: loadForms } = useProfileForms()
 const { t } = useI18n()
 const editor = provideEndpointDraft()
@@ -42,6 +43,10 @@ const filling = ref(false)
 const removing = ref(false)
 // A new endpoint is a draft without an ID until it is saved.
 const making = ref(false)
+const request = useProfileRequest()
+const attempt = useProfileAttempt(entry)
+const replacement = ref(0)
+const prepare = useProfileAttempt(() => [entry.value, dirty.value, replacement.value, route.params.id])
 
 const selected = computed(() => String(route.params.id || core.endpoints[0]?.id || ''))
 // The address counts too: a new draft left for the endpoint shown before it changes the address, not the endpoint.
@@ -78,8 +83,11 @@ function begin(profile: Profile): void {
 }
 
 async function add(type: string): Promise<void> {
-  await attempt(async () => {
+  if (!(await ask())) return
+  replacement.value++
+  await prepare(async (current) => {
     await loadForms()
+    if (!current()) return
     const fresh = forms.value?.new.find((n) => n.profile.type === type)?.profile ?? ({ type, [type]: {} } as unknown as Profile)
     const profile = JSON.parse(JSON.stringify(fresh)) as Profile
     begin({ ...profile, name: freeName(protocolName(type, t)) })
@@ -87,40 +95,55 @@ async function add(type: string): Promise<void> {
 }
 
 async function copy(serverId: string): Promise<void> {
-  await attempt(async () => {
+  if (!(await ask())) return
+  replacement.value++
+  await prepare(async (current) => {
     const { profile } = await core.core().call(MethodServersGet, { id: serverId })
+    if (!current()) return
     begin({ ...profile, name: freeName(profile.name?.trim() || profile.server) })
   })
 }
 
-function duplicate(): void {
-  if (!entry.value) return
+async function startImport(): Promise<void> {
+  if (!(await ask())) return
+  replacement.value++
+  importing.value = true
+}
+
+async function duplicate(): Promise<void> {
+  if (!(await ask()) || !entry.value) return
+  replacement.value++
   making.value = true
   editor.duplicate(freeName(t('presetEdit.copyName', { name: entry.value.profile.name ?? '' })))
 }
 
 async function imported(endpoint: Endpoint): Promise<void> {
-  ui.notice = { tone: 'info', text: t('endpoints.imported', { name: endpoint.name }) }
+  const active = request()
   making.value = false
   await router.push(`/adv/routing/endpoints/${endpoint.id}`)
-  if (endpoint.need.length > 0 && (await editor.load(endpoint.id))) filling.value = true
+  if (!active() || route.params.id !== endpoint.id) return
+  ui.notice = { tone: 'info', text: t('endpoints.imported', { name: endpoint.name }) }
+  if (endpoint.need.length > 0 && (await editor.load(endpoint.id)) && active()) filling.value = true
 }
 
 const saving = ref(false)
-async function save(): Promise<boolean> {
+async function store(): Promise<boolean> {
   if (saving.value) return false
   saving.value = true
   try {
     const saved = await editor.save()
     if (!saved || dirty.value) return false
-    if (making.value) {
-      making.value = false
-      await router.push(`/adv/routing/endpoints/${saved.id}`)
-    }
+    making.value = false
     return true
   } finally {
     saving.value = false
   }
+}
+
+// Only a direct save changes the route. A navigation guard already has a destination.
+async function save(): Promise<void> {
+  const created = making.value
+  if (await store() && created && entry.value?.id) await router.push(`/adv/routing/endpoints/${entry.value.id}`)
 }
 
 async function move(offset: number): Promise<void> {
@@ -133,8 +156,9 @@ async function remove(): Promise<void> {
   removing.value = false
   const id = entry.value?.id
   if (!id) return
-  await attempt(async () => {
+  await attempt(async (current) => {
     await core.core().call(MethodEndpointsRemove, { id })
+    if (!current()) return
     editor.clear()
     await router.push('/adv/routing/endpoints')
   })
@@ -145,24 +169,15 @@ function applyLists(rules: PresetRule[]): void {
   if (editor.rules.draft.value) editor.rules.draft.value.rules = rules
 }
 
-// The question before leaving with changes: the answer resolves the navigation it holds.
-const asking = ref<((go: boolean) => void) | null>(null)
-function ask(): Promise<boolean> | boolean {
-  if (!dirty.value) return true
-  return new Promise((resolve) => (asking.value = resolve))
-}
-function answer(choice: 'save' | 'leave' | 'stay'): void {
-  const resolve = asking.value
-  asking.value = null
-  if (!resolve) return
-  if (choice === 'leave') {
+const { ask, asking, answer } = useDraftLeave({
+  dirty: () => dirty.value,
+  busy: () => saving.value,
+  save: store,
+  discard() {
     editor.discard()
     making.value = false
-    resolve(true)
-  } else if (choice === 'save') {
-    void save().then(resolve)
-  } else resolve(false)
-}
+  },
+})
 onBeforeRouteLeave(ask)
 onBeforeRouteUpdate(ask)
 </script>
@@ -190,7 +205,7 @@ onBeforeRouteUpdate(ask)
       </nav>
       <div class="grid gap-1.5 p-2 [&>button]:w-full">
         <EndpointAddMenu @add="add" @copy="copy" />
-        <Button size="sm" data-testid="endpoint-import" @click="importing = true"><Import />{{ t('endpoints.import') }}</Button>
+        <Button size="sm" data-testid="endpoint-import" @click="startImport()"><Import />{{ t('endpoints.import') }}</Button>
       </div>
     </aside>
 
@@ -248,7 +263,7 @@ onBeforeRouteUpdate(ask)
       <p class="max-w-[420px] text-t2">{{ t('endpoints.emptyText') }}</p>
       <div class="flex gap-2">
         <EndpointAddMenu @add="add" @copy="copy" />
-        <Button size="sm" @click="importing = true"><Import />{{ t('endpoints.importFile') }}</Button>
+        <Button size="sm" @click="startImport()"><Import />{{ t('endpoints.importFile') }}</Button>
       </div>
     </div>
 
@@ -272,12 +287,6 @@ onBeforeRouteUpdate(ask)
         <Button variant="danger" data-testid="endpoint-remove-confirm" @click="remove">{{ t('common.remove') }}</Button>
       </template>
     </Dialog>
-    <Dialog :open="asking !== null" :title="t('adv.unsaved.title')" @update:open="(o) => !o && answer('stay')">
-      <p class="text-t2">{{ t('adv.unsaved.text') }}</p>
-      <template #footer>
-        <Button variant="ghost" class="sp" data-testid="unsaved-leave" @click="answer('leave')">{{ t('adv.unsaved.leave') }}</Button>
-        <Button variant="primary" data-testid="unsaved-save" @click="answer('save')"><Check />{{ t('common.save') }}</Button>
-      </template>
-    </Dialog>
+    <DraftLeaveDialog :open="asking" @answer="answer" />
   </div>
 </template>

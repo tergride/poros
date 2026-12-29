@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ArrowLeft, Check, Layers, Lock, TextAlignStart } from '@lucide/vue'
+import { ArrowLeft, Layers, Lock, TextAlignStart } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 
 import PresetEditor from '@/components/presets/PresetEditor.vue'
-import { Banner, Button, Dialog, Input } from '@/components/ui'
+import DraftLeaveDialog from '@/components/shell/DraftLeaveDialog.vue'
+import { Banner, Button, Input } from '@/components/ui'
 import { useAttempt, useProfileRequest } from '@/composables/useAttempt'
+import { useDraftLeave } from '@/composables/useDraftLeave'
 import { providePresetDraft } from '@/composables/usePresetDraft'
 import { useCoreStore } from '@/stores/core'
 
@@ -55,28 +57,14 @@ async function save(): Promise<void> {
   if (await store()) await back()
 }
 
-// The question before leaving with changes: the answer resolves the navigation it holds.
-const asking = ref<((go: boolean) => void) | null>(null)
-function ask(): Promise<boolean> | boolean {
-  asking.value?.(false)
-  asking.value = null
-  if (saving.value) return false
-  if (!editor.dirty.value) return true
-  return new Promise((resolve) => (asking.value = resolve))
-}
+const { ask, asking, answer } = useDraftLeave({
+  dirty: () => editor.dirty.value,
+  busy: () => saving.value,
+  save: store,
+  discard: editor.discard,
+})
 onBeforeRouteLeave(ask)
 onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || ask())
-function answer(choice: 'save' | 'leave' | 'stay'): void {
-  const resolve = asking.value
-  asking.value = null
-  if (!resolve) return
-  if (choice === 'leave') {
-    editor.discard()
-    resolve(true)
-  } else if (choice === 'save') {
-    void store().then(resolve)
-  } else resolve(false)
-}
 </script>
 
 <template>
@@ -113,12 +101,6 @@ function answer(choice: 'save' | 'leave' | 'stay'): void {
       <Button variant="ghost" class="mr-auto" data-testid="preset-cancel" @click="back">{{ t('common.cancel') }}</Button>
       <Button variant="primary" :disabled="saving || !draft || draft.builtin" data-testid="preset-save" @click="save">{{ t('presetEdit.save') }}</Button>
     </div>
-    <Dialog :open="asking !== null" :title="t('adv.unsaved.title')" @update:open="(o) => !o && answer('stay')">
-      <p class="text-t2">{{ t('adv.unsaved.text') }}</p>
-      <template #footer>
-        <Button variant="ghost" class="sp" data-testid="unsaved-leave" @click="answer('leave')">{{ t('adv.unsaved.leave') }}</Button>
-        <Button variant="primary" data-testid="unsaved-save" @click="answer('save')"><Check />{{ t('common.save') }}</Button>
-      </template>
-    </Dialog>
+    <DraftLeaveDialog :open="asking" @answer="answer" />
   </div>
 </template>
