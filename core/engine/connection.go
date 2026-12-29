@@ -178,25 +178,48 @@ func (e *Engine) onDefaultInterface(iface *control.Interface, _ int) {
 		e.clearNetworkCheck()
 		return
 	}
-	name := iface.Name
 	// The monitor waits for its callbacks, and a start may hold the lifecycle for long.
-	go func() {
-		e.conn.lifecycle.Lock()
-		running := e.conn.running
-		changed := running != nil && running.iface != "" && running.iface != name
-		e.conn.mu.Lock()
-		current := !e.conn.closing && generation == e.latency.network.Load()
-		restart := current && changed && e.conn.state.State == ConnectionRunning
-		if restart {
-			// A concurrent Stop must not be overwritten by this callback.
-			_, _ = e.startConnectionLocked()
-		}
-		e.conn.mu.Unlock()
-		e.conn.lifecycle.Unlock()
-		if current && !restart {
-			e.requestNetworkCheck()
-		}
-	}()
+	go e.refreshInterface(generation, iface.Name, e.conn.box.Load())
+}
+
+func (e *Engine) refreshInterface(generation uint64, name string, observed *boxbox.Box) {
+	if e.rebindConnection(generation, name, observed) {
+		return
+	}
+	e.conn.mu.Lock()
+	current := !e.conn.closing && generation == e.latency.network.Load()
+	e.conn.mu.Unlock()
+	if current {
+		e.requestNetworkCheck()
+	}
+}
+
+// A network notification may rebind the observed session, never accept a pending selection or mode.
+func (e *Engine) rebindConnection(generation uint64, name string, observed *boxbox.Box) bool {
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	running := e.conn.running
+	if observed == nil || observed != e.conn.box.Load() || running == nil || running.iface == "" || running.iface == name {
+		return false
+	}
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	settings, err := e.Settings()
+	if err != nil {
+		return false
+	}
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	state := e.conn.state
+	if state.State != ConnectionRunning || generation != e.latency.network.Load() {
+		return false
+	}
+	target := ConnectionTarget{Server: state.ServerID, Preset: state.Preset, Tun: state.Tun}
+	if !target.matches(settings) {
+		return false
+	}
+	_, err = e.startConnectionLocked()
+	return err == nil
 }
 
 // tunGoneTimeout covers Windows removing the adapter of a core that was killed with the TUN up.
