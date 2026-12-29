@@ -299,6 +299,7 @@
   },
   "profile": {
     "title": "Profile and settings protection",
+    "unconfirmed": "The protection mode has not been confirmed yet.",
     "off": "Unencrypted. Anyone with access to the Poros folder can read its contents.",
     "on": "Encrypted. Enter the master password once each time you start Poros.",
     "enable": "Set master password",

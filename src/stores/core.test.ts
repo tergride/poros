@@ -29,7 +29,7 @@ import {
 } from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 
-import { useCoreStore } from './core'
+import { CoreSnapshotError, useCoreStore } from './core'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 
@@ -554,6 +554,45 @@ describe('the core store over a new core', () => {
       await vi.waitFor(() => expect(core.status).toMatchObject({ state: 'ready', elevated }))
     })
     await core.restartCore(elevated)
+  })
+
+  it.each([false, true])('rejects a failed replacement snapshot even after a retry, delayed reply = %s', async (delayed) => {
+    const core = useCoreStore()
+    await core.start()
+    const client = core.core()
+    const restart = client.restart.bind(client)
+    let reply!: () => void
+    const gate = new Promise<void>((resolve) => (reply = resolve))
+    if (delayed) vi.spyOn(client, 'restart').mockImplementation(async () => {
+      await restart()
+      await gate
+    })
+    vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('interrupted snapshot'))
+    const result = core.restartCore(false).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(core.loadFailed).toBe(true))
+    await core.start()
+    expect(core.loadFailed).toBe(false)
+    reply()
+    expect(await result).toBeInstanceOf(CoreSnapshotError)
+    await core.restartCore(false)
+    expect(core.ready).toBe(true)
+  })
+
+  it('stops waiting for a replacement when the store is disposed', async () => {
+    const core = useCoreStore()
+    await core.start()
+    vi.spyOn(core.core(), 'restart').mockResolvedValue()
+    vi.useFakeTimers()
+    try {
+      const result = core.restartCore(false).then(() => 'continued', () => 'cancelled')
+      await vi.advanceTimersByTimeAsync(0)
+      core.$dispose()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(await result).toBe('cancelled')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('accepts a restarted child that inherited administrator rights from the window', async () => {

@@ -17,7 +17,7 @@ import {
   ReasonStopTimeout,
   ReasonSystemProxyReleaseFailed,
 } from '@/platform/core-types'
-import { useCoreStore } from '@/stores/core'
+import { CoreSnapshotError, useCoreStore } from '@/stores/core'
 
 const core = useCoreStore()
 const reason = useReason()
@@ -37,7 +37,9 @@ const password = ref('')
 const repeat = ref('')
 const error = ref('')
 const busy = ref(false)
-const ready = computed(() => !busy.value && core.ready && (
+const available = computed(() => core.ready && core.synchronized)
+const hint = computed(() => available.value ? t(enabled.value ? 'profile.on' : 'profile.off') : t('profile.unconfirmed'))
+const ready = computed(() => !busy.value && available.value && (
   mode.value === 'plain' || (password.value !== '' && password.value === repeat.value)
 ))
 
@@ -66,6 +68,8 @@ async function apply(stop: boolean): Promise<void> {
       if (target instanceof HTMLButtonElement) target.focus()
     }
   } catch (cause) {
+    // The disk write may have succeeded. Refresh the snapshot before offering another change.
+    if (cause instanceof CoreSnapshotError) return close()
     const failure = reasonOf(cause)
     if (failure === ReasonProfileBusy && !stop) stopRequired.value = true
     error.value = stopFailures.includes(failure) ? reason(cause) : t('profile.failed')
@@ -78,11 +82,11 @@ async function apply(stop: boolean): Promise<void> {
 
 <template>
   <SettingsCard>
-    <OptionRow :title="t('profile.title')" :hint="enabled ? t('profile.on') : t('profile.off')">
-      <Button v-if="enabled" size="sm" variant="ghost" :disabled="!core.ready" data-testid="profile-disable" @click="mode = 'plain'">
+    <OptionRow :title="t('profile.title')" :hint="hint">
+      <Button v-if="enabled && available" size="sm" variant="ghost" data-testid="profile-disable" @click="mode = 'plain'">
         {{ t('profile.disable') }}
       </Button>
-      <Button ref="manage" size="sm" :disabled="!core.ready" data-testid="profile-manage" @click="mode = 'password'">
+      <Button v-show="available" ref="manage" size="sm" :disabled="!available" data-testid="profile-manage" @click="mode = 'password'">
         <LockKeyhole />{{ enabled ? t('profile.change') : t('profile.enable') }}
       </Button>
     </OptionRow>

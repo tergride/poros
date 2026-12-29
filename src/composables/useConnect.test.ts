@@ -628,6 +628,28 @@ describe('restoring the last session', () => {
     }
   })
 
+  it('does not reconnect after the user retries a failed replacement snapshot', async () => {
+    const client = createStubCore()
+    const useCore = vi.spyOn(platform, 'useCore').mockResolvedValue(client)
+    try {
+      const core = await prepare({})
+      const connect = useConnect()
+      await connect.connect()
+      await vi.waitFor(() => expect(core.running).toBe(true))
+      const call = vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('incomplete snapshot'))
+      const result = connect.resetConnection().then(() => 'continued', () => 'cancelled')
+      await vi.waitFor(() => expect(core.loadFailed).toBe(true))
+      await core.start()
+      const outcome = await result
+      expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+      expect(outcome).toBe('cancelled')
+      expect(connect.resetting).toBe(false)
+      expect(core.connection.state).toBe(ConnectionIdle)
+    } finally {
+      useCore.mockRestore()
+    }
+  })
+
   it('respects Stop while a reset is replacing the core', async () => {
     const core = await prepare({})
     const connect = useConnect()

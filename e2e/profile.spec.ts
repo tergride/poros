@@ -66,6 +66,41 @@ test('changing protection requires consent to release an idle kill switch', asyn
   await expect(chip).not.toHaveAttribute('data-blocking')
 })
 
+test('a failed data refresh after a protection change offers a read, not another write', async ({ page }) => {
+  await throughWizard(page)
+  await page.getByTestId('portal-settings').click()
+  await page.locator('a[href="#/settings/backup"]').click()
+  const manage = page.getByTestId('profile-manage')
+  await manage.click()
+  await fillPassword(page, 'temporary profile password')
+  await page.evaluate(async () => {
+    const path = '/src/platform/index.ts'
+    const { useCore } = (await import(path)) as typeof import('../src/platform')
+    const client = await useCore()
+    const call = client.call.bind(client)
+    client.call = (method, ...params) => {
+      if (method === 'app.info') {
+        client.call = call
+        return Promise.reject(new Error('interrupted snapshot'))
+      }
+      return call(method, ...params)
+    }
+  })
+  await page.getByTestId('profile-confirm').click()
+  const banner = page.getByTestId('core-banner')
+  await expect(banner).toContainText('Не удалось загрузить данные ядра')
+  await expect(page.getByTestId('profile-confirm')).toBeHidden()
+  await expect(manage).toBeHidden()
+  await expect(page.getByText('Режим защиты пока не подтверждён.')).toBeVisible()
+  await expect(page.getByText('Без шифрования.', { exact: false })).toBeHidden()
+  await shot(page, 'profile-refresh-failed')
+  await banner.getByRole('button', { name: 'Повторить' }).click()
+  await expect(banner).toBeHidden()
+  await expect(manage).toBeEnabled()
+  await expect(page.getByTestId('profile-disable')).toBeVisible()
+  await expect(page.getByTestId('profile-confirm')).toBeHidden()
+})
+
 test('advanced mode changes the profile password and confirms removing protection', async ({ page }) => {
   await toAdvanced(page)
   await page.keyboard.press('Control+KeyK')

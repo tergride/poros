@@ -1,6 +1,7 @@
 import { useI18n } from 'vue-i18n'
 
 import { isCoreError } from '@/platform'
+import { CoreSnapshotError } from '@/stores/core'
 
 /** The shell's own failures: no core to ask, no answer in time, a declined UAC prompt, no core started. */
 export const shellReasons: Record<number, string> = {
@@ -41,6 +42,7 @@ export function sentence(text: string): string {
 export function useReason() {
   const { t, te } = useI18n()
   return (error: unknown): string => {
+    if (error instanceof CoreSnapshotError) return t('boot.loadFailed')
     if (isCoreError(error)) {
       const reason = error.data?.reason ?? shellReasons[error.code]
       if (reason && te(`reason.${reason}`)) return t(`reason.${reason}`)

@@ -38,6 +38,12 @@ import { createCoreCatalog } from './coreCatalog'
 import { createCoreSession } from './coreSession'
 import { createCoreTests } from './coreTests'
 
+export class CoreSnapshotError extends Error {
+  constructor() {
+    super('the replacement snapshot failed')
+  }
+}
+
 const noUpdates: UpdateState = {
   available: false,
   current: '',
@@ -65,6 +71,8 @@ export const useCoreStore = defineStore('core', () => {
   const profileGeneration = ref(0)
   const loaded = ref(false)
   const synchronized = ref(false)
+  const disposed = ref(false)
+  const failedSnapshot = ref(-1)
   const generation = ref(0)
   let loadRequest = 0
   const session = createCoreSession(info, settings)
@@ -88,7 +96,7 @@ export const useCoreStore = defineStore('core', () => {
     if (!ready.value || profileBlocked.value) return () => false
     const source = scope === 'profile' ? profileGeneration : generation
     const epoch = source.value
-    return () => !disposed && epoch === source.value && ready.value && !profileBlocked.value
+    return () => !disposed.value && epoch === source.value && ready.value && !profileBlocked.value
   }
 
   function loadServers(keepLatency = false): Promise<void> {
@@ -101,7 +109,7 @@ export const useCoreStore = defineStore('core', () => {
     const c = core()
     const epoch = generation.value
     const request = ++loadRequest
-    const current = () => !disposed && epoch === generation.value && request === loadRequest
+    const current = () => !disposed.value && epoch === generation.value && request === loadRequest
     async function read<T>(target: Ref<T>, result: Promise<T>, accept?: (next: T) => boolean): Promise<void> {
       const previous = target.value
       const next = await result
@@ -109,7 +117,7 @@ export const useCoreStore = defineStore('core', () => {
     }
     const conn = read(connection, c.call(MethodConnectionState))
     // The address and update status can arrive after the server list. Auto-start and
-    // core replacement still wait for the full snapshot, including errors and retries.
+    // core replacement still wait for the full snapshot.
     const home = Promise.all([
       read(info, c.call(MethodAppInfo)),
       read(settings, c.call(MethodSettingsGet)),
@@ -146,7 +154,10 @@ export const useCoreStore = defineStore('core', () => {
     loadFailed.value = false
     const read = load()
       .catch((error: unknown) => {
-        if (!disposed && generation.value === epoch) loadFailed.value = true
+        if (!disposed.value && generation.value === epoch) {
+          failedSnapshot.value = epoch
+          loadFailed.value = true
+        }
         throw error
       })
       .finally(() => {
@@ -189,10 +200,9 @@ export const useCoreStore = defineStore('core', () => {
     if (ready.value && !wasReady && !synchronized.value) void synchronize().catch(() => undefined)
   }
 
-  let disposed = false
   const unsubscribe: (() => void)[] = []
   onScopeDispose(() => {
-    disposed = true
+    disposed.value = true
     catalog.cancelRead()
     for (const stop of unsubscribe) stop()
   })
@@ -227,16 +237,16 @@ export const useCoreStore = defineStore('core', () => {
       try {
         if (!client.value) {
           const connected = await useCore()
-          if (disposed) return
+          if (disposed.value) return
           client.value = connected
           subscribe(client.value)
         }
         const initial = await client.value.status()
-        if (disposed) return
+        if (disposed.value) return
         if (initial.revision !== undefined && initial.revision > (status.value.revision ?? -1)) onStatus(initial)
         else if (version === statusVersion) setStatus(initial)
       } catch (error) {
-        if (disposed) return
+        if (disposed.value) return
         if (version === statusVersion) {
           loadFailed.value = true
           throw error
@@ -255,16 +265,17 @@ export const useCoreStore = defineStore('core', () => {
     const previous = settings.value
     const epoch = generation.value
     const next = await core().call(MethodSettingsSet, patch)
-    if (!disposed && epoch === generation.value && settings.value === previous) settings.value = next
+    if (!disposed.value && epoch === generation.value && settings.value === previous) settings.value = next
     return next
   }
 
   async function replaceCore(command: (client: CoreClient) => Promise<void>): Promise<void> {
     const epoch = generation.value
     const profile = profileGeneration.value
+    if (disposed.value) throw new Error('the core store was disposed')
     await command(core())
-    // A prompt and a successful retry may both precede the reply to this command.
-    const settled = () => profile !== profileGeneration.value ||
+    // A retry can finish before the command replies. It must not revive the original action.
+    const settled = () => disposed.value || failedSnapshot.value > epoch || profile !== profileGeneration.value ||
       (generation.value !== epoch && ready.value && synchronized.value)
     if (!settled()) {
       await new Promise<void>((resolve, reject) => {
@@ -280,8 +291,10 @@ export const useCoreStore = defineStore('core', () => {
         })
       })
     }
+    if (disposed.value) throw new Error('the core store was disposed')
     if (!ready.value) throw new Error(status.value.error || 'the core failed to start')
     if (profile !== profileGeneration.value) throw new Error('the profile changed during the restart')
+    if (failedSnapshot.value > epoch) throw new CoreSnapshotError()
   }
 
   async function changeProtection(mode: ProtectionMode, stop: boolean): Promise<void> {
@@ -310,6 +323,7 @@ export const useCoreStore = defineStore('core', () => {
     homeReady,
     profileBlocked,
     loaded,
+    synchronized,
     loadFailed,
     ready,
     core,
