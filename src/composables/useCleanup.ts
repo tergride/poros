@@ -21,9 +21,11 @@ export function useCleanup() {
   const busy = ref(false)
 
   async function scan(): Promise<void> {
+    const current = core.requestGuard()
+    if (!current()) return
     found.value = left.value = null
     const [ours, shell] = await Promise.all([core.core().call(MethodCleanupScan), shellCleanup.scan()])
-    found.value = [...shell, ...ours.items]
+    if (current()) found.value = [...shell, ...ours.items]
   }
 
   const runCore = async () => (await core.core().call(MethodCleanupRun)).items
@@ -31,20 +33,31 @@ export function useCleanup() {
 
   /** Removes the traces; Poros exits when none stays, otherwise `left` tells which. */
   async function run(): Promise<void> {
+    const current = core.requestGuard('profile')
+    if (!current() || busy.value) return
     busy.value = true
     try {
       let items = await runCore()
+      if (!current()) return
       const profileSeen = !waitsForProfile(items)
-      if (items.some((item) => item.rights && !item.error) && !core.status.elevated && (await connect.gainRights())) {
-        items = await runCore()
+      if (items.some((item) => item.rights && !item.error) && !core.status.elevated) {
+        const gained = await connect.gainRights()
+        if (!current()) return
+        if (gained) {
+          items = await runCore()
+          if (!current()) return
+        }
       }
       if (!profileSeen && waitsForProfile(items)) {
         await core.restartCore(false)
+        if (!current()) return
         items = await runCore()
+        if (!current()) return
       }
       // A core of another account after the rights does not see the profile a core of the user has cleaned already.
       if (profileSeen) items = items.filter((item) => item.kind !== CleanupProfile)
       const stays = [...(await shellCleanup.run()), ...items]
+      if (!current()) return
       if (stays.length === 0) {
         await appControls.exit()
         return

@@ -62,6 +62,7 @@ export const useCoreStore = defineStore('core', () => {
   const updates = ref<UpdateState>({ ...noUpdates })
   const homeReady = ref(false)
   const profileBlocked = ref(false)
+  const profileGeneration = ref(0)
   const loaded = ref(false)
   const synchronized = ref(false)
   const generation = ref(0)
@@ -82,11 +83,12 @@ export const useCoreStore = defineStore('core', () => {
     return client.value
   }
 
-  // A command carrying profile data must finish against the core that received it.
-  function requestGuard(): () => boolean {
+  // Only operations that deliberately replace the core may span processes.
+  function requestGuard(scope: 'process' | 'profile' = 'process'): () => boolean {
     if (!ready.value || profileBlocked.value) return () => false
-    const epoch = generation.value
-    return () => !disposed && epoch === generation.value && ready.value && !profileBlocked.value
+    const source = scope === 'profile' ? profileGeneration : generation
+    const epoch = source.value
+    return () => !disposed && epoch === source.value && ready.value && !profileBlocked.value
   }
 
   function loadServers(keepLatency = false): Promise<void> {
@@ -155,8 +157,9 @@ export const useCoreStore = defineStore('core', () => {
   }
 
   function setStatus(next: CoreStatus): void {
-    if (isProfileIssue(next.reason)) {
+    if (isProfileIssue(next.reason) || next.reason === StatusDataDamaged || next.reason === StatusKeyUnavailable) {
       profileBlocked.value = true
+      profileGeneration.value++
       loaded.value = homeReady.value = false
       settings.value = null
       info.value = null
@@ -258,12 +261,11 @@ export const useCoreStore = defineStore('core', () => {
 
   async function replaceCore(command: (client: CoreClient) => Promise<void>): Promise<void> {
     const epoch = generation.value
+    const profile = profileGeneration.value
     await command(core())
-    // A locked key store or damaged data needs a separate user action. Do not resume this command on a later retry.
-    const settled = () => generation.value !== epoch && (
-      (ready.value && synchronized.value) || status.value.reason === StatusDataDamaged || status.value.reason === StatusKeyUnavailable
-      || isProfileIssue(status.value.reason)
-    )
+    // A prompt and a successful retry may both precede the reply to this command.
+    const settled = () => profile !== profileGeneration.value ||
+      (generation.value !== epoch && ready.value && synchronized.value)
     if (!settled()) {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -279,6 +281,7 @@ export const useCoreStore = defineStore('core', () => {
       })
     }
     if (!ready.value) throw new Error(status.value.error || 'the core failed to start')
+    if (profile !== profileGeneration.value) throw new Error('the profile changed during the restart')
   }
 
   async function changeProtection(mode: ProtectionMode, stop: boolean): Promise<void> {
@@ -295,6 +298,7 @@ export const useCoreStore = defineStore('core', () => {
   return {
     client,
     generation,
+    profileGeneration,
     status,
     info,
     settings,

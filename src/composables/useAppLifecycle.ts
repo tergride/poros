@@ -1,6 +1,6 @@
 import { onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
@@ -16,6 +16,7 @@ export function useAppLifecycle() {
   const core = useCoreStore()
   const ui = useUiStore()
   const route = useRoute()
+  const router = useRouter()
   const attempt = useAttempt()
   const { locale, t } = useI18n()
   const conflict = ref<Awaited<ReturnType<typeof appControls.dataConflict>>>(null)
@@ -30,13 +31,11 @@ export function useAppLifecycle() {
   useTray()
   useLinks()
 
-  watch(
-    () => core.profileBlocked,
-    (blocked) => {
-      if (blocked) ui.$reset()
-    },
-    { flush: 'sync' },
-  )
+  watch(() => core.profileGeneration, () => ui.$reset(), { flush: 'sync' })
+  // Leave the previous editor after its navigation guards have unmounted.
+  watch(() => core.profileGeneration, () => {
+    if (route.path !== '/') void router.replace('/')
+  }, { flush: 'post' })
 
   // A notice belongs to the screen it came from.
   watch(

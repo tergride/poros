@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
+import * as platform from '@/platform'
 import { CodeElevationCancelled, type CoreError } from '@/platform'
 import {
   ConnectionIdle,
@@ -24,6 +25,7 @@ import {
   ReasonTunUnavailable,
   type SettingsView,
 } from '@/platform/core-types'
+import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -645,6 +647,47 @@ describe('restoring the last session', () => {
     } finally {
       call.mockRestore()
       replacing.mockRestore()
+    }
+  })
+
+  it('allows automatic restore after the initial profile prompt', async () => {
+    const client = createStubCore()
+    const useCore = vi.spyOn(platform, 'useCore').mockResolvedValue(client)
+    vi.spyOn(client, 'status').mockResolvedValueOnce({ state: 'down', elevated: false, reason: 'profile_locked' })
+    try {
+      const connect = useConnect()
+      const core = await prepare({})
+      core.info!.resumeServer = core.settings!.server
+      await connect.autoStart()
+      await vi.waitFor(() => expect(core.running).toBe(true))
+    } finally {
+      useCore.mockRestore()
+    }
+  })
+
+  it('discards the previous reset and pending rights prompt when a profile needs input', async () => {
+    const client = createStubCore()
+    const useCore = vi.spyOn(platform, 'useCore').mockResolvedValue(client)
+    const statuses = vi.spyOn(client, 'onStatus')
+    try {
+      const core = await prepare({})
+      const connect = useConnect()
+      await connect.connect()
+      await vi.waitFor(() => expect(core.running).toBe(true))
+      const status = statuses.mock.calls[0]![0]
+      const call = vi.spyOn(client, 'call')
+      const restart = core.restartCore
+      vi.spyOn(core, 'restartCore').mockImplementationOnce(async () => {
+        connect.killSwitchFailed = true
+        status({ state: 'down', elevated: false, reason: 'profile_locked' })
+        await restart(false)
+      })
+      await connect.resetConnection()
+      expect(connect.resetting).toBe(false)
+      expect(connect.killSwitchFailed).toBe(false)
+      expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+    } finally {
+      useCore.mockRestore()
     }
   })
 

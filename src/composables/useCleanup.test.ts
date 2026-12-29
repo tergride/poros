@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as platform from '@/platform'
 import { CodeElevationCancelled, type CoreClient, type CoreError, appControls, shellCleanup } from '@/platform'
 import {
   type CleanupItem,
@@ -10,6 +11,7 @@ import {
   MethodCleanupRun,
   MethodCleanupScan,
 } from '@/platform/core-types'
+import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
 
 import { useCleanup } from './useCleanup'
@@ -68,6 +70,39 @@ describe('the removal of Poros traces', () => {
     expect(shell).toHaveBeenCalledOnce()
     expect(appControls.exit).toHaveBeenCalledOnce()
     expect(cleanup.left.value).toBeNull()
+  })
+
+  it.each(['core', 'shell'])('does not continue a previous cleanup after unlocking during the %s step', async (step) => {
+    const client = createStubCore()
+    vi.spyOn(platform, 'useCore').mockResolvedValue(client)
+    const statuses = vi.spyOn(client, 'onStatus')
+    const core = await ready()
+    const status = statuses.mock.calls[0]![0]
+    const lockAndReopen = async () => {
+      status({ state: 'down', elevated: false, reason: 'profile_locked' })
+      status({ state: 'ready', elevated: false })
+      await core.load()
+    }
+    const elevate = vi.spyOn(client, 'elevate')
+    const shell = vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
+    if (step === 'core') {
+      vi.spyOn(client, 'call').mockImplementationOnce(async () => {
+        await lockAndReopen()
+        return { items: [firewall] }
+      })
+    } else {
+      fakeCleanup(client, [], [[]])
+      shell.mockImplementationOnce(async () => {
+        await lockAndReopen()
+        return []
+      })
+    }
+    const cleanup = useCleanup()
+    await cleanup.run()
+    expect(elevate).not.toHaveBeenCalled()
+    expect(shell).toHaveBeenCalledTimes(step === 'core' ? 0 : 1)
+    expect(appControls.exit).not.toHaveBeenCalled()
+    expect(cleanup.busy.value).toBe(false)
   })
 
   it('tells what stays when the rights are refused, and does not exit', async () => {

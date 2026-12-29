@@ -577,6 +577,27 @@ describe('the core store over a new core', () => {
     await expect(core.restartCore(false)).rejects.toThrow('key unavailable')
   })
 
+  it.each(['profile_locked', platform.StatusKeyUnavailable, platform.StatusDataDamaged] as const)(
+    'does not resume a restart when %s and a successful retry precede its reply',
+    async (reason) => {
+      const client = await platform.useCore()
+      const statuses = vi.spyOn(client, 'onStatus')
+      const core = useCoreStore()
+      await core.start()
+      const status = statuses.mock.calls[0]![0]
+      vi.spyOn(client, 'restart').mockImplementation(async () => {
+        status({ state: 'down', elevated: false, reason })
+        expect(core).toMatchObject({ profileBlocked: true, settings: null, loaded: false, homeReady: false })
+        status({ state: 'starting', elevated: false })
+        status({ state: 'ready', elevated: false })
+        await core.load()
+      })
+      await expect(core.restartCore(false)).rejects.toThrow('the profile changed during the restart')
+      expect(core.ready).toBe(true)
+      expect(core.profileBlocked).toBe(false)
+    },
+  )
+
   it('rejects a fallback core that lost the requested rights', async () => {
     const core = useCoreStore()
     await core.start()

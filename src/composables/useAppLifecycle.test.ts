@@ -29,7 +29,10 @@ function mountApp(locked = false) {
   vi.spyOn(useConnect(), 'autoStart').mockImplementation(async () => {
     loadedAtStart.push(core.loaded)
   })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { render: () => null } }, { path: '/preset/:id', component: { render: () => null } }],
+  })
   let updates!: ReturnType<typeof useSubscriptionUpdates>
   let setting!: ReturnType<typeof useSetting<'allowLan'>>
   const wrapper = mount(defineComponent({
@@ -44,7 +47,7 @@ function mountApp(locked = false) {
     statuses.mock.calls[0]![0]({ state, elevated: false, reason })
     return flushPromises()
   }
-  return { wrapper, core, loadedAtStart, status, updates, setting, ui: useUiStore() }
+  return { wrapper, core, router, loadedAtStart, status, updates, setting, ui: useUiStore() }
 }
 
 it('runs auto-start only after the first successful profile unlock and load', async () => {
@@ -74,9 +77,10 @@ it('runs auto-start only after the first successful profile unlock and load', as
 })
 
 it('discards profile drafts on a prompt, but keeps them across a normal restart', async () => {
-  const { wrapper, core, status, ui } = mountApp()
+  const { wrapper, core, router, status, ui } = mountApp()
   try {
     await flushPromises()
+    await router.push('/preset/old')
     ui.addPrefill = { name: 'Private', url: 'https://example.invalid/list', check: false }
     ui.addSubscription = true
     ui.profileEdit = { id: '', target: { groupId: 'old', newGroup: '' }, profile: null }
@@ -86,7 +90,9 @@ it('discards profile drafts on a prompt, but keeps them across a normal restart'
     await status('ready')
     expect(ui.addPrefill?.name).toBe('Private')
     expect(ui.profileEdit).not.toBeNull()
+    expect(router.currentRoute.value.path).toBe('/preset/old')
     await status('down', 'profile_locked')
+    expect(router.currentRoute.value.path).toBe('/')
     expect(ui.addPrefill).toBeNull()
     expect(ui.addSubscription).toBe(false)
     expect(ui.profileEdit).toBeNull()

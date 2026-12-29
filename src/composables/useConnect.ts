@@ -95,6 +95,13 @@ export const useConnect = defineStore('connect', () => {
     saving = undefined
   }, { flush: 'sync' })
 
+  watch(() => core.profileGeneration, () => {
+    // An initial unlock must still allow auto-start when there has been no command.
+    if (command) command++
+    resetting.value = modesChosen.value = false
+    tunFailed.value = killSwitchFailed.value = spoofFailed.value = false
+  }, { flush: 'sync' })
+
   watch(
     () => core.connection,
     (state) => {
@@ -226,13 +233,16 @@ export const useConnect = defineStore('connect', () => {
   async function resetConnection(): Promise<void> {
     if (resetting.value) return
     const { owns } = nextCommand()
+    const profile = core.profileGeneration
     const wasRunning = core.running
     resetting.value = true
     try {
       await core.restartCore(core.status.elevated)
       if (owns() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch')
+    } catch (error) {
+      if (profile === core.profileGeneration) throw error
     } finally {
-      resetting.value = false
+      if (profile === core.profileGeneration) resetting.value = false
     }
   }
 
@@ -251,12 +261,15 @@ export const useConnect = defineStore('connect', () => {
   /** Restarts the core with rights after the UAC prompt; false when the user declined, and the old core runs on. */
   async function gainRights(): Promise<boolean> {
     if (!core.info?.canElevate) return false
+    const profile = core.profileGeneration
     try {
       await core.restartCore(true)
     } catch (error) {
+      if (profile !== core.profileGeneration) return false
       if (isCoreError(error) && error.code === CodeElevationCancelled) return false
       throw error
     }
+    if (profile !== core.profileGeneration) return false
     tunFailed.value = false
     killSwitchFailed.value = false
     spoofFailed.value = false
