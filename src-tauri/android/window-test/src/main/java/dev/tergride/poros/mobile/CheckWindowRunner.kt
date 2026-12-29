@@ -92,18 +92,28 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
     }
 
     override fun awaitDom(deadline: Long) {
+        check(waitForPage(deadline, false)) { "The version screen did not finish rendering" }
+    }
+
+    private fun waitForPage(deadline: Long, reload: Boolean): Boolean {
         while (SystemClock.elapsedRealtime() < deadline) {
             val ready = query<Boolean> { web, result ->
-                if (web == null || !web.isShown || !web.hasWindowFocus() || web.progress != 100) {
-                    result.complete(false)
-                } else {
-                    versionsVisible(web) { result.complete(it) }
+                when {
+                    web == null || !web.isShown || !web.hasWindowFocus() || web.progress != 100 ->
+                        result.complete(false)
+                    reload -> web.evaluateJavascript(
+                        "performance.getEntriesByType('navigation')[0]?.type === 'reload'"
+                    ) { reply ->
+                        if (reply == "true") versionsVisible(web) { result.complete(it) }
+                        else result.complete(false)
+                    }
+                    else -> versionsVisible(web) { result.complete(it) }
                 }
             }
-            if (ready) return
+            if (ready) return true
             SystemClock.sleep(100)
         }
-        error("The version screen did not finish rendering")
+        return false
     }
 
     override fun inspect(screen: VersionScreen, accessible: Boolean, resumed: Boolean): String {
@@ -130,11 +140,15 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
             versionsVisible(web) { ready -> result.complete("$summary dom=$ready") }
         }
         if (accessible || !state.endsWith("dom=true")) return state
+        return "$state " + probeRecovery(screen.window)
+    }
+
+    private fun probeRecovery(window: Int): String {
         fun afterChange(): Boolean {
             SystemClock.sleep(1050)
             uiAutomation.clearCache()
             val next = readVersionScreen(uiAutomation.rootInActiveWindow)
-            return next != null && next.window == screen.window && next.versions
+            return next != null && next.window == window && next.versions
         }
         query<Unit> { web, result ->
             checkNotNull(web).sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
@@ -151,6 +165,36 @@ internal class CheckWindowRunner : AndroidJUnitRunner(), WindowProbe {
                    })()"""
             ) { response -> result.complete(response == "true") }
         }
-        return "$state notice=$notice clicked=$clicked retry=${clicked && afterChange()}"
+        val retry = clicked && afterChange()
+        val retryStatus = "notice=$notice clicked=$clicked retry=$retry"
+        if (!clicked || retry) return retryStatus
+        val focused = query<Boolean> { web, result ->
+            checkNotNull(web).evaluateJavascript(
+                """(() => {
+                     const heading = document.querySelector('main h1')
+                     if (!heading) return false
+                     heading.tabIndex = -1
+                     heading.focus({preventScroll: true})
+                     return document.activeElement === heading
+                   })()"""
+            ) { response -> result.complete(response == "true") }
+        }
+        val heading = when {
+            !focused -> "skipped"
+            afterChange() -> "complete"
+            else -> "missing"
+        }
+        val outcome = "$retryStatus heading=$heading"
+        if (heading == "complete") return outcome
+        query<Unit> { web, result ->
+            checkNotNull(web).reload()
+            result.complete(Unit)
+        }
+        val rendered = waitForPage(SystemClock.elapsedRealtime() + 4000, true)
+        return "$outcome reload=" + when {
+            !rendered -> "pending"
+            afterChange() -> "complete"
+            else -> "missing"
+        }
     }
 }

@@ -57,6 +57,7 @@ internal fun readVersionScreen(root: AccessibilityNodeInfo?): VersionScreen? {
         "Core is responding" in text || "Ядро отвечает" in text -> "ready"
         "Opening the core" in text || "Открываем ядро" in text -> "opening"
         labels.isEmpty() -> "empty"
+        labels.all { it == "Poros" } -> "title"
         else -> "other"
     }
     return VersionScreen(root.windowId, nodes, complete, stage, visible, labels.size, missing, structure)
