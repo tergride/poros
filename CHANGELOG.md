@@ -6,6 +6,7 @@
 - **Переносимые профили Windows.** Новые профили и настройки хранятся без шифрования. Любой, у кого есть доступ к папке, может прочитать пароли и ключи. Для защиты задайте мастер-пароль в разделе «Настройки → Резервная копия». Poros запросит его один раз при запуске. Пароль копии задаётся отдельно.
 - **Остановка в Windows.** Если Poros не смог подтвердить снятие блокировки Kill switch, нажмите «Стоп» ещё раз. Пока остаются неподтверждённые правила, установка обновления, восстановление из копии и смена защиты профиля недоступны.
 - **Повторный запуск в Windows.** Если Poros не смог проверить, работает ли уже другая копия, он предложит повторить попытку. Вторая копия не откроет профиль.
+- **История трафика.** Если запись на диск временно недоступна, Poros повторяет её до выхода и сохраняет трафик за исходный час. При очистке удаляются все записи старше 90 дней.
 - **Восстановление из копии.** Poros отклоняет файл без разделов до остановки подключения. Правила конечных точек восстанавливаются в том же порядке, что при сохранении в редакторе. Повторяющиеся названия с лишними пробелами больше не проходят проверку.
 - **Смена сети.** При переподключении Xray больше не применяет отложенный выбор сервера, пресета или TUN. Событие от прежнего соединения не перезапускает новое.
 - **Запуск подключения.** Если выбор или защита изменились, пока Старт ждал своей очереди, Poros отменяет устаревшую команду и сохраняет работающее соединение. Новую команду Старт или Стоп можно отправить сразу.
@@ -15,6 +16,7 @@
 - **Portable Windows profiles.** New profiles and settings are unencrypted. Anyone with access to the folder can read passwords and keys. To encrypt the data, set a master password in **Settings → Backup**. Poros asks for it once per launch. Backups have their own password setting.
 - **Stopping on Windows.** If Poros cannot confirm that the kill switch released the network, press **Stop** again. Poros waits for confirmation before installing an update, restoring a backup, or changing profile protection.
 - **Opening Poros again on Windows.** If Poros cannot tell whether another copy is running, it asks you to try again and exits before opening a profile.
+- **Traffic history.** If the disk is temporarily unavailable, Poros retries writes until exit and keeps traffic in its original hour. Cleanup removes all entries older than 90 days.
 - **Restoring backups.** Poros rejects files without any sections before stopping the connection. Restored endpoint rules follow the same order as rules saved in the editor. Extra spaces no longer hide duplicate endpoint names.
 - **Network changes.** Xray no longer applies a pending server, preset, or TUN change when reconnecting. A delayed notification from a previous connection no longer restarts the current one.
 - **Starting a connection.** If the selection or protection mode changes while a start is queued, Poros cancels the outdated request and keeps the current connection. You can issue another Start or Stop immediately.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,9 +14,60 @@ import (
 	"PorosCore/internal/boxmain"
 )
 
+func TestHistoryRetriesEachHourOnceAfterStorageRecovers(t *testing.T) {
+	dir := filepath.Join(tempDir(t), "offline")
+	now := time.Date(2026, 9, 20, 10, 30, 0, 0, time.UTC)
+	e := &Engine{dataDir: dir, now: func() time.Time { return now }}
+	defer e.closeHistory()
+	first := newHistoryTracker("a")
+	for _, bytes := range []int64{12, 14} {
+		first.pair(first.profiles, "a").download.Add(bytes)
+		first.pair(first.apps, "x").download.Add(bytes)
+		e.recordHistory(first)
+	}
+
+	now = now.Add(time.Hour)
+	second := newHistoryTracker("b")
+	second.pair(second.profiles, "b").upload.Add(7)
+	second.pair(second.apps, "x").upload.Add(7)
+	e.conn.history.Store(second)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []struct {
+		hours int
+		want  TrafficHistory
+	}{
+		{1, TrafficHistory{Profiles: []TrafficItem{{Key: "b", Upload: 7}}, Apps: []TrafficItem{{Key: "x", Upload: 7}}}},
+		{2, TrafficHistory{Profiles: []TrafficItem{{Key: "a", Download: 26}, {Key: "b", Upload: 7}}, Apps: []TrafficItem{{Key: "x", Upload: 7, Download: 26}}}},
+	} {
+		for range 2 {
+			got, err := e.TrafficHistory(TrafficQuery{Hours: query.hours})
+			if err != nil || !reflect.DeepEqual(got, query.want) {
+				t.Fatalf("%d hours after recovery: got %+v, %v, want %+v", query.hours, got, err, query.want)
+			}
+		}
+	}
+}
+
+func TestClosedHistoryDoesNotReopen(t *testing.T) {
+	dir := tempDir(t)
+	e := &Engine{dataDir: dir, now: time.Now}
+	defer e.closeHistory()
+	if err := e.closeHistory(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.TrafficHistory(TrafficQuery{Hours: 1}); err == nil {
+		t.Error("late history request succeeded after close")
+	}
+	if _, err := os.Stat(filepath.Join(dir, HistoryFile)); !os.IsNotExist(err) {
+		t.Errorf("late request created a history file: %v", err)
+	}
+}
+
 func TestStopWaitsForHistoryFlush(t *testing.T) {
 	e := &Engine{dataDir: tempDir(t)}
-	if _, err := e.historyDB(); err != nil {
+	if _, err := e.history.open(e.dataDir); err != nil {
 		t.Fatal(err)
 	}
 	defer e.closeHistory()
@@ -88,18 +140,55 @@ func TestTrafficHistory(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(e.dataDir, HistoryFile)); err != nil {
 		t.Errorf("the history keeps a file of its own: %v", err)
 	}
+}
 
-	// An hour older than the history keeps goes with the next record.
-	db, _ := e.historyDB()
-	old := hourKey(time.Now().Add(-historyKeep - time.Hour))
-	db.Update(func(tx *bbolt.Tx) error { return tx.Bucket(bucketHours).Put(old, []byte(`{"a":{"old.exe":[1,1]}}`)) })
+func TestHistoryDeletesAdjacentExpiredHours(t *testing.T) {
+	now := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
+	e := &Engine{dataDir: tempDir(t), now: func() time.Time { return now }}
+	defer e.closeHistory()
 	h := newHistoryTracker("x")
-	h.pair(h.apps, "new.exe").download.Store(10)
+	for range 4 {
+		h.pair(h.apps, "old.exe").download.Add(1)
+		e.recordHistory(h)
+		now = now.Add(time.Hour)
+	}
+	firstRetained := hourKey(now)
+	h.pair(h.apps, "kept.exe").download.Add(2)
 	e.recordHistory(h)
-	db.View(func(tx *bbolt.Tx) error {
-		if tx.Bucket(bucketHours).Get(old) != nil {
-			t.Error("an hour older than 90 days stays")
+	now = now.Add(historyKeep)
+	h.pair(h.apps, "new.exe").download.Add(3)
+	e.recordHistory(h)
+	db, err := e.history.open(e.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.View(func(tx *bbolt.Tx) error {
+		first, _ := tx.Bucket(bucketHours).Cursor().First()
+		if string(first) != string(firstRetained) {
+			t.Error("the oldest hour after cleanup is outside the retention boundary")
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHistoryRetriesPendingWritesAtClose(t *testing.T) {
+	dir := filepath.Join(tempDir(t), "offline")
+	e := &Engine{dataDir: dir, now: time.Now}
+	h := newHistoryTracker("x")
+	h.pair(h.profiles, "x").download.Add(12)
+	e.recordHistory(h)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.closeHistory(); err != nil {
+		t.Fatal(err)
+	}
+	again := &Engine{dataDir: dir, now: time.Now}
+	defer again.closeHistory()
+	got, err := again.TrafficHistory(TrafficQuery{Hours: 2})
+	if err != nil || len(got.Profiles) != 1 || got.Profiles[0].Download != 12 {
+		t.Fatalf("close lost pending history: %+v, %v", got, err)
+	}
 }
