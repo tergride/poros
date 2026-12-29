@@ -27,7 +27,9 @@ pub(crate) use crate::core_rpc::CODE_TIMEOUT;
 pub use crate::core_rpc::CoreError;
 use crate::core_rpc::{Link, Rpc};
 
+mod changes;
 mod replacement;
+pub(crate) use changes::CoreChanges;
 use replacement::Request;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -189,6 +191,7 @@ fn describe(status: &CoreStatus) -> String {
 #[derive(Clone)]
 pub struct Core {
     shared: Arc<Shared>,
+    pub(crate) changes: CoreChanges,
 }
 
 impl Core {
@@ -211,7 +214,13 @@ impl Core {
             requests,
             supervisor: Mutex::new(None),
         });
-        (Self { shared }, received)
+        (
+            Self {
+                shared,
+                changes: CoreChanges::default(),
+            },
+            received,
+        )
     }
 
     pub fn status(&self) -> CoreStatus {
@@ -228,6 +237,9 @@ impl Core {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, CoreError> {
+        if method == "connection.start" {
+            self.changes.check_start()?;
+        }
         self.shared.rpc.call(method, params).await
     }
 }
@@ -1048,6 +1060,60 @@ mod tests {
         );
         assert_eq!(current, generation + 1);
         assert_eq!(info["profileProtection"], "plain");
+    }
+
+    #[tokio::test]
+    async fn an_update_cannot_overtake_a_replacement() {
+        let (events, _) = mpsc::unbounded_channel();
+        let (core, mut requests) = Core::channel(Channel(events));
+        core.shared.set_status(CoreState::Ready, false, None);
+        let (result, ()) = tokio::join!(core.restart(), async {
+            let request = Request::receive(&core.shared, &mut requests).await.unwrap();
+            let update = crate::update::reserve_and_start(
+                &core.changes,
+                |_| async { panic!("must not reserve the old process") },
+                |_| panic!("must not start the updater"),
+            )
+            .await;
+            assert_eq!(update.unwrap_err().code, CODE_UPDATE_FAILED);
+            drop(request);
+        });
+        assert_eq!(result.unwrap_err().code, CODE_NOT_RUNNING);
+        let permit = core.changes.install().unwrap();
+        let denied = core
+            .call("connection.start", Value::Null)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.code, CODE_UPDATE_FAILED);
+        drop(permit);
+        assert!(core.changes.replace().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_reserved_update_must_keep_its_core_until_exit() {
+        let Some(program) = std::env::var_os("POROS_TEST_CORE") else {
+            return;
+        };
+        let (core, data_dir, _events) = start_test_core(program);
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        let generation = core.status().generation;
+        crate::update::reserve_and_start(
+            &core.changes,
+            |method| {
+                assert_eq!(method, "updates.install");
+                std::future::ready(Ok(serde_json::json!({"archive":"test.zip"})))
+            },
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
+        let restart = core.restart().await;
+        wait_ready(&core, false, HANDOVER_TIMEOUT).await;
+        let current = core.status().generation;
+        core.shutdown().await;
+        std::fs::remove_dir_all(data_dir).unwrap();
+        assert_eq!(restart.unwrap_err().code, CODE_UPDATE_FAILED);
+        assert_eq!(current, generation);
     }
 
     #[tokio::test]

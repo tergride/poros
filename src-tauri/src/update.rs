@@ -1,20 +1,17 @@
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-use crate::Shell;
-use crate::core_process::{CODE_UPDATE_FAILED, Core, CoreError};
+use crate::core_process::{CODE_UPDATE_FAILED, Core, CoreChanges, CoreError};
 
 #[tauri::command]
 pub(super) async fn app_update(
     app: AppHandle,
     core: tauri::State<'_, Core>,
-    shell: tauri::State<'_, Shell>,
 ) -> Result<(), CoreError> {
     reserve_and_start(
-        &shell.installing,
+        &core.changes,
         |method| core.call(method, Value::Null),
         |install| start_updater(&app, install),
     )
@@ -24,25 +21,21 @@ pub(super) async fn app_update(
 }
 
 /// Reserve a disconnected session until the shell exits or the updater fails.
-async fn reserve_and_start<Fut>(
-    installing: &AtomicBool,
+pub(super) async fn reserve_and_start<Fut>(
+    changes: &CoreChanges,
     mut call: impl FnMut(&'static str) -> Fut,
     start: impl FnOnce(Value) -> Result<(), CoreError>,
 ) -> Result<(), CoreError>
 where
     Fut: std::future::Future<Output = Result<Value, CoreError>>,
 {
-    if installing.swap(true, Ordering::AcqRel) {
-        return Err(CoreError::local(
-            CODE_UPDATE_FAILED,
-            "already installing an update",
-        ));
-    }
+    let reservation = changes.install()?;
     let result = call("updates.install").await.and_then(start);
-    if result.is_err() {
-        // The core may have accepted the reservation even if its reply was lost.
+    if result.is_ok() {
+        reservation.keep_until_exit();
+    } else {
+        // A lost reply can still leave the core reserved. Keep replacements out until cancellation.
         let _ = call("updates.cancelInstall").await;
-        installing.store(false, Ordering::Release);
     }
     result
 }
@@ -97,13 +90,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_lost_reply_or_failed_launch_releases_the_reservation() {
-        let installing = AtomicBool::new(false);
+        let changes = CoreChanges::default();
         for expected in [CODE_TIMEOUT, CODE_UPDATE_FAILED] {
             let mut calls = Vec::new();
             let error = reserve_and_start(
-                &installing,
+                &changes,
                 |method| {
-                    assert!(installing.load(Ordering::Acquire));
+                    assert!(changes.install().is_err());
                     calls.push(method);
                     std::future::ready(match method {
                         "updates.install" if expected == CODE_TIMEOUT => {
@@ -120,7 +113,7 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.code, expected);
             assert_eq!(calls, ["updates.install", "updates.cancelInstall"]);
-            assert!(!installing.load(Ordering::Acquire));
+            assert!(changes.install().is_ok());
         }
     }
 

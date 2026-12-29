@@ -20,6 +20,8 @@ enum Action {
 }
 
 pub(super) struct Request {
+    // The supervisor owns this claim even if the caller goes away during a launch.
+    reservation: super::changes::Reservation,
     revision: u64,
     action: Action,
     reply: oneshot::Sender<Result<(), CoreError>>,
@@ -72,6 +74,7 @@ impl Core {
         }
         let (reply, answer) = oneshot::channel();
         let request = Request {
+            reservation: self.changes.replace()?,
             revision: status.revision,
             action,
             reply,
@@ -79,17 +82,17 @@ impl Core {
         self.shared
             .requests
             .try_send(request)
-            .map_err(|error| match error {
-                mpsc::error::TrySendError::Closed(_) => stopped(),
-                mpsc::error::TrySendError::Full(_) => {
-                    CoreError::local(CODE_START_FAILED, "a core replacement is already queued")
-                }
-            })?;
+            .map_err(|_| stopped())?;
         answer.await.unwrap_or_else(|_| Err(stopped()))
     }
 }
 
 impl Request {
+    fn reject(self, error: CoreError) {
+        drop(self.reservation);
+        let _ = self.reply.send(Err(error));
+    }
+
     pub(super) async fn receive(
         shared: &Shared,
         requests: &mut mpsc::Receiver<Self>,
@@ -99,16 +102,16 @@ impl Request {
                 continue;
             }
             if *shared.stop.borrow() {
-                let _ = request.reply.send(Err(stopped()));
+                request.reject(stopped());
                 return None;
             }
             if request.revision == shared.status.lock().unwrap().revision {
                 return Some(request);
             }
-            let _ = request.reply.send(Err(CoreError::local(
+            request.reject(CoreError::local(
                 CODE_NOT_RUNNING,
                 "the core changed before the request was handled",
-            )));
+            ));
         }
         None
     }
@@ -119,8 +122,7 @@ impl Request {
         shared: &Shared,
         running: Option<(&Link, Option<u32>)>,
     ) -> Option<Prepared> {
-        let Self { action, reply, .. } = self;
-        let change = match &action {
+        let change = match &self.action {
             Action::Profile(profile) => profile.change(),
             _ => None,
         };
@@ -130,12 +132,12 @@ impl Request {
                 if error.code == CODE_TIMEOUT {
                     cancel_change(shared).await;
                 }
-                let _ = reply.send(Err(error));
+                self.reject(error);
                 return None;
             }
         }
 
-        let elevated = matches!(action, Action::Elevate);
+        let elevated = matches!(self.action, Action::Elevate);
         let pid = running.and_then(|(_, pid)| pid);
         let mut next = match prepare(config, elevated, pid).await {
             Ok(next) => next,
@@ -143,24 +145,24 @@ impl Request {
                 if change.is_some() {
                     cancel_change(shared).await;
                 }
-                let _ = reply.send(Err(error));
+                self.reject(error);
                 return None;
             }
         };
-        if reply.is_closed() || *shared.stop.borrow() {
+        if self.reply.is_closed() || *shared.stop.borrow() {
             next.process.kill().await;
             if change.is_some() {
                 cancel_change(shared).await;
             }
-            let _ = reply.send(Err(stopped()));
+            self.reject(stopped());
             return None;
         }
-        match action {
+        match self.action {
             Action::ResetData => {
                 // Go waits for hello before opening the file. A launch failure leaves it in place.
                 if let Err(error) = preserve_damaged_data(&config.data_dir) {
                     next.process.kill().await;
-                    let _ = reply.send(Err(error));
+                    self.reject(error);
                     return None;
                 }
             }
@@ -176,7 +178,8 @@ impl Request {
             shared.rpc.detach();
         }
         shared.set_status(CoreState::Starting, next.process.via_uac(), None);
-        let _ = reply.send(Ok(()));
+        drop(self.reservation);
+        let _ = self.reply.send(Ok(()));
         Some(next)
     }
 }

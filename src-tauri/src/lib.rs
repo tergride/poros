@@ -26,9 +26,7 @@ use serde_json::{Value, json};
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-use crate::core_process::{
-    CODE_UPDATE_FAILED, Core, CoreConfig, CoreError, CoreState, CoreStatus, Sink,
-};
+use crate::core_process::{Core, CoreConfig, CoreError, CoreState, CoreStatus, Sink};
 use crate::instance::Claim;
 use crate::system::{CleanupItem, Integration, UrlScheme};
 
@@ -49,7 +47,6 @@ struct Shell {
     integration: Mutex<Option<Integration>>,
     settings_revision: Revision,
     connection_revision: Revision,
-    installing: AtomicBool,
     data_conflict: Option<data_dir::Conflict>,
     /// Poros is on its way out: nothing starts any more.
     exiting: AtomicBool,
@@ -268,17 +265,10 @@ fn take_links(shell: tauri::State<'_, Shell>) -> Vec<String> {
 
 #[tauri::command]
 async fn core_call(
-    shell: tauri::State<'_, Shell>,
     core: tauri::State<'_, Core>,
     method: String,
     params: Option<Value>,
 ) -> Result<Value, CoreError> {
-    if method == "connection.start" && shell.installing.load(Ordering::Acquire) {
-        return Err(CoreError::local(
-            CODE_UPDATE_FAILED,
-            "already installing an update",
-        ));
-    }
     check_window_method(&method)?;
     core.call(&method, params.unwrap_or(Value::Null)).await
 }
@@ -690,7 +680,6 @@ pub fn run() {
                 integration: Mutex::new(None),
                 settings_revision: Revision::default(),
                 connection_revision: Revision::default(),
-                installing: AtomicBool::new(false),
                 data_conflict,
                 exiting: AtomicBool::new(false),
                 instance: Mutex::new(None),
