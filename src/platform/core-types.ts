@@ -2095,7 +2095,7 @@ export interface CleanupItem {
    */
   rights?: boolean;
   /**
-   * Error tells in English why cleanup.run could not remove it; "" for one that waits for rights.
+   * Error marks an incomplete scan or explains why cleanup.run left a trace.
    */
   error?: string;
 }

@@ -1446,7 +1446,7 @@ type CleanupItem struct {
 	Count int `json:"count"`
 	// Rights is a trace only a core with administrator rights removes.
 	Rights bool `json:"rights,omitempty"`
-	// Error tells in English why cleanup.run could not remove it; "" for one that waits for rights.
+	// Error marks an incomplete scan or explains why cleanup.run left a trace.
 	Error string `json:"error,omitempty"`
 }
 

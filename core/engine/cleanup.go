@@ -137,6 +137,7 @@ func scanTraces(traces []trace, foreign bool) []CleanupItem {
 		count, err := t.find()
 		if err != nil {
 			log.Printf("cleanup: look for %s: %v", t.kind, err)
+			items = addTrace(items, CleanupItem{Kind: t.kind, Error: "scan incomplete"})
 			continue
 		}
 		if count > 0 {

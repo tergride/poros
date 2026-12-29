@@ -61,6 +61,24 @@ describe('the removal of Poros traces', () => {
     expect(cleanup.found.value?.map((item) => item.kind)).toEqual(['autostart', CleanupShortcuts, CleanupFirewall])
   })
 
+  it.each(['finish', 'fail'])('ignores a previous scan that ends late (%s)', async (result) => {
+    const core = await ready()
+    fakeCleanup(core.core(), [shortcuts], [])
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => { finish = resolve })
+    vi.spyOn(shellCleanup, 'scan').mockResolvedValue([]).mockImplementationOnce(async () => {
+      await gate
+      if (result === 'fail') throw new Error('stale failure')
+      return [{ kind: 'autostart', count: 1 }]
+    })
+    const cleanup = useCleanup()
+    const first = cleanup.scan()
+    await cleanup.scan()
+    finish()
+    await first
+    expect(cleanup.found.value).toEqual([shortcuts])
+  })
+
   it.each([ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed, ReasonStopFailed, ReasonStopTimeout])(
     'keeps the window open and skips shell removal on %s',
     async (reason) => {

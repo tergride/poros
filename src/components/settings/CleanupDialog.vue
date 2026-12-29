@@ -28,6 +28,10 @@ watch(open, (now) => {
 })
 
 const items = computed(() => cleanup.left.value ?? cleanup.found.value ?? [])
+const summary = computed(() => {
+  if (cleanup.left.value) return t('cleanup.left')
+  return items.value.some((item) => item.error) ? t('cleanup.incomplete') : t('cleanup.found')
+})
 // A core with rights already asks Windows for nothing.
 const needsRights = computed(() => !cleanup.left.value && !core.status.elevated && items.value.some((item) => item.rights))
 
@@ -55,7 +59,7 @@ async function run(): Promise<void> {
       </p>
       <p v-else-if="cleanup.found.value && items.length === 0" class="text-t3" data-testid="cleanup-nothing">{{ t('cleanup.nothing') }}</p>
       <template v-else-if="items.length">
-        <p class="text-[12.5px] text-t2">{{ cleanup.left.value ? t('cleanup.left') : t('cleanup.found') }}</p>
+        <p class="text-[12.5px] text-t2">{{ summary }}</p>
         <ul class="grid gap-1.5 rounded-[10px] border border-line bg-s2 px-3.5 py-3" data-testid="cleanup-items">
           <li v-for="item in items" :key="item.kind" class="flex items-start gap-3" :data-testid="`cleanup-${item.kind}`">
             <span class="grid flex-1 gap-0.5">
@@ -63,6 +67,7 @@ async function run(): Promise<void> {
                 {{ t(`cleanup.kind.${item.kind}`) }}<span v-if="item.count > 1" class="ml-1.5 text-t3">{{ item.count }}</span>
               </span>
               <span v-if="cleanup.left.value" class="text-xs text-warn">{{ why(item) }}</span>
+              <span v-else-if="item.error" class="text-xs text-warn">{{ t('cleanup.unchecked') }}</span>
             </span>
             <ShieldAlert
               v-if="item.rights && !cleanup.left.value"

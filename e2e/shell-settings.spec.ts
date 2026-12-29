@@ -118,6 +118,32 @@ test('starting minimized comes with autostart', async ({ page }) => {
   await shot(page, 'settings-start')
 })
 
+test('an incomplete cleanup scan distinguishes unchecked entries from confirmed traces', async ({ page }) => {
+  await throughWizard(page)
+  await page.evaluate(async () => {
+    const path = '/src/platform/index.ts'
+    const { shellCleanup } = (await import(path)) as typeof import('../src/platform')
+    const scan = shellCleanup.scan
+    shellCleanup.scan = async () => {
+      shellCleanup.scan = scan
+      return [{ kind: 'autostart', count: 0, error: 'internal scan diagnostic' }]
+    }
+  })
+  await page.getByTestId('portal-settings').click()
+  await page.getByRole('link', { name: 'Помощь', exact: true }).click()
+  await page.getByTestId('cleanup-open').click()
+  const dialog = page.getByTestId('cleanup-dialog')
+  await expect(dialog.getByTestId('cleanup-autostart')).toContainText('Не удалось проверить')
+  await expect(dialog.getByTestId('cleanup-shortcuts')).not.toContainText('Не удалось проверить')
+  await expect(dialog).not.toContainText('internal scan diagnostic')
+  await expect(dialog).not.toContainText('Будет удалено')
+  await shot(page, 'settings-cleanup-incomplete')
+  await page.getByRole('button', { name: 'Отмена' }).click()
+  await page.getByTestId('cleanup-open').click()
+  await expect(dialog).toContainText('Будет удалено')
+  await expect(dialog).not.toContainText('Не удалось проверить')
+})
+
 test('the cleanup lists what Poros left outside its folder and removes it with rights', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('portal-settings').click()

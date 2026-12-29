@@ -63,6 +63,7 @@ func TestCleanupScanAddsUpKindsAndHidesTheProfileOfAnotherAccount(t *testing.T) 
 		{Kind: CleanupShortcuts, Count: 2},
 		{Kind: CleanupTempFiles, Count: 3, Rights: true},
 		{Kind: CleanupFirewall, Count: 3, Rights: true},
+		{Kind: CleanupNetworks, Error: "scan incomplete"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the scan found %+v", got)
@@ -72,6 +73,7 @@ func TestCleanupScanAddsUpKindsAndHidesTheProfileOfAnotherAccount(t *testing.T) 
 	want = []CleanupItem{
 		{Kind: CleanupTempFiles, Count: 2, Rights: true},
 		{Kind: CleanupFirewall, Count: 3, Rights: true},
+		{Kind: CleanupNetworks, Error: "scan incomplete"},
 		{Kind: CleanupProfile},
 	}
 	if !slices.Equal(got, want) {
@@ -79,6 +81,22 @@ func TestCleanupScanAddsUpKindsAndHidesTheProfileOfAnotherAccount(t *testing.T) 
 	}
 	if got := scanTraces(tracesOf(nothing)(), false); got == nil || len(got) != 0 {
 		t.Errorf("nothing to remove is an empty list, not %#v", got)
+	}
+}
+
+func TestCleanupScanReportsUnreadableTracesWithoutDetails(t *testing.T) {
+	failed := &fakeTrace{kind: CleanupTempFiles, rights: true, findErr: errors.New("private path")}
+	want := CleanupItem{Kind: CleanupTempFiles, Error: "scan incomplete"}
+	got := scanTraces(tracesOf(failed)(), false)
+	if !slices.Equal(got, []CleanupItem{want}) {
+		t.Fatalf("incomplete scan: %+v", got)
+	}
+	found := &fakeTrace{kind: CleanupTempFiles, count: 2}
+	want.Count = 2
+	for _, traces := range []func() []trace{tracesOf(failed, found), tracesOf(found, failed)} {
+		if got := scanTraces(traces(), false); !slices.Equal(got, []CleanupItem{want}) {
+			t.Fatalf("partial results: %+v", got)
+		}
 	}
 }
 

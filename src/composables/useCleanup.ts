@@ -19,13 +19,19 @@ export function useCleanup() {
   /** What a run left, null before one. */
   const left = ref<CleanupItem[] | null>(null)
   const busy = ref(false)
+  let scanId = 0
 
   async function scan(): Promise<void> {
+    const id = ++scanId
     const current = core.requestGuard()
-    if (!current()) return
     found.value = left.value = null
-    const [ours, shell] = await Promise.all([core.core().call(MethodCleanupScan), shellCleanup.scan()])
-    if (current()) found.value = [...shell, ...ours.items]
+    if (!current()) return
+    try {
+      const [ours, shell] = await Promise.all([core.core().call(MethodCleanupScan), shellCleanup.scan()])
+      if (id === scanId && current()) found.value = [...shell, ...ours.items]
+    } catch (error) {
+      if (id === scanId && current()) throw error
+    }
   }
 
   const runCore = async () => (await core.core().call(MethodCleanupRun)).items

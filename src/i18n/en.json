@@ -2402,6 +2402,8 @@
     "title": "Remove Poros traces",
     "lead": "Poros disconnects, turns off the start with Windows, removes from Windows what it left outside its folder, and exits. The folder with the program and its data stays; you can delete it yourself.",
     "scanning": "Looking for traces of Poros…",
+    "incomplete": "Some items could not be checked",
+    "unchecked": "Check failed. Poros will check again before removal.",
     "found": "To be removed:",
     "nothing": "Nothing of Poros was found outside its folder.",
     "rights": "Needs administrator rights",
