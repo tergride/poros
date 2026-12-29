@@ -47,6 +47,7 @@ const (
 var (
 	aleLayers     = []windows.GUID{layerALEAuthConnectV4, layerALEAuthRecvAcceptV4, layerALEAuthConnectV6, layerALEAuthRecvAcceptV6}
 	forwardLayers = []windows.GUID{layerIPForwardV4, layerIPForwardV6}
+	blockLayers   = slices.Concat(aleLayers, forwardLayers)
 )
 
 type wfpRule struct {
@@ -446,14 +447,30 @@ func (b *wfpBackend) watchdog(events chan<- Event) {
 func (b *wfpBackend) verify() error {
 	b.access.Lock()
 	defer b.access.Unlock()
-	for _, id := range b.blockAll {
+	if len(b.blockAll) != len(blockLayers) {
+		return fmt.Errorf("guard has %d block filters, want %d", len(b.blockAll), len(blockLayers))
+	}
+	for i, id := range b.blockAll {
 		var filter *fwpmFilter0
 		if err := fwpmFilterGetById0(b.engine, id, &filter); err != nil {
 			return fmt.Errorf("look up block filter %d: %w", id, err)
 		}
+		matches := b.matchesBlock(filter, id, blockLayers[i])
 		fwpmFreeMemory0(unsafe.Pointer(&filter))
+		if !matches {
+			return fmt.Errorf("filter %d no longer matches the active block", id)
+		}
 	}
 	return nil
+}
+
+// Runtime IDs alone do not describe the owner, layer, or action of a filter.
+func (b *wfpBackend) matchesBlock(filter *fwpmFilter0, id uint64, layer windows.GUID) bool {
+	return filter != nil && filter.filterID == id &&
+		filter.providerKey != nil && *filter.providerKey == b.provider &&
+		filter.subLayerKey == b.sublayer && filter.layerKey == layer &&
+		filter.flags&fwpmFilterFlagDisabled == 0 &&
+		filter.action.typ == fwpActionBlock && filter.numFilterConditions == 0
 }
 
 // Matched by alias only: matching the tun's address would also permit a LAN that reuses its range.
@@ -575,7 +592,7 @@ func linkRules(pin *runtime.Pinner) []wfpRule {
 }
 
 func blockRules() []wfpRule {
-	return []wfpRule{{"block everything else", slices.Concat(aleLayers, forwardLayers), weightBlock, fwpActionBlock, nil}}
+	return []wfpRule{{"block everything else", blockLayers, weightBlock, fwpActionBlock, nil}}
 }
 
 func tunRules(tuns []tunAdapter, pin *runtime.Pinner) []wfpRule {

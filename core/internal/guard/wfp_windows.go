@@ -59,6 +59,7 @@ const (
 	fwpConditionFlagIsLoopback    = 0x1
 	fwpConditionFlagIsRawEndpoint = 0x10
 	fwpmSessionFlagDynamic        = 0x1
+	fwpmFilterFlagDisabled        = 0x20
 	rpcCAuthnWinNT                = 10
 )
 
