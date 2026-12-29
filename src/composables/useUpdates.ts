@@ -54,7 +54,7 @@ export const useUpdates = defineStore('updates', () => {
     const version = core.updates.version
     installing.value = true
     try {
-      await appControls.update(generation)
+      await appControls.update(generation, version)
     } catch (error) {
       if (current() && (!core.updates.version || core.updates.version === version)) throw error
     } finally {

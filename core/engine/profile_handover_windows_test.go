@@ -49,9 +49,10 @@ func TestProfileHandoverReservesUntilCancel(t *testing.T) {
 		t.Fatalf("start during handover: %v", err)
 	}
 	e.upd.mu.Lock()
-	e.upd.state.State = UpdateReady
+	e.upd.ready.Version = "0.1.1"
+	e.upd.state.setReady(e.upd.ready)
 	e.upd.mu.Unlock()
-	if _, err := handlers[MethodUpdatesInstall](t.Context(), nil); reason(err) != ReasonProfileBusy {
+	if _, err := handlers[MethodUpdatesInstall](t.Context(), []byte(`{"version":"0.1.1"}`)); reason(err) != ReasonProfileBusy {
 		t.Fatalf("install during handover: %v", err)
 	}
 	if _, err := e.RestoreBackup(BackupRestore{Text: file.Text}); reason(err) != ReasonProfileBusy {

@@ -531,12 +531,13 @@ func (e *Engine) cancelInstall() {
 	e.conn.mu.Unlock()
 }
 
-// InstallUpdate verifies the downloaded release and gives its archive to the shell.
-func (e *Engine) InstallUpdate() (UpdateInstall, error) {
+// InstallUpdate verifies the chosen release and gives its archive to the shell.
+func (e *Engine) InstallUpdate(choice UpdateChoice) (UpdateInstall, error) {
 	e.upd.mu.Lock()
 	defer e.upd.mu.Unlock()
-	if e.upd.state.State != UpdateReady {
-		return UpdateInstall{}, jsonrpc.Failed(ReasonUpdateNotReady, "no update is downloaded")
+	if e.upd.state.State != UpdateReady || choice.Version == "" ||
+		choice.Version != e.upd.state.Version || choice.Version != e.upd.ready.Version {
+		return UpdateInstall{}, jsonrpc.Failed(ReasonUpdateNotReady, "the selected update is not ready")
 	}
 	if err := e.reserveInstall(); err != nil {
 		return UpdateInstall{}, err

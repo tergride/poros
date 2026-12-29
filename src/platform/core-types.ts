@@ -994,6 +994,12 @@ export interface UpdateState {
   installVersion: string;
 }
 /**
+ * UpdateChoice names the ready release the user chose. The core owns its archive path.
+ */
+export interface UpdateChoice {
+  version: string;
+}
+/**
  * UpdateInstall is the downloaded release, checked once more, for the updater.
  */
 export interface UpdateInstall {
@@ -2826,7 +2832,7 @@ export const ReasonUpdateDisconnect = "update_disconnect";
  */
 export const ReasonUpdateInstalling = "update_installing";
 /**
- * ReasonUpdateNotReady is an install asked for before a release was downloaded, or after its archive changed.
+ * ReasonUpdateNotReady means the selected release is no longer ready or its archive changed.
  */
 export const ReasonUpdateNotReady = "update_not_ready";
 /**

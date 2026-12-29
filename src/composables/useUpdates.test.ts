@@ -39,7 +39,21 @@ it('waits for manual release of a held, pending or unconfirmed block even when t
   core.connection.proxyReleaseFailed = false
   expect(install).not.toHaveBeenCalled()
   await updates.install()
-  expect(install.mock.calls).toEqual([[core.status.generation]])
+  expect(install.mock.calls).toEqual([[core.status.generation, '0.1.1']])
+})
+
+it('keeps the original release on a pending request and lets the next offer be chosen separately', async () => {
+  const { core, updates, install } = await setup()
+  let fail!: (cause: Error) => void
+  install.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+  const first = updates.install()
+  core.updates.version = '0.1.2'
+  await updates.install()
+  expect(install.mock.calls).toEqual([[core.status.generation, '0.1.1']])
+  fail(new Error('the chosen version is no longer ready'))
+  await expect(first).resolves.toBeUndefined()
+  await updates.install()
+  expect(install).toHaveBeenLastCalledWith(core.status.generation, '0.1.2')
 })
 
 it('requires a ready release and a complete snapshot of the current core', async () => {

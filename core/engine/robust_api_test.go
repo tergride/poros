@@ -368,7 +368,7 @@ func contractMethods() map[string]contractMethod {
 		MethodUpdatesState:    none,
 		// The engine has no version: it neither looks for nor installs a release.
 		MethodUpdatesCheck:   none,
-		MethodUpdatesInstall: none,
+		MethodUpdatesInstall: {params: UpdateChoice{}},
 		// Without a kill switch that holds anything it only leaves Poros to exit as usual.
 		MethodUpdatesCancelInstall: none,
 		MethodOTPList:              none,

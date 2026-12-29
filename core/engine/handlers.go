@@ -284,7 +284,7 @@ func (e *Engine) shellHandlers() map[string]jsonrpc.Handler {
 		MethodAppHandOver:          withParams(e.prepareHandover),
 		MethodBrowserLogin:         withParams(e.claimBrowserLogin),
 		MethodBrowserResult:        withParams(e.finishBrowserLogin),
-		MethodUpdatesInstall:       noParams(e.InstallUpdate),
+		MethodUpdatesInstall:       withParams(e.InstallUpdate),
 		MethodUpdatesCancelInstall: noParams(func() (any, error) { e.cancelInstall(); return nil, nil }),
 	}
 }

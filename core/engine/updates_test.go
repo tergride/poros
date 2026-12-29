@@ -163,42 +163,55 @@ func TestUpdatesDownloadAndInstall(t *testing.T) {
 		t.Fatalf("the downloaded release's notes: %+v", state.Notes)
 	}
 	archive := filepath.Join(dir, updateFolder, "Poros-0.1.1-windows-amd64.zip")
+	choice := UpdateChoice{Version: state.Version}
+	installChosen := e.Handlers()[MethodUpdatesInstall]
+	if _, err := installChosen(t.Context(), []byte(`{"version":"0.1.1","archive":"another.zip"}`)); err == nil {
+		t.Fatal("the caller was allowed to supply an archive")
+	}
+	for _, params := range []string{`{"version":"0.1.2"}`, `{}`} {
+		if _, err := installChosen(t.Context(), []byte(params)); reason(err) != ReasonUpdateNotReady {
+			t.Fatalf("install with a different or missing version %s: %v", params, err)
+		}
+	}
+	if got := e.UpdatesState(); got.State != UpdateReady || got.Version != state.Version {
+		t.Fatalf("the requested release changed the ready one: %+v", got)
+	}
 	for _, connection := range []string{ConnectionStarting, ConnectionRunning, ConnectionStopping} {
 		e.conn.mu.Lock()
 		e.conn.state.State = connection
 		e.conn.mu.Unlock()
-		if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateDisconnect {
+		if _, err := e.InstallUpdate(choice); reason(err) != ReasonUpdateDisconnect {
 			t.Fatalf("installation while %s: %v", connection, err)
 		}
 	}
 	e.conn.mu.Lock()
 	e.conn.state = ConnectionState{State: ConnectionIdle, Error: ReasonStopTimeout}
 	e.conn.mu.Unlock()
-	if _, err := e.InstallUpdate(); reason(err) != ReasonStopTimeout {
+	if _, err := e.InstallUpdate(choice); reason(err) != ReasonStopTimeout {
 		t.Fatalf("installation after a failed stop: %v", err)
 	}
 	e.conn.mu.Lock()
 	e.conn.state = ConnectionState{State: ConnectionIdle}
 	e.conn.mu.Unlock()
 	e.setGuarding(true, &runningConnection{})
-	if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateDisconnect {
+	if _, err := e.InstallUpdate(choice); reason(err) != ReasonUpdateDisconnect {
 		t.Fatalf("installation with a held connection: %v", err)
 	}
 	e.setGuarding(false, nil)
-	install, err := e.InstallUpdate()
+	install, err := e.InstallUpdate(choice)
 	if err != nil || install.Archive != archive {
 		t.Fatalf("install: %+v, %v", install, err)
 	}
 	if _, err := e.StartConnection(); reason(err) != ReasonUpdateInstalling {
 		t.Fatalf("connection during installation: %v", err)
 	}
-	if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateInstalling {
+	if _, err := e.InstallUpdate(choice); reason(err) != ReasonUpdateInstalling {
 		t.Fatalf("duplicate installation: %v", err)
 	}
 	if _, err := e.Handlers()[MethodUpdatesCancelInstall](t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.InstallUpdate(); err != nil {
+	if _, err := installChosen(t.Context(), []byte(`{"version":"0.1.1"}`)); err != nil {
 		t.Fatalf("could not retry after an updater launch failure: %v", err)
 	}
 	// A release waiting for its install is not looked for again.
@@ -221,7 +234,7 @@ func TestUpdatesDownloadAndInstall(t *testing.T) {
 	if err := os.WriteFile(archive, []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := next.InstallUpdate(); reason(err) != ReasonUpdateNotReady {
+	if _, err := next.InstallUpdate(choice); reason(err) != ReasonUpdateNotReady {
 		t.Fatalf("a changed archive: %v", err)
 	}
 	if state := waitUpdates(t, next, func(s UpdateState) bool { return s.State == UpdateReady }); state.Error != "" {
@@ -281,7 +294,7 @@ func TestUpdatesThatFail(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(dir, updateFolder)); len(entries) != 0 {
 		t.Errorf("a damaged download left %v", entries)
 	}
-	if _, err := e.InstallUpdate(); reason(err) != ReasonUpdateNotReady {
+	if _, err := e.InstallUpdate(UpdateChoice{Version: "0.2.0"}); reason(err) != ReasonUpdateNotReady {
 		t.Errorf("an install with nothing downloaded: %v", err)
 	}
 

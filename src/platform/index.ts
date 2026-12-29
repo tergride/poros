@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { TrayItem } from '@/lib/trayMenu'
 
 import { type CoreClient, createTauriCore } from './core'
-import type { CleanupItem } from './core-types'
+import type { CleanupItem, UpdateChoice } from './core-types'
 import { createStubCore } from './stubCore'
 
 export type { CoreClient, CoreError, CoreEvent, CoreMethod, CoreStatus, ProfileAccess, ProfileIssue, ProtectionMode } from './core'
@@ -77,7 +77,8 @@ export const appControls = {
   show: (): Promise<void> => (inTauri ? invoke('app_show') : Promise.resolve()),
   hide: (): Promise<void> => (inTauri ? invoke('app_hide') : Promise.resolve()),
   exit: (): Promise<void> => (inTauri ? invoke('app_exit') : Promise.resolve()),
-  update: (generation: number): Promise<void> => (inTauri ? invoke('app_update', { generation }) : Promise.resolve()),
+  update: (generation: number, version: UpdateChoice['version']): Promise<void> =>
+    inTauri ? invoke('app_update', { generation, version }) : Promise.resolve(),
   /** Writes a line to the log of the shell and the interface, next to the core's; nothing waits for it. */
   log: (text: string): void => {
     if (inTauri) void invoke('app_log', { text }).catch(() => undefined)

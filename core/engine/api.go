@@ -689,6 +689,11 @@ type UpdateState struct {
 	InstallVersion string `json:"installVersion"`
 }
 
+// UpdateChoice names the ready release the user chose. The core owns its archive path.
+type UpdateChoice struct {
+	Version string `json:"version"`
+}
+
 // UpdateInstall is the downloaded release, checked once more, for the updater.
 type UpdateInstall struct {
 	Archive string `json:"archive"`
@@ -1766,7 +1771,7 @@ const (
 	ReasonUpdateUnavailable = "update_unavailable"
 	ReasonUpdateDisconnect  = "update_disconnect"
 	ReasonUpdateInstalling  = "update_installing"
-	// ReasonUpdateNotReady is an install asked for before a release was downloaded, or after its archive changed.
+	// ReasonUpdateNotReady means the selected release is no longer ready or its archive changed.
 	ReasonUpdateNotReady = "update_not_ready"
 	// ReasonPresetNameTaken is a preset saved under the name of another one: the tray and the lists would not tell
 	// them apart.

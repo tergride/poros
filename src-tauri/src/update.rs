@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use crate::core_process::{CODE_UPDATE_FAILED, Core, CoreChanges, CoreError};
@@ -10,10 +10,12 @@ pub(super) async fn app_update(
     app: AppHandle,
     core: tauri::State<'_, Core>,
     generation: u64,
+    version: String,
 ) -> Result<(), CoreError> {
     reserve_and_start(
         &core.changes,
-        |method| core.call(generation, method, Value::Null),
+        &version,
+        |method, params| core.call(generation, method, params),
         |install| start_updater(&app, install),
     )
     .await?;
@@ -24,19 +26,22 @@ pub(super) async fn app_update(
 /// Reserve a disconnected session until the shell exits or the updater fails.
 pub(super) async fn reserve_and_start<Fut>(
     changes: &CoreChanges,
-    mut call: impl FnMut(&'static str) -> Fut,
+    version: &str,
+    mut call: impl FnMut(&'static str, Value) -> Fut,
     start: impl FnOnce(Value) -> Result<(), CoreError>,
 ) -> Result<(), CoreError>
 where
     Fut: std::future::Future<Output = Result<Value, CoreError>>,
 {
     let reservation = changes.install()?;
-    let result = call("updates.install").await.and_then(start);
+    let result = call("updates.install", json!({ "version": version }))
+        .await
+        .and_then(start);
     if result.is_ok() {
         reservation.keep_until_exit();
     } else {
         // A lost reply can still leave the core reserved. Keep replacements out until cancellation.
-        let _ = call("updates.cancelInstall").await;
+        let _ = call("updates.cancelInstall", Value::Null).await;
     }
     result
 }
@@ -96,14 +101,15 @@ mod tests {
             let mut calls = Vec::new();
             let error = reserve_and_start(
                 &changes,
-                |method| {
+                "0.1.1",
+                |method, params| {
                     assert!(changes.install().is_err());
-                    calls.push(method);
+                    calls.push((method, params));
                     std::future::ready(match method {
                         "updates.install" if expected == CODE_TIMEOUT => {
                             Err(CoreError::local(CODE_TIMEOUT, "no reply"))
                         }
-                        "updates.install" => Ok(serde_json::json!({ "archive": "update.zip" })),
+                        "updates.install" => Ok(json!({ "archive": "update.zip" })),
                         "updates.cancelInstall" => Ok(Value::Null),
                         _ => panic!("unexpected method: {method}"),
                     })
@@ -113,7 +119,13 @@ mod tests {
             .await
             .unwrap_err();
             assert_eq!(error.code, expected);
-            assert_eq!(calls, ["updates.install", "updates.cancelInstall"]);
+            assert_eq!(
+                calls,
+                [
+                    ("updates.install", json!({ "version": "0.1.1" })),
+                    ("updates.cancelInstall", Value::Null),
+                ]
+            );
             assert!(changes.install().is_ok());
         }
     }

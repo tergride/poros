@@ -1098,7 +1098,8 @@ mod tests {
             let request = Request::receive(&core.shared, &mut requests).await.unwrap();
             let update = crate::update::reserve_and_start(
                 &core.changes,
-                |_| async { panic!("must not reserve the old process") },
+                "0.1.1",
+                |_, _| async { panic!("must not reserve the old process") },
                 |_| panic!("must not start the updater"),
             )
             .await;
@@ -1126,9 +1127,11 @@ mod tests {
         let generation = core.status().generation;
         crate::update::reserve_and_start(
             &core.changes,
-            |method| {
+            "0.1.1",
+            |method, params| {
                 assert_eq!(method, "updates.install");
-                std::future::ready(Ok(serde_json::json!({"archive":"test.zip"})))
+                assert_eq!(params, json!({"version": "0.1.1"}));
+                std::future::ready(Ok(json!({"archive":"test.zip"})))
             },
             |_| Ok(()),
         )
