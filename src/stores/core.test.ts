@@ -380,6 +380,56 @@ describe('the core store over a new core', () => {
     expect(core.settings).not.toBeNull()
   })
 
+  it('drops the previous catalog, OTP and measurements at a profile prompt even if server IDs match', async () => {
+    const client = await platform.useCore()
+    const statuses = vi.spyOn(client, 'onStatus')
+    const core = useCoreStore()
+    await core.start()
+    await client.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: 'Previous group' })
+    await core.load()
+    const id = core.servers[0]!.id
+    const status = statuses.mock.calls[0]![0]
+    core.servers[0]!.latency = 321
+    core.otp = [{ id: 'old', name: 'Old code', account: '', kind: 'totp', digits: 6, period: 30, code: '123456', until: 1 }]
+    core.endpoints = [{ id: 'old', name: 'Old endpoint', type: 'wireguard', on: false, rules: 0, need: [] }]
+    core.network = { ...core.network, checkedAt: 1, direct: { ...core.network.direct, ip: '192.0.2.1' } }
+    core.testIssue = { reason: ReasonTestNetworkChanged }
+    core.testTotal = 1
+    core.testCompleted = 1
+    expect(core.groups.length).toBeGreaterThan(0)
+    expect(core.presets.length).toBeGreaterThan(0)
+
+    const call = client.call.bind(client)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    vi.spyOn(client, 'call').mockImplementation(async (method, ...params) => {
+      const result = await call(method, ...params)
+      if (method === MethodServersList) await gate
+      return result
+    })
+    const reading = core.load()
+    status({ state: 'starting', elevated: false })
+    status({ state: 'down', elevated: false, reason: 'profile_locked' })
+    release()
+    await reading
+    expect(core.profileBlocked).toBe(true)
+    expect(core.groups).toEqual([])
+    expect(core.servers).toEqual([])
+    expect(core.byId.size).toBe(0)
+    expect(core.byGroup.size).toBe(0)
+    expect(core.presets).toEqual([])
+    expect(core.otp).toEqual([])
+    expect(core.endpoints).toEqual([])
+    expect(core.network.direct.ip).toBe('')
+    expect(core.testIssue).toBeNull()
+    expect([core.testTotal, core.testCompleted]).toEqual([0, 0])
+
+    status({ state: 'ready', elevated: false })
+    await vi.waitFor(() => expect(core.loaded).toBe(true))
+    expect(core.byId.get(id)?.latency).toBe(0)
+    expect(core.network.direct.ip).toBe('')
+  })
+
   it('makes the home screen available while background status is pending', async () => {
     const client = await platform.useCore()
     const call = client.call.bind(client)

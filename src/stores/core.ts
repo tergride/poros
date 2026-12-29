@@ -153,6 +153,10 @@ export const useCoreStore = defineStore('core', () => {
       loaded.value = homeReady.value = false
       settings.value = null
       info.value = null
+      // Another profile may reuse the same IDs. Never carry cached measurements across the prompt.
+      catalog.clear()
+      session.clearNetwork()
+      tests.clearProgress()
     }
     status.value = next
   }

@@ -140,6 +140,11 @@ export function createCoreTests(core: () => CoreClient, catalog: Catalog) {
     speedReport.value = null
   }
 
+  function clearProgress(): void {
+    testTotal.value = testCompleted.value = 0
+    testIssue.value = null
+  }
+
   return {
     state: {
       testing: delay.active,
@@ -159,5 +164,6 @@ export function createCoreTests(core: () => CoreClient, catalog: Catalog) {
     onIP,
     flush,
     disconnected,
+    clearProgress,
   }
 }

@@ -101,6 +101,10 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
     network.value.checking = false
   }
 
+  function clearNetwork(): void {
+    network.value = { ...noCheck }
+  }
+
   return {
     state: {
       connection, network, killSwitch, traffic, speedHistory, running, needsStop,
@@ -110,5 +114,6 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
     setConnection,
     recordTraffic,
     disconnected,
+    clearNetwork,
   }
 }

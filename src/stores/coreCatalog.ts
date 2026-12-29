@@ -56,10 +56,20 @@ export function createCoreCatalog(settings: Ref<SettingsView | null>) {
     duringRead = undefined
   }
 
+  function clear(): void {
+    cancelRead()
+    groups.value = []
+    servers.value = []
+    presets.value = []
+    otp.value = []
+    endpoints.value = []
+  }
+
   return {
     state: { groups, servers, byGroup, byId, presets, otp, endpoints, server, preset },
     measure,
     loadServers,
     cancelRead,
+    clear,
   }
 }
