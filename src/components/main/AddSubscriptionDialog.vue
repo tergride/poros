@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 
 import SubscriptionLink from '@/components/main/SubscriptionLink.vue'
 import { Button, Dialog, Input } from '@/components/ui'
+import { useProfileRequest } from '@/composables/useAttempt'
 import { useUiStore } from '@/stores/ui'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -13,6 +14,7 @@ const name = ref('')
 const link = ref<InstanceType<typeof SubscriptionLink> | null>(null)
 // A new SubscriptionLink each time the dialog opens, so nothing of the last link stays.
 const generation = ref(0)
+const request = useProfileRequest(open)
 
 watch(open, async (shown) => {
   if (!shown) return
@@ -21,14 +23,18 @@ watch(open, async (shown) => {
   name.value = prefill?.name ?? ''
   generation.value++
   if (!prefill) return
+  const current = request()
   await nextTick()
+  if (!current()) return
   link.value?.fill(prefill.url)
   if (prefill.check) await link.value?.add()
 })
 
 async function add(): Promise<void> {
-  await link.value?.add()
-  if (link.value?.added) open.value = false
+  const current = request()
+  const input = link.value
+  await input?.add()
+  if (current() && input?.added && input === link.value) open.value = false
 }
 </script>
 

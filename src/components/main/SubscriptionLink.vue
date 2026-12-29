@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Check, ClipboardPaste, Info, LoaderCircle, QrCode } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Input, vTooltip } from '@/components/ui'
+import { useProfileRequest } from '@/composables/useAttempt'
 import { useFailure } from '@/composables/useReason'
 import { useScanScreen } from '@/composables/useScanScreen'
 import type { SubscriptionUpdate } from '@/platform/core-types'
@@ -26,64 +27,64 @@ const link = ref('')
 const busy = ref(false)
 const added = ref<SubscriptionUpdate | null>(null)
 const failure = ref('')
-// The link tried last: leaving the field does not try it twice. Enter or Add try a failed one again.
-let last = ''
-let lastFailed = false
+const request = useProfileRequest()
+let operation = 0
+let tried = false
+
+watch([link, () => core.generation], () => {
+  operation++
+  busy.value = tried = false
+  added.value = null
+  failure.value = ''
+}, { flush: 'sync' })
+watch(() => core.profileGeneration, () => { link.value = '' }, { flush: 'sync' })
+
+function beginInput() {
+  const current = request()
+  const id = ++operation
+  return () => current() && operation === id
+}
 
 const foundServers = computed(() => (added.value ? t('servers.count', added.value.group.servers) : ''))
 
 async function add(again = true): Promise<void> {
   const text = link.value.trim()
-  if (!text || busy.value || (text === last && !(again && lastFailed))) return
-  last = text
-  lastFailed = false
-  busy.value = true
+  // Blur submits once. Enter and Add can retry a failure.
+  if (!text || busy.value || (tried && (!again || added.value))) return
+  const current = beginInput()
+  if (!current()) return
+  busy.value = tried = true
   failure.value = ''
-  added.value = null
   try {
-    added.value = await core.core().call(MethodSubscriptionsAdd, {
+    const result = await core.core().call(MethodSubscriptionsAdd, {
       url: text, name: props.name ?? '', selectIfEmpty: true,
     })
+    if (current()) added.value = result
   } catch (error) {
-    lastFailed = true
-    failure.value = describe(error)
+    if (current()) failure.value = describe(error)
   } finally {
-    busy.value = false
+    if (current()) busy.value = false
   }
 }
 
-async function paste(): Promise<void> {
+async function readLink(source: 'clipboard' | 'screen'): Promise<void> {
   if (busy.value) return
-  let text: string
-  try {
-    text = (await navigator.clipboard.readText()).trim()
-  } catch {
-    failure.value = t('common.pasteFailed')
-    return
-  }
-  if (!text) {
-    failure.value = t('profiles.clipboardEmpty')
-    return
-  }
-  failure.value = ''
-  link.value = text
-  if (!props.manual) await add()
-}
-
-// The first link of the QR codes on the screen, as if pasted.
-async function fromScreen(): Promise<void> {
-  if (busy.value) return
+  const current = beginInput()
+  if (!current()) return
   failure.value = ''
   try {
-    const found = (await scanScreen()).find((text) => /^[a-z][\w+.-]*:\/\//i.test(text.trim()))
-    if (!found) {
-      failure.value = t('qr.notFound')
+    const text = source === 'clipboard'
+      ? await navigator.clipboard.readText()
+      : (await scanScreen()).find((value) => /^[a-z][\w+.-]*:\/\//i.test(value.trim()))
+    if (!current()) return
+    if (!text?.trim()) {
+      failure.value = t(source === 'clipboard' ? 'profiles.clipboardEmpty' : 'qr.notFound')
       return
     }
-    link.value = found.trim()
+    link.value = text.trim()
     if (!props.manual) await add()
   } catch (error) {
-    failure.value = describe(error)
+    if (current()) failure.value = source === 'clipboard' ? t('common.pasteFailed') : describe(error)
   }
 }
 
@@ -108,7 +109,7 @@ defineExpose({ add, fill, busy, added })
         @keydown.enter="add()"
         @blur="manual || add(false)"
       />
-      <Button :size="large ? 'lg' : 'default'" :disabled="busy" @mousedown.prevent @click="paste"><ClipboardPaste />{{ t('common.paste') }}</Button>
+      <Button :size="large ? 'lg' : 'default'" :disabled="busy" @mousedown.prevent @click="readLink('clipboard')"><ClipboardPaste />{{ t('common.paste') }}</Button>
       <Button
         v-if="scan && core.info?.screenScanSupported"
         :size="large ? 'lg' : 'default'"
@@ -118,7 +119,7 @@ defineExpose({ add, fill, busy, added })
         v-tooltip="t('qr.scanScreen')"
         data-testid="link-scan"
         @mousedown.prevent
-        @click="fromScreen"
+        @click="readLink('screen')"
       >
         <QrCode />
       </Button>

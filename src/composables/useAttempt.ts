@@ -23,18 +23,25 @@ export function useAttempt() {
   }
 }
 
-/** Keep actions and failures local to the same core, view and optional selection. */
-export function useProfileAttempt(selection?: WatchSource) {
+/** Capture the current core, view and optional selection for an asynchronous action. */
+export function useProfileRequest(selection?: WatchSource) {
   const core = useCoreStore()
-  const attempt = useAttempt()
   let disposed = false
   let revision = 0
   if (selection) watch(selection, () => { revision++ }, { flush: 'sync' })
   onScopeDispose(() => { disposed = true })
-  return async (action: (current: () => boolean) => Promise<unknown>): Promise<void> => {
+  return () => {
     const active = core.requestGuard()
     const before = revision
-    const current = () => !disposed && before === revision && active()
+    return () => !disposed && before === revision && active()
+  }
+}
+
+export function useProfileAttempt(selection?: WatchSource) {
+  const request = useProfileRequest(selection)
+  const attempt = useAttempt()
+  return async (action: (current: () => boolean) => Promise<unknown>): Promise<void> => {
+    const current = request()
     if (current()) await attempt(() => action(current), current)
   }
 }
