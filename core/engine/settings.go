@@ -149,6 +149,9 @@ func (e *Engine) writeSettings(tx *profileTx, settings Settings) error {
 }
 
 func (e *Engine) settingsChanged(previous, settings Settings) {
+	if previous.UpdateBeta != settings.UpdateBeta {
+		e.changeUpdateChannel(settings.UpdateBeta)
+	}
 	e.notify(EventSettingsChanged, settings.view())
 	e.updateApplied(func(a *appliedConnection) {
 		a.changed = connectionSettingsChanged(a.settings, settings)

@@ -106,13 +106,8 @@ func settled(state UpdateState) bool {
 	return state.State == UpdateIdle || state.State == UpdateReady
 }
 
-func TestUpdateReservesIdleDuringBackgroundWork(t *testing.T) {
-	e, _ := openTest(t, tempDir(t))
-	e.conn.lifecycle.Lock()
-	unlock := sync.OnceFunc(e.conn.lifecycle.Unlock)
-	defer unlock()
-	result := make(chan error, 1)
-	go func() { result <- e.reserveInstall() }()
+func waitUpdateReservation(t *testing.T, e *Engine, result <-chan error) {
+	t.Helper()
 	timeout := time.After(5 * time.Second)
 	for {
 		e.conn.mu.Lock()
@@ -129,6 +124,16 @@ func TestUpdateReservesIdleDuringBackgroundWork(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
+}
+
+func TestUpdateReservesIdleDuringBackgroundWork(t *testing.T) {
+	e, _ := openTest(t, tempDir(t))
+	e.conn.lifecycle.Lock()
+	unlock := sync.OnceFunc(e.conn.lifecycle.Unlock)
+	defer unlock()
+	result := make(chan error, 1)
+	go func() { result <- e.reserveInstall() }()
+	waitUpdateReservation(t, e, result)
 	if _, err := e.StartConnection(); reason(err) != ReasonUpdateInstalling {
 		t.Fatalf("a connection slipped into the reservation: %v", err)
 	}
@@ -138,9 +143,61 @@ func TestUpdateReservesIdleDuringBackgroundWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-timeout:
+	case <-time.After(5 * time.Second):
 		t.Fatal("the update never resumed")
 	}
+}
+
+func TestUpdateChannelChangeWhileReservingInstall(t *testing.T) {
+	stable := newReleaseServer(t, "0.2.0")
+	e := openUpdatesTest(t, tempDir(t), stable.url, "0.1.0", true)
+	if _, err := e.CheckUpdates(); err != nil {
+		t.Fatal(err)
+	}
+	state := waitUpdates(t, e, settled)
+	if state.State != UpdateReady {
+		t.Fatalf("no release to install: %+v", state)
+	}
+	e.conn.lifecycle.Lock()
+	unlock := sync.OnceFunc(e.conn.lifecycle.Unlock)
+	defer unlock()
+	result := make(chan error, 1)
+	go func() {
+		_, err := e.InstallUpdate(UpdateChoice{Version: state.Version})
+		result <- err
+	}()
+	waitUpdateReservation(t, e, result)
+	settings, err := e.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.UpdateBeta = true
+	changed := make(chan error, 1)
+	go func() {
+		_, err := e.SetSettings(settings)
+		changed <- err
+	}()
+	select {
+	case err := <-changed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a pending install blocked a settings change")
+	}
+	unlock()
+	select {
+	case err := <-result:
+		if reason(err) != ReasonUpdateNotReady {
+			t.Fatalf("an installation survived a channel change: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stale installation did not finish")
+	}
+	if err := e.reserveInstall(); err != nil {
+		t.Fatalf("the stale installation kept its reservation: %v", err)
+	}
+	e.cancelInstall()
 }
 
 func TestUpdatesDownloadAndInstall(t *testing.T) {
@@ -456,10 +513,130 @@ func TestUpdatesBeta(t *testing.T) {
 	if state := waitUpdates(t, open(false), settled); state.State != UpdateReady || state.Version != "0.2.0" {
 		t.Errorf("without beta versions: %+v", state)
 	}
-	if state := waitUpdates(t, open(true), settled); state.State != UpdateReady || state.Version != "0.3.0" {
+	withBeta := open(true)
+	if state := waitUpdates(t, withBeta, settled); state.State != UpdateReady || state.Version != "0.3.0" {
 		t.Errorf("with beta versions: %+v", state)
+	}
+	dir := withBeta.dataDir
+	withBeta.Close()
+	again := openUpdatesTest(t, dir, stable.url, "0.1.0", true)
+	if got := again.UpdatesState(); got.State != UpdateReady || got.Version != "0.3.0" {
+		t.Fatalf("reopened with beta versions: %+v", got)
+	}
+	settings, err := again.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.UpdateBeta = false
+	settings.UpdateCheck = false
+	if _, err := again.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := again.UpdatesState(); got.State != UpdateIdle || got.Version != "" || got.Notes != nil || got.CheckedAt != 0 {
+		t.Errorf("kept the old release after changing channels: %+v", got)
+	}
+	if _, err := again.InstallUpdate(UpdateChoice{Version: "0.3.0"}); reason(err) != ReasonUpdateNotReady {
+		t.Errorf("offered a beta after opting out: %v", err)
+	}
+	again.Close()
+	regular := openUpdatesTest(t, dir, stable.url, "0.1.0", true)
+	if got := regular.UpdatesState(); got.State != UpdateIdle {
+		t.Errorf("restored a release from the old channel: %+v", got)
+	}
+	if _, err := regular.CheckUpdates(); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitUpdates(t, regular, settled); got.State != UpdateReady || got.Version != "0.2.0" {
+		t.Errorf("did not find the regular release: %+v", got)
 	}
 	if url, _ := archiveURL(releaseFeed{Version: "0.3.0", File: "Poros-0.3.0-windows-amd64.zip"}, releasesGitHub+"download/v0.3.0/latest.json"); url != fmt.Sprintf(releasesDownload, "0.3.0", "Poros-0.3.0-windows-amd64.zip") {
 		t.Errorf("the archive of a GitHub release: %s", url)
+	}
+}
+
+func TestUpdateChannelChangeWithoutUpdater(t *testing.T) {
+	server := newReleaseServer(t, "0.2.0")
+	dir := tempDir(t)
+	first := openUpdatesTest(t, dir, server.url, "0.1.0", true)
+	if _, err := first.CheckUpdates(); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitUpdates(t, first, settled); got.State != UpdateReady {
+		t.Fatalf("no release: %+v", got)
+	}
+	first.Close()
+	bare := openUpdatesTest(t, dir, server.url, "0.1.0", false)
+	settings, err := bare.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.UpdateBeta = true
+	if _, err := bare.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	bare.Close()
+	next := openUpdatesTest(t, dir, server.url, "0.1.0", true)
+	if got := next.UpdatesState(); got.State != UpdateIdle {
+		t.Fatalf("the old offer survived a change in another build: %+v", got)
+	}
+	settings.UpdateBeta = false
+	if _, err := next.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := next.CheckUpdates(); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitUpdates(t, next, settled); got.State != UpdateReady || got.Version != "0.2.0" {
+		t.Fatalf("reconfirmed release: %+v", got)
+	}
+	if server.feeds.Load() != 2 || server.downloads.Load() != 1 {
+		t.Errorf("a matching archive should be reused: %d checks, %d downloads", server.feeds.Load(), server.downloads.Load())
+	}
+}
+
+func TestUpdateChannelChangeDuringCheck(t *testing.T) {
+	stable := newReleaseServer(t, "0.2.0")
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusBadGateway)
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	defer close(release)
+	e := openUpdatesTest(t, tempDir(t), stable.url, "0.1.0", true)
+	e.upd.releasesURL = server.URL + "/releases.atom"
+	settings, err := e.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.UpdateBeta = true
+	if _, err := e.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CheckUpdates(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("beta check did not start")
+	}
+	settings.UpdateBeta = false
+	if _, err := e.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.UpdatesState(); got.State != UpdateIdle || got.Error != "" {
+		t.Fatalf("did not retire the old check: %+v", got)
+	}
+	e.checkUpdatesIfDue()
+	if got := waitUpdates(t, e, settled); got.State != UpdateReady || got.Version != "0.2.0" || got.Error != "" {
+		t.Errorf("first check after switching: %+v", got)
+	}
+	if stable.feeds.Load() != 1 || stable.downloads.Load() != 1 {
+		t.Error("expected a single stable check and download")
 	}
 }

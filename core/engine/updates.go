@@ -3,19 +3,9 @@ package engine
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"encoding/xml"
-	"errors"
-	"fmt"
-	"io"
 	"log"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,101 +13,24 @@ import (
 )
 
 const (
-	// releasesFeed is the newest release of tergride/poros: GitHub redirects to it without an API limit, and it is
-	// 404 until the first release.
-	releasesFeed     = "https://github.com/tergride/poros/releases/latest/download/latest.json"
-	releasesDownload = "https://github.com/tergride/poros/releases/download/v%s/%s"
-	// releasesAtom lists the releases of tergride/poros, pre-releases too, newest first; a beta version is a
-	// pre-release of the usual X.Y.Z with the same files.
-	releasesAtom    = "https://github.com/tergride/poros/releases.atom"
-	releasesGitHub  = "https://github.com/tergride/poros/releases/"
-	updateInterval  = 4 * time.Hour
-	feedMaxBytes    = 1 << 20
-	notesMaxBytes   = 64 << 10
-	archiveMaxBytes = 512 << 20
-	downloadTimeout = 30 * time.Minute
-	updaterName     = "updater.exe"
+	updateInterval = 4 * time.Hour
+	updaterName    = "updater.exe"
 )
-
-var (
-	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
-	sha256Pattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-)
-
-// releaseFeed is latest.json of a release.
-type releaseFeed struct {
-	Version string          `json:"version"`
-	File    string          `json:"file"`
-	Size    int64           `json:"size"`
-	SHA256  string          `json:"sha256"`
-	Notes   json.RawMessage `json:"notes,omitempty"`
-}
-
-// Missing or malformed notes must not prevent a verified update from installing.
-func (s *UpdateState) setReady(feed releaseFeed) {
-	s.State, s.Version, s.Notes = UpdateReady, feed.Version, nil
-	var notes UpdateNotes
-	if json.Unmarshal(feed.Notes, &notes) != nil {
-		return
-	}
-	notes.RU, notes.EN = strings.TrimSpace(notes.RU), strings.TrimSpace(notes.EN)
-	if notes.RU != "" || notes.EN != "" {
-		s.Notes = &notes
-	}
-}
-
-func parseFeed(data []byte) (releaseFeed, error) {
-	var feed releaseFeed
-	if err := json.Unmarshal(data, &feed); err != nil {
-		return feed, fmt.Errorf("the update information could not be read: %w", err)
-	}
-	switch {
-	case !versionPattern.MatchString(feed.Version):
-		return feed, fmt.Errorf("the update information has no version: %q", feed.Version)
-	case feed.File != "Poros-"+feed.Version+"-windows-amd64.zip":
-		return feed, fmt.Errorf("the update information names an unexpected file: %q", feed.File)
-	case !sha256Pattern.MatchString(feed.SHA256):
-		return feed, fmt.Errorf("the update information has no SHA-256")
-	case feed.Size <= 0 || feed.Size > archiveMaxBytes:
-		return feed, fmt.Errorf("the update information has an unexpected size: %d", feed.Size)
-	}
-	if len(feed.Notes) > notesMaxBytes {
-		feed.Notes = nil
-	}
-	return feed, nil
-}
-
-// newerVersion compares X.Y.Z versions by their numbers.
-func newerVersion(candidate, current string) bool {
-	a, b := strings.Split(candidate, "."), strings.Split(current, ".")
-	for i := range max(len(a), len(b)) {
-		var x, y int
-		if i < len(a) {
-			x, _ = strconv.Atoi(a[i])
-		}
-		if i < len(b) {
-			y, _ = strconv.Atoi(b[i])
-		}
-		if x != y {
-			return x > y
-		}
-	}
-	return false
-}
 
 type updates struct {
 	feedURL     string
 	releasesURL string
-	ctx         context.Context
-	cancel      context.CancelFunc
 	wg          sync.WaitGroup
+	// A canceled check must finish writing its temporary file before a new one starts.
+	worker sync.Mutex
 
 	// mu guards the fields below; events leave under it, in the order of the changes.
-	mu      sync.Mutex
-	state   UpdateState
-	ready   releaseFeed
-	running bool
-	closed  bool
+	mu     sync.Mutex
+	state  UpdateState
+	ready  releaseFeed
+	cancel context.CancelFunc
+	beta   bool
+	closed bool
 	// lastTry is when a check last started; an automatic one waits updateInterval after it.
 	lastTry time.Time
 }
@@ -132,8 +45,13 @@ func (e *Engine) openUpdates(cfg Config) {
 	}
 	e.upd.feedURL = cmp.Or(cfg.UpdateFeed, releasesFeed)
 	e.upd.releasesURL = cmp.Or(cfg.UpdateReleases, releasesAtom)
-	e.upd.ctx, e.upd.cancel = context.WithCancel(context.Background())
-	e.loadUpdateCache()
+	if e.upd.state.Available {
+		settings, err := e.Settings()
+		if err == nil {
+			e.upd.beta = settings.UpdateBeta
+			e.loadUpdateCache()
+		}
+	}
 }
 
 func (e *Engine) UpdatesState() UpdateState {
@@ -153,44 +71,77 @@ func (e *Engine) CheckUpdates() (UpdateState, error) {
 	if !e.UpdatesState().Available {
 		return UpdateState{}, jsonrpc.Failed(ReasonUpdateUnavailable, "this build does not update itself: it has no version or no updater.exe")
 	}
-	e.startUpdateCheck()
+	e.startUpdateCheck(false)
 	return e.UpdatesState(), nil
 }
 
-// checkUpdatesIfDue is the schedule's: at launch, then updateInterval after the last check, while the user wants it.
+// The schedule checks at launch and then updateInterval after the last check.
 func (e *Engine) checkUpdatesIfDue() {
 	settings, err := e.Settings()
-	if err != nil || !settings.UpdateCheck {
-		return
-	}
-	e.upd.mu.Lock()
-	due := e.upd.lastTry.IsZero() || e.now().Sub(e.upd.lastTry) >= updateInterval
-	e.upd.mu.Unlock()
-	if due && e.UpdatesState().Available {
-		e.startUpdateCheck()
+	if err == nil && settings.UpdateCheck {
+		e.startUpdateCheck(true)
 	}
 }
 
-// startUpdateCheck runs one check at a time; a release already downloaded waits for its install.
-func (e *Engine) startUpdateCheck() {
+// A different feed must confirm the release before the shell can install it.
+func (e *Engine) changeUpdateChannel(beta bool) {
 	e.upd.mu.Lock()
 	defer e.upd.mu.Unlock()
-	if e.upd.running || e.upd.closed || e.upd.state.State == UpdateReady {
+	if e.upd.closed {
 		return
 	}
-	e.upd.running = true
-	e.upd.lastTry = e.now()
-	e.setUpdates(func(s *UpdateState) { s.State, s.Error, s.ErrorText = UpdateChecking, "", "" })
-	e.upd.wg.Add(1)
-	go func() {
-		defer e.upd.wg.Done()
-		e.runUpdateCheck(e.upd.ctx)
-	}()
+	// Invalidate the offer even in a build without an updater. The ZIP can still be reused.
+	e.forgetUpdateFiles(readyFile)
+	if !e.upd.state.Available {
+		return
+	}
+	e.upd.beta = beta
+	e.upd.lastTry = time.Time{}
+	if e.upd.cancel != nil {
+		e.upd.cancel()
+		e.upd.cancel = nil
+	}
+	e.upd.ready = releaseFeed{}
+	e.setUpdates(func(s *UpdateState) {
+		s.State, s.Version, s.Notes = UpdateIdle, "", nil
+		s.CheckedAt, s.Error, s.ErrorText = 0, "", ""
+	})
 }
 
-func (e *Engine) runUpdateCheck(ctx context.Context) {
-	current := e.UpdatesState().Current
-	feedURL, err := e.feedURL(ctx)
+func (e *Engine) startUpdateCheck(automatic bool) {
+	e.upd.mu.Lock()
+	defer e.upd.mu.Unlock()
+	if e.upd.cancel != nil || e.upd.closed || !e.upd.state.Available || e.upd.state.State == UpdateReady {
+		return
+	}
+	now := e.now()
+	if automatic && !e.upd.lastTry.IsZero() && now.Sub(e.upd.lastTry) < updateInterval {
+		return
+	}
+	e.conn.mu.Lock()
+	installing := e.conn.installing
+	e.conn.mu.Unlock()
+	if installing {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.upd.cancel = cancel
+	e.upd.lastTry = now
+	e.setUpdates(func(s *UpdateState) { s.State, s.Error, s.ErrorText = UpdateChecking, "", "" })
+	e.upd.wg.Add(1)
+	go func(beta bool, current string) {
+		defer e.upd.wg.Done()
+		defer cancel()
+		e.upd.worker.Lock()
+		defer e.upd.worker.Unlock()
+		if ctx.Err() == nil {
+			e.runUpdateCheck(ctx, beta, current)
+		}
+	}(e.upd.beta, e.upd.state.Current)
+}
+
+func (e *Engine) runUpdateCheck(ctx context.Context, beta bool, current string) {
+	feedURL, err := e.feedURL(ctx, beta)
 	var feed *releaseFeed
 	if err == nil && feedURL != "" {
 		feed, err = e.fetchFeed(ctx, feedURL)
@@ -201,7 +152,10 @@ func (e *Engine) runUpdateCheck(ctx context.Context) {
 	}
 	e.upd.mu.Lock()
 	defer e.upd.mu.Unlock()
-	e.upd.running = false
+	if ctx.Err() != nil {
+		return
+	}
+	e.upd.cancel = nil
 	if err != nil {
 		log.Printf("update: %v", err)
 	}
@@ -221,160 +175,6 @@ func (e *Engine) runUpdateCheck(ctx context.Context) {
 		e.upd.ready = *feed
 		e.writeReady(*feed)
 	}
-}
-
-// feedURL is latest.json of the release to check: the newest full one, or with beta versions the newest of all;
-// "" is no release yet.
-func (e *Engine) feedURL(ctx context.Context) (string, error) {
-	settings, err := e.Settings()
-	if err != nil || !settings.UpdateBeta {
-		return e.upd.feedURL, nil
-	}
-	version, err := e.newestRelease(ctx)
-	if err != nil || version == "" {
-		return "", err
-	}
-	if e.upd.releasesURL == releasesAtom {
-		return releasesGitHub + "download/v" + version + "/latest.json", nil
-	}
-	base, err := url.Parse(e.upd.releasesURL)
-	if err != nil {
-		return "", err
-	}
-	return base.ResolveReference(&url.URL{Path: "download/v" + version + "/latest.json"}).String(), nil
-}
-
-// releasesList is the part of the Atom list of releases a check reads: the page of each release, which ends with
-// its tag.
-type releasesList struct {
-	Entries []struct {
-		Links []struct {
-			Href string `xml:"href,attr"`
-		} `xml:"link"`
-	} `xml:"entry"`
-}
-
-// newestRelease finds the highest X.Y.Z among the releases, pre-releases too; "" is none.
-func (e *Engine) newestRelease(ctx context.Context) (string, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, e.upd.releasesURL, nil)
-	if err != nil {
-		return "", err
-	}
-	request.Header.Set("User-Agent", e.userAgent)
-	response, err := e.client.Do(request)
-	if err != nil {
-		return "", fmt.Errorf("check for updates: %w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		return "", nil
-	}
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("check for updates: %s", response.Status)
-	}
-	var list releasesList
-	if err = xml.NewDecoder(io.LimitReader(response.Body, feedMaxBytes)).Decode(&list); err != nil {
-		return "", fmt.Errorf("the list of releases could not be read: %w", err)
-	}
-	newest := ""
-	for _, entry := range list.Entries {
-		for _, link := range entry.Links {
-			_, tag, found := strings.Cut(link.Href, "/releases/tag/v")
-			if found && versionPattern.MatchString(tag) && (newest == "" || newerVersion(tag, newest)) {
-				newest = tag
-			}
-		}
-	}
-	return newest, nil
-}
-
-// fetchFeed reads the latest.json at link; nil is no release yet.
-func (e *Engine) fetchFeed(ctx context.Context, link string) (*releaseFeed, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("User-Agent", e.userAgent)
-	response, err := e.client.Do(request)
-	if err != nil {
-		return nil, fmt.Errorf("check for updates: %w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("check for updates: %s", response.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, feedMaxBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("check for updates: %w", err)
-	}
-	if len(data) > feedMaxBytes {
-		return nil, errors.New("the update information is too large")
-	}
-	feed, err := parseFeed(data)
-	return &feed, err
-}
-
-// archiveURL is the release's archive: on GitHub by its tag, elsewhere next to the feed at feedURL.
-func archiveURL(feed releaseFeed, feedURL string) (string, error) {
-	if strings.HasPrefix(feedURL, releasesGitHub) {
-		return fmt.Sprintf(releasesDownload, feed.Version, feed.File), nil
-	}
-	base, err := url.Parse(feedURL)
-	if err != nil {
-		return "", err
-	}
-	return base.ResolveReference(&url.URL{Path: feed.File}).String(), nil
-}
-
-// fetchArchive downloads the release into the update folder of the data, unless an earlier run left it whole, and
-// checks its size and SHA-256.
-func (e *Engine) fetchArchive(ctx context.Context, feed releaseFeed, feedURL string) error {
-	dir := e.updateDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := checkUpdateDir(dir); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, feed.File)
-	dropOtherArchives(dir, feed.File)
-	if archiveIntact(path, feed) == nil {
-		return nil
-	}
-	e.upd.mu.Lock()
-	e.setUpdates(func(s *UpdateState) { s.State, s.Version = UpdateDownloading, feed.Version })
-	e.upd.mu.Unlock()
-
-	link, err := archiveURL(feed, feedURL)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
-	if err != nil {
-		return err
-	}
-	request.Header.Set("User-Agent", e.userAgent)
-	// No limit for the whole download, only the context's: the archive is large.
-	response, err := (&http.Client{Transport: e.client.Transport}).Do(request)
-	if err != nil {
-		return fmt.Errorf("download the update: %w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("download the update: %s", response.Status)
-	}
-	err = writeUpdateFile(path, io.LimitReader(response.Body, feed.Size+1), func(temp string) error {
-		return archiveIntact(temp, feed)
-	})
-	if err != nil {
-		return fmt.Errorf("download the update: %w", err)
-	}
-	return nil
 }
 
 // Reject an active connection immediately, including a pending sign-in.
@@ -415,16 +215,29 @@ func (e *Engine) cancelInstall() {
 	e.conn.mu.Unlock()
 }
 
+func (u *updates) matches(choice UpdateChoice) bool {
+	return !u.closed && u.state.State == UpdateReady && choice.Version != "" &&
+		choice.Version == u.state.Version && choice.Version == u.ready.Version
+}
+
 // InstallUpdate verifies the chosen release and gives its archive to the shell.
 func (e *Engine) InstallUpdate(choice UpdateChoice) (UpdateInstall, error) {
 	e.upd.mu.Lock()
-	defer e.upd.mu.Unlock()
-	if e.upd.state.State != UpdateReady || choice.Version == "" ||
-		choice.Version != e.upd.state.Version || choice.Version != e.upd.ready.Version {
+	ready := e.upd.matches(choice)
+	beta, sum := e.upd.beta, e.upd.ready.SHA256
+	e.upd.mu.Unlock()
+	if !ready {
 		return UpdateInstall{}, jsonrpc.Failed(ReasonUpdateNotReady, "the selected update is not ready")
 	}
+	// The connection lifecycle can wait on settings writes, which also change the feed.
 	if err := e.reserveInstall(); err != nil {
 		return UpdateInstall{}, err
+	}
+	e.upd.mu.Lock()
+	defer e.upd.mu.Unlock()
+	if !e.upd.matches(choice) || e.upd.beta != beta || e.upd.ready.SHA256 != sum {
+		e.cancelInstall()
+		return UpdateInstall{}, jsonrpc.Failed(ReasonUpdateNotReady, "the selected update changed")
 	}
 	path := filepath.Join(e.updateDir(), e.upd.ready.File)
 	err := checkUpdateDir(e.updateDir())
@@ -433,7 +246,7 @@ func (e *Engine) InstallUpdate(choice UpdateChoice) (UpdateInstall, error) {
 	}
 	if err != nil {
 		e.cancelInstall()
-		e.forgetUpdate(e.upd.ready)
+		e.forgetUpdateFiles(readyFile, e.upd.ready.File)
 		e.upd.ready = releaseFeed{}
 		e.setUpdates(func(s *UpdateState) {
 			s.State, s.Version, s.Notes = UpdateIdle, "", nil
@@ -441,7 +254,7 @@ func (e *Engine) InstallUpdate(choice UpdateChoice) (UpdateInstall, error) {
 		})
 		// The release is still there to download: the damaged archive comes again at once, not hours later.
 		// The check takes upd.mu, which this call holds until it returns.
-		go e.startUpdateCheck()
+		go e.startUpdateCheck(false)
 		return UpdateInstall{}, jsonrpc.Failed(ReasonUpdateNotReady, "%v", err)
 	}
 	return UpdateInstall{Archive: path}, nil
@@ -451,7 +264,9 @@ func (e *Engine) InstallUpdate(choice UpdateChoice) (UpdateInstall, error) {
 func (e *Engine) closeUpdates() {
 	e.upd.mu.Lock()
 	e.upd.closed = true
+	if e.upd.cancel != nil {
+		e.upd.cancel()
+	}
 	e.upd.mu.Unlock()
-	e.upd.cancel()
 	e.upd.wg.Wait()
 }

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { shot } from './desktopHelpers'
+import { shot, toAdvanced } from './desktopHelpers'
 import { throughWizard } from './firstStart'
 
 test('Help opens the installed release notes on request in both modes', async ({ page }) => {
@@ -93,6 +93,26 @@ test('an update is checked from the menu, downloaded and offered over the server
   await expect(notice).toBeHidden()
   await page.getByTestId('update-ready').getByRole('button', { name: 'Позже' }).click()
   await expect(page.getByTestId('update-ready')).toBeHidden()
+})
+
+test('opting out of beta versions removes the previous installation offer', async ({ page }) => {
+  await toAdvanced(page)
+  await page.getByTestId('rail-settings').click()
+  await page.locator('a[href="#/adv/settings/help"]').click()
+  const beta = page.getByTestId('update-beta')
+  const row = page.getByTestId('updates')
+  const check = row.getByRole('button', { name: 'Проверить', exact: true })
+  const install = row.getByRole('button', { name: 'Перезапустить и обновить' })
+  await beta.click()
+  await expect(beta).toHaveAttribute('data-state', 'checked')
+  await check.click()
+  await expect(install).toBeVisible()
+  await beta.click()
+  await expect(beta).toHaveAttribute('data-state', 'unchecked')
+  await expect(install).toBeHidden()
+  await expect(row).toContainText('Текущая версия: 0.1.0.')
+  await check.click()
+  await expect(install).toBeEnabled()
 })
 
 test('installer errors stay local to the current process and use the window language', async ({ page }) => {

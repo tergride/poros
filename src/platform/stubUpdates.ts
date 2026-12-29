@@ -53,6 +53,10 @@ export function createStubUpdates(emit: StubEmit) {
 
   return {
     methods,
+    changeChannel() {
+      task.cancel()
+      publish({ ...idle })
+    },
     restart() {
       task.cancel()
       if (updates.state !== UpdateReady) updates = { ...idle }

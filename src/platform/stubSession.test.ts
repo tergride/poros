@@ -132,6 +132,27 @@ it('discards an unfinished update check on restart but keeps a downloaded releas
   expect(changed).not.toHaveBeenCalled()
 })
 
+it('drops pending and ready offers when switching update channels', async () => {
+  vi.useFakeTimers()
+  const core = createStubCore()
+  await core.call(MethodUpdatesCheck)
+  await core.call(MethodSettingsSet, { updateBeta: true })
+  await vi.runAllTimersAsync()
+  const empty = await core.call(MethodUpdatesState)
+  expect(empty).toMatchObject({ state: UpdateIdle, version: '', checkedAt: 0 })
+  expect(empty.notes).toBeUndefined()
+  await core.call(MethodUpdatesCheck)
+  await vi.runAllTimersAsync()
+  const ready = await core.call(MethodUpdatesState)
+  expect(ready.state).toBe(UpdateReady)
+  await core.call(MethodSettingsSet, { updateBeta: true, updateCheck: false })
+  expect(await core.call(MethodUpdatesState)).toEqual(ready)
+  await core.call(MethodSettingsSet, { updateBeta: false })
+  await core.restart()
+  await vi.runAllTimersAsync()
+  expect(await core.call(MethodUpdatesState)).toEqual(empty)
+})
+
 it('rejects a second command during elevation and accepts it after the handshake', async () => {
   vi.useFakeTimers()
   const core = createStubCore()

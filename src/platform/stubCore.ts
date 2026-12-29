@@ -156,6 +156,7 @@ function createEngine(host: StubHost): StubEngine {
     if (next.server && !catalog.servers.some((s) => s.id === next.server)) next.server = ''
     const previous = settings
     settings = next
+    if (previous.updateBeta !== settings.updateBeta) updates.changeChannel()
     emit(EventSettingsChanged, settingsView(settings))
     session.settingsChanged(previous)
     catalog.announce()
@@ -205,6 +206,7 @@ function createEngine(host: StubHost): StubEngine {
       checkDnsSettings(next)
       const previous = settings
       settings = { ...next }
+      if (previous.updateBeta !== settings.updateBeta) updates.changeChannel()
       emit(EventSettingsChanged, settingsView(settings))
       session.settingsChanged(previous)
       return settingsView(settings)

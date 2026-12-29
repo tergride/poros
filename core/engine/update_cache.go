@@ -40,7 +40,7 @@ func checkUpdateDir(dir string) error {
 
 // An alternate core can share the portable data folder without an updater of its own.
 func (e *Engine) loadUpdateCache() {
-	if !e.upd.state.Available || checkUpdateDir(e.updateDir()) != nil {
+	if checkUpdateDir(e.updateDir()) != nil {
 		return
 	}
 	e.readInstallError()
@@ -71,8 +71,6 @@ func openUpdateFile(path string) (*os.File, error) {
 	return os.Open(path)
 }
 
-// readReady takes back a release downloaded before this start, while its archive is whole and still newer. One
-// that failed to install waits for the next check, as readInstallError says.
 func (e *Engine) readReady() {
 	path := filepath.Join(e.updateDir(), readyFile)
 	data, err := readUpdateRecord(path)
@@ -185,15 +183,17 @@ func dropOtherArchives(dir, keep string) {
 	}
 }
 
-func (e *Engine) forgetUpdate(feed releaseFeed) {
+func (e *Engine) forgetUpdateFiles(names ...string) {
 	dir := e.updateDir()
 	if checkUpdateDir(dir) != nil {
 		return
 	}
-	for _, name := range []string{feed.File, readyFile} {
+	for _, name := range names {
 		path := filepath.Join(dir, name)
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
-			_ = os.Remove(path)
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				log.Printf("update: forget %s: %v", name, err)
+			}
 		}
 	}
 }
