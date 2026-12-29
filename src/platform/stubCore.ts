@@ -112,12 +112,10 @@ import {
   SignInCA,
   SignInCert,
   SignInKey,
-  ReasonProfileBusy,
   ReasonPresetNameTaken,
   ReasonAdvancedOnly,
   ReasonUnknownPreset,
 } from './core-types'
-import type { CoreClient, CoreMethods, CoreStatus } from './core'
 import type { Profile } from './profile-types'
 import { createStubBackup, type StoredGroup, type StubBackup } from './stubBackup'
 import { checkDnsObject, checkDnsSettings } from './stubDns'
@@ -127,12 +125,13 @@ import { builtins, foundation, noGroupSettings, standardPreset, stubServers } fr
 import { createStubMeasurements } from './stubMeasurements'
 import { createStubOtp } from './stubOtp'
 import { checkRules, readLists, stubRunningPrograms, writeLists } from './stubPresets'
+import { createStubProcess, type StubCore, type StubEngine, type StubHost } from './stubProcess'
 import {
   checkProfile, decodeLink, encodeBase64, encodeLink, forms, lostSecrets, parseOutsideLink,
   presetJSON, readShareLink, serverOf, stillLost, writeShareLink,
 } from './stubProfiles'
 import { stubQrEncode, stubQrRead, stubQrScan } from './stubQr'
-import { createStubTimer, failed, type StubEmit, type StubMethods } from './stubRpc'
+import { failed, type StubMethods } from './stubRpc'
 import { debugSettings, defaultSettings, noWarpDevice, patchSettings, settingsView } from './stubSettings'
 import { createStubStats } from './stubStats'
 import { createStubUpdates } from './stubUpdates'
@@ -141,9 +140,13 @@ import { createStubUpdates } from './stubUpdates'
  * A core in memory for the interface alone: Vite in a browser, Vitest and Playwright.
  * It follows the rules of the Go engine closely enough for screens and tests, not for real traffic.
  */
-export function createStubCore(): CoreClient {
+export function createStubCore(): StubCore {
+  return createStubProcess(createEngine)
+}
+
+function createEngine(host: StubHost): StubEngine {
+  const { emit } = host
   let settings = { ...defaultSettings }
-  let profileProtection: 'plain' | 'password' = 'plain'
   let groups: StoredGroup[] = []
   let servers: Server[] = []
   // The whole profile of each server, for servers.get; subscriptions bring theirs from stubServers.
@@ -154,12 +157,7 @@ export function createStubCore(): CoreClient {
     { kind: CleanupShortcuts, count: 1 },
     { kind: CleanupNetworks, count: 1, rights: true },
   ]
-  let status: CoreStatus = { state: 'ready', elevated: false }
   let nextId = 1
-  const handlers = new Map<string, Set<(params: never) => void>>()
-  const statusHandlers = new Set<(status: CoreStatus) => void>()
-  const emit: StubEmit = (event, params) =>
-    handlers.get(event)?.forEach((handler) => handler(params as never))
   const otp = createStubOtp((codes) => emit(EventOTPChanged, codes), () => String(nextId++))
   const endpoints = createStubEndpoints((list) => emit(EventEndpointsChanged, list), () => String(nextId++))
   // As core/engine/groups.go: subscriptions first, each kind in the order it was added; each counts its servers.
@@ -230,13 +228,9 @@ export function createStubCore(): CoreClient {
     ...builtins.map(({ inherited: _, ...preset }) => preset),
     ...copies.map((c) => ({ id: c.id, name: c.name, builtin: false, basedOn: c.basedOn, advanced: c.advanced, rules: c.rules.length })),
   ]
-  const setStatus = (next: CoreStatus) => {
-    status = next
-    statusHandlers.forEach((handler) => handler({ ...status }))
-  }
   const session = createStubConnection({
     get settings() { return settings },
-    get elevated() { return status.elevated },
+    get elevated() { return host.elevated },
     get servers() { return servers },
     profiles,
     get group() {
@@ -247,18 +241,6 @@ export function createStubCore(): CoreClient {
   }, emit)
   const stats = createStubStats(() => session.connection, () => settings.stats, () => servers)
   const updates = createStubUpdates(emit)
-  const ready = createStubTimer()
-  function replaceCore(elevated: boolean) {
-    measurements.stop()
-    updates.restart()
-    const starting: CoreStatus = { state: 'starting', elevated }
-    ready.schedule(() => {
-      session.syncBlock()
-      if (status === starting) setStatus({ state: 'ready', elevated })
-    })
-    setStatus(starting)
-    if (status === starting) session.restart()
-  }
   let killSwitchMigrated = false
   const noChanges = (group: StoredGroup): SubscriptionUpdate => ({
     group: groupView(group),
@@ -397,8 +379,8 @@ export function createStubCore(): CoreClient {
     ...stats,
     ...createStubBackup(() => ({ groups, servers, profiles, presets: copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
     [MethodAppInfo]: () => ({
-      killSwitchMigrated, profileProtection,
-      singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: status.elevated,
+      killSwitchMigrated, profileProtection: host.profileProtection,
+      singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: host.elevated,
       canElevate: true, tunSupported: true, tunRequiresElevation: true, tunStrictRouteSupported: true,
       nativeGuard: true, helperGuard: false, networkHelper: '', systemProxySupported: true,
       systemProxyWinInet: true, windowsFirewallPrompt: true,
@@ -730,7 +712,7 @@ export function createStubCore(): CoreClient {
         emit(EventSettingsChanged, settingsView(settings))
       }
       session.stop()
-      traces = traces.filter((trace) => trace.rights && !status.elevated)
+      traces = traces.filter((trace) => trace.rights && !host.elevated)
       return { items: traces.map((trace) => ({ ...trace })) }
     },
     [MethodEndpointsList]: () => endpoints.list(),
@@ -755,40 +737,15 @@ export function createStubCore(): CoreClient {
   }
 
   return {
-    async call(method, ...params) {
-      const run = methods[method] as (params: unknown) => CoreMethods[typeof method]['result']
-      return run(params[0])
+    methods,
+    get needsStop() { return session.needsStop },
+    restart(stop) {
+      measurements.stop()
+      updates.restart()
+      if (stop) session.disarm()
+      session.restart()
     },
-    on(event, handler) {
-      const set = handlers.get(event) ?? new Set()
-      set.add(handler)
-      handlers.set(event, set)
-      return () => set.delete(handler)
-    },
-    status: async () => ({ ...status }),
-    onStatus(handler) {
-      statusHandlers.add(handler)
-      return () => statusHandlers.delete(handler)
-    },
-    async elevate() {
-      replaceCore(true)
-    },
-    async restart() {
-      replaceCore(false)
-    },
-    async profileAccess(request) {
-      if (request.action === 'change') {
-        if (!request.stop && session.needsStop) throw failed(ReasonProfileBusy, 'the connection is active')
-        if (request.stop) session.disarm()
-      }
-      profileProtection = request.action === 'unlock' ? 'password' : request.mode
-      await this.restart()
-    },
-    async resetData() {
-      await this.restart()
-    },
-    async browserLogin(id, allow) {
-      session.browserLogin(id, allow)
-    },
+    syncBlock: session.syncBlock,
+    browserLogin: session.browserLogin,
   }
 }

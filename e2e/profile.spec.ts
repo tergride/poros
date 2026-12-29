@@ -41,20 +41,18 @@ test('simple mode keeps the connection running until profile protection is confi
 
 test('changing protection requires consent to release an idle kill switch', async ({ page }) => {
   await throughWizard(page)
-  await page.getByTestId('portal-settings').click()
-  await page.locator('a[href="#/settings/backup"]').click()
+  await page.getByTestId('start').click()
+  await page.getByTestId('modes-none').click()
+  await expect(page.getByTestId('portal')).toHaveAttribute('data-state', 'running')
   await page.evaluate(async () => {
-    const path = '/src/stores/core.ts'
-    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
-    const core = useCoreStore()
-    core.killSwitch = { ...core.killSwitch, on: true, full: true }
-    const change = core.changeProtection
-    core.changeProtection = (mode, stop) => {
-      if (!stop) throw new Error('Missing consent to release the held connection')
-      return change(mode, stop)
-    }
+    const path = '/src/platform/index.ts'
+    const { useCore } = (await import(path)) as typeof import('../src/platform')
+    await (await useCore()).restart()
   })
   const chip = page.getByTestId('kill-switch-chip')
+  await expect(chip).toHaveAttribute('data-blocking', 'held')
+  await page.getByTestId('portal-settings').click()
+  await page.locator('a[href="#/settings/backup"]').click()
   const manage = page.getByTestId('profile-manage')
   await manage.click()
   await expect(page.getByTestId('profile-stop')).toContainText('снимет блокировку Kill switch')

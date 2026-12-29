@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { CodeStartFailed } from './core'
 import {
   ConnectionIdle,
   EventNetworkChanged,
@@ -106,7 +107,7 @@ it('discards an unfinished update check on restart but keeps a downloaded releas
   expect(changed).not.toHaveBeenCalled()
 })
 
-it('reports only the unelevated core as ready when a restart supersedes elevation', async () => {
+it('rejects a second command during elevation and accepts it after the handshake', async () => {
   vi.useFakeTimers()
   const core = createStubCore()
   const ready: boolean[] = []
@@ -114,8 +115,11 @@ it('reports only the unelevated core as ready when a restart supersedes elevatio
     if (status.state === 'ready') ready.push(status.elevated)
   })
   await core.elevate()
+  await expect(core.restart()).rejects.toMatchObject({ code: CodeStartFailed })
+  await vi.runAllTimersAsync()
+  expect(ready).toEqual([true])
   await core.restart()
   await vi.runAllTimersAsync()
-  expect(ready).toEqual([false])
+  expect(ready).toEqual([true, false])
   expect(await core.status()).toMatchObject({ state: 'ready', elevated: false })
 })

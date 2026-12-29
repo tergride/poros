@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { createTauriCore, type CoreEvents, type CoreStatus } from './core'
 import { ConnectionRunning, EventConnectionChanged, EventKillSwitchChanged } from './core-types'
+import type { ShellEvent, ShellStatus } from './coreEvents'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }))
@@ -13,10 +14,8 @@ afterEach(() => {
 })
 
 interface ShellPayload {
-  'core-status': CoreStatus & { generation: number; revision: number }
-  'core-event': {
-    [M in keyof CoreEvents]: { generation: number; method: M; params: CoreEvents[M] }
-  }[keyof CoreEvents]
+  'core-status': ShellStatus
+  'core-event': ShellEvent
 }
 
 function emit<E extends keyof ShellPayload>(event: E, payload: ShellPayload[E]) {

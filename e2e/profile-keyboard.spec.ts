@@ -1,5 +1,6 @@
 import { type Page, expect, test } from '@playwright/test'
 
+import ru from '../src/i18n/ru.json' with { type: 'json' }
 import { shot } from './desktopHelpers'
 import { throughWizard } from './firstStart'
 import { dialogByKeyboard, recordFocus, tabAround, tabTo } from './keyboard'
@@ -12,19 +13,12 @@ async function showPrompt(page: Page, reason: 'profile_locked' | 'profile_choice
   await page.goto('/')
   await expect(page.getByTestId('wizard-mode-simple')).toBeVisible()
   await page.evaluate(async (reason) => {
-    const path = '/src/stores/core.ts'
-    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
-    const core = useCoreStore()
-    core.$patch({
-      status: { state: 'down', elevated: false, reason },
-      profileBlocked: true, settings: null, info: null, loaded: false, homeReady: false,
-    })
-    const client = core.core()
-    const access = client.profileAccess.bind(client)
-    client.profileAccess = async (request) => {
-      if (request.action === 'unlock' && request.password !== 'valid') throw new Error('test rejection')
-      await access(request)
-    }
+    const path = '/src/platform/index.ts'
+    const { useCore } = (await import(path)) as typeof import('../src/platform')
+    const client = (await useCore()) as import('../src/platform/stubProcess').StubCore
+    client.failNextOpen(reason)
+    await client.restart()
+    if (reason === 'profile_locked') client.failNextOpen('profile_password')
   }, reason)
   await expect(page.getByTestId('profile-prompt')).toBeVisible()
 }
@@ -35,7 +29,7 @@ test('unlock starts in the password field and a rejected attempt is ready for an
   await expect(password).toBeFocused()
   await page.keyboard.type('rejected')
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveText(ru.profile.wrong)
   await expect(password).toHaveValue('')
   await expect(password).toBeFocused()
   await shot(page, 'profile-keyboard-retry')

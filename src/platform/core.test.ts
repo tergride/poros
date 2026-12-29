@@ -381,7 +381,7 @@ ${vless('se.example.com', 'Sweden')}` })
     expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ state: ConnectionIdle, error: ReasonNeedsElevation }))
     await core.elevate()
     await settle()
-    expect(await core.status()).toEqual({ state: 'ready', elevated: true })
+    expect(await core.status()).toEqual({ state: 'ready', elevated: true, generation: 2, revision: 3 })
     await core.call(MethodConnectionStart)
     await settle()
     expect(states).toHaveBeenLastCalledWith(

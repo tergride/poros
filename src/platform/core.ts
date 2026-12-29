@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
+import { createCoreEvents, type ShellEvent, type ShellStatus } from './coreEvents'
 import type {
   AddGroup,
   AddServers,
@@ -359,7 +360,8 @@ export interface CoreError {
 export const localProxyHost = '127.0.0.1'
 export const localProxyPort = 2090
 
-/** The shell's codes for a replaced core: the user declined the UAC prompt; the core could not start. */
+/** Local errors returned by the desktop shell. */
+export const CodeNotRunning = -33000
 export const CodeElevationCancelled = -33002
 export const CodeStartFailed = -33003
 
@@ -390,43 +392,21 @@ export function isCoreError(value: unknown): value is CoreError {
   return typeof value === 'object' && value !== null && 'code' in value && 'message' in value
 }
 
-interface ShellStatus extends CoreStatus {
-  generation: number
-  revision: number
-}
-
 /** The client of the real core: calls and events go through the Tauri shell. */
 export async function createTauriCore(): Promise<CoreClient> {
-  const handlers = new Map<string, Set<(params: never) => void>>()
-  const statusHandlers = new Set<(status: CoreStatus) => void>()
-  let latest: ShellStatus | undefined
-
-  await listen<{ generation: number; method: string; params: never }>('core-event', ({ payload }) => {
-    if (latest?.state !== 'ready' || payload.generation !== latest.generation) return
-    handlers.get(payload.method)?.forEach((handler) => handler(payload.params))
+  const events = createCoreEvents()
+  await listen<ShellEvent>('core-event', ({ payload }) => {
+    events.emit(payload.generation, payload.method, payload.params)
   })
   await listen<ShellStatus>('core-status', ({ payload }) => {
-    if (latest && payload.revision <= latest.revision) return
-    latest = payload
-    statusHandlers.forEach((handler) => handler(payload))
+    events.observe(payload, true)
   })
 
   return {
+    ...events.subscriptions,
     call: (method, ...params) => invoke('core_call', { method, params: params[0] ?? null }),
-    on(event, handler) {
-      const set = handlers.get(event) ?? new Set()
-      set.add(handler)
-      handlers.set(event, set)
-      return () => set.delete(handler)
-    },
     async status() {
-      const initial = await invoke<ShellStatus>('core_status')
-      if (!latest || initial.revision > latest.revision) latest = initial
-      return latest
-    },
-    onStatus(handler) {
-      statusHandlers.add(handler)
-      return () => statusHandlers.delete(handler)
+      return events.observe(await invoke<ShellStatus>('core_status'), false)
     },
     elevate: () => invoke('core_elevate'),
     restart: () => invoke('core_restart'),
