@@ -142,18 +142,25 @@ func openLink(name string, expectedPID uint32) (*Link, error) {
 		conn.Close()
 		return nil, err
 	}
-	// The greeting tells that the guard counts this core in; a guard on its way out closes the pipe instead.
+	// Never publish a strict block while waiting for a separate mode report.
 	reader := bufio.NewReaderSize(conn, bufio.MaxScanTokenSize)
-	_ = conn.SetReadDeadline(time.Now().Add(dialTimeout))
+	if err = conn.SetReadDeadline(time.Now().Add(dialTimeout)); err != nil {
+		conn.Close()
+		return nil, err
+	}
 	line, err := reader.ReadSlice('\n')
-	_ = conn.SetReadDeadline(time.Time{})
-	if err != nil || string(line) != lineOn+"\n" {
+	if err != nil || (string(line) != lineOnStrict+"\n" && string(line) != lineOnCompat+"\n") {
 		conn.Close()
 		return nil, errors.New("the kill switch did not confirm its state")
 	}
+	if err = conn.SetReadDeadline(time.Time{}); err != nil {
+		conn.Close()
+		return nil, err
+	}
 	l := &Link{
 		conn: conn, reader: reader, lost: make(chan struct{}),
-		changed: make(chan struct{}, 1),
+		compatible: string(line) == lineOnCompat+"\n",
+		changed:    make(chan struct{}, 1),
 	}
 	go l.read()
 	return l, nil
@@ -219,17 +226,19 @@ func (l *Link) read() {
 		report := strings.TrimSuffix(string(line), "\n")
 		verb, rest, _ := strings.Cut(report, " ")
 		switch {
-		case report == lineOff, verb == lineFail:
-			if verb == lineFail {
-				_, message, _ := strings.Cut(rest, " ")
-				l.mu.Lock()
-				l.reason = message
-				l.mu.Unlock()
-			}
+		case verb == lineFail:
+			_, message, _ := strings.Cut(rest, " ")
+			l.mu.Lock()
+			l.reason = message
+			l.mu.Unlock()
+			return
+		case report == lineOff:
 			// A second report or even a partial line contradicts the final acknowledgment.
-			_ = l.conn.SetReadDeadline(time.Now().Add(disarmTimeout))
+			if err := l.conn.SetReadDeadline(time.Now().Add(disarmTimeout)); err != nil {
+				return
+			}
 			_, err := l.reader.ReadByte()
-			l.released = report == lineOff && err == io.EOF
+			l.released = err == io.EOF
 			return
 		case report == lineCompatible, report == lineStrict:
 			l.mu.Lock()

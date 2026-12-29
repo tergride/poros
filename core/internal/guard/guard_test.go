@@ -87,7 +87,7 @@ type fakeBackend struct {
 	closeErr error
 }
 
-func (b *fakeBackend) Arm(*config, chan<- Event) error { return nil }
+func (b *fakeBackend) Arm(*config, chan<- Event) (bool, error) { return false, nil }
 
 func (b *fakeBackend) Disarm() error {
 	b.mu.Lock()
@@ -212,6 +212,46 @@ func testListener(t *testing.T) (string, net.Listener) {
 	return name, listener
 }
 
+func TestGuardGreetingIncludesMode(t *testing.T) {
+	for _, tt := range []struct {
+		greeting          string
+		valid, compatible bool
+	}{
+		{"ON STRICT\n", true, false},
+		{"ON COMPATIBLE\n", true, true},
+		{"ON\n", false, false},
+		{"ON\nCOMPATIBLE\n", false, false},
+		{"ON STRICT", false, false},
+		{"ON COMPATIBLE\r\n", false, false},
+		{"ON OTHER\n", false, false},
+	} {
+		t.Run(tt.greeting, func(t *testing.T) {
+			name, listener := testListener(t)
+			defer closeListener(listener)
+			go func() {
+				if conn, err := listener.Accept(); err == nil {
+					defer conn.Close()
+					_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+					_, _ = io.WriteString(conn, tt.greeting)
+				}
+			}()
+			link, err := dial(name, 0)
+			if link != nil {
+				defer link.Close()
+			}
+			if !tt.valid {
+				if link != nil || ErrorCode(err) != CodeUnconfirmed {
+					t.Fatalf("unexpected greeting accepted: link=%v err=%v", link != nil, err)
+				}
+				return
+			}
+			if err != nil || link == nil || link.Compatible() != tt.compatible {
+				t.Fatalf("missing initial mode: link=%v err=%v", link != nil, err)
+			}
+		})
+	}
+}
+
 func TestGuardDisconnectDuringGreeting(t *testing.T) {
 	name, listener := testListener(t)
 	defer closeListener(listener)
@@ -228,13 +268,18 @@ func TestGuardDisconnectDuringGreeting(t *testing.T) {
 // The fake backend counts disarms and a channel stands in for the window.
 func startServe(t *testing.T) served {
 	t.Helper()
+	return startServeMode(t, false)
+}
+
+func startServeMode(t *testing.T, compatible bool) served {
+	t.Helper()
 	name, listener := testListener(t)
 	s := served{
 		name: name, backend: &fakeBackend{},
 		events: make(chan Event, 1), stop: make(chan string, 1), exit: make(chan int, 1),
 		window: make(chan struct{}),
 	}
-	go func() { s.exit <- serve(s.backend, listener, s.events, s.stop, s.window) }()
+	go func() { s.exit <- serve(s.backend, compatible, listener, s.events, s.stop, s.window) }()
 	return s
 }
 
@@ -355,6 +400,26 @@ func TestDisarmAfterLostConnection(t *testing.T) {
 	}
 }
 
+func TestGuardFailureDoesNotWaitForCleanup(t *testing.T) {
+	client, peer := net.Pipe()
+	defer peer.Close()
+	defer client.Close()
+	link := &Link{conn: client, reader: bufio.NewReader(client), lost: make(chan struct{})}
+	go link.read()
+	if err := writeLine(peer, "FAIL internal filter check failed", time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// The guard still has to remove the remaining filters before it closes the pipe.
+	select {
+	case <-link.Lost():
+		if link.Reason() != "filter check failed" || link.releaseResult() == nil {
+			t.Fatalf("guard failure was not preserved: %q", link.Reason())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("a known guard failure was hidden until the pipe closed")
+	}
+}
+
 func TestFailureReachesTheCores(t *testing.T) {
 	s := startServe(t)
 	link := s.join(t)
@@ -391,6 +456,26 @@ func TestThePipeIsTheGuards(t *testing.T) {
 	s.exitCode(t)
 }
 
+func TestGuardStartupInCompatibleMode(t *testing.T) {
+	s := startServeMode(t, true)
+	defer func() {
+		s.stop <- "done"
+		s.exitCode(t)
+	}()
+	for range 2 {
+		link := s.join(t)
+		defer link.Close()
+		if !link.Compatible() {
+			t.Fatal("joined before the compatible mode was confirmed")
+		}
+		select {
+		case <-link.Changed():
+			t.Fatal("initial mode reported as a change")
+		default:
+		}
+	}
+}
+
 // Every core of the window hears of the compatible mode, one that joins later too.
 func TestTheCompatibleModeReachesTheCores(t *testing.T) {
 	s := startServe(t)
@@ -412,7 +497,9 @@ func TestTheCompatibleModeReachesTheCores(t *testing.T) {
 	waitMode(first, true)
 	next := s.join(t)
 	defer next.Close()
-	waitMode(next, true)
+	if !next.Compatible() {
+		t.Fatal("the joining core missed the current mode")
+	}
 	s.events <- Event{Code: CodeStrict}
 	waitMode(first, false)
 	waitMode(next, false)

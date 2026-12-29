@@ -126,7 +126,7 @@ func ArmLocal(c Config) (*LocalBlock, error) {
 		return nil, err
 	}
 	events := make(chan Event, 16)
-	if err = active.Arm(cfg, events); err != nil {
+	if _, err = active.Arm(cfg, events); err != nil {
 		active.Disarm()
 		return nil, err
 	}
@@ -170,10 +170,10 @@ func (b *LocalBlock) Disarm() error {
 	return b.err
 }
 
-func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
+func (b *wfpBackend) Arm(cfg *config, events chan<- Event) (bool, error) {
 	appID, err := selfAppID()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer fwpmFreeMemory0(unsafe.Pointer(&appID))
 	return b.armForApp(cfg, events, appPermit{id: appID})
@@ -181,24 +181,22 @@ func (b *wfpBackend) Arm(cfg *config, events chan<- Event) error {
 
 // The caller owns the WFP application ID until the transaction completes.
 // The public guard configuration cannot select an executable.
-func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, app appPermit) error {
+func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, app appPermit) (bool, error) {
 	if err := validateAppID(app.id); err != nil {
-		return err
+		return false, err
 	}
 	var tuns []tunAdapter
 	b.tunName = cfg.TunName
 	if b.tunName != "" {
 		var err error
 		if tuns, err = findTuns(b.tunName); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := b.arm(cfg, tuns, app); err != nil {
-		return err
+		return false, err
 	}
-	if len(b.divertFilters) > 0 {
-		b.tellDivert(events)
-	}
+	compatible := len(b.divertFilters) > 0
 	b.wg.Add(1)
 	goSafe(events, func() {
 		defer b.wg.Done()
@@ -211,7 +209,7 @@ func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, app appPermit) 
 			watchInterfaces(b.stop, 5*time.Second, b.recheck)
 		})
 	}
-	return nil
+	return compatible, nil
 }
 
 func (b *wfpBackend) arm(cfg *config, tuns []tunAdapter, app appPermit) error {

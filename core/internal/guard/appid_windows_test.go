@@ -67,7 +67,7 @@ func TestInvalidAppIDCannotArmFilters(t *testing.T) {
 		if _, err := appPermitForUser(invalid, user); err == nil {
 			t.Fatal("created a user permit for a missing or incomplete app ID")
 		}
-		if err := backend.armForApp(&config{}, nil, appPermit{id: invalid}); err == nil {
+		if _, err := backend.armForApp(&config{}, nil, appPermit{id: invalid}); err == nil {
 			t.Fatal("accepted a missing or incomplete app ID")
 		}
 	}

@@ -30,8 +30,11 @@ func (s *server) accept(listener net.Listener) {
 			conn.Close()
 			continue
 		}
-		deadline := time.Now().Add(time.Second)
-		if !sendReport(conn, lineOn, deadline) || (s.compatible && !sendReport(conn, lineCompatible, deadline)) {
+		greeting := lineOnStrict
+		if s.compatible {
+			greeting = lineOnCompat
+		}
+		if !sendReport(conn, greeting, time.Now().Add(time.Second)) {
 			s.mu.Unlock()
 			continue
 		}
@@ -144,9 +147,11 @@ func closeListener(listener net.Listener) {
 }
 
 // A core may come and go, but the block belongs to this window only.
-func serve(active backend, listener net.Listener, events <-chan Event, stop <-chan string, window <-chan struct{}) int {
+func serve(active backend, compatible bool, listener net.Listener, events <-chan Event, stop <-chan string, window <-chan struct{}) int {
 	s := &server{
-		clients: map[net.Conn]struct{}{}, disarm: make(chan struct{}, 1),
+		clients:    make(map[net.Conn]struct{}),
+		disarm:     make(chan struct{}, 1),
+		compatible: compatible,
 	}
 	go s.accept(listener)
 	defer func() {

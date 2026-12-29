@@ -65,8 +65,8 @@ type Event struct {
 }
 
 type backend interface {
-	// Arm installs the whole ruleset atomically and returns only once it is enforced; on error nothing stays installed.
-	Arm(cfg *config, events chan<- Event) error
+	// Arm installs the whole ruleset atomically. Its first mode precedes any changes sent on events.
+	Arm(cfg *config, events chan<- Event) (compatible bool, err error)
 	// Disarm removes everything Arm installed; it must be safe to call more than once and after a failed Arm.
 	Disarm() error
 }
@@ -166,15 +166,15 @@ func (o options) args() []string {
 	return args
 }
 
-// Lines of the guard's stdout before the block is on, and of its pipe after: ON greets a core that joins, a core
-// may ask to disarm, and WARN and FAIL report. COMPATIBLE and STRICT tell how the block works from then on: a core
-// that joins hears COMPATIBLE after ON while that holds. Each line ends with LF.
+// A greeting is one line, ON STRICT or ON COMPATIBLE. Later mode changes use STRICT
+// or COMPATIBLE alone. Every command and report ends with LF.
 // Only OFF immediately followed by the end of the stream confirms release.
 const (
 	armSignal      = 'A'
 	lineReady      = "READY"
 	lineError      = "ERROR"
-	lineOn         = "ON"
+	lineOnStrict   = "ON " + lineStrict
+	lineOnCompat   = "ON " + lineCompatible
 	lineOff        = "OFF"
 	lineWarn       = "WARN"
 	lineFail       = "FAIL"
@@ -273,7 +273,8 @@ func Run(args []string) {
 		}
 		fail(newError(CodeInternal, "hold the marker of the block: %v", err))
 	}
-	if err = active.Arm(cfg, events); err != nil {
+	compatible, err := active.Arm(cfg, events)
+	if err != nil {
 		active.Disarm()
 		fail(err)
 	}
@@ -283,7 +284,7 @@ func Run(args []string) {
 		active.Disarm()
 		fail(newError(CodeInternal, "open the guard's pipe: %v", err))
 	}
-	log.Printf("guard: on for the Poros window %d, confirmed at %s", opts.hostPID, confirmed.Format(time.RFC3339Nano))
+	log.Printf("guard: on for the Poros window %d, confirmed at %s, compatible=%t", opts.hostPID, confirmed.Format(time.RFC3339Nano), compatible)
 	fmt.Fprintln(stdout, lineReady)
 
 	signals := make(chan os.Signal, 1)
@@ -293,7 +294,7 @@ func Run(args []string) {
 		received := <-signals
 		stop <- received.String()
 	}()
-	os.Exit(serve(active, listener, events, stop, window.gone))
+	os.Exit(serve(active, compatible, listener, events, stop, window.gone))
 }
 
 // goSafe runs fn on its own goroutine; a panic there must disarm through serve, not kill the process with rules installed.
