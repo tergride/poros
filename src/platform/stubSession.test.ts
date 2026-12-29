@@ -3,11 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { CodeStartFailed } from './core'
 import {
   ConnectionIdle,
+  EventConnectionChanged,
   EventGroupsChanged,
   EventNetworkChanged,
   EventServersChanged,
   EventSettingsChanged,
   EventUpdatesChanged,
+  MethodCleanupRun,
   MethodConnectionStart,
   MethodConnectionState,
   MethodNetworkCheck,
@@ -47,6 +49,16 @@ it('selects the first imported server only on request and keeps the existing cho
   await add('three')
   expect((await core.call(MethodSettingsGet)).server).toBe(servers[0]!.id)
   expect(events).toEqual(['groups', 'servers'])
+})
+
+it('confirms disconnection before cleanup disables autostart', async () => {
+  const core = createStubCore()
+  await core.call(MethodSettingsSet, { autostart: true })
+  const events: string[] = []
+  core.on(EventConnectionChanged, ({ state }) => events.push(state))
+  core.on(EventSettingsChanged, ({ autostart }) => events.push(autostart ? 'on' : 'off'))
+  await core.call(MethodCleanupRun)
+  expect(events).toEqual([ConnectionIdle, 'off'])
 })
 
 it('cannot continue a previous selection until the new core has received Start', async () => {

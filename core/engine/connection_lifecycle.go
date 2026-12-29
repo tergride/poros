@@ -144,19 +144,28 @@ func (e *Engine) stopFailure(err error) string {
 func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
-	if !e.isLatest(serial) {
+	e.conn.mu.Lock()
+	latest, previous := serial == e.conn.serial, e.conn.state
+	cleaning := e.conn.dataChange == ReasonCleanupInProgress
+	e.conn.mu.Unlock()
+	if !latest {
 		return
 	}
 	state := ConnectionState{State: ConnectionIdle}
-	previous := e.ConnectionState()
 	// A second Stop can restore the proxy and filters, but cannot close a
 	// runtime the previous Stop already handed off to a stalled engine.
 	if previous.State == ConnectionIdle && (previous.Error == ReasonStopTimeout || previous.Error == ReasonStopFailed) {
 		state.Error, state.ErrorText = previous.Error, previous.ErrorText
 	}
-	settings, _ := e.Settings()
+	hadTun := e.conn.running != nil && e.conn.running.tun
 	err := e.releaseKillSwitch()
-	e.syncStandby(settings)
+	if !cleaning {
+		settings, _ := e.Settings()
+		e.syncStandby(settings)
+	} else if err == nil && hadTun && !waitTunGone(context.Background(), tunGoneTimeout) {
+		// Windows can forget a network only after its adapter disappears.
+		log.Print("cleanup: the TUN adapter is still there")
+	}
 	if err != nil {
 		if state.Error == "" {
 			state.Error, state.ErrorText = e.stopFailure(err), err.Error()
@@ -167,16 +176,10 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	defer e.conn.mu.Unlock()
 	if serial == e.conn.serial {
 		e.setState(state)
-		if changesNetwork {
+		if changesNetwork && !cleaning {
 			go e.requestNetworkCheck()
 		}
 	}
-}
-
-func (e *Engine) isLatest(serial uint64) bool {
-	e.conn.mu.Lock()
-	defer e.conn.mu.Unlock()
-	return serial == e.conn.serial
 }
 
 // startRunning brings a connection up; the caller holds the lifecycle and nothing runs. Cancelling ctx stops it at

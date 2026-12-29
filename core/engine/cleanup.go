@@ -1,12 +1,13 @@
 package engine
 
 import (
-	"context"
 	"errors"
 	"log"
 	"regexp"
 	"slices"
 	"strings"
+
+	"PorosCore/internal/jsonrpc"
 )
 
 // The cleanup removes what this copy of Poros left in Windows outside its folder, so that deleting the folder
@@ -30,18 +31,20 @@ func (e *Engine) ScanCleanup() CleanupReport {
 	return CleanupReport{Items: scanTraces(e.traces(), e.foreignUser)}
 }
 
-// RunCleanup turns off what would bring the traces back at the next start, the start with Windows, stops the connection and what the kill switch holds, removes the traces it may and tells what stays.
+// RunCleanup leaves recovery files and autostart intact until disconnection is confirmed.
 func (e *Engine) RunCleanup() (CleanupReport, error) {
-	if err := e.turnOffStart(); err != nil {
+	if err := e.reserveDataChange(ReasonCleanupInProgress, true); err != nil {
 		return CleanupReport{}, err
 	}
-	tun, err := e.releaseAll()
-	if err != nil {
-		log.Printf("cleanup: stop the connection: %v", err)
+	defer e.finishDataChange(ReasonCleanupInProgress)
+	if err := e.stopForDataChange(true); err != nil {
+		return CleanupReport{}, err
 	}
-	// Windows forgets a network only once its adapter is gone.
-	if tun && !waitTunGone(context.Background(), tunGoneTimeout) {
-		log.Print("cleanup: the TUN adapter is still there")
+	if e.KillSwitchState().needsStop() {
+		return CleanupReport{}, jsonrpc.Failed(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
+	}
+	if err := e.turnOffStart(); err != nil {
+		return CleanupReport{}, err
 	}
 	rights := elevated()
 	items := removeTraces(e.traces(), rights, e.foreignUser)
@@ -66,24 +69,6 @@ func (e *Engine) turnOffStart() error {
 		return nil
 	})
 	return err
-}
-
-// releaseAll stops the connection or the refusal and lets go of what the kill switch holds, in any of its modes,
-// and waits for it. It tells whether a TUN ran.
-func (e *Engine) releaseAll() (bool, error) {
-	e.conn.mu.Lock()
-	serial := e.nextRequest()
-	e.conn.mu.Unlock()
-	e.conn.lifecycle.Lock()
-	defer e.conn.lifecycle.Unlock()
-	tun := e.conn.running != nil && e.conn.running.tun
-	err := e.releaseKillSwitch()
-	e.conn.mu.Lock()
-	if serial == e.conn.serial && e.conn.state.State != ConnectionIdle {
-		e.setState(ConnectionState{State: ConnectionIdle})
-	}
-	e.conn.mu.Unlock()
-	return tun, err
 }
 
 // keyTunRan in the meta bucket marks a TUN of this copy that came up. Windows remembers the network of the TUN after

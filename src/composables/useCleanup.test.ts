@@ -10,6 +10,10 @@ import {
   CleanupShortcuts,
   MethodCleanupRun,
   MethodCleanupScan,
+  ReasonKillSwitchReleaseFailed,
+  ReasonStopFailed,
+  ReasonStopTimeout,
+  ReasonSystemProxyReleaseFailed,
 } from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
@@ -56,6 +60,23 @@ describe('the removal of Poros traces', () => {
     await cleanup.scan()
     expect(cleanup.found.value?.map((item) => item.kind)).toEqual(['autostart', CleanupShortcuts, CleanupFirewall])
   })
+
+  it.each([ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed, ReasonStopFailed, ReasonStopTimeout])(
+    'keeps the window open and skips shell removal on %s',
+    async (reason) => {
+      const core = await ready()
+      const failure = { code: -32000, message: 'disconnect failed', data: { reason } }
+      vi.spyOn(core.core(), 'call').mockRejectedValueOnce(failure)
+      const elevate = vi.spyOn(core.core(), 'elevate')
+      const shell = vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
+      const cleanup = useCleanup()
+      await expect(cleanup.run()).rejects.toBe(failure)
+      expect(shell).not.toHaveBeenCalled()
+      expect(elevate).not.toHaveBeenCalled()
+      expect(appControls.exit).not.toHaveBeenCalled()
+      expect(cleanup.busy.value).toBe(false)
+    },
+  )
 
   it('asks for rights once for what takes them, then exits with nothing left', async () => {
     const core = await ready()

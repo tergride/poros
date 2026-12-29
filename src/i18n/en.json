@@ -1509,6 +1509,7 @@
     "bad_picture": "the picture is no PNG, JPEG or GIF, is damaged or too large",
     "backup_changed": "the selected data now includes secrets. Review the backup options before saving",
     "restore_in_progress": "wait for the backup restore to finish and try again",
+    "cleanup_in_progress": "wait for Poros to finish removing traces and try again",
     "invalid_backup": "this is no backup of Poros, or it has an error",
     "backup_password": "the backup is encrypted: enter its password",
     "backup_password_wrong": "the password does not open the backup"

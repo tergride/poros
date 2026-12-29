@@ -247,13 +247,12 @@ function createEngine(host: StubHost): StubEngine {
     [MethodCleanupScan]: () => ({
       items: [...(session.connection.state === ConnectionRunning && session.connection.systemProxy ? [{ kind: CleanupSystemProxy, count: 1 }] : []), ...traces],
     }),
-    // As core/engine/cleanup.go: the start with Windows goes off, everything stops, what takes rights waits for them.
     [MethodCleanupRun]: () => {
+      session.stop()
       if (settings.autostart) {
         settings = { ...settings, autostart: false }
         emit(EventSettingsChanged, settingsView(settings))
       }
-      session.stop()
       traces = traces.filter((trace) => trace.rights && !host.elevated)
       return { items: traces.map((trace) => ({ ...trace })) }
     },

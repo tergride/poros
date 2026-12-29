@@ -2531,9 +2531,9 @@ export const MethodEndpointsExport = "endpoints.export";
  */
 export const MethodEndpointsImport = "endpoints.import";
 /**
- * MethodCleanupScan finds the traces of this copy outside its folder. MethodCleanupRun turns the start with
- * Windows and rights at sign-in off, stops the connection and what the kill switch holds, removes the traces it
- * may and gives back those that stay; the folder stays as it is.
+ * MethodCleanupScan finds traces of this copy outside its folder.
+ * MethodCleanupRun requires a confirmed disconnect before disabling autostart
+ * and removing those traces. It reports any items left behind.
  */
 export const MethodCleanupScan = "cleanup.scan";
 /**
@@ -2888,6 +2888,10 @@ export const ReasonBackupChanged = "backup_changed";
  * ReasonRestoreInProgress prevents a new connection, install or restore while data is being replaced.
  */
 export const ReasonRestoreInProgress = "restore_in_progress";
+/**
+ * ReasonCleanupInProgress reserves the disconnected session until trace removal finishes.
+ */
+export const ReasonCleanupInProgress = "cleanup_in_progress";
 /**
  * ReasonProfileBusy prevents a protection change from racing an active connection.
  */

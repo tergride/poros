@@ -107,6 +107,8 @@ func (c *connection) reservationError() error {
 		return context.Canceled
 	case c.installing:
 		return jsonrpc.Failed(ReasonUpdateInstalling, "Poros is installing an update")
+	case c.dataChange == ReasonCleanupInProgress:
+		return jsonrpc.Failed(c.dataChange, "Poros is removing traces")
 	case c.dataChange != "":
 		return jsonrpc.Failed(c.dataChange, "Poros is replacing profile data")
 	}
