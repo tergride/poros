@@ -1,16 +1,12 @@
-import type { Preset, PresetCopy, CleanupItem } from './core-types'
+import type { CleanupItem } from './core-types'
 import {
-  ActionBlock,
   CleanupNetworks,
   CleanupShortcuts,
   CleanupSystemProxy,
-  ActionDirect,
-  ActionProxy,
   ConnectionIdle,
   ConnectionRunning,
   WARPModeMASQUE,
   WARPModeWireGuard,
-  EventPresetsChanged,
   EventSettingsChanged,
   EventOTPChanged,
   EventEndpointsChanged,
@@ -40,19 +36,7 @@ import {
   MethodQRScan,
   MethodQRRead,
   MethodDNSCheck,
-  MethodPresetsCheck,
   MethodWARPRegister,
-  MethodPresetsExport,
-  MethodPresetsGet,
-  MethodPresetsFile,
-  MethodPresetsImport,
-  MethodPresetsList,
-  MethodPresetsRead,
-  MethodPresetsReadLists,
-  MethodPresetsRemove,
-  MethodPresetsReplace,
-  MethodPresetsSave,
-  MethodPresetsWriteLists,
   MethodProgramsRunning,
   MethodSettingsGet,
   MethodSettingsReveal,
@@ -65,8 +49,6 @@ import {
   KillSwitchConnected,
   KillSwitchOff,
   ReasonNotFound,
-  ReasonPresetNameTaken,
-  ReasonAdvancedOnly,
   ReasonUnknownPreset,
 } from './core-types'
 import { createStubBackup, type StubBackup } from './stubBackup'
@@ -74,12 +56,12 @@ import { createStubCatalog } from './stubCatalog'
 import { checkDnsObject, checkDnsSettings } from './stubDns'
 import { createStubConnection } from './stubConnection'
 import { createStubEndpoints } from './stubEndpoints'
-import { builtins, foundation, standardPreset } from './stubExamples'
+import { standardPreset } from './stubExamples'
 import { createStubOtp } from './stubOtp'
-import { checkRules, readLists, stubRunningPrograms, writeLists } from './stubPresets'
+import { stubRunningPrograms } from './stubPresets'
 import { createStubProcess, type StubCore, type StubEngine, type StubHost } from './stubProcess'
-import { decodeLink, encodeLink, presetJSON } from './stubProfiles'
 import { stubQrEncode, stubQrRead, stubQrScan } from './stubQr'
+import { createStubRouting } from './stubRouting'
 import { failed, type StubMethods } from './stubRpc'
 import { debugSettings, defaultSettings, noWarpDevice, patchSettings, settingsView } from './stubSettings'
 import { createStubStats } from './stubStats'
@@ -96,7 +78,6 @@ export function createStubCore(): StubCore {
 function createEngine(host: StubHost): StubEngine {
   const { emit } = host
   let settings = { ...defaultSettings }
-  let copies: PresetCopy[] = []
   // What a Poros leaves outside its folder: a shortcut of the archive and the network of a TUN that ran.
   let traces: CleanupItem[] = [
     { kind: CleanupShortcuts, count: 1 },
@@ -110,25 +91,30 @@ function createEngine(host: StubHost): StubEngine {
   }
   const otp = createStubOtp((codes) => emit(EventOTPChanged, codes), nextId)
   const endpoints = createStubEndpoints((list) => emit(EventEndpointsChanged, list), nextId)
+  function select(key: 'server' | 'preset', id: string, announce: () => void): void {
+    if (settings[key] === id) return announce()
+    const previous = settings
+    settings = { ...settings, [key]: id }
+    announce()
+    emit(EventSettingsChanged, settingsView(settings))
+    session.settingsChanged(previous)
+  }
   const catalog = createStubCatalog({
     nextId,
     get selected() { return settings.server },
-    select(server, announce) {
-      if (settings.server === server) return announce()
-      const previous = settings
-      settings = { ...settings, server }
-      announce()
-      emit(EventSettingsChanged, settingsView(settings))
-      session.settingsChanged(previous)
-    },
+    select: (server, announce) => select('server', server, announce),
     edited(ids) {
       session.refresh(ids.some((id) => session.active.servers.includes(id)))
     },
   }, emit)
-  const presetList = (): Preset[] => [
-    ...builtins.map(({ inherited: _, ...preset }) => preset),
-    ...copies.map((c) => ({ id: c.id, name: c.name, builtin: false, basedOn: c.basedOn, advanced: c.advanced, rules: c.rules.length })),
-  ]
+  const routing = createStubRouting({
+    nextId,
+    get selected() { return settings.preset },
+    select: (preset, announce) => select('preset', preset, announce),
+    edited(id) {
+      session.refresh(id === session.active.preset)
+    },
+  }, emit)
   const session = createStubConnection({
     get settings() { return settings },
     get elevated() { return host.elevated },
@@ -140,69 +126,6 @@ function createEngine(host: StubHost): StubEngine {
   const stats = createStubStats(() => session.connection, () => settings.stats, () => catalog.servers)
   const updates = createStubUpdates(emit)
   let killSwitchMigrated = false
-  // As in the core: a name of another preset, built-in or not, is taken, whatever its case.
-  const nameTaken = (name: string, id: string): boolean =>
-    builtins.some((b) => b.name.toLowerCase() === name.toLowerCase()) ||
-    copies.some((c) => c.id !== id && c.name.trim().toLowerCase() === name.toLowerCase())
-  const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
-  const freeName = (name: string): string => {
-    let free = name.trim()
-    for (let n = 2; free && nameTaken(free, ''); n++) free = `${name.trim()} ${n}`
-    return free
-  }
-  const checkCopy = (draft: PresetCopy) => {
-    if (draft.builtin) throw failed(ReasonInvalidValue, 'a built-in preset does not change')
-    const name = draft.name.trim()
-    if (!name) throw failed(ReasonInvalidValue, 'the preset needs a name')
-    if (!['', ActionProxy, ActionDirect, ActionBlock].includes(draft.default)) {
-      throw failed(ReasonInvalidValue, `the default must be proxy, direct or block, not "${draft.default}"`)
-    }
-    if (!draft.advanced && draft.directDns.trim()) throw failed(ReasonAdvancedOnly, 'a simple preset has no direct DNS')
-    const base = foundation(draft.basedOn)
-    if (!base) throw failed(ReasonUnknownPreset, `there is no built-in preset "${draft.basedOn}"`)
-    const rules = checkRules({ advanced: draft.advanced, rules: draft.rules })
-    return { name, base, rules }
-  }
-  const saveCopy = (draft: PresetCopy): Preset => {
-    const { name, base, rules } = checkCopy(draft)
-    if (nameTaken(name, draft.id)) throw failed(ReasonPresetNameTaken, `there is a preset named "${name}" already`)
-    const old = copies.find((c) => c.id === draft.id)
-    if (draft.id && !old) throw failed(ReasonNotFound, `there is no preset "${draft.id}"`)
-    if (old?.advanced && !draft.advanced) throw failed(ReasonInvalidValue, 'an advanced preset does not become simple')
-    const copy: PresetCopy = {
-      ...draft,
-      name,
-      rules,
-      dns: draft.dns.trim(),
-      directDns: draft.directDns.trim(),
-      id: draft.id || nextId(),
-      inherited: base.inherited,
-    }
-    copies = draft.id ? copies.map((c) => (c.id === draft.id ? copy : c)) : [...copies, copy]
-    emit(EventPresetsChanged, presetList())
-    session.refresh(copy.id === session.active.preset)
-    return presetList().find((p) => p.id === copy.id)!
-  }
-  const copyOf = (id: string): PresetCopy => {
-    const base = builtins.find((b) => b.id === id)
-    if (base) {
-      return {
-        id,
-        builtin: true,
-        basedOn: '',
-        name: base.name,
-        advanced: false,
-        rules: [],
-        dns: '',
-        directDns: '',
-        default: ActionProxy,
-        inherited: base.inherited,
-      }
-    }
-    const copy = copies.find((c) => c.id === id)
-    if (!copy) throw failed(ReasonNotFound, `there is no preset "${id}"`)
-    return structuredClone({ ...copy, default: copy.default || ActionProxy })
-  }
 
   function restore(file: StubBackup, chosen: string[]): void {
     if (session.connection.state !== ConnectionIdle) session.stop()
@@ -214,9 +137,9 @@ function createEngine(host: StubHost): StubEngine {
       for (const { server } of file.servers ?? []) restored.add(server.id)
     }
     if (chosen.includes('routing')) {
-      copies = file.presets ?? []
+      routing.replace(file.presets ?? [])
       endpoints.replace(file.endpoints ?? [])
-      for (const preset of copies) restored.add(preset.id)
+      for (const preset of routing.copies) restored.add(preset.id)
       for (const endpoint of file.endpoints ?? []) restored.add(endpoint.id)
     }
     if (chosen.includes('otp')) {
@@ -229,14 +152,14 @@ function createEngine(host: StubHost): StubEngine {
       killSwitchMigrated = true
       next.killSwitch = KillSwitchConnected
     }
-    if (!presetList().some((p) => p.id === next.preset)) next.preset = 'all'
+    if (!routing.has(next.preset)) next.preset = standardPreset
     if (next.server && !catalog.servers.some((s) => s.id === next.server)) next.server = ''
     const previous = settings
     settings = next
     emit(EventSettingsChanged, settingsView(settings))
     session.settingsChanged(previous)
     catalog.announce()
-    emit(EventPresetsChanged, presetList())
+    routing.announce()
     endpoints.announce()
     otp.announce()
   }
@@ -245,8 +168,9 @@ function createEngine(host: StubHost): StubEngine {
     ...session.methods,
     ...updates.methods,
     ...catalog.methods,
+    ...routing.methods,
     ...stats,
-    ...createStubBackup(() => ({ ...catalog.snapshot(), presets: copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
+    ...createStubBackup(() => ({ ...catalog.snapshot(), presets: routing.copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
     [MethodAppInfo]: () => ({
       killSwitchMigrated, profileProtection: host.profileProtection,
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: host.elevated,
@@ -273,7 +197,7 @@ function createEngine(host: StubHost): StubEngine {
       }
       const next = patchSettings(settings, patch)
       next.onboardingDone ||= settings.onboardingDone
-      if (!presetList().some((p) => p.id === next.preset)) throw failed(ReasonUnknownPreset, `there is no preset "${next.preset}"`)
+      if (!routing.has(next.preset)) throw failed(ReasonUnknownPreset, `there is no preset "${next.preset}"`)
       if (next.server && !catalog.servers.some((s) => s.id === next.server)) throw failed(ReasonNotFound, `there is no server "${next.server}"`)
       if (![KillSwitchOff, KillSwitchConnected].includes(next.killSwitch)) {
         throw failed(ReasonInvalidValue, `killSwitch must be off or connected, not "${next.killSwitch}"`)
@@ -284,48 +208,6 @@ function createEngine(host: StubHost): StubEngine {
       emit(EventSettingsChanged, settingsView(settings))
       session.settingsChanged(previous)
       return settingsView(settings)
-    },
-    [MethodPresetsList]: () => presetList(),
-    [MethodPresetsGet]: ({ id }) => copyOf(id),
-    [MethodPresetsSave]: (draft) => saveCopy(draft),
-    [MethodPresetsRemove]: ({ id }) => {
-      const copy = copies.find((c) => c.id === id)
-      if (!copy) throw failed(ReasonNotFound, `there is no preset "${id}"`)
-      copies = copies.filter((c) => c.id !== id)
-      emit(EventPresetsChanged, presetList())
-      if (settings.preset === id) {
-        settings = { ...settings, preset: copy.basedOn || standardPreset }
-        emit(EventSettingsChanged, settingsView(settings))
-        session.refresh()
-      }
-      return null
-    },
-    [MethodPresetsExport]: ({ id }) => {
-      const copy = copyOf(id)
-      if (copy.builtin) throw failed(ReasonInvalidValue, 'a built-in preset is in every Poros already')
-      return { link: encodeLink(copy) }
-    },
-    [MethodPresetsFile]: ({ id }) => {
-      const copy = copyOf(id)
-      if (copy.builtin) throw failed(ReasonInvalidValue, 'a built-in preset is in every Poros already')
-      return { name: `${copy.name.replace(/[<>:"/\\|?*]/g, '_')}.json`, text: `${JSON.stringify(presetJSON(copy), null, 2)}\n` }
-    },
-    [MethodPresetsImport]: ({ link }) => {
-      const copy = decodeLink(link)
-      return saveCopy({ ...copy, name: freeName(copy.name) })
-    },
-    [MethodPresetsRead]: ({ link }) => {
-      const copy = decodeLink(link)
-      const name = copy.name.trim()
-      const same = copies.find((c) => sameName(c.name, name))
-      return { preset: { ...copy, name }, newName: freeName(name), ...(same && { same: copyOf(same.id) }) }
-    },
-    [MethodPresetsReplace]: ({ id, link }) => {
-      const copy = decodeLink(link)
-      checkCopy(copy)
-      const old = copies.find((c) => c.id === id)
-      if (!old || !sameName(old.name, copy.name)) throw failed(ReasonNotFound, `there is no preset "${id}" named "${copy.name}"`)
-      return saveCopy({ ...copy, id, name: copy.name.trim(), advanced: copy.advanced || old.advanced })
     },
     // A device made up as Cloudflare would give it: the stub asks no one.
     [MethodWARPRegister]: ({ mode }) => {
@@ -347,9 +229,6 @@ function createEngine(host: StubHost): StubEngine {
       checkDnsObject(object)
       return null
     },
-    [MethodPresetsCheck]: (rules) => ({ advanced: rules.advanced, endpoint: rules.endpoint, rules: checkRules(rules) }),
-    [MethodPresetsWriteLists]: (rules) => writeLists(rules),
-    [MethodPresetsReadLists]: (input) => readLists(input),
     [MethodProgramsRunning]: () => stubRunningPrograms(),
     [MethodOTPList]: () => otp.list(),
     [MethodOTPGet]: ({ id }) => otp.get(id),

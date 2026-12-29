@@ -13,6 +13,7 @@ import {
 } from './core-types'
 import type { Profile } from './profile-types'
 import { validStoredOtp } from './stubOtp'
+import { restoredCopies } from './stubRouting'
 import { failed, type StubMethods } from './stubRpc'
 
 const backupParts = ['profiles', 'routing', 'settings', 'otp']
@@ -78,10 +79,12 @@ function checkContents(file: StubBackup) {
     })
   }
   if (file.parts.includes('routing')) {
-    checkRows(file.presets, (preset) => {
-      if (!Array.isArray(preset.rules) || typeof preset.name !== 'string') invalid()
-      return preset.id
-    })
+    checkRows(file.presets, (preset) => preset.id)
+    try {
+      file.presets = restoredCopies(file.presets ?? [])
+    } catch {
+      invalid()
+    }
     checkRows(file.endpoints, (entry) => {
       if (!entry.profile?.type || !Array.isArray(entry.need) || !Array.isArray(entry.rules)) invalid()
       return entry.id
