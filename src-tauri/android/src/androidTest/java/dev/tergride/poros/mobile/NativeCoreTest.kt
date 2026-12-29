@@ -1,9 +1,14 @@
 package dev.tergride.poros.mobile
 
+import android.app.Activity
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.util.AtomicFile
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -21,6 +26,57 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeCoreTest {
+    @Test
+    fun windowDialogsDiscardLateResultsAndReleaseFailedLaunches() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val registry = object : ActivityResultRegistry() {
+                var code = 0
+                var fail = false
+
+                override fun <I, O> onLaunch(
+                    requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+                ) {
+                    if (fail) error("launch failed")
+                    code = requestCode
+                }
+            }
+            val vpn = VpnSession()
+            val old = WindowDialogs(registry)
+            val open = ActivityResultContracts.StartActivityForResult()
+            val camera = ActivityResultContracts.RequestPermission()
+            var canceled = 0
+            assertTrue(vpn.request())
+            old.launch(open, Intent(), { canceled++; vpn.authorize(false) }) { error("stale VPN result") }
+            val previous = registry.code
+            assertTrue(runCatching { old.launch(camera, "camera", {}) {} }.isFailure)
+            assertEquals(previous, registry.code)
+            old.close()
+            old.close()
+            assertEquals(1, canceled)
+            assertEquals(VpnSession.Phase.DENIED, vpn.phase)
+            assertTrue(runCatching { old.launch(open, Intent(), {}) {} }.isFailure)
+
+            val current = WindowDialogs(registry)
+            var selected = false
+            current.launch(open, Intent(), { error("unexpected cancellation") }) { selected = true }
+            val file = registry.code
+            registry.dispatchResult(previous, Activity.RESULT_OK, Intent())
+            assertTrue(current.busy && !selected)
+            registry.dispatchResult(file, Activity.RESULT_OK, Intent())
+            assertTrue(!current.busy && selected)
+
+            registry.fail = true
+            assertTrue(runCatching { current.launch(camera, "camera", {}) {} }.isFailure)
+            assertTrue(!current.busy)
+            registry.fail = false
+            var granted = false
+            current.launch(camera, "camera", { error("already answered") }) { granted = it }
+            registry.dispatchResult(registry.code, true)
+            assertTrue(granted && !current.busy)
+            current.close()
+        }
+    }
+
     @Test
     fun receivedTextStaysBoundToOnePendingRequest() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {

@@ -10,28 +10,17 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.View
-import android.view.ViewGroup
-import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
-import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
-import app.tauri.annotation.Permission
-import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,25 +39,18 @@ internal class ActivityWatch {
     lateinit var resumed: Channel
 }
 
-@TauriPlugin(permissions = [Permission(alias = "camera", strings = [Manifest.permission.CAMERA])])
+@TauriPlugin
 class CorePlugin(owner: Activity) : Plugin(owner) {
     private val app = owner.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val vpn = PorosVpnService.session
-    private var permission: Invoke? = null
-    private var document: Pair<Invoke, JSONObject>? = null
-    private var cameraRequest: Pair<Invoke, String>? = null
-    private var scanner: QrCamera? = null
     private val canImport: Boolean
         get() = vpn.phase in setOf(VpnSession.Phase.OFF, VpnSession.Phase.DENIED, VpnSession.Phase.FAILED)
     private var resumed: Channel? = null
-    private val dir = File(owner.applicationContext.noBackupFilesDir, "profile")
-    private val pending = AtomicBoolean()
-    private var current: LifecycleOwner? = null
-    @Volatile private var client: CoreRuntime.Client? = null
+    private val windows = PluginWindows(File(app.noBackupFilesDir, "profile")) { resumed?.send(JSObject()) }
 
     init {
-        owner.runOnUiThread { attach(owner as AppCompatActivity) }
+        owner.runOnUiThread { windows.attach(owner as AppCompatActivity) }
     }
 
     @Command
@@ -79,88 +61,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
     }
 
     override fun onResume(activity: AppCompatActivity) {
-        if (activity === current) return
-        attach(activity)
-        resumed?.send(JSObject())
-    }
-
-    private fun View.findWebView(): WebView? {
-        if (this is WebView) return this
-        if (this is ViewGroup) {
-            for (i in 0 until childCount) getChildAt(i).findWebView()?.let { return it }
-        }
-        return null
-    }
-
-    // A replacement Activity can register a new plugin before the old one is destroyed.
-    private fun attach(owner: AppCompatActivity) {
-        if (owner === current) return
-        val content = owner.requireViewById<View>(android.R.id.content)
-        WindowCompat.getInsetsController(owner.window, content).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
-        content.setBackgroundResource(R.color.poros_surface)
-        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
-        }
-        ViewCompat.requestApplyInsets(content)
-        val session = CoreRuntime.shared.Client(dir)
-        current = owner
-        client = session
-        owner.lifecycle.addObserver(object : DefaultLifecycleObserver {
-            // Tauri may still own the previous window when the new Activity resumes.
-            // Retry only while this Activity is visible and has no attached WebView.
-            private var attempts = 0
-            private val restore = object : Runnable {
-                override fun run() {
-                    if (owner !== current || owner.isFinishing || content.findWebView() != null) return
-                    android.util.Log.i("PorosActivity", "Restoring missing WebView")
-                    resumed?.send(JSObject())
-                    if (++attempts < 3) main.postDelayed(this, 1000)
-                }
-            }
-
-            override fun onResume(owner: LifecycleOwner) {
-                attempts = 0
-                main.postDelayed(restore, 750)
-            }
-
-            override fun onPause(owner: LifecycleOwner) {
-                if (owner === current) scanner?.cancel()
-                main.removeCallbacks(restore)
-            }
-
-            override fun onDestroy(owner: LifecycleOwner) {
-                android.util.Log.i("PorosVPN", "Activity destroyed")
-                main.removeCallbacks(restore)
-                // Wry reads the webview ID after the lifecycle callback. Only
-                // release this Activity's renderer after that handoff.
-                content.findWebView()?.let { webView ->
-                    main.post {
-                        (webView.parent as? ViewGroup)?.removeView(webView)
-                        webView.stopLoading()
-                        webView.destroy()
-                    }
-                }
-                session.close()
-                if (owner === current) {
-                    scanner?.cancel()
-                    cameraRequest?.first?.reject("closed")
-                    cameraRequest = null
-                    document?.first?.reject("closed")
-                    document = null
-                    if (permission != null) {
-                        permission = null
-                        vpn.authorize(false)
-                    }
-                    current = null
-                    client = null
-                }
-            }
-        })
+        if (windows.attach(activity)) resumed?.send(JSObject())
     }
 
     @Command
@@ -173,7 +74,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 put("remote", PorosVpnService.isRemote(app))
                 put("checkMode", PorosVpnService.checkMode(app))
                 put("pendingImport", SharedImport.id())
-                if ((current as? Activity)?.hasWindowFocus() == true) {
+                if (windows.current?.owner?.hasWindowFocus() == true) {
                     put("pendingTile", vpn.pendingTile(SystemClock.elapsedRealtime()))
                 }
                 put("rx", PorosVpnService.received())
@@ -191,13 +92,13 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
     @Command
     fun vpnDiagnose(invoke: Invoke) {
         main.post {
-            val session = client
-            if (session == null || vpn.phase != VpnSession.Phase.ON || !pending.compareAndSet(false, true)) {
+            val window = windows.current
+            if (window == null || vpn.phase != VpnSession.Phase.ON || !window.pending.compareAndSet(false, true)) {
                 invoke.reject("unavailable")
                 return@post
             }
-            session.run({ TunnelCheck.diagnose(app) }) { result ->
-                pending.set(false)
+            window.client.run({ TunnelCheck.diagnose(app) }) { result ->
+                window.pending.set(false)
                 val data = JSObject(result)
                 if (data.has("ip")) invoke.resolve(data) else invoke.reject("failed")
             }
@@ -208,37 +109,35 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
     fun vpnStart(invoke: Invoke) {
         val request = invoke.parseArgs(VpnRequest::class.java)
         main.post {
-            val activity = current as? AppCompatActivity
-            if (activity == null || !activity.hasWindowFocus() || pending.get() ||
+            val window = windows.current
+            if (window == null || !window.owner.hasWindowFocus() || window.pending.get() || window.dialogs.busy ||
                 (PorosVpnService.checkMode(app) && !PorosVpnService.profile(app).isFile) ||
                 !vpn.request(request.approvedServer)) {
                 invoke.reject("unavailable")
                 return@post
             }
+            val activity = window.owner
             try {
                 val intent = VpnService.prepare(activity)
                 if (intent == null) {
                     launchVpn()
                 } else {
-                    permission = invoke
-                    startActivityForResult(invoke, intent, "vpnPermission")
+                    window.dialogs.launch(ActivityResultContracts.StartActivityForResult(), intent,
+                        { vpn.authorize(false) }) { result ->
+                        if (result.resultCode == Activity.RESULT_OK && !activity.isFinishing && !activity.isDestroyed) {
+                            launchVpn()
+                        } else {
+                            vpn.authorize(false)
+                        }
+                    }
                 }
                 // The system dialog can outlive an IPC request. Its result arrives via vpn.state.
                 invoke.resolve()
             } catch (_: RuntimeException) {
-                permission = null
                 vpn.finish(true)
                 invoke.reject("vpn_failed")
             }
         }
-    }
-
-    @ActivityCallback
-    fun vpnPermission(invoke: Invoke, result: ActivityResult) {
-        if (permission !== invoke) return
-        permission = null
-        if (result.resultCode == Activity.RESULT_OK && current != null) launchVpn()
-        else vpn.authorize(false)
     }
 
     private fun launchVpn() {
@@ -267,7 +166,8 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         val request = JSONObject(invoke.parseArgs(MobileRequest::class.java).payload)
         main.post {
             val action = request.optString("action")
-            val owner = current as? AppCompatActivity
+            val window = windows.current
+            val owner = window?.owner
             if (action == "claimTile") {
                 val claimed = owner?.hasWindowFocus() == true &&
                     vpn.claimTile(request.optString("token"), SystemClock.elapsedRealtime())
@@ -279,12 +179,12 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 invoke.resolve()
                 return@post
             }
-            if (owner == null || document != null || cameraRequest != null || pending.get()) {
+            if (window == null || window.dialogs.busy || window.pending.get()) {
                 invoke.reject("busy")
                 return@post
             }
             if (action == "reviewShare" || action == "camera") {
-                if (!owner.hasWindowFocus()) {
+                if (!window.owner.hasWindowFocus()) {
                     invoke.reject("unavailable")
                     return@post
                 }
@@ -293,14 +193,17 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                     return@post
                 }
                 if (action == "camera") {
-                    cameraRequest = invoke to request.optString("title").take(100)
-                    if (owner.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                        cameraPermission(invoke)
+                    val title = request.optString("title").take(100)
+                    if (window.owner.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        showScanner(window, invoke, title)
                     } else {
                         try {
-                            requestPermissionForAlias("camera", invoke, "cameraPermission")
+                            window.dialogs.launch(ActivityResultContracts.RequestPermission(), Manifest.permission.CAMERA,
+                                { invoke.reject("closed") }) { granted ->
+                                if (granted) showScanner(window, invoke, title)
+                                else invoke.resolve(JSObject().apply { put("error", "camera_permission") })
+                            }
                         } catch (_: RuntimeException) {
-                            cameraRequest = null
                             invoke.resolve(JSObject().apply { put("error", "camera_failed") })
                         }
                     }
@@ -311,7 +214,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                     invoke.resolve(JSObject().apply { put("error", "share_expired") })
                     return@post
                 }
-                runRequest(invoke, JSONObject().put("action", "preview").put("kind", "text").put("text", value), null)
+                runRequest(window, invoke, JSONObject().put("action", "preview").put("kind", "text").put("text", value), null)
                 return@post
             }
             if (action == "journal" || action == "clearJournal") {
@@ -325,7 +228,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             }
             if (action == "vpnSettings") {
                 try {
-                    owner.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                    window.owner.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
                     invoke.resolve()
                 } catch (_: RuntimeException) {
                     invoke.resolve(JSObject().apply { put("error", "settings_failed") })
@@ -333,69 +236,65 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
                 return@post
             }
             if (action == "applications" || action == "applyApps") {
-                applications(invoke, request)
+                applications(window, invoke, request)
                 return@post
             }
             if (action == "paste") {
-                val text = if (owner.hasWindowFocus()) owner.getSystemService(ClipboardManager::class.java)
+                val text = if (window.owner.hasWindowFocus()) window.owner.getSystemService(ClipboardManager::class.java)
                     .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text else null
                 invoke.resolve(JSObject().apply { put("text", text?.toString().orEmpty()) })
                 return@post
             }
             if (action == "backup" || action == "open") {
                 try {
-                    document = invoke to request
-                    startActivityForResult(invoke, MobileFiles.intent(request), "fileResult")
+                    window.dialogs.launch(ActivityResultContracts.StartActivityForResult(), MobileFiles.intent(request),
+                        { invoke.reject("closed") }) { result ->
+                        fileResult(window, invoke, request, result)
+                    }
                 } catch (_: Exception) {
-                    document = null
                     invoke.reject("file_failed")
                 }
                 return@post
             }
-            runRequest(invoke, request, null)
+            runRequest(window, invoke, request, null)
         }
     }
 
-    @PermissionCallback
-    fun cameraPermission(invoke: Invoke) {
-        val (original, title) = cameraRequest ?: return
-        if (original !== invoke) return
-        cameraRequest = null
-        val owner = current as? AppCompatActivity
-        val core = client
+    private fun showScanner(window: PluginWindow, invoke: Invoke, title: String) {
+        val owner = window.owner
         val failure = when {
-            owner == null || owner.isFinishing || core == null -> "canceled"
+            owner.isFinishing || owner.isDestroyed -> "canceled"
             owner.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED -> "camera_permission"
             !canImport -> "disconnect_first"
-            !pending.compareAndSet(false, true) -> "busy"
+            !window.pending.compareAndSet(false, true) -> "busy"
             else -> null
         }
         if (failure != null) {
             invoke.resolve(JSObject().apply { put("error", failure) })
             return
         }
-        scanner = QrCamera(checkNotNull(owner), checkNotNull(core)) { result ->
-            scanner = null
-            pending.set(false)
+        window.scanner = QrCamera(owner, window.client) { result ->
+            window.scanner = null
+            window.pending.set(false)
             invoke.resolve(JSObject(result))
         }
-        scanner?.show(title)
+        window.scanner?.show(title)
     }
 
-    private fun applications(invoke: Invoke, request: JSONObject) {
-        val core = client
-        if (core == null || !pending.compareAndSet(false, true)) {
+    private fun applications(window: PluginWindow, invoke: Invoke, request: JSONObject) {
+        val core = window.client
+        if (!window.pending.compareAndSet(false, true)) {
             invoke.reject("busy")
             return
         }
         fun finish(error: String) {
-            pending.set(false)
+            window.pending.set(false)
             invoke.resolve(JSObject().apply { if (error.isNotEmpty()) put("error", error) })
         }
         val apps = AppRouting(app)
         if (request.optString("action") == "applications") {
             core.run({ apps.list() }) { result ->
-                pending.set(false)
+                window.pending.set(false)
                 invoke.resolve(JSObject(result))
             }
             return
@@ -419,27 +318,24 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
         }
     }
 
-    @ActivityCallback
-    fun fileResult(invoke: Invoke, result: ActivityResult) {
-        val (original, request) = document ?: return
-        if (original !== invoke) return
-        document = null
+    private fun fileResult(window: PluginWindow, invoke: Invoke, request: JSONObject, result: ActivityResult) {
         val uri = result.data?.data
-        if (result.resultCode != Activity.RESULT_OK || uri == null || uri.scheme != "content") {
+        if (window.owner.isFinishing || window.owner.isDestroyed || result.resultCode != Activity.RESULT_OK ||
+            uri == null || uri.scheme != "content") {
             invoke.resolve(JSObject().apply { put("error", "canceled") })
             return
         }
-        runRequest(invoke, request, uri)
+        runRequest(window, invoke, request, uri)
     }
 
-    private fun runRequest(invoke: Invoke, request: JSONObject, uri: android.net.Uri?) {
+    private fun runRequest(window: PluginWindow, invoke: Invoke, request: JSONObject, uri: android.net.Uri?) {
         val action = request.optString("action")
         if (action !in setOf("library", "preset", "discard") && !canImport) {
             invoke.resolve(JSObject().apply { put("error", "disconnect_first") })
             return
         }
-        val session = client
-        if (session == null || !pending.compareAndSet(false, true)) {
+        val session = window.client
+        if (!window.pending.compareAndSet(false, true)) {
             invoke.reject("busy")
             return
         }
@@ -447,7 +343,7 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
             if (action == "library") AppRouting(app).load()
             session.files.execute(app.contentResolver, request, uri)
         }) { result ->
-            pending.set(false)
+            window.pending.set(false)
             try {
                 invoke.resolve(JSObject(result))
             } catch (_: org.json.JSONException) {
@@ -458,13 +354,13 @@ class CorePlugin(owner: Activity) : Plugin(owner) {
 
     @Command
     fun appInfo(invoke: Invoke) {
-        val session = client
-        if (session == null || !pending.compareAndSet(false, true)) {
+        val window = windows.current
+        if (window == null || !window.pending.compareAndSet(false, true)) {
             invoke.reject("busy")
             return
         }
-        session.info { result ->
-            pending.set(false)
+        window.client.info { result ->
+            window.pending.set(false)
             try {
                 invoke.resolve(JSObject(result))
             } catch (_: org.json.JSONException) {
