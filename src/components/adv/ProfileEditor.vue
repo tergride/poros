@@ -1,19 +1,17 @@
 <script setup lang="ts">
 import { Copy, LoaderCircle, SquarePen } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import ProfileField from '@/components/adv/ProfileField.vue'
 import { Banner, Button, Dialog, LoadingState, Select, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, vTooltip } from '@/components/ui'
 import { useProfileActions } from '@/composables/useProfileActions'
-import { useProfileForms } from '@/composables/useProfileForms'
-import { useReason } from '@/composables/useReason'
+import { useProfileDraft } from '@/composables/useProfileDraft'
 import { protocolName } from '@/lib/format'
-import { cleanProfile, fieldState, getAt, holds, isSet, jsonErrorLine, sameProfile, securityOf } from '@/lib/profileForm'
+import { fieldState, getAt, holds, isSet, securityOf } from '@/lib/profileForm'
 import { profileProblemText } from '@/lib/profileProblem'
-import type { ServerCheck } from '@/platform/core-types'
-import { CoreXray, MethodServersCheck, MethodServersGet, MethodServersSave } from '@/platform/core-types'
-import type { Field, FieldCondition, Profile } from '@/platform/profile-types'
+import { CoreXray } from '@/platform/core-types'
+import type { Field, FieldCondition } from '@/platform/profile-types'
 import { FieldSecurity, TabAdvanced, TabCommon, TabMux, TabSecurity, TabTransport } from '@/platform/profile-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -23,47 +21,11 @@ import { useUiStore } from '@/stores/ui'
 const ui = useUiStore()
 const core = useCoreStore()
 const actions = useProfileActions()
-const reason = useReason()
-const { forms, load, formOf } = useProfileForms()
 const { t, te } = useI18n()
+const {
+  draft, form, forms, type, typeChoice, tab, check, jsonText, jsonError, onJson, failure, saving, save, canSave, changed,
+} = useProfileDraft()
 
-type Draft = Record<string, unknown>
-const draft = ref<Draft | null>(null)
-let opened: Draft = {}
-const tab = ref<string>(TabCommon)
-const failure = ref('')
-const saving = ref(false)
-const check = ref<ServerCheck | null>(null)
-const jsonText = ref('')
-const jsonError = ref('')
-
-const copyOf = (value: unknown): Draft => JSON.parse(JSON.stringify(value)) as Draft
-
-watch(
-  () => ui.profileEdit,
-  async (edit, _, cleanup) => {
-    let stale = false
-    cleanup(() => (stale = true))
-    draft.value = null
-    check.value = null
-    failure.value = jsonError.value = ''
-    if (!edit) return
-    tab.value = TabCommon
-    try {
-      const [, saved] = await Promise.all([load(), edit.profile ? null : core.core().call(MethodServersGet, { id: edit.id })])
-      if (stale) return
-      if (saved) edit.target.groupId = saved.server.groupId
-      opened = copyOf(saved?.profile ?? edit.profile)
-      draft.value = copyOf(opened)
-    } catch (error) {
-      if (!stale) failure.value = reason(error)
-    }
-  },
-  { immediate: true },
-)
-
-const type = computed(() => String(draft.value?.type ?? ''))
-const form = computed(() => (forms.value ? formOf(type.value) : undefined))
 const tabOrder = [TabCommon, TabTransport, TabSecurity, TabMux, TabAdvanced]
 const tabs = computed(() => [...tabOrder.filter((id) => form.value?.fields.some((f) => f.tab === id)), 'json'])
 
@@ -77,7 +39,7 @@ function nameOf(condition: FieldCondition): string {
   const field = fields.find((f) => f.path === condition.path)
   return field ? t(`profileEditor.field.${field.label}`) : condition.path
 }
-function reasonOf(field: Field, profile: Draft): string {
+function reasonOf(field: Field, profile: Record<string, unknown>): string {
   if (fieldState(field, profile) !== 'inactive') return ''
   const failed = (field.when ?? []).find((c) => !c.in?.length && !holds(c, profile))
   if (!failed) return ''
@@ -106,24 +68,7 @@ const lostFields = computed(() => {
     .join(', ')
 })
 
-// The type can change: the profile starts again from what «New profile» gives, with its name and address.
-const compound = ['chain', 'custom', 'direct']
 const types = computed(() => (forms.value?.forms ?? []).map((f) => ({ value: f.type, label: protocolName(f.type, t) })))
-const typeChoice = computed({
-  get: () => type.value,
-  set: (next: string) => {
-    const old = draft.value
-    if (!old || next === type.value) return
-    const start = forms.value?.new.find((n) => n.profile.type === next)?.profile ?? { type: next, [next]: {} }
-    const fresh = copyOf(start)
-    if (old.name) fresh.name = old.name
-    if (!compound.includes(next) && !compound.includes(type.value)) {
-      fresh.server = old.server
-      fresh.server_port = old.server_port
-    }
-    draft.value = fresh
-  },
-})
 
 // The chips of the title: the protocol with its security, and the core.
 const securityName = computed(() => {
@@ -137,90 +82,6 @@ const securityName = computed(() => {
 const chip = computed(() => [protocolName(type.value, t), securityName.value].filter(Boolean).join(' · '))
 const coreName = computed(() => (check.value ? (check.value.core === CoreXray ? 'Xray' : 'sing-box') : ''))
 const problem = computed(() => (check.value?.problem ? profileProblemText(check.value.problem, t, te) : ''))
-
-const clean = (): Profile | null => (draft.value ? cleanProfile(form.value, draft.value as unknown as Profile) : null)
-const invalidJson = computed(() => tab.value === 'json' && !!jsonError.value)
-
-// The core reads the profile once typing pauses; an answer to an older profile is dropped.
-let asked = 0
-let timer: ReturnType<typeof setTimeout> | undefined
-watch(
-  [draft, form, invalidJson],
-  (_, __, cleanup) => {
-    const n = ++asked
-    check.value = null
-    cleanup(() => clearTimeout(timer))
-    if (!draft.value || !form.value || invalidJson.value) return
-    timer = setTimeout(async () => {
-      const profile = clean()
-      if (!profile) return
-      try {
-        const answer = await core.core().call(MethodServersCheck, { id: ui.profileEdit?.id ?? '', groupId: '', profile })
-        if (n === asked) check.value = answer
-      } catch {
-        if (n === asked) check.value = null
-      }
-    }, 300)
-  },
-  { deep: true },
-)
-
-// The JSON tab shows the profile as the core stores it; what is typed there replaces it once it reads.
-watch(tab, (next) => {
-  if (next === 'json' && draft.value) {
-    jsonText.value = JSON.stringify(draft.value, null, 2)
-    jsonError.value = ''
-  }
-})
-function onJson(text: string): void {
-  jsonText.value = text
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch (error) {
-    const line = jsonErrorLine(text, error)
-    jsonError.value = line ? t('profileEditor.jsonLine', { line }) : t('profileEditor.notJson')
-    return
-  }
-  if (typeof parsed !== 'object' || parsed === null || !('type' in parsed) || typeof parsed.type !== 'string') {
-    jsonError.value = t('profileEditor.jsonNoType')
-    return
-  }
-  if (!formOf(parsed.type)) {
-    jsonError.value = t('profileEditor.jsonUnknownType')
-    return
-  }
-  jsonError.value = ''
-  draft.value = parsed
-}
-
-async function save(): Promise<void> {
-  const edit = ui.profileEdit
-  const profile = clean()
-  if (!edit || !profile || !canSave.value) return
-  const active = core.requestGuard()
-  const current = () => active() && ui.profileEdit === edit
-  if (!current()) return
-  saving.value = true
-  failure.value = ''
-  try {
-    const { groupId, newGroup } = edit.target
-    await core.core().call(MethodServersSave, {
-      id: edit.id, groupId, profile,
-      ...(!edit.id && !groupId && { newGroup: newGroup.trim() || t('profiles.myServers') }),
-    })
-    if (current()) ui.profileEdit = null
-  } catch (error) {
-    if (current()) failure.value = reason(error)
-  } finally {
-    saving.value = false
-  }
-}
-
-// JSON that does not read yet is a change too; what saving would drop, as the values of fields that do not apply, is not.
-const canSave = computed(() => !saving.value && !!draft.value && !!form.value && !invalidJson.value)
-const changed = () =>
-  !!draft.value && (invalidJson.value || !sameProfile(clean(), cleanProfile(form.value, opened as unknown as Profile)))
 </script>
 
 <template>

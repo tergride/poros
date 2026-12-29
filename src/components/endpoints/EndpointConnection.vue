@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import ProfileField from '@/components/adv/ProfileField.vue'
@@ -14,9 +14,8 @@ import { TabAdvanced, TabCommon, TabSecurity } from '@/platform/profile-types'
 // card of its own, since a file without it leaves exactly that out; the key of tls-crypt-v2 is the client's own and
 // goes there too.
 const { entry } = useEndpointDraft()
-const { forms, load, formOf } = useProfileForms()
+const { forms, formOf } = useProfileForms(entry)
 const { t } = useI18n()
-onMounted(() => void load().catch(() => undefined))
 
 const profile = computed(() => entry.value?.profile as unknown as Record<string, unknown> | undefined)
 const type = computed(() => entry.value?.profile.type ?? '')

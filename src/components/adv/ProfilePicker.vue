@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Banner, Dialog } from '@/components/ui'
@@ -13,19 +13,9 @@ import { useUiStore } from '@/stores/ui'
 // «New profile»: what the main sing-box runs, by kind; a choice opens the editor on the profile it starts from.
 const ui = useUiStore()
 const reason = useReason()
-const { forms, load } = useProfileForms()
+const { forms, error } = useProfileForms(() => ui.profilePicker)
 const { t } = useI18n()
-
-const failure = ref('')
-watch(
-  () => ui.profilePicker,
-  (target) => {
-    if (!target) return
-    failure.value = ''
-    load().catch((error: unknown) => (failure.value = reason(error)))
-  },
-  { immediate: true },
-)
+const failure = computed(() => error.value ? reason(error.value) : '')
 
 const kinds = ['proxy', 'quic', 'vpn', 'compound']
 const groups = computed(() => kinds.map((kind) => ({ kind, choices: (forms.value?.new ?? []).filter((n) => n.kind === kind) })))

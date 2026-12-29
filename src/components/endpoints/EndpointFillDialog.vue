@@ -16,7 +16,7 @@ import { SignInCA, SignInCert, SignInKey, SignInKeyPassword, SignInOTP, SignInPa
 // of the editor. Later puts them back as they were; Done saves the endpoint, which stays as on or off as it was.
 const open = defineModel<boolean>('open', { default: false })
 const { entry, failure, dirty, save } = useEndpointDraft()
-const { forms, load, formOf } = useProfileForms()
+const { forms, formOf } = useProfileForms(() => open.value && entry.value)
 const { t } = useI18n()
 const { busy, error, run } = useDialogRequest(() => [open.value, entry.value])
 let before: { target: typeof entry.value; profile: string } | undefined
@@ -33,7 +33,6 @@ watch([open, entry], ([now, target]) => {
   }
   before = { target, profile: JSON.stringify(target.profile) }
   failure.value = ''
-  void load().catch(() => undefined)
 }, { immediate: true, flush: 'sync' })
 
 const keyOf: Record<string, string> = {
