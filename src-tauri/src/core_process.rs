@@ -7,8 +7,8 @@
 //! running one, which keeps working if the user says no. The new core waits for the old one to exit, so the data
 //! folder, the port and the TUN are free when it takes them.
 //!
-//! A ready core is asked every few seconds whether it answers: one that stops answering is said to, and after a few
-//! checks it is killed and started again, so that the interface never waits on a core that hangs.
+//! A process becomes ready after the profile handshake and confirmation of its access level.
+//! Repeated failed health checks trigger a bounded restart sequence.
 
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
@@ -569,7 +569,7 @@ async fn run_once(
 
     // A core that cannot read its data exits before it answers the handshake.
     let params = session.hello(&token, profile);
-    let handshake: Result<Option<bool>, Outcome> = tokio::select! {
+    let handshake: Result<bool, Outcome> = tokio::select! {
         reply = shared.rpc.handshake(&link, params, session) => reply.map_err(Outcome::from),
         exit = process.wait() => Err(exited(exit, &stderr, &config.data_dir)),
         _ = stopped(stop) => Err("stopped".to_string().into()),
@@ -579,7 +579,6 @@ async fn run_once(
     let outcome = match handshake {
         Err(outcome) => (outcome, Duration::ZERO),
         Ok(elevated) => {
-            let elevated = elevated.unwrap_or_else(|| process.via_uac());
             shared.rpc.publish(&link);
             shared.set_status(CoreState::Ready, elevated, None);
             let ready = Instant::now();
@@ -599,7 +598,7 @@ async fn run_once(
                     }
                     _ = heartbeat.tick() => {
                         let answered = tokio::select! {
-                            answer = shared.rpc.ask(&link, "app.info") => answer.is_some(),
+                            answer = shared.rpc.confirmed_elevation(&link) => answer == Some(elevated),
                             _ = stopped(stop) => break "stopped".to_string().into(),
                         };
                         if answered {
@@ -1273,6 +1272,24 @@ mod tests {
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
         core.restart(core.status().revision).await.unwrap();
         wait_ready(&core, false, CONNECT_TIMEOUT).await;
+
+        let generation = core.status().generation;
+        core.shared.rpc.interrupt_reader();
+        let deadline = Instant::now() + CONNECT_TIMEOUT;
+        while core.status().generation == generation {
+            assert!(
+                Instant::now() < deadline,
+                "the failed channel was not replaced"
+            );
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+        wait_ready(&core, false, CONNECT_TIMEOUT).await;
+        assert_eq!(core.status().generation, generation + 1);
+        assert!(
+            core.call(generation, "settings.get", Value::Null)
+                .await
+                .is_err()
+        );
         let info = core
             .call(core.status().generation, "app.info", Value::Null)
             .await

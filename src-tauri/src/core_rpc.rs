@@ -103,6 +103,8 @@ pub(crate) struct Link {
     generation: u64,
     tx: Outgoing,
     pending: Pending,
+    #[cfg(test)]
+    reader: Option<tokio::task::AbortHandle>,
 }
 
 impl Link {
@@ -114,6 +116,8 @@ impl Link {
                 generation,
                 tx,
                 pending,
+                #[cfg(test)]
+                reader: None,
             },
             rx,
         )
@@ -128,6 +132,11 @@ impl Link {
         let (reader, writer) = tokio::io::split(stream);
         let write = tauri::async_runtime::spawn(write_lines(writer, rx, link.pending.clone()));
         let read = tauri::async_runtime::spawn(read_lines(reader, link.pending.clone(), event));
+        #[cfg(test)]
+        let link = Self {
+            reader: Some(read.inner().abort_handle()),
+            ..link
+        };
         (link, read, write)
     }
 }
@@ -150,21 +159,34 @@ impl Rpc {
         link: &Link,
         params: Value,
         session: &mut ProfileSession,
-    ) -> Result<Option<bool>, String> {
-        let mut hello = PendingCall::new(&link.pending, 0);
-        let _ = hello.send(&link.tx, "hello", params);
-        match tokio::time::timeout(CALL_TIMEOUT, &mut hello.reply).await {
-            // The core knows its actual token, including rights inherited from an elevated shell.
-            Ok(Ok(Ok(result))) => {
-                session.accept(result)?;
-                Ok(self
-                    .ask(link, "app.info")
-                    .await
-                    .and_then(|info| info["elevated"].as_bool()))
-            }
-            Ok(Ok(Err(err))) => Err(format!("the core refused the handshake: {}", err.message)),
-            _ => Err("the core did not answer the handshake".to_string()),
-        }
+    ) -> Result<bool, String> {
+        let hello = PendingCall::new(&link.pending, 0);
+        hello
+            .send(&link.tx, "hello", params)
+            .map_err(|err| err.message)?;
+        let reply = hello
+            .wait("hello", CALL_TIMEOUT)
+            .await
+            .map_err(|err| format!("core handshake failed: {}", err.message))?;
+        // A successful profile change must survive losing the next reply.
+        session.accept(reply)?;
+        self.confirmed_elevation(link)
+            .await
+            .ok_or_else(|| "the core did not confirm its access level".to_string())
+    }
+
+    // Only the running process knows whether it inherited elevated rights.
+    pub(crate) async fn confirmed_elevation(&self, link: &Link) -> Option<bool> {
+        self.ask(link, "app.info").await?.get("elevated")?.as_bool()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn interrupt_reader(&self) {
+        let link = self.link.lock().unwrap();
+        link.as_ref()
+            .and_then(|link| link.reader.as_ref())
+            .expect("no active reader")
+            .abort();
     }
 
     pub(crate) fn publish(&self, link: &Link) {
@@ -273,6 +295,69 @@ mod tests {
         assert!(call_timeout("servers.resolve") > Duration::from_secs(180));
         assert!(call_timeout("warp.register") > Duration::from_secs(60));
         assert_eq!(call_timeout("app.info"), CALL_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn handshake_requires_confirmed_rights_before_publishing() {
+        for info in [
+            json!({"result": null}),
+            json!({"result": {}}),
+            json!({"result": {"elevated": "false"}}),
+            json!({"error": {"code": -1, "message": "no info"}}),
+            json!({"result": {"elevated": false}}),
+            json!({"result": {"elevated": true}}),
+        ] {
+            let rpc = Rpc::new();
+            let (link, mut writes) = Link::new(0);
+            let mut session = ProfileSession::default();
+            let key = "a".repeat(44);
+            let expected = info["result"]["elevated"].as_bool();
+            let peer = async {
+                for (method, mut reply) in [
+                    ("hello", json!({"result":{"session": key}})),
+                    ("app.info", info),
+                ] {
+                    let (id, line) = writes.recv().await.unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&line).unwrap()["method"],
+                        method
+                    );
+                    reply["id"] = json!(id);
+                    reply["jsonrpc"] = json!("2.0");
+                    let response = format!("{reply}\n");
+                    read_lines(
+                        response.as_bytes(),
+                        link.pending.clone(),
+                        |_, _| unreachable!(),
+                    )
+                    .await;
+                }
+            };
+            let (outcome, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(rpc.handshake(&link, json!({}), &mut session), peer)
+            })
+            .await
+            .expect("incomplete exchange");
+            assert_eq!(outcome.ok(), expected);
+            assert!(link.pending.lock().unwrap().is_empty());
+            assert_eq!(session.hello("new", None)["profile"]["session"], key);
+        }
+    }
+
+    #[tokio::test]
+    async fn handshake_fails_immediately_if_the_writer_is_gone() {
+        let rpc = Rpc::new();
+        let (link, receiver) = Link::new(0);
+        drop(receiver);
+        let mut session = ProfileSession::default();
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(1),
+            rpc.handshake(&link, json!({}), &mut session),
+        )
+        .await
+        .expect("waited for a reply on a closed channel");
+        assert!(outcome.is_err());
+        assert!(link.pending.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
