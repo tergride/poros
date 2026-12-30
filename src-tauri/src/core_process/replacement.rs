@@ -180,9 +180,22 @@ impl Request {
 
         let elevated = matches!(self.action, Action::Elevate);
         let pid = running.and_then(|(_, pid)| pid);
+        #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+        let recover_worker = running.is_none()
+            && shared
+                .installed_worker
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && matches!(self.action, Action::Restart | Action::Profile(_));
+        #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+        let installed = matches!(self.action, Action::Tunnel) || recover_worker;
         let launch = match self.action {
             #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
-            Action::Tunnel => super::network::prepare(config, pid).await,
+            Action::Tunnel if pid.is_none_or(|pid| pid == 0) => Err(CoreError::local(
+                CODE_START_FAILED,
+                "a running portable core is required",
+            )),
+            #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+            _ if installed => super::network::prepare(config, pid).await,
             _ => prepare(config, elevated, pid).await,
         };
         let mut next = match launch {
@@ -215,11 +228,39 @@ impl Request {
             Action::Profile(profile) => next.profile = Some(profile),
             _ => {
                 if let Some((link, _)) = running {
-                    // A normal handover keeps the proxy and the guard for the next core.
+                    #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+                    if shared
+                        .installed_worker
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        if let Err(error) = shared
+                            .rpc
+                            .call(self.generation, "app.handOver", json!({}))
+                            .await
+                        {
+                            next.process.kill().await;
+                            if error.code == CODE_TIMEOUT {
+                                cancel_change(shared, self.generation).await;
+                            }
+                            self.reject(error);
+                            return None;
+                        }
+                    } else {
+                        let _ = shared.rpc.ask(link, "app.handOver").await;
+                    }
+                    #[cfg(not(all(
+                        windows,
+                        target_arch = "x86_64",
+                        feature = "windows-tun-service"
+                    )))]
                     let _ = shared.rpc.ask(link, "app.handOver").await;
                 }
             }
         }
+        #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+        shared
+            .installed_worker
+            .store(installed, std::sync::atomic::Ordering::Relaxed);
         if running.is_some() {
             shared.rpc.detach();
         }

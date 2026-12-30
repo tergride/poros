@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"PorosCore/internal/jsonrpc"
+	"PorosCore/internal/network"
 )
 
 const stopWait = 20 * time.Second
@@ -17,6 +18,11 @@ type handoverRequest struct {
 // stop and the replacement core. A normal handover keeps existing protection.
 func (e *Engine) prepareHandover(req handoverRequest) (any, error) {
 	if req.Protection == "" && !req.Stop {
+		if serviceTun && network.WorkerRole() == "installed" {
+			if err := e.returnToPortable(); err != nil {
+				return nil, err
+			}
+		}
 		e.HandOver()
 		return nil, nil
 	}
@@ -47,6 +53,44 @@ func (e *Engine) prepareHandover(req handoverRequest) (any, error) {
 	default:
 		return nil, jsonrpc.Failed(ReasonInvalidValue, "unknown profile operation")
 	}
+}
+
+// A portable replacement cannot issue privileged requests. Confirm the
+// release in the installed worker, keeping System pointed at the same port
+// while the verified replacement takes over the profile.
+func (e *Engine) returnToPortable() error {
+	if err := e.reserveDataChange(ReasonProfileBusy, true); err != nil {
+		return err
+	}
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	e.ks.mu.Lock()
+	held := e.ks.mayHaveSystemBlock()
+	e.ks.mu.Unlock()
+	if !held {
+		return nil
+	}
+	settings, err := e.Settings()
+	if err != nil || settings.Tun {
+		e.finishDataChange(ReasonProfileBusy)
+		if err != nil {
+			return err
+		}
+		return jsonrpc.Failed(ReasonTunBusy, "disconnect the protected tunnel first")
+	}
+	if err = e.stopRunning(keepSystemProxy); err == nil {
+		err = e.disarmBlock()
+	}
+	if err == nil {
+		return nil
+	}
+	_ = e.clearSystemProxy()
+	reason := e.stopFailure(err)
+	e.conn.mu.Lock()
+	e.setState(ConnectionState{State: ConnectionIdle, Error: reason, ErrorText: err.Error()})
+	e.conn.mu.Unlock()
+	e.finishDataChange(ReasonProfileBusy)
+	return jsonrpc.Failed(reason, "could not confirm the protected tunnel stopped")
 }
 
 // Reserve before checking idle. Waiting for Stop must not hold writeMu or lifecycle.

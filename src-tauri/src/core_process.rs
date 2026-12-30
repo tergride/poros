@@ -109,6 +109,8 @@ pub struct CoreConfig {
 
 struct Shared {
     rpc: Rpc,
+    #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+    installed_worker: std::sync::atomic::AtomicBool,
     status: Mutex<CoreStatus>,
     // Order events with handovers without holding the status lock while notifying the shell.
     delivery: Mutex<()>,
@@ -205,6 +207,8 @@ impl Core {
         let (requests, received) = mpsc::channel(1);
         let shared = Arc::new(Shared {
             rpc: Rpc::new(),
+            #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+            installed_worker: Default::default(),
             status: Mutex::new(CoreStatus::default()),
             delivery: Mutex::new(()),
             sink: Box::new(sink),
@@ -298,6 +302,19 @@ fn exited(exit: core_launch::Exit, stderr: &Tail, data_dir: &Path) -> Outcome {
     }
 }
 
+async fn recover(config: &CoreConfig, _shared: &Shared) -> Result<Prepared, CoreError> {
+    // The verified worker can reclaim a block left for this window. A
+    // portable replacement has no authority to inspect or remove it.
+    #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+    if _shared
+        .installed_worker
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return network::prepare(config, None).await;
+    }
+    prepare(config, false, None).await
+}
+
 async fn supervise(config: CoreConfig, shared: Arc<Shared>, mut requests: mpsc::Receiver<Request>) {
     let mut stop = shared.stop.subscribe();
     let mut restarts = 0;
@@ -310,7 +327,7 @@ async fn supervise(config: CoreConfig, shared: Arc<Shared>, mut requests: mpsc::
         }
         let prepared = match next.take() {
             Some(prepared) => prepared,
-            None => match prepare(&config, false, None).await {
+            None => match recover(&config, &shared).await {
                 Ok(prepared) => {
                     shared.set_status(CoreState::Starting, prepared.process.via_uac(), None);
                     prepared

@@ -180,7 +180,7 @@ function createEngine(host: StubHost): StubEngine {
       killSwitchMigrated, profileProtection: host.profileProtection,
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: host.elevated,
       canElevate: !host.service, tunSupported: true, tunRequiresElevation: !host.service, tunStrictRouteSupported: true,
-      nativeGuard: !host.service, helperGuard: false, systemProxySupported: true,
+      nativeGuard: !host.service, helperGuard: !!host.service, systemProxySupported: true,
       windowsTunCore: host.service ? (host.service.worker ? 'installed' : 'portable') : undefined,
       networkHelper: host.service ? (host.service.ready ? 'ready' : 'missing') : '',
       systemProxyWinInet: true, windowsFirewallPrompt: true,

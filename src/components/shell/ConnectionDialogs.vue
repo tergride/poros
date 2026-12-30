@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { Button, Dialog } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
-import { MethodAppAcknowledgeKillSwitch } from '@/platform/core-types'
+import { KillSwitchOff, MethodAppAcknowledgeKillSwitch } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 const core = useCoreStore()
@@ -80,7 +80,9 @@ async function browserLogin(allow: boolean) {
   <Dialog v-if="connect.pendingTun" :open="true" :title="t(core.info?.windowsTunCore ? 'helper.windowsTitle' : 'helper.title')" @update:open="connect.pendingTun = null">
     <p v-if="connect.tunIssue" class="text-warn" data-testid="helper-issue">{{ t(connect.tunIssue) }}</p>
     <p v-else-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(connect.helperInstallHint) }}</p>
-    <p v-if="!connect.tunIssue && core.info?.windowsTunCore" class="text-t2">{{ t(core.info.helperGuard ? 'helper.guardHint' : 'helper.noGuard') }}</p>
+    <p v-if="!connect.tunIssue && core.info?.windowsTunCore" class="text-t2">
+      {{ t(!core.info.helperGuard ? 'helper.noGuard' : core.settings?.killSwitch === KillSwitchOff ? 'helper.windowsGuardOff' : 'helper.windowsGuardNote') }}
+    </p>
     <p v-else-if="!connect.tunIssue" class="text-warn">{{ t(core.info?.pfReset === 'required' ? 'helper.pfPending' : core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>
     <template #footer>
       <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t(connect.tunIssue ? 'common.close' : 'common.cancel') }}</Button>

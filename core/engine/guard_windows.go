@@ -1,3 +1,5 @@
+//go:build !amd64 || !poros_tun_service
+
 package engine
 
 import (
@@ -26,7 +28,7 @@ type windowsGuard struct {
 
 // NewGuard is scoped to the lifetime of a single Poros window.
 func NewGuard(hostPID int, hostUser, dataDir string) Guard {
-	if hostPID <= 0 || serviceTun {
+	if hostPID <= 0 {
 		return nil
 	}
 	return &windowsGuard{

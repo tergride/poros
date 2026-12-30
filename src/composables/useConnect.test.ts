@@ -88,6 +88,7 @@ describe('Windows service process selection', () => {
 
   it('switches a running proxy to the verified worker and back without carrying a request ID', async () => {
     const { client, core, connect } = await windows(true)
+    await core.updateSettings({ killSwitch: 'connected' })
     const elevate = vi.spyOn(client, 'elevate')
     const restart = vi.spyOn(client, 'restart')
     const server = core.settings!.server
@@ -95,11 +96,14 @@ describe('Windows service process selection', () => {
     await vi.waitFor(() => expect(core.running).toBe(true))
     await connect.setTun(true)
     await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: true, serverId: server }))
-    expect(core.info).toMatchObject({ windowsTunCore: 'installed', elevated: false })
+    expect(core.info).toMatchObject({ windowsTunCore: 'installed', elevated: false, helperGuard: true })
+    expect(core.killSwitch).toMatchObject({ on: true, tunnel: true, error: '' })
     expect(restart.mock.calls).toEqual([[{ tunnel: true }]])
     await connect.setTun(false)
     await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: false, systemProxy: true, serverId: server }))
     expect(core.info?.windowsTunCore).toBe('portable')
+    expect(core.killSwitch.on).toBe(true)
+    expect(core.killSwitch.tunnel).toBeFalsy()
     expect(restart.mock.calls).toEqual([[{ tunnel: true }], []])
     expect(elevate).not.toHaveBeenCalled()
   })

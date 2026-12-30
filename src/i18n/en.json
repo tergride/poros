@@ -543,6 +543,8 @@
     "windowsTitle": "Poros service",
     "windowsInstall": "TUN requires a service and a copy of the core in a protected system folder. An administrator approves installation and updates. The core runs with standard permissions and profiles stay in your Poros folder. Only one user can run TUN on this computer at a time.",
     "windowsReady": "Installed. You can connect with TUN without administrator privileges.",
+    "windowsGuardOff": "Kill switch is off. Apps may connect directly if the connection drops.",
+    "windowsGuardNote": "Kill switch blocks direct internet access for other apps. On the local network it only blocks DNS requests on ports 53 and 853. Select Stop, turn off TUN, or quit Poros to release the block.",
     "windowsGuard": "This service version does not support system-wide Kill switch protection yet. To use TUN, turn off Kill switch in connection settings first.",
     "newer": "The installed service is newer and uses a different core, library, or protocol. Update this copy of Poros to use TUN. Proxy and system proxy modes remain available.",
     "unavailable": "Poros could not verify the TUN components. Check the Poros package and try again. Proxy and system proxy modes remain available.",

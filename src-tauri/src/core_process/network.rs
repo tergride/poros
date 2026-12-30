@@ -119,9 +119,6 @@ pub(super) async fn prepare(
     config: &CoreConfig,
     replaces: Option<u32>,
 ) -> Result<Prepared, CoreError> {
-    let Some(pid) = replaces.filter(|pid| *pid != 0) else {
-        return Err(failure("a running portable core is required"));
-    };
     let setup = Setup::verified(config.program.clone()).await?;
     let mut verifier = Command::new(&setup.path)
         .arg("worker")
@@ -155,7 +152,7 @@ pub(super) async fn prepare(
         program,
         data_dir: config.data_dir.clone(),
     };
-    let mut next = super::prepare(&worker, false, Some(pid)).await?;
+    let mut next = super::prepare(&worker, false, replaces).await?;
     let expected = next.process.pid();
     let result = tokio::select! {
         ready = next.listener.connect(expected) => {

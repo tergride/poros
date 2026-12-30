@@ -57,7 +57,9 @@ const protectionHint = computed(() => {
   if (core.info.pfReset === 'required') return t('helper.pfRequired')
   if (connect.tunIssue === 'helper.windowsGuard') return t(connect.tunIssue)
   if (!core.info.helperGuard) return t('helper.noGuard')
-  return t(core.connection.tun ? 'helper.stopFirst' : 'helper.guardHint')
+  if (core.connection.tun) return t('helper.stopFirst')
+  if (core.info.windowsTunCore && killSwitch.value === KillSwitchOff) return t('helper.windowsGuardOff')
+  return t('helper.guardHint')
 })
 </script>
 
@@ -87,7 +89,7 @@ const protectionHint = computed(() => {
     <OptionRow
       :title="t('settings.conn.killSwitch')"
       :hint="protectionHint"
-      :note="core.info?.nativeGuard ? t('settings.conn.killSwitchNote') : core.info?.helperGuard && core.settings?.tun ? t('helper.guardNote') : undefined"
+      :note="core.info?.nativeGuard ? t('settings.conn.killSwitchNote') : core.info?.helperGuard && core.settings?.tun ? t(core.info.windowsTunCore ? 'helper.windowsGuardNote' : 'helper.guardNote') : undefined"
       data-testid="kill-switch"
     >
       <Segmented v-if="!core.info?.networkHelper || !core.settings?.tun || core.info.helperGuard || connect.tunIssue === 'helper.windowsGuard'" v-model="killSwitch" :disabled="core.killSwitch.activating || (core.info?.helperGuard && core.connection.tun)" :options="modes" :aria-label="t('settings.conn.killSwitch')" />

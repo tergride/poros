@@ -210,11 +210,11 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     emit(EventKillSwitchChanged, { ...block })
   }
   const arm = (tun: boolean): boolean => {
-    if (tun && !source.elevated) {
+    if (tun && !source.elevated && !source.worker) {
       setBlock({ on: true, full: false, compatible: false, error: ReasonKillSwitchNeedsElevation, errorText: 'the kill switch needs administrator rights' })
       return false
     }
-    const compatible = tun && !!(globalThis as { porosWinDivert?: boolean }).porosWinDivert
+    const compatible = tun && !source.worker && !!(globalThis as { porosWinDivert?: boolean }).porosWinDivert
     setBlock({ on: true, full: false, tunnel: tun || undefined, compatible, error: '', errorText: '' })
     return true
   }

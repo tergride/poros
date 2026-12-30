@@ -22,11 +22,11 @@ func CreateServiceNetwork(parent context.Context, content []byte, guarded, custo
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if !spec.AutoRoute || spec.InterfaceName != network.InterfaceName || spec.AutoRedirect || guarded {
+	if !spec.AutoRoute || spec.InterfaceName != network.InterfaceName || spec.AutoRedirect {
 		return nil, nil, nil, network.ErrUnsupported
 	}
 	r := network.TunnelRequest{
-		Request: network.Request{MTU: spec.MTU, V4: spec.Address[0], V6: spec.Address[1], Bypass: spec.RouteExcludeAddress},
+		Request: network.Request{Guarded: guarded, MTU: spec.MTU, V4: spec.Address[0], V6: spec.Address[1], Bypass: spec.RouteExcludeAddress},
 		Strict:  spec.StrictRoute,
 	}
 	if err := prepareTunnelDNS(opts.DNS, customDNS, &r, uplinkDNS); err != nil {

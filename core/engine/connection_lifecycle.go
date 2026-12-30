@@ -94,7 +94,7 @@ func (e *Engine) failedStart(ctx context.Context, held bool, err error) Connecti
 		err = errors.Join(err, e.stopRunning(proxy))
 	}
 	state.ErrorText = err.Error()
-	if e.helperGuard() && state.Error == ReasonKillSwitchFailed && ctx.Err() == nil {
+	if !serviceTun && e.helperGuard() && state.Error == ReasonKillSwitchFailed && ctx.Err() == nil {
 		// A refused prompt must stay visible and must not trigger another one.
 		_ = e.releaseKillSwitch()
 		e.failKillSwitch(state.Error, err)
@@ -227,7 +227,11 @@ func (e *Engine) watchNetwork(r *runningConnection) {
 		return
 	}
 	err := e.stopRunning(restoreSystemProxy)
-	if e.helperGuard() {
+	if serviceTun {
+		// A service or a worker may have failed while the independent
+		// block still protects this window. Keep its recovery mark.
+		e.tunnelStopped()
+	} else if e.helperGuard() {
 		e.setGuarding(false, nil)
 	}
 	e.conn.mu.Lock()

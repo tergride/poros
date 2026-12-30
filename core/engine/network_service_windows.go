@@ -15,6 +15,15 @@ import (
 
 const serviceTun = true
 
+// The portable process can advertise the capability without starting the
+// service. Only a pinned installed worker can actually join a block.
+func NewGuard(window int, _, _ string) Guard {
+	if window <= 1 {
+		return nil
+	}
+	return networkGuard{window}
+}
+
 func checkServiceTunnel(ctx context.Context, s Settings) error {
 	if !s.Tun || s.Server == "" {
 		return nil
@@ -22,8 +31,8 @@ func checkServiceTunnel(ctx context.Context, s Settings) error {
 	if marker.Taken(marker.Tun) {
 		return tunTaken()
 	}
-	if s.KillSwitch != KillSwitchOff || elevated() || netmon.DefaultInterface() == nil {
-		return failure(ReasonTunUnavailable, "TUN requires a restricted core, a supported mode and an active network")
+	if elevated() || netmon.DefaultInterface() == nil {
+		return failure(ReasonTunUnavailable, "TUN requires a restricted core and an active network")
 	}
 	if problems := tunPreflight(s); problems != "" {
 		return failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
