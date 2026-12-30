@@ -9,7 +9,7 @@ import {
   type ProfileIssue,
   type ProtectionMode,
 } from './core'
-import { ReasonProfileBusy } from './core-types'
+import { ReasonProfileBusy, ReasonTunUnavailable } from './core-types'
 import { createCoreEvents, type ShellStatus } from './coreEvents'
 import { createStubTimer, failed, type StubEmit, type StubMethods } from './stubRpc'
 
@@ -20,10 +20,12 @@ export interface StubCore extends CoreClient {
   /** Simulate a failed open without storing an actual password in the browser. */
   failNextOpen(reason: Prompt): void
   loseGuard(): void
+  windowsService(ready: boolean): void
 }
 
 export interface StubHost {
   readonly elevated: boolean
+  service?: { ready: boolean; worker: boolean }
   readonly profileProtection: Protection
   emit: StubEmit
 }
@@ -68,6 +70,7 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
   function replace(options: { elevated?: boolean; mode?: Protection; stop?: boolean; reset?: boolean } = {}): void {
     const { elevated = false, mode, stop = false, reset = false } = options
     if (status.state === 'starting') throw rejected()
+    if (host.service) host.service.worker = false
     const prompt = failure ?? (mode ? undefined : required)
     failure = undefined
     report({ state: 'starting', elevated })
@@ -106,6 +109,7 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
     ...events.subscriptions,
     failNextOpen(reason) { failure = reason },
     loseGuard() { engine.loseGuard() },
+    windowsService(ready) { host.service = { ready, worker: false } },
     status: async () => ({ ...status }),
     async call(method, ...params) {
       if (status.state !== 'ready') throw unavailable()
@@ -113,10 +117,14 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
       return run(params[0])
     },
     async elevate() {
-      if (status.reason) throw unavailable()
+      if (status.reason || host.service) throw unavailable()
       replace({ elevated: true })
     },
-    async restart() { replace() },
+    async restart(options) {
+      if (options?.tunnel && !host.service?.ready) throw failed(ReasonTunUnavailable, 'missing network service')
+      replace()
+      if (host.service) host.service.worker = !!options?.tunnel
+    },
     async resetData() {
       if (status.reason !== StatusDataDamaged) throw rejected()
       replace({ mode: 'plain', stop: true, reset: true })

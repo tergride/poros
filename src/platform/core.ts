@@ -380,8 +380,8 @@ export interface CoreClient {
   onStatus(handler: (status: CoreStatus) => void): () => void
   /** Replaces the core with one that has administrator rights, after the UAC prompt. */
   elevate(): Promise<void>
-  /** Replaces the core with one without rights; it also brings back a core that gave up. */
-  restart(): Promise<void>
+  /** Starts a regular core or explicitly selects the verified Windows TUN worker. */
+  restart(options?: { tunnel: true }): Promise<void>
   /** Puts a damaged data file aside and starts a core on clean data; the user asked for it. */
   resetData(): Promise<void>
   /** The native shell handles the profile session. The window never receives its key. */
@@ -419,7 +419,7 @@ export async function createTauriCore(): Promise<CoreClient> {
       return { ...events.observe(await invoke<ShellStatus>('core_status'), false) }
     },
     elevate: async () => invoke('core_elevate', { revision: observed().revision }),
-    restart: async () => invoke('core_restart', { revision: observed().revision }),
+    restart: async (options) => invoke('core_restart', { revision: observed().revision, tunnel: options?.tunnel }),
     resetData: async () => invoke('core_reset_data', { revision: observed().revision }),
     profileAccess: async (request) => invoke('core_profile_access', { revision: observed().revision, request }),
     browserLogin: async (id, allow) => invoke('app_browser_login', { generation: observed(true).generation, id, allow }),

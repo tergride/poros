@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 
 import { CodeElevationCancelled, isCoreError } from '@/platform'
-import { type ConnectionTarget, KillSwitchOff, MethodNetworkHelper, ReasonTunUnavailable } from '@/platform/core-types'
+import { ConnectionIdle, type ConnectionTarget, KillSwitchOff, MethodAppInfo, MethodNetworkHelper, ReasonTunUnavailable } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -15,7 +15,8 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
   const pendingTun = ref<PendingTun | null>(null)
   let checkingTun: PendingTun | undefined
   const helperGeneration = ref<number>()
-  const helperBusy = computed(() => helperGeneration.value === core.generation)
+  const switchingWorker = ref(false)
+  const helperBusy = computed(() => switchingWorker.value || helperGeneration.value === core.generation)
   const helperIssue = computed(() => {
     const info = core.info
     if (!info?.windowsTunCore) return undefined
@@ -34,10 +35,34 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
     if (core.info?.windowsTunCore) return 'helper.windowsInstall'
     return core.info?.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint'
   })
-  const helperChangeBlocked = computed(() => helperBusy.value || core.connection.tun || core.systemGuardNeedsStop || !!helperIssue.value)
+  const helperChangeBlocked = computed(() => helperBusy.value || core.connection.tun || core.systemGuardNeedsStop || !!helperIssue.value ||
+    (core.info?.windowsTunCore === 'installed' && core.connection.state !== ConnectionIdle))
+
+  async function switchWorker(tun: boolean): Promise<void> {
+    const current = core.requestGuard()
+    switchingWorker.value = true
+    try {
+      await core.switchWindowsCore(tun ? 'installed' : 'portable')
+    } catch (error) {
+      // A different portable folder can replace or remove the service between checks.
+      if (current() && isCoreError(error) && error.data?.reason === ReasonTunUnavailable) {
+        const info = await core.core().call(MethodAppInfo).catch(() => undefined)
+        if (info && current()) core.info = info
+      }
+      throw error
+    } finally {
+      switchingWorker.value = false
+    }
+  }
 
   async function manageHelper(action: 'install' | 'remove' | 'check' | 'allowPFReset' | 'denyPFReset'): Promise<boolean> {
     if (action === 'check' ? helperBusy.value : helperChangeBlocked.value) return false
+    if (action === 'remove' && core.info?.windowsTunCore === 'installed') {
+      const current = core.requestGuard('profile')
+      const unchanged = writes.selectionGuard()
+      await switchWorker(false)
+      if (!current() || !unchanged() || helperChangeBlocked.value || core.connection.state !== ConnectionIdle) return false
+    }
     const generation = core.generation
     helperGeneration.value = generation
     const ui = useUiStore()
@@ -121,5 +146,5 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
     }
   }
 
-  return { helperIssue, tunIssue, helperInstallHint, helperBusy, helperChangeBlocked, manageHelper, pendingTun, clearTun, needsConsent, checkTun, joinTunStart }
+  return { switchingWorker, switchWorker, helperIssue, tunIssue, helperInstallHint, helperBusy, helperChangeBlocked, manageHelper, pendingTun, clearTun, needsConsent, checkTun, joinTunStart }
 }

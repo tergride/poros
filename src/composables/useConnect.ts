@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import {
   ConnectionIdle,
@@ -42,7 +42,7 @@ export const useConnect = defineStore('connect', () => {
   const writes = useConnectionSettings()
   const { sameRoute, canContinue, switchTarget } = writes
   const {
-    helperIssue, tunIssue, helperInstallHint, helperBusy, helperChangeBlocked, manageHelper,
+    switchingWorker, switchWorker, helperIssue, tunIssue, helperInstallHint, helperBusy, helperChangeBlocked, manageHelper,
     pendingTun, clearTun, needsConsent, checkTun, joinTunStart,
   } = useNetworkHelper(writes)
   const modesOpen = ref(false)
@@ -50,7 +50,7 @@ export const useConnect = defineStore('connect', () => {
   const {
     restartBusy, tunFailed, killSwitchFailed, spoofFailed, rightsNeeded,
     wantsRightsAtLaunch, refusedTunSwitch, gainRights, failedWithout,
-  } = useConnectionRights(resetting)
+  } = useConnectionRights(computed(() => resetting.value || switchingWorker.value))
   let adminTarget: ConnectionTarget | undefined
   // The home screen can take commands before the remaining startup reads and automatic restore finish.
   let command = 0
@@ -148,11 +148,28 @@ export const useConnect = defineStore('connect', () => {
       adminOpen.value = true
       return
     }
+    const role = core.info?.windowsTunCore
+    if (role && (role === 'installed') !== settings.tun) {
+      if (restartBusy.value) return
+      const owner = command
+      const unchanged = writes.selectionGuard()
+      const valid = () => owner === command && unchanged() && sameRoute(target) && core.settings?.tun === settings.tun
+      try {
+        await switchWorker(settings.tun)
+      } catch (error) {
+        if (!valid() || (settings.tun && needsConsent({ start: true, target }))) return
+        throw error
+      }
+      if (!valid() || core.connection.state !== ConnectionIdle) return
+      // A new process has no request ID from the previous connection.
+      if (settings.tun && needsConsent({ start: true })) return
+      return requestStart()
+    }
     await requestStart(target)
   }
 
   async function begin(source: 'manual' | 'resume'): Promise<void> {
-    if (joinTunStart()) return
+    if (switchingWorker.value || joinTunStart()) return
     const { current } = nextCommand('start')
     if (writes.pending) {
       try {
@@ -188,6 +205,7 @@ export const useConnect = defineStore('connect', () => {
 
   async function stop(): Promise<void> {
     nextCommand()
+    if (switchingWorker.value && !core.ready) return
     await core.core().call(MethodConnectionStop)
   }
 
@@ -305,6 +323,8 @@ export const useConnect = defineStore('connect', () => {
       if ('tun' in choice && !choice.tun) tunFailed.value = false
       if (requestId === undefined) {
         if (startIfIdle && core.connection.state === ConnectionIdle) await launch('manual')
+        else if ('tun' in choice && !choice.tun && core.info?.windowsTunCore === 'installed' &&
+          core.connection.state === ConnectionIdle && !restartBusy.value) await switchWorker(false)
         return
       }
       await launch('switch', switchTarget(requestId, settings))

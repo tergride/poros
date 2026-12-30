@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { type Ref, computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { type CoreClient, type CoreStatus, type ProtectionMode, isProfileIssue, StatusDataDamaged, StatusKeyUnavailable, useCore } from '@/platform'
-import { type SettingsPatch, localProxyPort } from '@/platform/core'
+import { CodeStartFailed, type SettingsPatch, localProxyPort } from '@/platform/core'
 import type { AppInfo, SettingsView, UpdateState } from '@/platform/core-types'
 import {
   ConnectionIdle,
@@ -31,6 +31,7 @@ import {
   MethodSettingsGet,
   MethodSettingsSet,
   MethodUpdatesState,
+  ReasonTunUnavailable,
   UpdateIdle,
 } from '@/platform/core-types'
 
@@ -306,6 +307,18 @@ export const useCoreStore = defineStore('core', () => {
     if (info.value?.profileProtection !== mode.mode) throw new Error('the profile protection did not change')
   }
 
+  async function switchWindowsCore(role: NonNullable<AppInfo['windowsTunCore']>): Promise<void> {
+    const source = status.value.generation
+    const unavailable = () => Object.assign(new Error('the network worker is unavailable'), {
+      code: CodeStartFailed, data: { reason: ReasonTunUnavailable },
+    })
+    if (!ready.value || !info.value?.windowsTunCore || status.value.elevated) throw unavailable()
+    if (info.value.windowsTunCore === role) return
+    await replaceCore((client) => role === 'installed' ? client.restart({ tunnel: true }) : client.restart())
+    if (info.value?.windowsTunCore !== role || status.value.elevated ||
+      (source !== undefined && status.value.generation !== source + 1)) throw unavailable()
+  }
+
   async function restartCore(elevated: boolean): Promise<void> {
     await replaceCore((client) => elevated ? client.elevate() : client.restart())
     // A regular restart may inherit rights. After a crash, an elevated core can come back without them.
@@ -337,6 +350,7 @@ export const useCoreStore = defineStore('core', () => {
     load,
     updateSettings,
     restartCore,
+    switchWindowsCore,
     changeProtection,
   }
 })

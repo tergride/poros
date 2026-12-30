@@ -39,6 +39,32 @@ test('Windows service consent keeps proxy mode and never offers to downgrade the
   await shot(page, 'windows-service-newer')
 })
 
+test('Windows service activation returns to the portable proxy when TUN is turned off', async ({ page }) => {
+  await throughWizard(page)
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    const client = core.core() as import('../src/platform/stubProcess').StubCore
+    client.windowsService(false)
+    await core.updateSettings({ systemProxy: true, tun: false, killSwitch: 'off' })
+    await core.load()
+  })
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('portal-state')).toContainText('Подключено')
+  await page.getByTestId('tun').click()
+  await page.getByTestId('confirm-network-helper').click()
+  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('portal-state')).toContainText('Подключено')
+  await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
+  await page.getByTestId('tun').click()
+  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
+  await expect(page.getByTestId('portal-state')).toContainText('Подключено')
+  await page.getByTestId('portal-settings').click()
+  await page.getByTestId('helper-remove').click()
+  await expect(page.getByTestId('helper-install')).toBeVisible()
+})
+
 test('macOS requires explicit PF consent and marks the pending block', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('portal-settings').click()

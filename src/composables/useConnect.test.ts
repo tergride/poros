@@ -71,6 +71,90 @@ async function declining(core: ReturnType<typeof useCoreStore>, run: () => Promi
   }
 }
 
+describe('Windows service process selection', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  async function windows(ready: boolean, tun = false) {
+    const client = createStubCore()
+    client.windowsService(ready)
+    const source = vi.spyOn(platform, 'useCore').mockResolvedValueOnce(client)
+    try {
+      const core = await prepare({ tun })
+      return { client, core, connect: useConnect() }
+    } finally {
+      source.mockRestore()
+    }
+  }
+
+  it('switches a running proxy to the verified worker and back without carrying a request ID', async () => {
+    const { client, core, connect } = await windows(true)
+    const elevate = vi.spyOn(client, 'elevate')
+    const restart = vi.spyOn(client, 'restart')
+    const server = core.settings!.server
+    await connect.start()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    await connect.setTun(true)
+    await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: true, serverId: server }))
+    expect(core.info).toMatchObject({ windowsTunCore: 'installed', elevated: false })
+    expect(restart.mock.calls).toEqual([[{ tunnel: true }]])
+    await connect.setTun(false)
+    await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: false, systemProxy: true, serverId: server }))
+    expect(core.info?.windowsTunCore).toBe('portable')
+    expect(restart.mock.calls).toEqual([[{ tunnel: true }], []])
+    expect(elevate).not.toHaveBeenCalled()
+  })
+
+  it('installs only with consent and releases the idle worker before removing the service', async () => {
+    const { client, core, connect } = await windows(false)
+    const restart = vi.spyOn(client, 'restart')
+    await connect.chooseModes(true, false)
+    expect(restart).not.toHaveBeenCalled()
+    expect(core.info?.networkHelper).toBe('missing')
+    await connect.confirmTun()
+    await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: true, systemProxy: false }))
+    expect(core.info?.windowsTunCore).toBe('installed')
+    await connect.manageHelper('remove')
+    expect(core.info?.networkHelper).toBe('ready')
+    await connect.stop()
+    await vi.waitFor(() => expect(core.connection.state).toBe(ConnectionIdle))
+    await connect.manageHelper('remove')
+    expect(core.info).toMatchObject({ windowsTunCore: 'portable', networkHelper: 'missing' })
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
+    expect(restart.mock.calls).toEqual([[{ tunnel: true }], []])
+  })
+
+  it.each(['stop', 'selection', 'repeat'])('handles %s during worker preparation without a stale start', async (action) => {
+    const { client, core, connect } = await windows(true, true)
+    const restart = client.restart
+    let finish!: () => void
+    const wait = new Promise<void>((resolve) => (finish = resolve))
+    const switchCore = vi.spyOn(client, 'restart').mockImplementationOnce(async (options) => {
+      await wait
+      await restart(options)
+    })
+    const call = vi.spyOn(client, 'call')
+    const first = connect.start()
+    expect(connect.restartBusy).toBe(true)
+    if (action === 'stop') await connect.stop()
+    else if (action === 'selection') await core.updateSettings({ server: '' })
+    else await connect.start()
+    finish()
+    await first
+    expect(switchCore).toHaveBeenCalledTimes(1)
+    expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(action === 'repeat' ? 1 : 0)
+    expect(connect.restartBusy).toBe(false)
+  })
+
+  it('requires fresh consent if another folder removed the service before startup', async () => {
+    const { client, core, connect } = await windows(true, true)
+    client.windowsService(false)
+    await connect.start()
+    expect(connect.pendingTun).toMatchObject({ start: true })
+    expect(core.info).toMatchObject({ windowsTunCore: 'portable', networkHelper: 'missing' })
+    expect(core.connection.state).toBe(ConnectionIdle)
+  })
+})
+
 describe('desktop capabilities', () => {
   beforeEach(() => setActivePinia(createPinia()))
 

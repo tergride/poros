@@ -47,6 +47,7 @@ type SessionMethods =
 interface Source {
   readonly settings: Settings
   readonly elevated: boolean
+  readonly worker: boolean
   readonly servers: readonly Server[]
   readonly profiles: ReadonlyMap<string, Profile>
   readonly group: GroupSettings | undefined
@@ -246,7 +247,7 @@ export function createStubConnection(source: Source, emit: StubEmit) {
         if (target.server !== source.settings.server || target.preset !== source.settings.preset || target.tun !== source.settings.tun) return { ...connection }
         if ((connection.state === ConnectionStarting || connection.state === ConnectionRunning) && sameSelection()) return { ...connection }
       }
-      if (connection.state === ConnectionRunning && !connection.tun && source.settings.tun && !source.elevated) {
+      if (connection.state === ConnectionRunning && !connection.tun && source.settings.tun && !source.elevated && !source.worker) {
         throw failed(ReasonNeedsElevation, 'TUN needs administrator rights')
       }
       applied = startInputs()
@@ -256,7 +257,7 @@ export function createStubConnection(source: Source, emit: StubEmit) {
         const chosen = source.servers.find((s) => s.id === serverId)
         if (!chosen) return { ...idle, error: ReasonNoServer, errorText: 'no server is chosen' }
         if (chosen.need?.length) return { ...idle, error: ReasonSecretsLost, errorText: lostSecrets(chosen).message }
-        if (tun && !source.elevated) {
+        if (tun && !source.elevated && !source.worker) {
           return { ...idle, error: ReasonNeedsElevation, errorText: 'TUN needs administrator rights' }
         }
         // The core asks only where a server takes the forged handshake; every stub server does.
