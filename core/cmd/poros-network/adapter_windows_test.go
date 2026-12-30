@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"PorosCore/internal/network"
+	"PorosCore/internal/wintunring"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
 
@@ -18,6 +20,27 @@ func validTunnel() network.TunnelRequest {
 	return network.TunnelRequest{
 		Request: network.Request{MTU: 1500, V4: netip.MustParsePrefix("172.19.1.1/24"), V6: netip.MustParsePrefix("fdfe:dcba:9877::1/96")},
 		Strict:  true,
+	}
+}
+
+func TestDriverProbeFailure(t *testing.T) {
+	if err := checkDriver(0, windows.ERROR_FILE_NOT_FOUND, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, probe := range []struct {
+		cause   error
+		created bool
+	}{
+		{windows.ERROR_ACCESS_DENIED, false},
+		{windows.ERROR_FILE_NOT_FOUND, true},
+	} {
+		err := checkDriver(0, probe.cause, probe.created)
+		if !errors.Is(err, probe.cause) || errors.Is(err, network.ErrUnsupported) {
+			t.Fatalf("driver query lost its native failure: %v", err)
+		}
+	}
+	if err := checkDriver(wintunring.DriverVersion+1, nil, true); !errors.Is(err, network.ErrUnsupported) {
+		t.Fatalf("unknown driver: %v", err)
 	}
 }
 

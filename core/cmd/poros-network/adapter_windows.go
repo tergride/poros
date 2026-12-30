@@ -89,6 +89,16 @@ func vacant(r network.TunnelRequest) error {
 	return nil
 }
 
+// A failed Windows query is an adapter error with a native code. Only a
+// successful query can establish that a loaded driver is incompatible.
+func checkDriver(version uint32, queryErr error, created bool) error {
+	err := wintunring.CheckDriver(version, queryErr, created)
+	if err != nil && queryErr == nil {
+		return errors.Join(network.ErrUnsupported, err)
+	}
+	return err
+}
+
 func (p *protection) prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r network.TunnelRequest) (network.Lease, wintunring.Grant, error) {
 	var none wintunring.Grant
 	o, routes, err := options(r)
@@ -110,12 +120,7 @@ func (p *protection) prepare(ctx context.Context, pkg *tunpkg.Package, peer *tun
 	}
 	// Return the partially created lease too: the server owns cleanup before
 	// sending any negative response and before allowing another client.
-	a, err := tun.CreateSharedAdapter(o, func(version uint32, err error, created bool) error {
-		if e := wintunring.CheckDriver(version, err, created); e != nil {
-			return errors.Join(network.ErrUnsupported, e)
-		}
-		return nil
-	})
+	a, err := tun.CreateSharedAdapter(o, checkDriver)
 	if errors.Is(err, tun.ErrSharedAdapterPresent) {
 		return l, none, network.ErrBusy
 	}
