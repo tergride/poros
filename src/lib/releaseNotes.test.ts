@@ -23,6 +23,13 @@ Second
 First`
 
 describe('release notes', () => {
+  it('distinguishes a beta from the final release and keeps earlier alphas', () => {
+    const notes = changelog.replace('0.2.0', '0.3.0-beta.2').replace('0.1.0', '0.3.0-alpha.1')
+    const update = { current: '0.3.0-beta.2', version: '0.3.0', notes: { en: 'Final', ru: 'Выпуск' } }
+    expect(releaseHistory(notes, update, 'en').map((entry) => entry.version))
+      .toEqual(['0.3.0', '0.3.0-beta.2', '0.3.0-alpha.1'])
+  })
+
   it('shows the downloaded release once, followed by the installed version and older entries in the selected language', () => {
     const update = { current: '0.2.0', version: '0.3.0', notes: { ru: 'Обновление', en: 'Update' } }
     expect(releaseHistory(changelog.replaceAll('\n', '\r\n'), update, 'ru')).toEqual([

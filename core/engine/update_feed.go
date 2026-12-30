@@ -12,18 +12,20 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
 
 const (
+	versionNumber  = `(0|[1-9][0-9]*)`
+	releaseVersion = versionNumber + `\.` + versionNumber + `\.` + versionNumber + `(?:-(alpha|beta)\.([1-9][0-9]*))?`
+
 	// releasesFeed is the newest release of tergride/poros: GitHub redirects to it without an API limit, and it is
 	// 404 until the first release.
 	releasesFeed     = "https://github.com/tergride/poros/releases/latest/download/latest.json"
 	releasesDownload = "https://github.com/tergride/poros/releases/download/v%s/%s"
 	// releasesAtom lists the releases of tergride/poros, pre-releases too, newest first; a beta version is a
-	// pre-release of the usual X.Y.Z with the same files.
+	// pre-release tagged vX.Y.Z-beta.N. Older betas used vX.Y.Z.
 	releasesAtom    = "https://github.com/tergride/poros/releases.atom"
 	releasesGitHub  = "https://github.com/tergride/poros/releases/"
 	feedMaxBytes    = 1 << 20
@@ -33,7 +35,7 @@ const (
 )
 
 var (
-	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+	versionPattern = regexp.MustCompile(`^` + releaseVersion + `$`)
 	sha256Pattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -80,22 +82,32 @@ func parseFeed(data []byte) (releaseFeed, error) {
 	return feed, nil
 }
 
-// newerVersion compares X.Y.Z versions by their numbers.
+// Compare canonical decimal strings without imposing a machine word limit.
 func newerVersion(candidate, current string) bool {
-	a, b := strings.Split(candidate, "."), strings.Split(current, ".")
-	for i := range max(len(a), len(b)) {
-		var x, y int
-		if i < len(a) {
-			x, _ = strconv.Atoi(a[i])
+	a, b := versionPattern.FindStringSubmatch(candidate), versionPattern.FindStringSubmatch(current)
+	if a == nil || b == nil {
+		return false
+	}
+	for i := 1; i <= 5; i++ {
+		if a[i] == b[i] {
+			continue
 		}
-		if i < len(b) {
-			y, _ = strconv.Atoi(b[i])
+		if i == 4 {
+			// A full release follows both prerelease channels.
+			return a[i] == "" || (b[i] != "" && a[i] > b[i])
 		}
-		if x != y {
-			return x > y
+		if len(a[i]) != len(b[i]) {
+			return len(a[i]) > len(b[i])
 		}
+		return a[i] > b[i]
 	}
 	return false
+}
+
+// An alpha is installed manually. Check the feed and persisted records too.
+func offeredVersion(version string, beta bool) bool {
+	match := versionPattern.FindStringSubmatch(version)
+	return match != nil && (match[4] == "" || beta && match[4] == "beta")
 }
 
 // feedURL is latest.json of the release to check: the newest full one, or with beta versions the newest of all;
@@ -128,7 +140,7 @@ type releasesList struct {
 	} `xml:"entry"`
 }
 
-// newestRelease finds the highest X.Y.Z among the releases, pre-releases too; "" is none.
+// newestRelease selects the highest stable or beta tag.
 func (e *Engine) newestRelease(ctx context.Context) (string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, e.upd.releasesURL, nil)
 	if err != nil {
@@ -154,7 +166,7 @@ func (e *Engine) newestRelease(ctx context.Context) (string, error) {
 	for _, entry := range list.Entries {
 		for _, link := range entry.Links {
 			_, tag, found := strings.Cut(link.Href, "/releases/tag/v")
-			if found && versionPattern.MatchString(tag) && (newest == "" || newerVersion(tag, newest)) {
+			if found && offeredVersion(tag, true) && (newest == "" || newerVersion(tag, newest)) {
 				newest = tag
 			}
 		}

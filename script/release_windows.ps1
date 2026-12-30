@@ -6,6 +6,7 @@
 # release, without a new build.
 #
 #   script\release_windows.ps1          a full release from a clean main that origin/main holds
+#   script\release_windows.ps1 -Alpha   a manual-only prerelease from dev
 #   script\release_windows.ps1 -Beta    a pre-release from a clean dev that origin/dev holds; only Poros with beta
 #                                       versions on finds it
 #   script\release_windows.ps1 -DesktopRun ID -DryRun  checks the artifacts without publishing
@@ -20,6 +21,7 @@
 [CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
     [Parameter(ParameterSetName = 'Release')][switch]$DryRun,
+    [Parameter(ParameterSetName = 'Release')][switch]$Alpha,
     [Parameter(ParameterSetName = 'Release')][switch]$Beta,
     [Parameter(ParameterSetName = 'Release')][long]$DesktopRun,
     [Parameter(Mandatory, ParameterSetName = 'Package')][switch]$PackageOnly,
@@ -199,7 +201,7 @@ function Write-Notices([string]$Path, [string]$Setup) {
 function Build-Setup([string]$Path) {
     $package = Join-Path $root 'core\cmd\setup'
     $resources = Join-Path $package 'rsrc_windows_amd64.syso'
-    $numbers = (($version -split '\.') + '0') -join ','
+    $numbers = ((($version -split '-', 2)[0] -split '\.') + '0') -join ','
     Push-Location $package
     try {
         $windres = if ($Toolchain) { Join-Path $Toolchain 'mingw64\bin\windres.exe' } else { 'windres.exe' }
@@ -235,7 +237,7 @@ function Join-Setup([string]$Program, [string]$Archive, [string]$Path) {
 Set-Location $root
 
 $changelog = (Get-Content CHANGELOG.md -Raw -Encoding utf8) -replace "`r`n", "`n"
-$section = [regex]::Match($changelog, '(?ms)^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^## |\z)')
+$section = [regex]::Match($changelog, ('(?ms)^## (' + $PorosVersionPattern + ')(?:[ \t][^\n]*)?\n(.*?)(?=^## |\z)'))
 if (-not $section.Success) { throw 'CHANGELOG.md has no version section: add "## <version>" first.' }
 $version = $section.Groups[1].Value
 $notes = $section.Groups[2].Value.Trim()
@@ -270,9 +272,10 @@ function Assert-DesktopAssets($Release, [hashtable]$Hashes) {
 }
 
 if (-not $PackageOnly) {
-    $branch = if ($Beta) { 'dev' } else { 'main' }
+    $branch = Get-PorosReleaseBranch $version -Alpha:$Alpha -Beta:$Beta
+    $prerelease = $Alpha -or $Beta
     $problems = @()
-    if ((git rev-parse --abbrev-ref HEAD) -ne $branch) { $problems += "$(if ($Beta) { 'betas' } else { 'full releases' }) are built from $branch" }
+    if ((git rev-parse --abbrev-ref HEAD) -ne $branch) { $problems += "Release $version must be built from $branch" }
     $status = git status --porcelain
     if ($status) { $problems += 'the working tree has changes' }
     git fetch origin $branch --quiet
@@ -288,7 +291,7 @@ if (-not $PackageOnly) {
     if (-not $LASTEXITCODE) {
         $released = $released | ConvertFrom-Json
         if ($released.isDraft) { throw "$repository has a draft of ${tag}: delete it on GitHub and run again." }
-        if ($Beta -or -not $released.isPrerelease) { throw "$repository already has the release ${tag}: add a newer section to CHANGELOG.md." }
+        if ($prerelease -or -not $released.isPrerelease) { throw "$repository already has the release ${tag}: add a newer section to CHANGELOG.md." }
         # The tag of a GitHub release is lightweight; a peeled line comes only with an annotated one.
         $refs = git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}"
         Assert-Exit 'git ls-remote'
@@ -344,16 +347,16 @@ if (!$PackageOnly -and ($DesktopRun -or !$DryRun)) {
     $paths = $assetNames | ForEach-Object { $files[$_] }
     $create = 'release', 'create', $tag, '--repo', $repository, '--target', $head, '--title', "Poros $version",
     '--notes-file', $notesPath, '--draft'
-    if ($Beta) { $create += '--prerelease' }
+    if ($prerelease) { $create += '--prerelease' }
     gh @create @paths
     if ($LASTEXITCODE) { throw "Cannot create $tag. Check GitHub for a partial draft." }
     $draft = gh release view $tag --repo $repository --json isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
-    if ($LASTEXITCODE -or !$draft.isDraft -or $draft.isPrerelease -ne [bool]$Beta -or $draft.targetCommitish -ne $head) {
+    if ($LASTEXITCODE -or !$draft.isDraft -or $draft.isPrerelease -ne $prerelease -or $draft.targetCommitish -ne $head) {
         throw "Cannot verify the draft of $tag. Check its target and release channel on GitHub."
     }
     Assert-DesktopAssets $draft $hashes
     $publish = 'release', 'edit', $tag, '--repo', $repository, '--draft=false'
-    if (-not $Beta) { $publish += '--latest' }
+    if (-not $prerelease) { $publish += '--latest' }
     gh @publish
     if ($LASTEXITCODE) { throw "The draft of $tag was uploaded. Check its publication status on GitHub." }
     "published https://github.com/$repository/releases/tag/$tag"

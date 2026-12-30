@@ -33,7 +33,7 @@ on [sing-box](https://github.com/SagerNet/sing-box) and [Xray-core](https://gith
 
 > [!NOTE]
 > - Poros needs 64-bit Windows 10 or 11 and is tested on Windows 11. It also needs the WebView2 Runtime, which Windows 11 has built in; without it Poros offers the download page.
-> - The files are not signed, so Windows SmartScreen may stop the first start: **More info → Run anyway**.
+> - Windows SmartScreen may warn about an unknown publisher. Download Poros from its GitHub releases. Poros verifies the network component signature. The app has no Windows Authenticode signature.
 > - Local proxy and System work on Windows without administrator rights or a service. TUN requires a signed Poros network component. You can install it when you select TUN or in **Settings → Connection**. Windows requests administrator approval to install, update, or remove the service. The window and core run with your usual permissions. Only one user can use TUN at a time.
 
 ## What it does
@@ -45,6 +45,7 @@ On the first launch, choose the interface mode and startup options. On Windows, 
 - **Protocols:** VLESS with REALITY and XHTTP, VMess, Trojan, Shadowsocks and ShadowTLS, Hysteria and Hysteria2, TUIC, AnyTLS, WireGuard, Naive, SSH, Snell, SOCKS and HTTP, OpenVPN, OpenVPN|BY with the Belarusian BTLS, belt and bash, OpenConnect, MASQUE. Subscriptions come as links, base64, Clash YAML and sing-box or Xray JSON.
 - **Kill switch.** In While connected mode, Poros blocks VPN traffic if the server connection drops or restarts. Direct routes in the preset keep working through Poros. This feature is experimental on macOS with TUN. When you start TUN, traffic may go directly to the network until the filters are active. On Windows, the service and a second process keep the TUN block active across core restarts while the window is open. To release the block, press **Stop**, quit Poros, or turn off the kill switch in Settings. If Poros cannot confirm that Windows released the block, press **Stop** again. Updates can proceed once Poros confirms that all its filters have been removed.
 - **Connection modes.** Choose Local proxy, System, or TUN from the main window or tray. Local proxy only handles apps you configure to use the Poros address and port. TUN routes traffic through a virtual adapter. If a previous installation or backup has both System and TUN enabled, Poros keeps TUN and shows a notice.
+- **TLS spoofing.** Poros preserves these settings and asks whether to connect once without spoofing or cancel. Regular TLS and SNI still work.
 - **System.** Poros prepares the server connection before enabling the system proxy. Traffic may go directly to the network until the OS confirms the change. Only apps that honor the system proxy settings use this proxy.
 - **Restore connection on startup.** Poros reconnects to the same server if the connection was active when you quit. It stays disconnected after you press Stop or on the first launch without a saved state. Minimizing to the tray keeps Poros running.
 - **Tools:** OTP codes, QR codes, a speed test, Ctrl+K search, hotkeys, backups.
@@ -83,7 +84,7 @@ If a connection is active, choose **Stop and apply** to change protection. Stopp
 
 To move a profile to another Windows account or PC, exit Poros and copy the folder. The new account needs write access to the folder and the master password if you set one. Only one instance can use the same folder at a time.
 
-Before upgrading, make a password-protected backup. If an earlier version protected credentials with Windows DPAPI, open the folder on the original PC first. Poros asks you to choose between unencrypted storage and a master password before migrating those credentials. If Poros cannot read them, it leaves the data file unchanged. Earlier versions do not support the new format.
+Before upgrading, make a password-protected backup. If an earlier version protected credentials with Windows DPAPI, open the folder on the original PC under the original Windows account first. Poros asks you to choose between unencrypted storage and a master password before migrating those credentials. If Poros cannot read them, it leaves the data file unchanged. Earlier versions do not support the new format.
 
 ### Removing Poros
 
@@ -93,7 +94,7 @@ If you installed the network service, stop TUN and remove the service in **Setti
 
 Open **Settings → Help → What's new** to read the release notes for your installed version and earlier versions offline. If an update includes release notes, select **What's new** in the update banner to read them before installing.
 
-Poros checks for releases at startup and every four hours and downloads a new version in the background. Before installing, press **Stop**, wait for the connection to close and select **Restart and update**. The kill switch is off during installation. Poros stays disconnected after the restart. Help in the settings turns the automatic check off and turns on beta versions, which are pre-releases here. To update by hand, unpack the new archive over the folder, or run the new self-extracting archive with the same folder: neither has a `config`, so your data stays.
+Poros checks for releases at startup and every four hours and downloads a new version in the background. Before installing, press **Stop**, wait for the connection to close and select **Restart and update**. The kill switch is off during installation. Poros stays disconnected after the restart. In **Settings → Help** you can disable automatic checks or enable beta versions. Alpha builds are available only by manual download. A stable release supersedes every beta with the same base version. Clients older than 0.14.0 require a manual install to move to the first `-beta.N` release. To update by hand, unpack the new archive over the folder, or run the new self-extracting archive with the same folder: neither has a `config`, so your data stays.
 
 If your old version uses the **Always** kill switch, switch to **While connected** and press **Stop** before updating. Otherwise, the old version may keep the network blocked for another minute after installation. On first launch, Poros converts any remaining **Always** setting to **While connected** and shows a one-time notice. Traffic is unblocked before connecting and after you stop.
 
@@ -228,7 +229,7 @@ The first build initializes the Tauri Android project. Each run checks the debug
 
 Use PowerShell 7.4 or newer and an authenticated GitHub CLI. `script\release_windows.ps1 -Toolchain <folder> -DesktopRun <run-id> -DryRun` verifies the four packages from a successful Desktop build for HEAD against GitHub's SHA-256 digests and the English and Russian notes in `CHANGELOG.md`. The version must match `src-tauri/Cargo.toml`. Without a run ID, `-DryRun` builds Windows locally.
 
-For publication, omit `-DryRun`. Use a clean, synchronized `dev` with `-Beta` for a prerelease or `main` for a stable release. The script uploads the Windows ZIP, EXE and `latest.json`, the Linux DEB and both Mac DMGs to a draft and verifies all six files before publication. Promoting a prerelease from the same commit reuses its assets.
+For publication, omit `-DryRun`. Use a clean, synchronized `dev` with `-Alpha` for `X.Y.Z-alpha.N` or `-Beta` for `X.Y.Z-beta.N`. Build `X.Y.Z` separately from `main` for a stable release. The script uploads the Windows ZIP, EXE and `latest.json`, the Linux DEB and both Mac DMGs to a draft and verifies all six files before publication.
 
 ## License
 

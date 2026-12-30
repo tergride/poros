@@ -26,9 +26,9 @@ New-Item -ItemType Directory -Force $out | Out-Null
 
 $tags = 'with_quic,with_wireguard,with_utls,with_dhcp,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_purego,with_naive_outbound'
 $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-$version = [regex]::Match((Get-Content (Join-Path $root 'src-tauri\Cargo.toml') -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
-if (-not $version) { throw 'Expected a numeric Poros version in Cargo.toml.' }
-$numbers = (($version -split '\.') + '0') -join ','
+$version = [regex]::Match((Get-Content (Join-Path $root 'src-tauri\Cargo.toml') -Raw), ('(?m)^version = "(' + $PorosVersionPattern + ')"')).Groups[1].Value
+if (-not $version) { throw 'Expected a Poros release version in Cargo.toml.' }
+$numbers = ((($version -split '-', 2)[0] -split '\.') + '0') -join ','
 $windres = if ($Toolchain) { Join-Path $Toolchain 'mingw64\bin\windres.exe' } else { 'windres.exe' }
 
 function Build-Component([string]$Name, [string]$Package, [string]$Define, [string]$Flags) {

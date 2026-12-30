@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'windows_build_tools.ps1')
 $network = Get-PorosNetworkBuildPath $NetworkPublicKey $NetworkSequence
 $feed = Get-Content -LiteralPath (Join-Path $Path 'latest.json') -Raw -Encoding utf8 | ConvertFrom-Json
-if ($feed.version -notmatch '^\d+\.\d+\.\d+$' -or $feed.file -cne "Poros-$($feed.version)-windows-amd64.zip") {
+if ($feed.version -isnot [string] -or $feed.version -cnotmatch "\A$PorosVersionPattern\z" -or $feed.file -cne "Poros-$($feed.version)-windows-amd64.zip") {
     throw 'Unexpected Windows version or archive name in latest.json.'
 }
 if (-not $feed.notes.ru -or -not $feed.notes.en) { throw 'Missing release notes in latest.json.' }

@@ -1,5 +1,16 @@
 #Requires -Version 7.0
 
+$PorosVersionPattern = '(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta)\.[1-9][0-9]*)?'
+
+function Get-PorosReleaseBranch([string]$Version, [switch]$Alpha, [switch]$Beta) {
+    if ($Version -cnotmatch "\A$PorosVersionPattern\z" -or
+        [bool]$Alpha -ne $Version.Contains('-alpha.') -or [bool]$Beta -ne $Version.Contains('-beta.')) {
+        throw 'Use -Alpha for X.Y.Z-alpha.N, -Beta for X.Y.Z-beta.N, and neither for X.Y.Z.'
+    }
+    if ($Alpha -or $Beta) { return 'dev' }
+    'main'
+}
+
 function Set-PorosWindowsBuildTools([string]$Toolchain) {
     if (!$Toolchain) { return }
     $env:GOPATH = "$Toolchain\gopath"
@@ -48,7 +59,7 @@ function Get-PorosDesktopFiles {
         return $files
     }
     if (!(Get-PorosNetworkBuildPath $PublicKey $Sequence)) { throw 'Missing Windows signing parameters.' }
-    if ($Commit -cnotmatch '^[0-9a-f]{40}$' -or $Version -cnotmatch '^\d+\.\d+\.\d+$' -or
+    if ($Commit -cnotmatch '^[0-9a-f]{40}$' -or $Version -cnotmatch "\A$PorosVersionPattern\z" -or
         (Test-Path -LiteralPath (Join-Path $Build 'trial.sig'))) {
         throw 'Expected a signed release build for a specific commit and version.'
     }

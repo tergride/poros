@@ -21,7 +21,7 @@ const (
 	readyFile        = "ready.json"
 )
 
-var archivePattern = regexp.MustCompile(`^Poros-(\d+\.\d+\.\d+)-windows-amd64\.zip$`)
+var archivePattern = regexp.MustCompile(`^Poros-(` + releaseVersion + `)-windows-amd64\.zip$`)
 
 func (e *Engine) updateDir() string {
 	return filepath.Join(e.dataDir, updateFolder)
@@ -79,7 +79,7 @@ func (e *Engine) readReady() {
 	}
 	feed, err := parseFeed(data)
 	if err != nil || e.upd.state.InstallError != "" ||
-		!newerVersion(feed.Version, e.upd.state.Current) ||
+		!offeredVersion(feed.Version, e.upd.beta) || !newerVersion(feed.Version, e.upd.state.Current) ||
 		archiveIntact(filepath.Join(e.updateDir(), feed.File), feed) != nil {
 		_ = os.Remove(path)
 		return

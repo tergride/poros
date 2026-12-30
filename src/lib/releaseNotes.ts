@@ -9,7 +9,7 @@ interface Release {
 export function releaseHistory(changelog: string, { current, version, notes }: Pick<UpdateState, 'current' | 'version' | 'notes'>, locale: string): Release[] {
   const history: Release[] = []
   for (const section of changelog.split(/^## /m).slice(1)) {
-    const number = /^(\d+\.\d+\.\d+)\b/.exec(section)?.[1]
+    const number = /^(\d+\.\d+\.\d+(?:-(?:alpha|beta)\.[1-9]\d*)?)(?=\s|$)/.exec(section)?.[1]
     if (!number) continue
     const parts = section.split(/<!-- (\w+) -->/)
     const translation = (language: string) => {

@@ -466,25 +466,60 @@ func TestParseFeed(t *testing.T) {
 	}
 }
 
-// Beta versions come from the list of all releases: the highest X.Y.Z among them, a pre-release too, and its
-// archive next to its latest.json; without them the newest full release counts.
+func TestReleaseChannels(t *testing.T) {
+	ordered := []string{"0.13.1", "0.14.0-alpha.1", "0.14.0-alpha.11", "0.14.0-beta.2", "0.14.0-beta.10", "0.14.0", "0.14.1-alpha.1", "0.15.0"}
+	for i, a := range ordered {
+		for j, b := range ordered {
+			if newerVersion(a, b) != (i > j) {
+				t.Fatalf("unexpected order of %s and %s", a, b)
+			}
+		}
+	}
+	for _, bad := range []string{"0.14.0-alpha.0", "0.14.0-beta", "0.14.0-beta.01", "0.14.0-rc.3", "0.14.00", "0.14.0-beta.2/other"} {
+		if versionPattern.MatchString(bad) || newerVersion(bad, "0.1.0") {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	for _, version := range []string{"0.14.0-alpha.1", "0.14.0-beta.1", "0.14.0"} {
+		server := newReleaseServer(t, version)
+		current := "0.13.1"
+		if version == "0.14.0" {
+			current = "0.14.0-beta.1"
+		}
+		e := openUpdatesTest(t, tempDir(t), server.url, current, true)
+		if _, err := e.CheckUpdates(); err != nil {
+			t.Fatal(err)
+		}
+		state := waitUpdates(t, e, settled)
+		if version == "0.14.0" {
+			if state.State != UpdateReady || state.Version != version {
+				t.Fatalf("stable after beta: %+v", state)
+			}
+		} else if state.State != UpdateIdle || server.downloads.Load() != 0 {
+			t.Fatalf("prerelease on stable feed: %+v", state)
+		}
+	}
+}
+
 func TestUpdatesBeta(t *testing.T) {
 	stable := newReleaseServer(t, "0.2.0")
-	beta := []byte("the archive of 0.3.0")
+	beta := []byte("the archive of 0.3.0-beta.10")
 	sum := sha256.Sum256(beta)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
 		case "/releases.atom":
 			io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">`+
 				`<entry><link rel="alternate" type="text/html" href="https://github.com/tergride/poros/releases/tag/v0.2.0"/></entry>`+
-				`<entry><link rel="alternate" type="text/html" href="https://github.com/tergride/poros/releases/tag/v0.3.0"/></entry>`+
-				`<entry><link rel="alternate" type="text/html" href="https://github.com/tergride/poros/releases/tag/nightly"/></entry>`+
+				`<entry><link rel="alternate" type="text/html" href="https://github.com/tergride/poros/releases/tag/v0.3.0-beta.10"/></entry>`+
+				`<entry><link href="/releases/tag/v0.3.0-beta.9"/></entry>`+
+				`<entry><link href="/releases/tag/v0.4.0-alpha.1"/></entry>`+
+				`<entry><link href="/releases/tag/nightly"/></entry>`+
 				`</feed>`)
-		case "/download/v0.3.0/latest.json":
+		case "/download/v0.3.0-beta.10/latest.json":
 			json.NewEncoder(w).Encode(map[string]any{
-				"version": "0.3.0", "file": "Poros-0.3.0-windows-amd64.zip", "size": len(beta), "sha256": hex.EncodeToString(sum[:]),
+				"version": "0.3.0-beta.10", "file": "Poros-0.3.0-beta.10-windows-amd64.zip", "size": len(beta), "sha256": hex.EncodeToString(sum[:]),
 			})
-		case "/download/v0.3.0/Poros-0.3.0-windows-amd64.zip":
+		case "/download/v0.3.0-beta.10/Poros-0.3.0-beta.10-windows-amd64.zip":
 			w.Write(beta)
 		default:
 			http.NotFound(w, req)
@@ -514,13 +549,13 @@ func TestUpdatesBeta(t *testing.T) {
 		t.Errorf("without beta versions: %+v", state)
 	}
 	withBeta := open(true)
-	if state := waitUpdates(t, withBeta, settled); state.State != UpdateReady || state.Version != "0.3.0" {
+	if state := waitUpdates(t, withBeta, settled); state.State != UpdateReady || state.Version != "0.3.0-beta.10" {
 		t.Errorf("with beta versions: %+v", state)
 	}
 	dir := withBeta.dataDir
 	withBeta.Close()
 	again := openUpdatesTest(t, dir, stable.url, "0.1.0", true)
-	if got := again.UpdatesState(); got.State != UpdateReady || got.Version != "0.3.0" {
+	if got := again.UpdatesState(); got.State != UpdateReady || got.Version != "0.3.0-beta.10" {
 		t.Fatalf("reopened with beta versions: %+v", got)
 	}
 	settings, err := again.Settings()
@@ -535,7 +570,7 @@ func TestUpdatesBeta(t *testing.T) {
 	if got := again.UpdatesState(); got.State != UpdateIdle || got.Version != "" || got.Notes != nil || got.CheckedAt != 0 {
 		t.Errorf("kept the old release after changing channels: %+v", got)
 	}
-	if _, err := again.InstallUpdate(UpdateChoice{Version: "0.3.0"}); reason(err) != ReasonUpdateNotReady {
+	if _, err := again.InstallUpdate(UpdateChoice{Version: "0.3.0-beta.10"}); reason(err) != ReasonUpdateNotReady {
 		t.Errorf("offered a beta after opting out: %v", err)
 	}
 	again.Close()
@@ -549,7 +584,7 @@ func TestUpdatesBeta(t *testing.T) {
 	if got := waitUpdates(t, regular, settled); got.State != UpdateReady || got.Version != "0.2.0" {
 		t.Errorf("did not find the regular release: %+v", got)
 	}
-	if url, _ := archiveURL(releaseFeed{Version: "0.3.0", File: "Poros-0.3.0-windows-amd64.zip"}, releasesGitHub+"download/v0.3.0/latest.json"); url != fmt.Sprintf(releasesDownload, "0.3.0", "Poros-0.3.0-windows-amd64.zip") {
+	if url, _ := archiveURL(releaseFeed{Version: "0.3.0-beta.10", File: "Poros-0.3.0-beta.10-windows-amd64.zip"}, releasesGitHub+"download/v0.3.0-beta.10/latest.json"); url != fmt.Sprintf(releasesDownload, "0.3.0-beta.10", "Poros-0.3.0-beta.10-windows-amd64.zip") {
 		t.Errorf("the archive of a GitHub release: %s", url)
 	}
 }

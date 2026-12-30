@@ -146,7 +146,7 @@ func (e *Engine) runUpdateCheck(ctx context.Context, beta bool, current string) 
 	if err == nil && feedURL != "" {
 		feed, err = e.fetchFeed(ctx, feedURL)
 	}
-	newer := err == nil && feed != nil && newerVersion(feed.Version, current)
+	newer := err == nil && feed != nil && offeredVersion(feed.Version, beta) && newerVersion(feed.Version, current)
 	if newer {
 		err = e.fetchArchive(ctx, *feed, feedURL)
 	}

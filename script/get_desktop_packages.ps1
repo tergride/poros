@@ -3,10 +3,12 @@
 param(
     [Parameter(Mandatory)][ValidateRange(1, [long]::MaxValue)][long]$RunId,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{40}$')][string]$Commit,
-    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version
+    [Parameter(Mandatory)][string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows_build_tools.ps1')
+if ($Version -cnotmatch "\A$PorosVersionPattern\z") { throw 'Unexpected desktop package version.' }
 $repository = 'tergride/poros'
 $api = "repos/$repository/actions"
 $run = gh api "$api/runs/$RunId" | ConvertFrom-Json

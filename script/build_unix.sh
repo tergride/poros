@@ -104,6 +104,8 @@ if [[ "$bundle" == deb ]]; then
     build_umask=$(umask)
     umask 022
     root="$staging/deb"
+    # Debian sorts a tilde before the final version with the same numbers.
+    deb_version="${version/-/\~}"
     mkdir -p "$root"/{DEBIAN,usr/bin,usr/lib/poros,usr/share/doc/poros}
     install -m755 "$release/Poros" "$root/usr/lib/poros/"
     install -m755 "$out/PorosCore-$target" "$root/usr/lib/poros/PorosCore"
@@ -117,7 +119,7 @@ if [[ "$bundle" == deb ]]; then
     install -Dm644 "script/$metainfo" "$root/usr/share/metainfo/$metainfo"
     cat > "$root/DEBIAN/control" <<EOF
 Package: poros
-Version: $version
+Version: $deb_version
 Architecture: amd64
 Maintainer: Tergride
 Homepage: https://poros.tergride.dev/
@@ -140,7 +142,7 @@ EOF
     dpkg-deb --build --root-owner-group "$root" "$package.deb"
     dpkg-deb --info "$package.deb"
     test "$(dpkg-deb --field "$package.deb" Architecture)" = amd64
-    test "$(dpkg-deb --field "$package.deb" Version)" = "$version"
+    test "$(dpkg-deb --field "$package.deb" Version)" = "$deb_version"
     test "$(dpkg-deb --field "$package.deb" Maintainer)" = Tergride
     dpkg-deb --extract "$package.deb" "$staging/extracted"
     bin="$staging/extracted/usr/lib/poros"
@@ -152,7 +154,10 @@ EOF
     cmp script/poros.desktop "$staging/extracted/usr/share/applications/poros.desktop"
     python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$bin/libcronet.so"
 else
-    npm run tauri -- build --config "$config" --bundles app -- --locked
+    # Keep the application and DMG version intact. Apple bundle fields use numeric components.
+    bundle_version="${version%%-*}"
+    app_config=$(node -p "JSON.stringify({...require('./$config'),version:process.env.POROS_VERSION.split('-')[0]})")
+    npm run tauri -- build --config "$app_config" --bundles app -- --locked
     mkdir "$staging/image"
     cp -R "$release/bundle/macos/Poros.app" "$staging/image/"
     ln -s /Applications "$staging/image/Applications"
@@ -175,7 +180,8 @@ else
     codesign --verify --strict "$app/Contents/Resources/PorosNetwork.bin"
     plist="$app/Contents/Info.plist"
     test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.tergride.poros
-    test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
+    test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$bundle_version"
+    test "$(plutil -extract CFBundleVersion raw "$plist")" = "$bundle_version"
     test "$(plutil -extract CFBundleName raw "$plist")" = Poros
     test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = "$MACOSX_DEPLOYMENT_TARGET"
     test "$(plutil -extract NSHumanReadableCopyright raw "$plist")" = "© 2026 Tergride"
