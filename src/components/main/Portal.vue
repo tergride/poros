@@ -11,7 +11,7 @@ import { useConnectionView } from '@/composables/useConnectionView'
 import { useKeepFocus } from '@/composables/useKeepFocus'
 import { latencyTone } from '@/lib/format'
 import { localProxyHost } from '@/platform/core'
-import { ConnectionStopping } from '@/platform/core-types'
+import { ConnectionStarting, ConnectionStopping } from '@/platform/core-types'
 import { TypeWireGuard } from '@/platform/profile-types'
 import { useCoreStore } from '@/stores/core'
 
@@ -56,6 +56,7 @@ const hint = computed(() => {
   if (s.systemProxy && core.info && !core.info.systemProxySupported) return t('modes.systemUnavailable')
   if (core.pendingProtection === 'system') return t('portal.hint.pendingSystem')
   if (core.pendingProtection === 'tun') return t('portal.hint.pendingTun')
+  if (s.tun && state.value === ConnectionStarting) return t('portal.hint.startingTun')
   if (s.tun && s.systemProxy) return t('portal.hint.both')
   if (s.tun) return t('portal.hint.tun')
   if (s.systemProxy) return t('portal.hint.system')

@@ -439,7 +439,8 @@
       "tun": "All of the computer's traffic goes through the server, programs without proxy settings included.",
       "system": "Programs that use the system proxy go through the server.",
       "pendingSystem": "Once the system proxy is active, programs that use it will send traffic through the server.",
-      "pendingTun": "Once TUN starts, programs without proxy settings can use the server too.",
+      "pendingTun": "Waiting for confirmation that TUN protection is active.",
+      "startingTun": "TUN is starting. Wait until the status changes to “Connected”.",
       "none": "Without TUN and System only programs set to the proxy {address} go through the server.",
       "wireguard": "With WireGuard, Windows Firewall may ask about PorosCore on the first connection: no need to allow it, the VPN works either way."
     },
