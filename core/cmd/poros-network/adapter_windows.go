@@ -171,26 +171,28 @@ func (l *lease) Lost() <-chan struct{} {
 	return l.ctx.Done()
 }
 
-func (l *lease) Close() error {
+func (l *lease) Release() (network.AdapterPresent, error) {
 	defer l.owner.released(l)
 	err := l.owner.clear(l)
 	if l.adapter == nil {
-		return err
+		return nil, err
 	}
 	if l.rings != nil {
 		err = errors.Join(err, l.rings.Close())
 	}
 	err = errors.Join(err, l.adapter.Close())
-	// WintunCloseAdapter does not confirm removal. Identify our own
-	// interface by GUID even if Windows has changed its display name.
-	until := time.Now().Add(4 * time.Second)
+	return waitForRemoval(l.adapter.Present, time.Now().Add(4*time.Second)), err
+}
+
+// WintunCloseAdapter does not confirm removal. Keep checking the original
+// GUID even if Windows changes the display name or finishes asynchronously.
+func waitForRemoval(present network.AdapterPresent, until time.Time) network.AdapterPresent {
 	for {
-		present, e := l.adapter.Present()
-		if e == nil && !present {
-			return err
+		if found, err := present(); err == nil && !found {
+			return nil
 		}
-		if time.Now().After(until) {
-			return errors.Join(err, network.ErrCleanup, e)
+		if !time.Now().Before(until) {
+			return present
 		}
 		time.Sleep(40 * time.Millisecond)
 	}

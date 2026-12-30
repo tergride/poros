@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"PorosCore/internal/network"
 
@@ -17,6 +18,34 @@ func validTunnel() network.TunnelRequest {
 	return network.TunnelRequest{
 		Request: network.Request{MTU: 1500, V4: netip.MustParsePrefix("172.19.1.1/24"), V6: netip.MustParsePrefix("fdfe:dcba:9877::1/96")},
 		Strict:  true,
+	}
+}
+
+func TestWaitForRemoval(t *testing.T) {
+	for _, initial := range []struct {
+		present bool
+		err     error
+	}{
+		{true, nil},
+		{false, errors.New("query failed")},
+		{false, nil},
+	} {
+		calls := 0
+		pending := waitForRemoval(func() (bool, error) {
+			calls++
+			if calls == 1 {
+				return initial.present, initial.err
+			}
+			return false, nil
+		}, time.Time{})
+		if (pending != nil) != (initial.present || initial.err != nil) || calls != 1 {
+			t.Fatal("wrong removal state at the deadline")
+		}
+		if pending != nil {
+			if found, err := pending(); err != nil || found || calls != 2 {
+				t.Fatal("cannot confirm late removal")
+			}
+		}
 	}
 }
 

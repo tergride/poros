@@ -15,8 +15,9 @@ import (
 
 // One Server belongs to the service, not to an individual connection.
 type Server struct {
-	mu    sync.Mutex
-	state error
+	mu      sync.Mutex
+	state   error
+	pending AdapterPresent
 }
 
 func (s *Server) status(reserve bool) error {
@@ -24,6 +25,12 @@ func (s *Server) status(reserve bool) error {
 	defer s.mu.Unlock()
 	if s.state != nil {
 		return s.state
+	}
+	if s.pending != nil {
+		if present, err := s.pending(); err != nil || present {
+			return ErrCleanup
+		}
+		s.pending = nil
 	}
 	if reserve {
 		s.state = ErrBusy
@@ -35,12 +42,16 @@ func (s *Server) status(reserve bool) error {
 // service instance must stop before accepting any more leases.
 func (s *Server) ReserveMaintenance() bool { return s.status(true) == nil }
 
+// AdapterPresent checks the GUID of a closed adapter. The service can
+// retry this read-only check, never a failed filter, ring or handle release.
+type AdapterPresent func() (bool, error)
+
 // Lease owns only resources created for this client. Lost closes when a
 // required resource is no longer operational, independently of client I/O.
 type Lease interface {
 	Activate() error
 	Lost() <-chan struct{}
-	Close() error
+	Release() (AdapterPresent, error)
 }
 
 type Prepare func(TunnelRequest) (Lease, wintunring.Grant, error)
@@ -90,20 +101,23 @@ func (s *Server) Serve(c net.Conn, open Prepare, join GuardRequest) (result erro
 		reserved = false
 		close(stop)
 		watch.Wait()
+		var pending AdapterPresent
 		var err error
 		if lease != nil {
-			if e := lease.Close(); e != nil {
-				err = errors.Join(ErrCleanup, e)
-			}
+			pending, err = lease.Release()
 		}
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		if errors.Is(result, ErrCleanup) || err != nil {
 			s.state = ErrCleanup
-		} else {
-			s.state = nil
+			return errors.Join(ErrCleanup, err)
 		}
-		s.mu.Unlock()
-		return err
+		s.state = nil
+		s.pending = pending
+		if pending != nil {
+			return ErrCleanup
+		}
+		return nil
 	}
 	defer func() { result = errors.Join(result, finish()) }()
 	for {

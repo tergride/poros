@@ -166,6 +166,7 @@ type fakeLease struct {
 	fail, dirty         bool
 	lost                chan struct{}
 	onClose             func()
+	pending             AdapterPresent
 }
 
 func (l *fakeLease) Activate() error {
@@ -176,15 +177,15 @@ func (l *fakeLease) Activate() error {
 	return nil
 }
 func (l *fakeLease) Lost() <-chan struct{} { return l.lost }
-func (l *fakeLease) Close() error {
+func (l *fakeLease) Release() (AdapterPresent, error) {
 	l.closes++
 	if l.onClose != nil {
 		l.onClose()
 	}
 	if l.dirty {
-		return errors.New("private cleanup details")
+		return l.pending, errors.New("private cleanup details")
 	}
-	return nil
+	return l.pending, nil
 }
 
 func connect(t *testing.T, s *Server, l *fakeLease) (net.Conn, func() error) {
@@ -301,6 +302,62 @@ func TestControlFailures(t *testing.T) {
 	}
 	if !errors.Is(end(), ErrCleanup) || s.status(false) != ErrCleanup {
 		t.Fatal("dirty machine granted another lease")
+	}
+}
+
+func TestLateAdapterRemoval(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		var s Server
+		attempts := 0
+		l := &fakeLease{pending: func() (bool, error) {
+			attempts++
+			switch attempts {
+			case 1:
+				return false, errors.New("interface table unavailable")
+			case 2:
+				return true, nil
+			case 3:
+				return false, nil
+			default:
+				t.Fatal("rechecked a retired lease")
+				return true, nil
+			}
+		}}
+		c, end := openChannel(t, &s, l)
+		if err := c.start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if lost {
+			c.conn.Close()
+		}
+		if !errors.Is(c.close(), ErrCleanup) || !errors.Is(end(), ErrCleanup) {
+			t.Fatal("unconfirmed release reported success")
+		}
+		if s.status(false) != ErrCleanup || s.ReserveMaintenance() {
+			t.Fatal("released while the interface was present or unknown")
+		}
+		if err := s.status(false); err != nil {
+			t.Fatalf("confirmed late removal did not release TUN: %v", err)
+		}
+		next, done := openChannel(t, &s, new(fakeLease))
+		if s.ReserveMaintenance() || !errors.Is(c.close(), ErrCleanup) || s.status(false) != ErrBusy {
+			t.Fatal("old lease interfered with a new one")
+		}
+		if next.close() != nil || done() != nil || !s.ReserveMaintenance() || l.closes != 1 || attempts != 3 {
+			t.Fatal("unexpected cleanup or maintenance state")
+		}
+	}
+}
+
+func TestRemovalCannotClearOtherFailures(t *testing.T) {
+	var s Server
+	l := &fakeLease{dirty: true, pending: func() (bool, error) {
+		t.Fatal("retried a failed resource release")
+		return false, nil
+	}}
+	c, end := openChannel(t, &s, l)
+	if !errors.Is(c.close(), ErrCleanup) || !errors.Is(end(), ErrCleanup) || s.status(false) != ErrCleanup || s.ReserveMaintenance() {
+		t.Fatal("cleared an unrelated cleanup failure")
 	}
 }
 
