@@ -46,6 +46,7 @@ const helperHint = computed(() => {
   if (core.killSwitch.activating) return t('helper.pfActivating')
   if (core.connection.tun || core.systemGuardNeedsStop) return t('helper.stopForChanges')
   if (core.info?.windowsTunCore && core.info.networkHelper === 'ready') return t('helper.windowsReady')
+  if (core.info?.windowsTunCore && core.info.networkHelper === 'outdated') return t('helper.windowsOutdated')
   return core.info?.networkHelper ? t(`helper.${core.info.networkHelper}`) : ''
 })
 const protectionHint = computed(() => {
@@ -72,7 +73,7 @@ const protectionHint = computed(() => {
         {{ t('helper.check') }}
       </Button>
       <Button v-else-if="core.info.networkHelper !== 'ready'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-install" @click="attempt(() => connect.manageHelper('install'))">
-        {{ t(core.info.networkHelper === 'missing' ? 'helper.install' : 'helper.update') }}
+        {{ t(core.info.networkHelper === 'repair' ? 'helper.repairAction' : core.info.networkHelper === 'missing' ? 'helper.install' : 'helper.update') }}
       </Button>
       <Button v-if="!connect.helperIssue && core.info.networkHelper !== 'missing'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-remove" @click="attempt(() => connect.manageHelper('remove'))">
         {{ t('helper.remove') }}

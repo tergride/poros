@@ -34,13 +34,19 @@ func maintenanceLock(dir string) (windows.Handle, error) {
 	return h, err
 }
 
+func maintenanceActive(dir string) bool { return exists(dir + ".maintenance") }
+
 func MaintenancePending() bool {
 	dir, err := Directory()
-	if err != nil {
-		return true
+	return err != nil || maintenanceActive(dir) || exists(changeAt(dir).work)
+}
+
+func ServiceStartAllowed(probe bool) bool {
+	if !probe {
+		return !MaintenancePending()
 	}
-	_, err = os.Lstat(dir + ".maintenance")
-	return !errors.Is(err, os.ErrNotExist)
+	dir, err := Directory()
+	return err == nil && maintenanceActive(dir)
 }
 
 func protectedDirectory(path string) error {

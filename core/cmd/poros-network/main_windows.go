@@ -50,7 +50,7 @@ func (s *service) Execute(args []string, controls <-chan svc.ChangeRequest, chan
 	if !systemImage(windows.CurrentProcess()) {
 		return true, 2
 	}
-	if tunpkg.MaintenancePending() != probe {
+	if !tunpkg.ServiceStartAllowed(probe) {
 		return true, 8
 	}
 	pkg, err := tunpkg.OpenInstalled()

@@ -27,6 +27,16 @@ test('Windows service consent keeps proxy mode and never offers to downgrade the
   await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
   await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
 
+  await showService('repair')
+  await page.getByTestId('tun').click()
+  await expect(consent).toContainText('Изменение службы Poros прервалось')
+  await expect(page.getByTestId('confirm-network-helper')).toHaveText('Восстановить и включить TUN')
+  await shot(page, 'windows-service-repair')
+  await page.keyboard.press('Escape')
+  await expect(consent).toBeHidden()
+  await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
+
   await showService('newer')
   await page.getByTestId('tun').click()
   await expect(page.getByTestId('helper-issue')).toContainText('Обновите эту копию Poros')
@@ -37,6 +47,9 @@ test('Windows service consent keeps proxy mode and never offers to downgrade the
   await expect(page.getByTestId('helper-remove')).toHaveCount(0)
   await expect(page.getByTestId('helper-check')).toBeEnabled()
   await shot(page, 'windows-service-newer')
+  await showService('repair')
+  await expect(page.getByTestId('helper-install')).toHaveText('Восстановить')
+  await expect(page.getByTestId('helper-remove')).toBeEnabled()
 })
 
 test('Windows service activation returns to the portable proxy when TUN is turned off', async ({ page }) => {

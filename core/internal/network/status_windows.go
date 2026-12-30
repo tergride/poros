@@ -48,6 +48,17 @@ func WorkerRole() string {
 }
 
 func Status() string {
+	if tunpkg.RepairNeeded() {
+		err := tunpkg.CheckMaintenance("install")
+		switch {
+		case errors.Is(err, tunpkg.ErrDowngrade):
+			return "newer"
+		case err != nil:
+			return "unavailable"
+		default:
+			return "repair"
+		}
+	}
 	service, err := systemService(windows.SERVICE_QUERY_CONFIG | windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return "missing"

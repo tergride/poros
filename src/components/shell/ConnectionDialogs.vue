@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { Button, Dialog } from '@/components/ui'
@@ -14,6 +14,16 @@ const { t } = useI18n()
 const attempt = useAttempt()
 const answering = ref(false)
 const acknowledging = ref(false)
+
+const tunConfirmation = computed(() => {
+  const info = core.info
+  if (info?.windowsTunCore) {
+    if (info.networkHelper === 'repair') return 'helper.repairTun'
+    if (info.networkHelper === 'outdated') return 'helper.updateTun'
+  }
+  if (info?.helperGuard || info?.windowsTunCore) return 'helper.installTun'
+  return info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow'
+})
 
 async function acknowledgeKillSwitch() {
   if (acknowledging.value || !core.info?.killSwitchMigrated) return
@@ -79,7 +89,9 @@ async function browserLogin(allow: boolean) {
   </Dialog>
   <Dialog v-if="connect.pendingTun" :open="true" :title="t(core.info?.windowsTunCore ? 'helper.windowsTitle' : 'helper.title')" @update:open="connect.pendingTun = null">
     <p v-if="connect.tunIssue" class="text-warn" data-testid="helper-issue">{{ t(connect.tunIssue) }}</p>
-    <p v-else-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(connect.helperInstallHint) }}</p>
+    <p v-else-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">
+      {{ t(core.info?.networkHelper === 'repair' ? 'helper.repair' : connect.helperInstallHint) }}
+    </p>
     <p v-if="!connect.tunIssue && core.info?.windowsTunCore" class="text-t2">
       {{ t(!core.info.helperGuard ? 'helper.noGuard' : core.settings?.killSwitch === KillSwitchOff ? 'helper.windowsGuardOff' : 'helper.windowsGuardNote') }}
     </p>
@@ -87,8 +99,7 @@ async function browserLogin(allow: boolean) {
     <template #footer>
       <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t(connect.tunIssue ? 'common.close' : 'common.cancel') }}</Button>
       <Button v-if="!connect.tunIssue" variant="primary" data-testid="confirm-network-helper" @click="attempt(() => connect.confirmTun())">
-        {{ t(core.info?.windowsTunCore && core.info.networkHelper === 'outdated' ? 'helper.updateTun' :
-          core.info?.helperGuard || core.info?.windowsTunCore ? 'helper.installTun' : core.info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow') }}
+        {{ t(tunConfirmation) }}
       </Button>
     </template>
   </Dialog>

@@ -36,8 +36,8 @@ impl Action {
         let status = info["networkHelper"].as_str();
         match (self, status) {
             (Self::Install, Some("ready")) | (Self::Remove, Some("missing")) => return Ok(false),
-            (Self::Install, Some("missing" | "outdated"))
-            | (Self::Remove, Some("ready" | "outdated")) => {}
+            (Self::Install, Some("missing" | "outdated" | "repair"))
+            | (Self::Remove, Some("ready" | "outdated" | "repair")) => {}
             _ => return Err(failure("cannot change the installed network package")),
         }
         match info["windowsTunCore"].as_str() {
@@ -190,6 +190,7 @@ mod tests {
             ("ready", Some(false), Some(true)),
             ("missing", Some(true), Some(false)),
             ("outdated", Some(true), Some(true)),
+            ("repair", Some(true), Some(true)),
             ("newer", None, None),
             ("unavailable", None, None),
             ("", None, None),

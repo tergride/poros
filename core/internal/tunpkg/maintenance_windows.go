@@ -96,15 +96,30 @@ func CheckMaintenance(action string) error {
 		return err
 	}
 	defer src.Close()
-	if MaintenancePending() {
+	if maintenanceActive(dir) {
 		return ErrMaintenanceBusy
 	}
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
+	return src.checkChange(changeAt(dir), action)
+}
+
+func (src *Package) checkChange(d change, action string) error {
+	dir := d.dir
+	if exists(d.work) {
+		point, err := d.inspect()
+		if err != nil {
+			return err
+		}
+		switch point {
+		case restorePrevious:
+			dir = d.previous
+		case undoRemoval:
+			dir = d.removing
+		}
 	}
-	_, err = src.checkReplacement(dir, action)
+	if !exists(dir) {
+		return nil
+	}
+	_, err := src.checkReplacement(dir, action)
 	return err
 }
 
@@ -153,76 +168,55 @@ func Maintain(action string) error {
 		return err
 	}
 	defer scm.Disconnect()
-	s, err := scm.OpenService(ServiceName)
-	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+	d := changeAt(dir)
+	if exists(d.work) {
+		if err := src.checkChange(d, action); err != nil {
+			return err
+		}
+		if err := d.restore(scm); err != nil {
+			return err
+		}
+	}
+	return d.maintain(src, scm, action)
+}
+
+func (d change) maintain(src *Package, scm *mgr.Mgr, action string) (err error) {
+	s, err := registeredService(scm, d.dir)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		if exists(d.dir) {
 			return errors.New("unregistered network directory")
 		}
 		if action == "remove" {
 			return nil
 		}
-		s = nil
-	} else if err != nil {
-		return err
 	}
-	if s != nil {
-		defer s.Close()
-		c, err := s.Config()
-		if err != nil || !ServiceMatches(c, dir) {
-			return errors.New("unexpected network service configuration")
+	started := false
+	defer func() {
+		if s != nil {
+			s.Close()
 		}
-		same, err := src.checkReplacement(dir, action)
+		if started {
+			err = errors.Join(err, d.restore(scm))
+		}
+	}()
+	if s != nil {
+		same, err := src.checkReplacement(d.dir, action)
 		if err != nil {
 			return err
 		}
-		if err := stopIdle(s); err != nil {
+		if err = stopIdle(s); err != nil {
 			return err
 		}
 		if action == "install" && same {
-			return confirmService(s, dir)
+			return confirmService(s, d.dir)
 		}
 	}
-	id, err := windows.GenerateGUID()
-	if err != nil {
+	if err = protectedDirectory(d.work); err != nil {
 		return err
 	}
-	stage, backup := dir+".new-"+id.String(), dir+".old-"+id.String()
-	if action == "install" {
-		if err := src.stage(stage); err != nil {
-			return err
-		}
-	}
-	if s != nil {
-		if err := move(dir, backup); err != nil {
-			if action == "install" {
-				err = errors.Join(err, discard(stage))
-			}
-			return err
-		}
-		if action == "remove" {
-			if err := s.Delete(); err != nil {
-				return errors.Join(err, move(backup, dir))
-			}
-			return discard(backup)
-		}
-	}
-	if err := move(stage, dir); err != nil {
-		if s != nil {
-			err = errors.Join(err, move(backup, dir))
-		}
-		return errors.Join(err, discard(stage))
-	}
-	if s == nil {
-		if err := createService(scm, dir); err != nil {
-			return errors.Join(err, discard(dir))
-		}
-		return nil
-	}
-	if err := confirmService(s, dir); err != nil {
-		if e := move(dir, stage); e != nil {
-			return errors.Join(err, e)
-		}
-		return errors.Join(err, move(backup, dir), discard(stage))
-	}
-	return discard(backup)
+	started = true
+	return d.apply(src, s, scm, action)
 }
