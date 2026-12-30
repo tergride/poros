@@ -32,7 +32,7 @@ func (s *channel) read(op operation) ([]byte, error) {
 	if op == hello {
 		s.id = m.id
 	}
-	return m.data, m.code.err()
+	return m.result()
 }
 
 func (s *channel) call(ctx context.Context, op operation, data []byte) ([]byte, error) {

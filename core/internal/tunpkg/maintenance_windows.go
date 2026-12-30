@@ -130,6 +130,10 @@ func Maintain(action string) error {
 		if err != nil {
 			return err
 		}
+		if err := old.reserve(true); err != nil {
+			old.Close()
+			return err
+		}
 		same := src.Matches(old)
 		old.Close()
 		if err := stopIdle(s); err != nil {

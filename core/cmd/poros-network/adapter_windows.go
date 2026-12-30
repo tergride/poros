@@ -96,7 +96,10 @@ func prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r netw
 	if err != nil {
 		return nil, none, err
 	}
-	if ctx.Err() != nil || !peer.Alive() || o.InterfaceMonitor == nil || netmon.DefaultInterface() == nil {
+	if o.InterfaceMonitor == nil || netmon.DefaultInterface() == nil {
+		return nil, none, network.ErrUplink
+	}
+	if ctx.Err() != nil || !peer.Alive() {
 		return nil, none, network.ErrService
 	}
 	if err := vacant(r); err != nil {
@@ -108,18 +111,24 @@ func prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r netw
 		}
 		return nil
 	})
+	if errors.Is(err, tun.ErrSharedAdapterPresent) {
+		return nil, none, network.ErrBusy
+	}
 	if err != nil {
-		return nil, none, err
+		return nil, none, errors.Join(network.ErrAdapter, err)
 	}
 	l := &lease{ctx: ctx, peer: peer, image: pkg.Core(), request: r, adapter: a, routes: routes}
 	// Return the partially created lease too: the server owns cleanup before
 	// sending any negative response and before allowing another client.
 	l.rings, err = wintunring.Register(a.ID, a.Driver)
 	if err != nil {
-		return l, none, err
+		return l, none, errors.Join(network.ErrRings, err)
 	}
 	grant, err := l.rings.Grant(peer)
-	return l, grant, err
+	if err != nil {
+		return l, none, errors.Join(network.ErrGrant, err)
+	}
+	return l, grant, nil
 }
 
 func (l *lease) Activate() error {
@@ -138,9 +147,12 @@ func (l *lease) Activate() error {
 		}
 	}
 	if err := l.adapter.Configure(permit); err != nil {
-		return err
+		return errors.Join(network.ErrConfigure, err)
 	}
-	return l.ready()
+	if err := l.ready(); err != nil {
+		return errors.Join(network.ErrVerify, err)
+	}
+	return nil
 }
 
 func (l *lease) Lost() <-chan struct{} { return l.ctx.Done() }

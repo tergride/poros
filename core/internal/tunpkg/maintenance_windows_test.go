@@ -54,6 +54,49 @@ func TestMaintenanceMutualExclusion(t *testing.T) {
 	}
 }
 
+func TestWorkerReservationsExcludeMaintenance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ManifestFile)
+	if err := os.WriteFile(path, make([]byte, manifestSize), 0600); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *Package {
+		p := &Package{}
+		t.Cleanup(p.Close)
+		f, err := p.pin(path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.marker = f
+		return p
+	}
+	first, second, setup := open(), open(), open()
+	if err := first.reserve(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.reserve(false); err != nil {
+		t.Fatal(err)
+	}
+	for _, reader := range []*Package{first, second} {
+		if err := setup.reserve(true); !errors.Is(err, ErrMaintenanceBusy) {
+			t.Fatalf("maintenance with an active reader: %v", err)
+		}
+		reader.Close()
+	}
+	if err := setup.reserve(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := open().reserve(false); !errors.Is(err, ErrMaintenanceBusy) {
+		t.Fatalf("worker during maintenance: %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || len(b) != manifestSize {
+		t.Fatal("reservation interfered with signature validation")
+	}
+	setup.Close()
+	if err := open().reserve(false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMaintenancePreservesUnexpectedFiles(t *testing.T) {
 	dir := t.TempDir()
 	tgt := filepath.Join(dir, CoreFile)

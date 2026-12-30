@@ -5,7 +5,9 @@ package network
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"syscall"
 	"time"
 
 	"PorosCore/internal/tunpkg"
@@ -38,6 +40,12 @@ const (
 	unsupported
 	failed
 	incomplete
+	failedUplink
+	failedAdapter
+	failedRings
+	failedGrant
+	failedConfigure
+	failedVerify
 )
 
 var (
@@ -47,7 +55,24 @@ var (
 	ErrUnsupported    = errors.New("unsupported tunnel configuration or driver")
 	ErrService        = errors.New("tunnel service failed")
 	ErrCleanup        = errors.New("tunnel cleanup is unconfirmed")
+	ErrUplink         = fmt.Errorf("%w: uplink not ready", ErrService)
+	ErrAdapter        = fmt.Errorf("%w: create adapter", ErrService)
+	ErrRings          = fmt.Errorf("%w: register rings", ErrService)
+	ErrGrant          = fmt.Errorf("%w: assign rings", ErrService)
+	ErrConfigure      = fmt.Errorf("%w: configure adapter", ErrService)
+	ErrVerify         = fmt.Errorf("%w: verify adapter", ErrService)
 )
+
+// Only fixed phase identifiers and numeric system codes cross the privilege boundary. Native
+// errors can contain network settings, user names or local paths.
+var phaseErrors = [...]error{
+	failedUplink:    ErrUplink,
+	failedAdapter:   ErrAdapter,
+	failedRings:     ErrRings,
+	failedGrant:     ErrGrant,
+	failedConfigure: ErrConfigure,
+	failedVerify:    ErrVerify,
+}
 
 func resultCode(err error) outcome {
 	switch {
@@ -62,6 +87,11 @@ func resultCode(err error) outcome {
 	case errors.Is(err, ErrUnsupported):
 		return unsupported
 	default:
+		for code := failedUplink; code <= failedVerify; code++ {
+			if errors.Is(err, phaseErrors[code]) {
+				return code
+			}
+		}
 		return failed
 	}
 }
@@ -81,8 +111,30 @@ func (code outcome) err() error {
 	case incomplete:
 		return ErrCleanup
 	default:
+		if code >= failedUplink && code <= failedVerify {
+			return phaseErrors[code]
+		}
 		return ErrProtocol
 	}
+}
+
+func failureData(code outcome, err error) []byte {
+	var native syscall.Errno
+	if code >= failedUplink && code <= failedVerify && errors.As(err, &native) && native != 0 {
+		return binary.LittleEndian.AppendUint32(nil, uint32(native))
+	}
+	return nil
+}
+
+func (m message) result() ([]byte, error) {
+	if m.code == success {
+		return m.data, nil
+	}
+	err := m.code.err()
+	if len(m.data) == 4 {
+		return nil, fmt.Errorf("%w (Windows 0x%08x)", err, binary.LittleEndian.Uint32(m.data))
+	}
+	return nil, err
 }
 
 type ticket [16]byte
@@ -97,17 +149,21 @@ type message struct {
 }
 
 func (m message) validSize(size int, reply bool) bool {
-	if m.op < hello || m.op > release || m.code > incomplete || size > maxRequest {
+	if m.op < hello || m.op > release || m.code > failedVerify || size > maxRequest {
 		return false
 	}
 	if reply {
+		if (m.code >= failedUplink && m.code <= failedGrant && m.op != prepare) ||
+			(m.code >= failedConfigure && m.op != activate) {
+			return false
+		}
 		if m.id == (ticket{}) {
 			return false
 		}
 		if m.code == success && m.op == prepare {
 			return size == grantSize
 		}
-		return size == 0
+		return size == 0 || (m.code >= failedUplink && size == 4)
 	}
 	if m.code != success || (m.op == hello) != (m.id == ticket{}) {
 		return false

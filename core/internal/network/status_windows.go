@@ -6,11 +6,30 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"PorosCore/internal/tunpkg"
 
 	"golang.org/x/sys/windows"
 )
+
+// PinWorker keeps the installed images in place even between connections.
+// Ordinary portable sessions have no dependency on the service.
+func PinWorker() (func(), error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := tunpkg.Directory()
+	if err != nil || exe != filepath.Join(dir, tunpkg.CoreFile) {
+		return nil, nil
+	}
+	p, err := tunpkg.OpenWorker()
+	if err != nil {
+		return nil, err
+	}
+	return p.Close, nil
+}
 
 func Status() string {
 	service, err := systemService(windows.SERVICE_QUERY_CONFIG | windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)

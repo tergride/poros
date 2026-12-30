@@ -66,7 +66,11 @@ func (s *Server) Serve(c net.Conn, open Prepare) (result error) {
 		if e := c.SetWriteDeadline(time.Now().Add(controlTimeout)); e != nil {
 			return e
 		}
-		return (message{op: op, id: id, code: resultCode(err), data: data}).write(c, true)
+		code := resultCode(err)
+		if err != nil {
+			data = failureData(code, err)
+		}
+		return (message{op: op, id: id, code: code, data: data}).write(c, true)
 	}
 	state := s.status(false)
 	if err := respond(hello, state, nil); err != nil || state != nil {

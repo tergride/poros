@@ -28,6 +28,7 @@ import (
 	"PorosCore/internal/ipc"
 	"PorosCore/internal/jsonrpc"
 	"PorosCore/internal/logontask"
+	"PorosCore/internal/network"
 	"PorosCore/internal/sysproxy"
 
 	C "github.com/sagernet/sing-box/constant"
@@ -173,6 +174,13 @@ func runCore() {
 	}
 	// Before anything else: a core of the other account that replaces this one waits for its process.
 	openErr := host.OpenTo(opts.hostUser)
+	release, err := network.PinWorker()
+	if err != nil {
+		log.Fatalf("network package: %v", err)
+	}
+	if release != nil {
+		defer release()
+	}
 	if opts.waitPID != 0 {
 		if err = host.WaitExit(opts.waitPID, waitPrevious); err != nil {
 			log.Fatalf("%v", err)

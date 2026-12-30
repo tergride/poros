@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"reflect"
+	"syscall"
 	"testing"
 	"time"
 
@@ -83,6 +84,48 @@ func TestTunnelPolicyBoundaries(t *testing.T) {
 		change(&r)
 		if _, err := r.encode(); err == nil {
 			t.Fatalf("invalid policy %d", i)
+		}
+	}
+}
+
+func TestServicePhaseErrors(t *testing.T) {
+	for code := failedUplink; code <= failedVerify; code++ {
+		op, wrong := prepare, activate
+		if code >= failedConfigure {
+			op, wrong = wrong, op
+		}
+		phase := code.err()
+		wrapped := errors.Join(phase, errors.New("private adapter details"))
+		if !errors.Is(phase, ErrService) || resultCode(wrapped) != code || resultCode(errors.Join(ErrCleanup, wrapped)) != incomplete {
+			t.Fatalf("incorrect failure for %d", code)
+		}
+		m := message{op: op, id: ticket{1}, code: resultCode(wrapped)}
+		var b bytes.Buffer
+		if err := m.write(&b, true); err != nil || b.Len() != controlHeader {
+			t.Fatal("expected a status-only response")
+		}
+		response, err := readMessage(&b, true)
+		if err != nil || response.code.err() != phase {
+			t.Fatal("missing service phase")
+		}
+		m.data = failureData(m.code, errors.Join(wrapped, syscall.Errno(183)))
+		if err := m.write(&b, true); err != nil || b.Len() != controlHeader+4 {
+			t.Fatal("expected a bounded system code")
+		}
+		response, err = readMessage(&b, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, cause := response.result()
+		if data != nil || !errors.Is(cause, phase) || cause.Error() != phase.Error()+" (Windows 0x000000b7)" {
+			t.Fatal("driver error was not redacted")
+		}
+		if m.validSize(3, true) || m.validSize(5, true) {
+			t.Fatal("invalid diagnostic length")
+		}
+		m.op = wrong
+		if m.validSize(0, true) {
+			t.Fatal("accepted a failure from the wrong phase")
 		}
 	}
 }

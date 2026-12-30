@@ -10,6 +10,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var ErrSharedAdapterPresent = errors.New("shared adapter identity unavailable")
+
 // SharedAdapter owns the interface, but leaves the single ring registration
 // to the caller. Configuration must wait until the packet reader is ready.
 type SharedAdapter struct {
@@ -29,8 +31,10 @@ func CreateSharedAdapter(options Options, check func(version uint32, err error, 
 		return nil, err
 	}
 	id := generateGUIDByDeviceName(options.Name)
-	if present, err := sharedInterfacePresent(*id); err != nil || present {
-		return nil, errors.Join(err, errors.New("shared adapter identity unavailable"))
+	if present, err := sharedInterfacePresent(*id, options.Name); err != nil {
+		return nil, err
+	} else if present {
+		return nil, ErrSharedAdapterPresent
 	}
 	adapter, err := wintun.CreateAdapter(options.Name, TunnelType, id)
 	if err != nil {
@@ -39,7 +43,10 @@ func CreateSharedAdapter(options Options, check func(version uint32, err error, 
 	actual, err := winipcfg.LUID(adapter.LUID()).GUID()
 	if err != nil || actual == nil || *actual != *id {
 		adapter.Close()
-		return nil, errors.Join(err, errors.New("unexpected Wintun interface GUID"))
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("unexpected Wintun interface GUID")
 	}
 	version, err = wintun.RunningVersion()
 	if err := check(version, err, true); err != nil {
@@ -75,20 +82,40 @@ func (a *SharedAdapter) Configure(permit func(uintptr, windows.GUID) error) erro
 	return nil
 }
 
-func sharedInterfacePresent(id windows.GUID) (bool, error) {
+func disconnectedSharedAdapter(row *winipcfg.MibIfRow2) bool {
+	return row.Type == winipcfg.IfTypePropVirtual && row.AdminStatus == winipcfg.NetIfAdminStatusUp &&
+		row.OperStatus == winipcfg.IfOperStatusDown && row.MediaConnectState == winipcfg.MediaConnectStateUnknown
+}
+
+func sharedInterfacePresent(id windows.GUID, creating string) (bool, error) {
 	rows, err := winipcfg.GetIfTable2Ex(winipcfg.MibIfEntryNormal)
 	if err != nil {
 		return false, err
 	}
 	for _, row := range rows {
-		if row.InterfaceGUID == id {
-			return true, nil
+		if row.InterfaceGUID != id {
+			continue
 		}
+		// After an abrupt owner exit the IP helper table can retain a
+		// disconnected row even though its Wintun device has disappeared.
+		// Only creation may proceed past such a row. Never open it by name.
+		if creating != "" && row.Alias() == creating && disconnectedSharedAdapter(&row) {
+			class, err := windows.GUIDFromString("{CAC88484-7515-4C03-82E6-71A87ABAC361}")
+			if err != nil {
+				return true, err
+			}
+			_, err = windows.CM_Get_Device_Interface_List(`SWD\Wintun\`+id.String(), &class, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
+			if errors.Is(err, windows.ERROR_NO_SUCH_DEVICE_INTERFACE) {
+				continue
+			}
+			return true, err
+		}
+		return true, nil
 	}
 	return false, nil
 }
 
-func (a *SharedAdapter) Present() (bool, error) { return sharedInterfacePresent(a.ID) }
+func (a *SharedAdapter) Present() (bool, error) { return sharedInterfacePresent(a.ID, "") }
 
 func (a *SharedAdapter) Close() error {
 	return a.native.Close()

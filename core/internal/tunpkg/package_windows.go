@@ -24,6 +24,7 @@ type Package struct {
 	pinnedFiles
 	directory string
 	root      *os.File
+	marker    *os.File
 	installed bool
 	manifest  []byte
 	images    [len(imageNames)]*os.File
@@ -81,6 +82,7 @@ func openPackage(dir string, installed bool) (_ *Package, err error) {
 	if err != nil {
 		return nil, err
 	}
+	p.marker = f
 	p.manifest, err = io.ReadAll(io.LimitReader(f, int64(manifestSize)+1))
 	if err != nil || len(p.manifest) != manifestSize {
 		return nil, errors.New("invalid network manifest")
