@@ -1,41 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.14.0-alpha.1
 
 <!-- ru -->
-- **Режим подключения.** На главном экране и в трее можно выбрать локальный прокси, System или TUN. Если раньше были включены и System, и TUN, при обновлении или восстановлении из копии Poros оставит TUN и сообщит об этом.
-- **TUN в Windows.** Для TUN нужен подписанный сетевой компонент Poros. Службу можно установить при выборе TUN или в настройках подключения. Запускать ядро с правами администратора больше не нужно. Если в сборке нет службы, выберите System или локальный прокси. Poros сохранит прежний выбор TUN до переключения.
-- **Подмена TLS.** Poros сохраняет настройки подмены, но в этой версии она недоступна. Перед подключением Poros предложит продолжить без подмены один раз или отменить запуск. Обычный TLS и SNI сохраняются. Если сеть требует подмены, подключиться может не получиться.
-- **Переносимые профили Windows.** Новые профили и настройки хранятся без шифрования. Любой, у кого есть доступ к папке, может прочитать пароли и ключи. Для защиты задайте мастер-пароль в разделе «Настройки → Резервная копия». Poros запросит его один раз при запуске. Пароль копии задаётся отдельно.
-- **Остановка в Windows.** Если Poros не смог подтвердить снятие блокировки Kill switch, нажмите «Стоп» ещё раз. Пока остаются неподтверждённые правила, установка обновления, восстановление из копии и смена защиты профиля недоступны.
-- **Очистка следов в Windows.** Poros отключает автозапуск и удаляет следы только после подтверждения остановки подключения, возврата системного прокси и снятия блокировки. Если остановка не удалась, окно остаётся открытым. Просмотр списка оставляет без изменений задание прежней версии и отметку о его удалении.
-- **Повторный запуск в Windows.** Если Poros не смог проверить, работает ли уже другая копия, он предложит повторить попытку. Вторая копия не откроет профиль.
-- **Обновления Windows.** Если запустить сборку без обновлений, скачанная версия и отчёт о сбое установки сохранятся для следующего запуска обычной сборки. Очистка оставляет посторонние ZIP и временные файлы в папке обновлений. После смены канала Poros сверяет выпуск с новым источником, прежде чем снова предложить установку.
-- **История трафика.** Если запись на диск временно недоступна, Poros повторяет её до выхода и сохраняет трафик за исходный час. При очистке удаляются все записи старше 90 дней.
-- **Сброс счётчиков.** Если сброс трафика выбранных серверов не удалось сохранить, Poros показывает ошибку и сохраняет прежние значения.
-- **Импорт пресетов и конечных точек.** При одновременном импорте файлов с одинаковым названием Poros сохраняет все копии и добавляет к названиям номера.
-- **Файлы маршрутизации.** Пороги импорта и экспорта совпадают. Если файл не укладывается в 1 МиБ с отступами, Poros сохраняет его в компактном виде или сообщает о превышении размера. Лишние данные после JSON или сжатого пресета отклоняются.
-- **Восстановление из копии.** Poros отклоняет файл без разделов до остановки подключения. Правила конечных точек восстанавливаются в том же порядке, что при сохранении в редакторе. Повторяющиеся названия с лишними пробелами больше не проходят проверку. Запоздалый ответ DNS больше не меняет адрес сервера в восстановленном каталоге.
-- **Смена сети.** При переподключении Xray больше не применяет отложенный выбор сервера, пресета или TUN. Событие от прежнего соединения не перезапускает новое.
-- **Запуск подключения.** Если выбор или защита изменились, пока Старт ждал своей очереди, Poros отменяет устаревшую команду и сохраняет работающее соединение. Новую команду Старт или Стоп можно отправить сразу.
-- **Перед обновлением** сохраните резервную копию с паролем. Если прежняя версия шифровала данные через Windows, откройте их на исходном компьютере и выберите способ хранения. После этого папку можно перенести вместе с Poros. Возврат к прежнему формату не поддерживается.
+- **Альфа для тестирования.** Скачайте альфу вручную. Используйте тестовые данные и отдельную папку. Полные проверки утечек и стабильности ещё впереди.
+- **macOS 13 и новее.** Для Apple Silicon выберите `darwin-arm64.dmg`, для Intel — `darwin-amd64.dmg`. Защита ключей и сеть пока экспериментальны. Приложение подписано ad hoc без нотаризации Apple. macOS может заблокировать запуск.
+- **Linux и macOS.** Linux рассчитан на Ubuntu 24.04 x64 с GNOME. Автообновления на обеих системах недоступны. Перед переходом отключите VPN и сохраните резервную копию с паролем.
+- **Режим подключения.** В окне и трее выбирается один из трёх режимов. Если раньше были включены и System, и TUN, Poros сохранит TUN и покажет уведомление.
+- **Windows.** Локальный прокси и System работают без службы и прав администратора. Для TUN установите подписанный сетевой компонент в настройках подключения или по запросу. Он общий для всех пользователей компьютера. Одновременно доступен один TUN.
+- **Переносимость.** Новые профили Windows хранятся открыто. Любой, у кого есть доступ к папке, может прочитать реквизиты. Для шифрования профилей и настроек задайте мастер-пароль. Старые данные DPAPI сначала откройте под исходной учётной записью на прежнем ПК. Старые версии не поддерживают новый формат.
+- **Подмена TLS.** Настройки сохранены. Перед подключением Poros предложит продолжить без подмены один раз или отменить запуск. Обычный TLS и SNI продолжают работать.
+- **Защита подключения.** До подтверждения Kill switch трафик может идти напрямую. Если снятие блокировки не подтверждено, нажмите «Стоп» ещё раз. До подтверждения Poros отложит обновление, восстановление из копии и смену защиты профиля.
+- **Исправления.** Уточнены повторные подключения при смене сети, обработка обновлений, очистка следов, импорт пресетов и восстановление правил. При ошибке записи Poros сохраняет счётчики трафика для повторной попытки.
 
 <!-- en -->
-- **Connection mode.** Choose Local proxy, System, or TUN from the main screen or tray. If you had both System and TUN enabled, Poros keeps TUN and shows a notice when you upgrade or restore a backup.
-- **TUN on Windows.** TUN requires a signed Poros network component. Install the service when you select TUN or in Connection settings. The core no longer needs administrator rights. If your build has no service support, choose System or Local proxy. Poros keeps your saved TUN selection until you switch modes.
-- **TLS spoofing.** Poros keeps your settings, but spoofing is unavailable in this version. When a connection uses it, you can continue without spoofing once or cancel. Regular TLS and SNI are unchanged. The connection may fail on networks that require spoofing.
-- **Portable Windows profiles.** New profiles and settings are unencrypted. Anyone with access to the folder can read passwords and keys. To encrypt the data, set a master password in **Settings → Backup**. Poros asks for it once per launch. Backups have their own password setting.
-- **Stopping on Windows.** If Poros cannot confirm that the kill switch released the network, press **Stop** again. Poros waits for confirmation before installing an update, restoring a backup, or changing profile protection.
-- **Opening Poros again on Windows.** If Poros cannot tell whether another copy is running, it asks you to try again and exits before opening a profile.
-- **Windows updates.** Opening a build without an updater preserves the downloaded release and installation failure report for the next regular launch. Cleanup also leaves unrelated ZIP and temporary files in the update folder alone. After a channel change, Poros checks the selected feed before offering an update again.
-- **Traffic history.** If the disk is temporarily unavailable, Poros retries writes until exit and keeps traffic in its original hour. Cleanup removes all entries older than 90 days.
-- **Resetting counters.** If Poros cannot save a traffic reset for the selected servers, it reports an error and keeps their previous totals.
-- **Preset and endpoint imports.** Importing files with the same name at the same time now saves each copy with a distinct name.
-- **Routing files.** Preset and endpoint exports now fit the 1 MiB import limit. Poros removes optional whitespace or reports that the file is too large. Imports reject extra data after the JSON object or compressed preset.
-- **Restoring backups.** Poros rejects files without any sections before stopping the connection. Restored endpoint rules follow the same order as rules saved in the editor. Extra spaces no longer hide duplicate endpoint names. A late DNS response can no longer change a server address in the restored catalog.
-- **Network changes.** Xray no longer applies a pending server, preset, or TUN change when reconnecting. A delayed notification from a previous connection no longer restarts the current one.
-- **Starting a connection.** If the selection or protection mode changes while a start is queued, Poros cancels the outdated request and keeps the current connection. You can issue another Start or Stop immediately.
-- **Before upgrading**, make a password-protected backup. If an earlier version used Windows to encrypt your data, open the folder on the original PC and choose a storage mode. You can then move the folder with Poros. Downgrading the data format is unsupported.
+- **Alpha for testing.** Download the alpha manually. Use test data in a separate folder. Full leak and stability tests are still pending.
+- **macOS 13 or later.** Choose `darwin-arm64.dmg` for Apple Silicon or `darwin-amd64.dmg` for Intel. Networking and key storage are experimental. The app is ad hoc signed without Apple notarization, so macOS may block it.
+- **Linux and macOS.** Linux targets Ubuntu 24.04 x64 with GNOME. Both platforms require manual updates. Disconnect the VPN and make a password-protected backup before upgrading.
+- **Connection mode.** Choose one of three modes in the window or tray. If you previously used both System and TUN, Poros keeps TUN and shows a notice.
+- **Windows.** Local proxy and System work without a service or administrator rights. For TUN, install the signed network component when prompted or in Connection settings. All users share the component and only one TUN can run at a time.
+- **Portability.** New Windows profiles are unencrypted. Anyone with access to the folder can read credentials. Set a master password to protect profiles and settings. Open older DPAPI data on the original PC under the original account first. Earlier versions do not support the new format.
+- **TLS spoofing.** Poros keeps the settings and asks you to connect without spoofing once or cancel. Regular TLS and SNI still work.
+- **Connection protection.** Traffic may go directly to the network until the kill switch is confirmed. If Poros cannot confirm that the block was removed, press **Stop** again. Updates, backup restores, and changes to profile protection wait for confirmation.
+- **Fixes.** Improved reconnection after network changes, update handling, cleanup, preset imports, and rule restoration. Poros keeps traffic counters for a retry if a write fails.
 
 ## 0.13.1
 
