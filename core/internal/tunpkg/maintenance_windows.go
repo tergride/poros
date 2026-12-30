@@ -14,6 +14,8 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
+var ErrDowngrade = errors.New("network package replacement would downgrade or reuse a sequence")
+
 // Only local administrators and the system may modify or stop this service.
 // Authenticated clients can query its configuration and status and start it.
 const serviceDACL = "D:P(D;;GA;;;AN)(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x15;;;AU)"
@@ -126,9 +128,13 @@ func Maintain(action string) error {
 		if err != nil || !ServiceMatches(c, dir) {
 			return errors.New("unexpected network service configuration")
 		}
-		old, err := OpenInstalled()
+		old, err := openProtected(dir)
 		if err != nil {
 			return err
+		}
+		if action == "install" && !src.CanReplace(old) {
+			old.Close()
+			return ErrDowngrade
 		}
 		if err := old.reserve(true); err != nil {
 			old.Close()

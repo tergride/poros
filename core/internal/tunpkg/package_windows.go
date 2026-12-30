@@ -4,6 +4,8 @@ package tunpkg
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -36,12 +38,44 @@ func (p *Package) Matches(other *Package) bool {
 	return p != nil && other != nil && len(p.manifest) == manifestSize && bytes.Equal(p.manifest, other.manifest)
 }
 
+// A matching worker and library keep profile parsing and network engines
+// identical across portable folders. Service-only fixes can be shared.
+func (p *Package) Compatible(other *Package) bool {
+	if !p.current() || !other.current() {
+		return false
+	}
+	for i, name := range imageNames {
+		if name == CoreFile || name == CronetFile {
+			start := imageOffset + i*sha256.Size
+			if !bytes.Equal(p.manifest[start:start+sha256.Size], other.manifest[start:start+sha256.Size]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (p *Package) current() bool {
+	return p != nil && len(p.manifest) == manifestSize && binary.LittleEndian.Uint16(p.manifest[len(header):]) == ProtocolVersion
+}
+
+// Only the signed sequence orders releases. The same number may never
+// identify two different sets of files.
+func (p *Package) CanReplace(installed *Package) bool {
+	if !p.current() || installed == nil || len(installed.manifest) != manifestSize {
+		return false
+	}
+	next := binary.LittleEndian.Uint64(p.manifest[sequenceOffset:])
+	previous := binary.LittleEndian.Uint64(installed.manifest[sequenceOffset:])
+	return previous != 0 && (next > previous || p.Matches(installed))
+}
+
 func OpenInstalled() (*Package, error) {
 	dir, err := Directory()
 	if err != nil {
 		return nil, err
 	}
-	return openProtected(dir)
+	return requireCurrent(openProtected(dir))
 }
 
 // A portable source may contain other files. Only the signed components
@@ -51,7 +85,18 @@ func OpenBundle() (*Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openPackage(filepath.Dir(exe), false)
+	return requireCurrent(openPackage(filepath.Dir(exe), false))
+}
+
+func requireCurrent(p *Package, err error) (*Package, error) {
+	if err != nil {
+		return nil, err
+	}
+	if !p.current() {
+		p.Close()
+		return nil, errors.New("incompatible network package protocol")
+	}
+	return p, nil
 }
 
 func openPackage(dir string, installed bool) (_ *Package, err error) {

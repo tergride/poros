@@ -15,6 +15,9 @@ func main() {
 		os.Exit(1)
 	}
 	if err := tunpkg.Maintain(os.Args[1]); err != nil {
+		if errors.Is(err, tunpkg.ErrDowngrade) {
+			os.Exit(3)
+		}
 		if errors.Is(err, tunpkg.ErrMaintenanceBusy) {
 			os.Exit(2)
 		}

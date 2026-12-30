@@ -32,11 +32,77 @@ func signed(t *testing.T) ([]byte, func() Images) {
 		}
 		return images
 	}
-	b, err := Payload(readers())
+	b, err := Payload(readers(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return append(b, ed25519.Sign(private, b)...), readers
+}
+
+func TestSignedUpgradeOrder(t *testing.T) {
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	old := PublicKey
+	t.Cleanup(func() { PublicKey = old })
+	PublicKey = hex.EncodeToString(public)
+	fixture := func(seq uint64, protocol uint16, change string) *Package {
+		t.Helper()
+		readers := func() Images {
+			var images Images
+			for i, name := range ImageNames() {
+				if name == change {
+					name += " different"
+				}
+				images[i] = strings.NewReader(name)
+			}
+			return images
+		}
+		b, err := payload(readers(), seq, protocol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := append(b, ed25519.Sign(key, b)...)
+		if err := verify(m, readers()); err != nil {
+			t.Fatal(err)
+		}
+		return &Package{manifest: m}
+	}
+	base := fixture(11, ProtocolVersion, "")
+	duplicate := fixture(11, ProtocolVersion, "")
+	if !duplicate.Compatible(base) || !duplicate.CanReplace(base) || !base.Matches(duplicate) {
+		t.Fatal("identical package refused")
+	}
+	for _, name := range ImageNames() {
+		next := fixture(12, ProtocolVersion, name)
+		collision := fixture(11, ProtocolVersion, name)
+		want := name == ServiceFile || name == SetupFile
+		if next.Compatible(base) != want || base.Compatible(next) != want ||
+			!next.CanReplace(base) || base.CanReplace(next) || base.CanReplace(collision) || collision.CanReplace(base) {
+			t.Fatalf("unexpected replacement policy for %s", name)
+		}
+	}
+	different := fixture(10, ProtocolVersion+1, "")
+	if base.Compatible(different) || !base.CanReplace(different) || different.CanReplace(base) || different.Compatible(base) {
+		t.Fatal("protocol mismatch treated as compatible")
+	}
+	changed := bytes.Clone(base.manifest)
+	changed[sequenceOffset]++
+	if verify(changed, Images{unreadable{t}}) == nil {
+		t.Fatal("changed sequence number accepted")
+	}
+	for _, v := range [][2]uint64{{0, 1}, {1, 0}} {
+		if _, err := payload(Images{unreadable{t}}, v[0], uint16(v[1])); err == nil {
+			t.Fatal("missing version accepted")
+		}
+	}
+	for _, invalid := range []*Package{nil, {}, {manifest: []byte{1}}} {
+		if base.Compatible(invalid) || invalid.Compatible(base) || base.CanReplace(invalid) || invalid.CanReplace(base) {
+			t.Fatal("unverified package accepted")
+		}
+	}
 }
 
 func TestSignedComponents(t *testing.T) {

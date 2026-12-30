@@ -58,7 +58,7 @@ func Status() string {
 		return "outdated"
 	}
 	defer source.Close()
-	if !installed.Matches(source) {
+	if !installed.Compatible(source) {
 		return "outdated"
 	}
 	return "ready"
