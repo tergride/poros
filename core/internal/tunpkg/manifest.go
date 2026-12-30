@@ -66,13 +66,20 @@ func payload(images Images, sequence uint64, protocol uint16) ([]byte, error) {
 	return b, nil
 }
 
-func verify(manifest []byte, images Images) error {
+func verifySignature(manifest []byte) error {
 	if len(manifest) != manifestSize || len(PublicKey) != 2*ed25519.PublicKeySize {
 		return errors.New("invalid network manifest or missing trust anchor")
 	}
 	key, err := hex.DecodeString(PublicKey)
 	if err != nil || !ed25519.Verify(key, manifest[:payloadSize], manifest[payloadSize:]) {
 		return errors.New("network package signature rejected")
+	}
+	return nil
+}
+
+func verify(manifest []byte, images Images) error {
+	if err := verifySignature(manifest); err != nil {
+		return err
 	}
 	sequence := binary.LittleEndian.Uint64(manifest[sequenceOffset:])
 	protocol := binary.LittleEndian.Uint16(manifest[len(header):])

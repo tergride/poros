@@ -68,6 +68,9 @@ func TestSignedUpgradeOrder(t *testing.T) {
 		if err := verify(m, readers()); err != nil {
 			t.Fatal(err)
 		}
+		if err := VerifyRelease(bytes.NewReader(m), readers(), seq); (err == nil) != (protocol == ProtocolVersion) {
+			t.Fatalf("release check for protocol %d: %v", protocol, err)
+		}
 		return &Package{manifest: m}
 	}
 	base := fixture(11, ProtocolVersion, "")
