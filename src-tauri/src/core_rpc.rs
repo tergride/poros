@@ -199,7 +199,7 @@ impl Rpc {
 
     // Only the running process knows whether it inherited elevated rights.
     pub(crate) async fn confirmed_elevation(&self, link: &Link) -> Option<bool> {
-        self.ask(link, "app.info").await?.get("elevated")?.as_bool()
+        self.ask(link, "app.elevation").await?.as_bool()
     }
 
     #[cfg(test)]

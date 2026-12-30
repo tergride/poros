@@ -34,7 +34,7 @@ func TestAPIHandlers(t *testing.T) {
 			t.Errorf("contractMethods contains %q, which is missing from api.go", method)
 		}
 	}
-	internal := []string{MethodAppHandOver, MethodBrowserLogin, MethodBrowserResult, MethodUpdatesInstall, MethodUpdatesCancelInstall}
+	internal := []string{MethodAppElevation, MethodAppHandOver, MethodBrowserLogin, MethodBrowserResult, MethodUpdatesInstall, MethodUpdatesCancelInstall}
 	for _, method := range internal {
 		if shell[method] == nil {
 			t.Errorf("shellHandlers is missing %q", method)

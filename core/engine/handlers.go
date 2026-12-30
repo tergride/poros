@@ -289,9 +289,10 @@ func (e *Engine) dataHandlers() map[string]jsonrpc.Handler {
 	}
 }
 
-// Only the native shell can complete a login, hand over the core or install an update.
+// These methods belong to the native shell and are unavailable to the window.
 func (e *Engine) shellHandlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
+		MethodAppElevation:         noParams(func() (bool, error) { return elevated(), nil }),
 		MethodAppHandOver:          withParams(e.prepareHandover),
 		MethodBrowserLogin:         withParams(e.claimBrowserLogin),
 		MethodBrowserResult:        withParams(e.finishBrowserLogin),

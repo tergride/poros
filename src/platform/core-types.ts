@@ -2147,6 +2147,10 @@ export const CleanupProfile = "profile";
  */
 export const MethodAppInfo = "app.info";
 /**
+ * MethodAppElevation lets the shell check liveness and rights without opening the network package.
+ */
+export const MethodAppElevation = "app.elevation";
+/**
  * Methods the core answers.
  */
 export const MethodAppAcknowledgeKillSwitch = "app.acknowledgeKillSwitch";

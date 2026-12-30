@@ -1480,7 +1480,9 @@ const (
 
 // Methods the core answers.
 const (
-	MethodAppInfo                  = "app.info"
+	MethodAppInfo = "app.info"
+	// MethodAppElevation lets the shell check liveness and rights without opening the network package.
+	MethodAppElevation             = "app.elevation"
 	MethodAppAcknowledgeKillSwitch = "app.acknowledgeKillSwitch"
 	MethodNetworkHelper            = "network.helper"
 	// MethodAppDebugInfo gives the versions, the system and the settings as text for a report, without links,

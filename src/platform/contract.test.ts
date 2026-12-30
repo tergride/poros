@@ -7,6 +7,7 @@ type Contract = typeof generated
 type Names<Prefix extends string> = Contract[Extract<keyof Contract, `${Prefix}${string}`>]
 
 const shellOnly = [
+  generated.MethodAppElevation,
   generated.MethodAppHandOver,
   generated.MethodBrowserLogin,
   generated.MethodBrowserResult,
@@ -22,7 +23,7 @@ it('matches the methods and events available to the window', () => {
   // check_window_method reserves the entire browser login prefix, including any new methods.
   const blocked = Object.entries(generated).flatMap(([name, method]) => {
     if (!name.startsWith('Method') || typeof method !== 'string') return []
-    return method.startsWith('vpn.browser') || ['app.handOver', 'updates.install', 'updates.cancelInstall'].includes(method) ? [method] : []
+    return method.startsWith('vpn.browser') || ['app.elevation', 'app.handOver', 'updates.install', 'updates.cancelInstall'].includes(method) ? [method] : []
   })
   expect(blocked.sort()).toEqual([...shellOnly].sort())
 })

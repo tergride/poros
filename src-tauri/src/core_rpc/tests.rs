@@ -62,20 +62,20 @@ async fn handshake_requires_confirmed_rights_before_publishing() {
     for info in [
         json!({"result": null}),
         json!({"result": {}}),
-        json!({"result": {"elevated": "false"}}),
+        json!({"result": "false"}),
         json!({"error": {"code": -1, "message": "no info"}}),
-        json!({"result": {"elevated": false}}),
-        json!({"result": {"elevated": true}}),
+        json!({"result": false}),
+        json!({"result": true}),
     ] {
         let rpc = Rpc::new();
         let (link, mut writes) = Link::new(0);
         let mut session = ProfileSession::default();
         let key = "a".repeat(44);
-        let expected = info["result"]["elevated"].as_bool();
+        let expected = info["result"].as_bool();
         let peer = async {
             for (method, mut reply) in [
                 ("hello", json!({"result":{"session": key}})),
-                ("app.info", info),
+                ("app.elevation", info),
             ] {
                 let (id, line) = writes.recv().await.unwrap();
                 assert_eq!(

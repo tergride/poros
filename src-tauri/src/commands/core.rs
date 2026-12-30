@@ -21,7 +21,11 @@ fn check_window_method(method: &str) -> Result<(), CoreError> {
     if method.starts_with("vpn.browser")
         || matches!(
             method,
-            "hello" | "updates.install" | "updates.cancelInstall" | "app.handOver"
+            "hello"
+                | "updates.install"
+                | "updates.cancelInstall"
+                | "app.elevation"
+                | "app.handOver"
         )
     {
         return Err(CoreError::local(-32601, "unknown method"));
@@ -93,6 +97,7 @@ mod tests {
     fn the_window_cannot_call_shell_only_methods() {
         for method in [
             "hello",
+            "app.elevation",
             "app.handOver",
             "vpn.browserLogin",
             "vpn.browserResult",
