@@ -23,11 +23,14 @@ type channel struct {
 
 func (s *channel) read(op operation) ([]byte, error) {
 	m, err := readMessage(s.conn, true)
-	if err != nil {
-		return nil, err
+	if err == nil && (m.op != op || !op.begins() && m.id != s.id) {
+		err = ErrProtocol
 	}
-	if m.op != op || !op.begins() && m.id != s.id {
-		return nil, ErrProtocol
+	if err != nil {
+		if op == prepare {
+			return nil, errors.Join(ErrCleanup, err)
+		}
+		return nil, err
 	}
 	if op.begins() {
 		s.id = m.id
@@ -48,8 +51,15 @@ func (s *channel) call(ctx context.Context, op operation, data []byte) ([]byte, 
 	if err == nil {
 		payload, err = s.read(op)
 	}
+	// Once the whole grant has arrived, the worker owns those handles
+	// even if cancellation has already closed the control pipe.
 	if !stop() {
-		return nil, ctx.Err()
+		if op != prepare {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, errors.Join(ctx.Err(), err)
+		}
 	}
 	return payload, err
 }
@@ -65,6 +75,9 @@ func claim(ctx context.Context, c net.Conn, r TunnelRequest) (*channel, wintunri
 		data, err = s.call(ctx, prepare, data)
 		if err == nil {
 			grant, err = decodeGrant(data)
+			if err != nil {
+				err = errors.Join(ErrCleanup, err)
+			}
 		}
 	}
 	if err != nil {

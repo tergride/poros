@@ -165,6 +165,7 @@ type fakeLease struct {
 	activations, closes int
 	fail, dirty         bool
 	lost                chan struct{}
+	onClose             func()
 }
 
 func (l *fakeLease) Activate() error {
@@ -177,6 +178,9 @@ func (l *fakeLease) Activate() error {
 func (l *fakeLease) Lost() <-chan struct{} { return l.lost }
 func (l *fakeLease) Close() error {
 	l.closes++
+	if l.onClose != nil {
+		l.onClose()
+	}
 	if l.dirty {
 		return errors.New("private cleanup details")
 	}

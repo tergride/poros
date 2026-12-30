@@ -128,7 +128,11 @@ func Open(ctx context.Context, r TunnelRequest) (*Session, error) {
 	if err != nil {
 		return nil, errors.Join(err, c.close())
 	}
-	return &Session{control: c, Device: d, lost: make(chan struct{})}, nil
+	s := &Session{control: c, Device: d, lost: make(chan struct{})}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
 }
 
 // Activate is called once, after the stack claims the registered rings.
