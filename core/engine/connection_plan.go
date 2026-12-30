@@ -70,7 +70,7 @@ func (e *Engine) prepareConnection(ctx context.Context) (*connectionPlan, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := e.checkPlatform(settings); err != nil {
+	if err := e.checkPlatform(ctx, settings); err != nil {
 		return nil, err
 	}
 	if settings.Tun && settings.KillSwitch == KillSwitchConnected && (elevated() || e.helperGuard()) && !e.mayNeedBrowserLogin() {
@@ -91,7 +91,10 @@ func (e *Engine) prepareConnection(ctx context.Context) (*connectionPlan, error)
 	return plan, nil
 }
 
-func (e *Engine) checkPlatform(settings Settings) error {
+func (e *Engine) checkPlatform(ctx context.Context, settings Settings) error {
+	if err := checkServiceTunnel(ctx, settings); err != nil {
+		return err
+	}
 	if settings.Tun && !windowsTun {
 		if problems := tunPreflight(settings); problems != "" {
 			return failure(ReasonTunUnavailable, "TUN is unavailable: %s", problems)
@@ -111,7 +114,7 @@ func checkTunAccess(settings Settings) error {
 	if settings.Tun && marker.Taken(marker.Tun) {
 		return tunTaken()
 	}
-	if settings.Tun && windowsTun && !elevated() {
+	if settings.Tun && nativeWindowsTun && !elevated() {
 		return failure(ReasonNeedsElevation, "TUN needs administrator rights")
 	}
 	return nil
@@ -227,13 +230,13 @@ func (e *Engine) prepareNetwork(ctx context.Context, plan *connectionPlan) (uint
 		return 0, 0, err
 	}
 	e.clearFailure()
-	if settings.Tun && windowsTun && !waitTunGone(ctx, tunGoneTimeout) {
+	if settings.Tun && nativeWindowsTun && !waitTunGone(ctx, tunGoneTimeout) {
 		if ctx.Err() != nil {
 			return 0, 0, ctx.Err()
 		}
 		return 0, 0, failure(ReasonTunBusy, "Windows still holds the TUN adapter of an earlier start; try again, or restart Windows if it stays")
 	}
-	if settings.Tun && windowsTun {
+	if settings.Tun && nativeWindowsTun {
 		if removed, err := removeStaleTun(); err != nil {
 			log.Printf("connection: the TUN adapter an earlier run left behind could not be removed: %v", err)
 		} else if removed {

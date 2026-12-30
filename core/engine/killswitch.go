@@ -313,7 +313,7 @@ func (e *Engine) startRefusal(settings Settings) {
 		}
 		tun = true
 	}
-	if settings.Tun && windowsTun {
+	if settings.Tun && nativeWindowsTun {
 		// The block holds while the TUN comes up, and alone if it cannot. The TUN of another Poros on the computer
 		// leaves the refusal without one.
 		_ = e.armBlock()

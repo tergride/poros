@@ -1,4 +1,4 @@
-//go:build (!linux && !darwin) || android || ios
+//go:build ((!linux && !darwin) || android || ios) && !(windows && amd64 && poros_tun_service)
 
 package engine
 
@@ -9,6 +9,6 @@ import (
 	"PorosCore/internal/boxbox"
 )
 
-func (*runningConnection) openTunnel(context.Context, []byte, bool, func(*boxbox.Box)) error {
+func (*runningConnection) openTunnel(context.Context, *connectionConfig, bool, func(*boxbox.Box)) error {
 	return errors.New("network helper unavailable")
 }

@@ -15,6 +15,7 @@ import (
 )
 
 const windowsTun = runtime.GOOS == "windows"
+const nativeWindowsTun = windowsTun && !serviceTun
 
 type pfPermission interface {
 	resetAllowed() bool
@@ -40,7 +41,7 @@ func (e *Engine) helperGuard() bool {
 func (e *Engine) guardCapabilities() (native, helper bool, pfReset string) {
 	_, usesHelper := e.guard.(interface{ usesNetworkHelper() })
 	pfReset = e.pfReset()
-	return windowsTun && e.guard != nil && !usesHelper, usesHelper && pfReset != "required", pfReset
+	return nativeWindowsTun && e.guard != nil && !usesHelper, usesHelper && pfReset != "required", pfReset
 }
 
 func (e *Engine) Info() AppInfo {
@@ -64,9 +65,9 @@ func (e *Engine) Info() AppInfo {
 	return AppInfo{
 		ResumeServer: resume, KillSwitchMigrated: migrated, ProfileProtection: protection,
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
-		Elevated: elevated(), CanElevate: runtime.GOOS == "windows",
+		Elevated: elevated(), CanElevate: nativeWindowsTun,
 		TunSupported: windowsTun || helper != "", NetworkHelper: helper,
-		TunRequiresElevation: windowsTun, TunStrictRouteSupported: windowsTun,
+		TunRequiresElevation: nativeWindowsTun, TunStrictRouteSupported: windowsTun,
 		WindowsFirewallPrompt: runtime.GOOS == "windows",
 		SystemProxyWinInet:    runtime.GOOS == "windows" && systemProxy,
 		SystemProxySupported:  systemProxy,

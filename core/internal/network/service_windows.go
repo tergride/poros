@@ -144,6 +144,13 @@ func (s *Session) Activate(ctx context.Context) error {
 
 func (s *Session) Lost() <-chan struct{} { return s.lost }
 
+// Revoke disconnects a stalled worker without closing handles that may
+// still be registered with the packet reader's completion port.
+func (s *Session) Revoke() error {
+	_ = s.control.conn.Close()
+	return ErrCleanup
+}
+
 // The stack must stop reading before the view and event handles can close.
 func (s *Session) Close() error {
 	s.once.Do(func() { s.err = errors.Join(s.control.close(), s.Device.Close()) })

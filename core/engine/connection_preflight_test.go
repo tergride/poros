@@ -103,14 +103,21 @@ func TestConnectionPreflightKeepsProxy(t *testing.T) {
 	if !windowsTun {
 		t.Skip("only Windows has a system-wide TUN marker")
 	}
-	for _, want := range []string{ReasonTunTaken, ReasonNoServer} {
+	reasons := []string{ReasonTunTaken, ReasonNoServer}
+	if serviceTun {
+		// This test binary is outside the protected installation.
+		reasons = append(reasons, ReasonTunUnavailable)
+	}
+	for _, want := range reasons {
 		t.Run(want, func(t *testing.T) {
 			// Register first so the marker outlives the engine even if a start unexpectedly proceeds.
-			held, err := marker.Hold(marker.Tun)
-			if err != nil {
-				t.Fatal(err)
+			if want != ReasonTunUnavailable {
+				held, err := marker.Hold(marker.Tun)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(held.Release)
 			}
-			t.Cleanup(held.Release)
 			e, states, servers := openRestartTest(t)
 			setSettings(t, e, func(s *Settings) { s.KillSwitch, s.CheckIP = KillSwitchOff, false })
 			check := startForRestartTest(t, e, states)

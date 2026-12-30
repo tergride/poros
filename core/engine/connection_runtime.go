@@ -126,12 +126,12 @@ func (r *runningConnection) startEngines(ctx context.Context, built *connectionC
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if r.tun && !windowsTun {
-		err = r.openTunnel(ctx, built.singBox, guarded, trackTraffic)
+	if r.tun && !nativeWindowsTun {
+		err = r.openTunnel(ctx, built, guarded, trackTraffic)
 	} else {
 		r.box, r.cancel, err = boxmain.Create(built.singBox, trackTraffic)
 	}
-	if err != nil && r.tun && windowsTun && !r.refusing && tunFailed(err) && ctx.Err() == nil {
+	if err != nil && r.tun && nativeWindowsTun && !r.refusing && tunFailed(err) && ctx.Err() == nil {
 		// Wintun removes the stalled adapter on failure. A second try makes a new one.
 		log.Printf("connection: the TUN did not open, trying once more: %v", err)
 		if waitTunGone(ctx, tunGoneTimeout) && ctx.Err() == nil {
@@ -144,7 +144,7 @@ func (r *runningConnection) startEngines(ctx context.Context, built *connectionC
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if r.tun && !windowsTun {
+	if r.tun && !nativeWindowsTun {
 		return failure(ReasonTunUnavailable, "%v", err)
 	}
 	return failure(ReasonStartFailed, "sing-box: %v", err)
@@ -245,10 +245,15 @@ func (e *Engine) stopRunning(proxy proxyOnStop) error {
 }
 
 func (r *runningConnection) close(timeout time.Duration) error {
+	// Shared events and mappings must outlive the stack, even on timeout.
+	owner, shared := r.network.(interface{ Revoke() error })
 	done := make(chan error, 1)
 	go func() {
 		r.cancel()
 		err := r.box.Close()
+		if shared {
+			err = errors.Join(err, r.network.Close())
+		}
 		if r.xray != nil {
 			err = errors.Join(err, r.xray.Close())
 		}
@@ -259,8 +264,11 @@ func (r *runningConnection) close(timeout time.Duration) error {
 	case err = <-done:
 	case <-time.After(timeout):
 		err = errCloseTimeout
+		if shared {
+			err = errors.Join(err, owner.Revoke())
+		}
 	}
-	if r.network != nil {
+	if !shared && r.network != nil {
 		err = errors.Join(err, r.network.Close())
 	}
 	// A later start must not mistake our own marks for another Poros instance.

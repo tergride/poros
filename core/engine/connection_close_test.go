@@ -71,6 +71,46 @@ func TestRunningConnectionCloseTimeout(t *testing.T) {
 	}
 }
 
+type heldView struct {
+	revoked, closed chan struct{}
+}
+
+func (n *heldView) Close() error          { close(n.closed); return nil }
+func (n *heldView) Revoke() error         { close(n.revoked); return nil }
+func (n *heldView) Lost() <-chan struct{} { return n.revoked }
+
+func TestRunningConnectionRetainsViewOnTimeout(t *testing.T) {
+	box, cancel, err := boxmain.Create([]byte(`{"outbounds":[{"type":"direct","tag":"direct"}]}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		reader := make(chan struct{})
+		view := &heldView{revoked: make(chan struct{}), closed: make(chan struct{})}
+		r := &runningConnection{box: box, network: view, cancel: func() { <-reader; cancel() }}
+		if err := r.close(time.Second); !errors.Is(err, errCloseTimeout) {
+			t.Errorf("stop: %v", err)
+		}
+		select {
+		case <-view.revoked:
+		default:
+			t.Error("the adapter owner was not notified")
+		}
+		select {
+		case <-view.closed:
+			t.Error("closed the mapping before the reader exited")
+		default:
+		}
+		close(reader)
+		synctest.Wait()
+		select {
+		case <-view.closed:
+		default:
+			t.Error("the mapping outlived its reader")
+		}
+	})
+}
+
 func TestStopBeforeRunningPublication(t *testing.T) {
 	guarded := make(chan struct{})
 	release := make(chan struct{})

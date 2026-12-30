@@ -26,7 +26,7 @@ type windowsGuard struct {
 
 // NewGuard is scoped to the lifetime of a single Poros window.
 func NewGuard(hostPID int, hostUser, dataDir string) Guard {
-	if hostPID <= 0 {
+	if hostPID <= 0 || serviceTun {
 		return nil
 	}
 	return &windowsGuard{

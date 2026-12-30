@@ -1,4 +1,4 @@
-//go:build (!linux && !darwin) || android || ios
+//go:build ((!linux && !darwin) || android || ios) && !(windows && amd64 && poros_tun_service)
 
 package network
 

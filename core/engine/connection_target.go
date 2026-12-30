@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 
 	"PorosCore/internal/jsonrpc"
@@ -54,7 +55,7 @@ func (e *Engine) requestConnection(req ConnectionStart) (ConnectionState, error)
 			return ConnectionState{}, err
 		}
 		if checked.Tun {
-			refused = e.checkPlatform(checked)
+			refused = e.checkPlatform(context.Background(), checked)
 		}
 	}
 

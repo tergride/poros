@@ -127,7 +127,7 @@ func (e *Engine) editSettingsLocked(edit func(*Settings) error) (Settings, error
 				return jsonrpc.Failed(ReasonTunBusy, "disconnect TUN before changing system protection")
 			}
 		}
-		if !windowsTun && !e.helperGuard() && settings.Tun && settings.KillSwitch != KillSwitchOff && settings.KillSwitch != previous.KillSwitch {
+		if !nativeWindowsTun && !e.helperGuard() && settings.Tun && settings.KillSwitch != KillSwitchOff && settings.KillSwitch != previous.KillSwitch {
 			return jsonrpc.Failed(ReasonTunUnavailable, "system kill switch unavailable with TUN")
 		}
 		if err := e.validateSettingsTx(tx, settings); err != nil {

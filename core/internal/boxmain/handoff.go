@@ -6,16 +6,13 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
 	"runtime"
 
 	"PorosCore/internal/boxbox"
 	"PorosCore/internal/network"
 
-	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
-	"github.com/sagernet/sing/common/json/badoption"
 )
 
 type externalTun struct {
@@ -47,28 +44,10 @@ func CreateNetwork(parent context.Context, content []byte, guarded bool, created
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var spec *option.TunInboundOptions
-	var tag string
-	for _, in := range opts.Inbounds {
-		if in.Type == C.TypeTun {
-			if spec != nil {
-				return nil, nil, nil, errors.New("multiple tunnel inbounds")
-			}
-			spec, _ = in.Options.(*option.TunInboundOptions)
-			tag = in.Tag
-		}
+	spec, err := externalInbound(opts, false)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	if spec == nil || len(spec.Address) != 2 || tag == "" || opts.Route == nil {
-		return nil, nil, nil, errors.New("missing tunnel addresses")
-	}
-	// The system resolver always targets the tunnel peer, even with a custom
-	// preset that has no general DNS interception rule.
-	peer := netip.PrefixFrom(spec.Address[0].Addr().Next(), 32)
-	dns := option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
-		RawDefaultRule: option.RawDefaultRule{Inbound: []string{tag}, IPCIDR: []*badoption.Prefixable{(*badoption.Prefixable)(&peer)}, Port: []uint16{53}},
-		RuleAction:     option.RuleAction{Action: C.RuleActionTypeHijackDNS},
-	}}
-	opts.Route.Rules = append([]option.Rule{dns}, opts.Route.Rules...)
 	if guarded && opts.DNS != nil {
 		prepareGuardDNS(opts.DNS.Servers, spec.Address)
 	}
