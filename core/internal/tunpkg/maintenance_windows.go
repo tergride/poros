@@ -46,7 +46,7 @@ func createService(scm *mgr.Mgr, dir string) error {
 		return err
 	}
 	defer s.Close()
-	if err := servicePermissions(s.Handle); err != nil {
+	if err := confirmService(s, dir); err != nil {
 		return errors.Join(err, s.Delete())
 	}
 	return nil
@@ -179,7 +179,7 @@ func Maintain(action string) error {
 			return err
 		}
 		if action == "install" && same {
-			return servicePermissions(s.Handle)
+			return confirmService(s, dir)
 		}
 	}
 	id, err := windows.GenerateGUID()
@@ -218,7 +218,7 @@ func Maintain(action string) error {
 		}
 		return nil
 	}
-	if err := servicePermissions(s.Handle); err != nil {
+	if err := confirmService(s, dir); err != nil {
 		if e := move(dir, stage); e != nil {
 			return errors.Join(err, e)
 		}
