@@ -186,7 +186,65 @@ func (t *NativeTun) Name() (string, error) {
 	return t.options.Name, nil
 }
 
+func permitCurrentProcess(engine uintptr, subLayerKey windows.GUID) error {
+	processAppID, err := winsys.GetCurrentProcessAppID()
+	if err != nil {
+		return err
+	}
+	defer winsys.FwpmFreeMemory0(unsafe.Pointer(&processAppID))
+
+	var filterId uint64
+	permitCondition := make([]winsys.FWPM_FILTER_CONDITION0, 1)
+	permitCondition[0].FieldKey = winsys.FWPM_CONDITION_ALE_APP_ID
+	permitCondition[0].MatchType = winsys.FWP_MATCH_EQUAL
+	permitCondition[0].ConditionValue.Type = winsys.FWP_BYTE_BLOB_TYPE
+	permitCondition[0].ConditionValue.Value = uintptr(unsafe.Pointer(processAppID))
+
+	// The change of Poros: the app ID in lower case as well. Conditions on one field match when any does.
+	lowerAppID := winsys.LowerCaseAppID(processAppID)
+	defer runtime.KeepAlive(lowerAppID)
+	if lowerAppID != nil {
+		permitCondition = append(permitCondition, permitCondition[0])
+		permitCondition[1].ConditionValue.Value = uintptr(unsafe.Pointer(lowerAppID))
+	}
+
+	permitFilter4 := winsys.FWPM_FILTER0{}
+	permitFilter4.FilterCondition = &permitCondition[0]
+	permitFilter4.NumFilterConditions = uint32(len(permitCondition))
+	permitFilter4.DisplayData = winsys.CreateDisplayData(TunnelType, "protect ipv4")
+	permitFilter4.SubLayerKey = subLayerKey
+	permitFilter4.LayerKey = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
+	permitFilter4.Action.Type = winsys.FWP_ACTION_PERMIT
+	permitFilter4.Weight.Type = winsys.FWP_UINT8
+	permitFilter4.Weight.Value = uintptr(13)
+	permitFilter4.Flags = winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
+	err = winsys.FwpmFilterAdd0(engine, &permitFilter4, 0, &filterId)
+	if err != nil {
+		return os.NewSyscallError("FwpmFilterAdd0", err)
+	}
+
+	permitFilter6 := winsys.FWPM_FILTER0{}
+	permitFilter6.FilterCondition = &permitCondition[0]
+	permitFilter6.NumFilterConditions = uint32(len(permitCondition))
+	permitFilter6.DisplayData = winsys.CreateDisplayData(TunnelType, "protect ipv6")
+	permitFilter6.SubLayerKey = subLayerKey
+	permitFilter6.LayerKey = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6
+	permitFilter6.Action.Type = winsys.FWP_ACTION_PERMIT
+	permitFilter6.Weight.Type = winsys.FWP_UINT8
+	permitFilter6.Weight.Value = uintptr(13)
+	permitFilter6.Flags = winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
+	err = winsys.FwpmFilterAdd0(engine, &permitFilter6, 0, &filterId)
+	if err != nil {
+		return os.NewSyscallError("FwpmFilterAdd0", err)
+	}
+	return nil
+}
+
 func (t *NativeTun) Start() error {
+	return t.start(permitCurrentProcess)
+}
+
+func (t *NativeTun) start(permit func(uintptr, windows.GUID) error) error {
 	if t.options.EXP_ExternalConfiguration {
 		return nil
 	}
@@ -241,56 +299,10 @@ func (t *NativeTun) Start() error {
 			return os.NewSyscallError("FwpmSubLayerAdd0", err)
 		}
 
-		processAppID, err := winsys.GetCurrentProcessAppID()
-		if err != nil {
+		if err := permit(engine, subLayerKey); err != nil {
 			return err
 		}
-		defer winsys.FwpmFreeMemory0(unsafe.Pointer(&processAppID))
-
 		var filterId uint64
-		permitCondition := make([]winsys.FWPM_FILTER_CONDITION0, 1)
-		permitCondition[0].FieldKey = winsys.FWPM_CONDITION_ALE_APP_ID
-		permitCondition[0].MatchType = winsys.FWP_MATCH_EQUAL
-		permitCondition[0].ConditionValue.Type = winsys.FWP_BYTE_BLOB_TYPE
-		permitCondition[0].ConditionValue.Value = uintptr(unsafe.Pointer(processAppID))
-
-		// The change of Poros: the app ID in lower case as well. Conditions on one field match when any does.
-		lowerAppID := winsys.LowerCaseAppID(processAppID)
-		defer runtime.KeepAlive(lowerAppID)
-		if lowerAppID != nil {
-			permitCondition = append(permitCondition, permitCondition[0])
-			permitCondition[1].ConditionValue.Value = uintptr(unsafe.Pointer(lowerAppID))
-		}
-
-		permitFilter4 := winsys.FWPM_FILTER0{}
-		permitFilter4.FilterCondition = &permitCondition[0]
-		permitFilter4.NumFilterConditions = uint32(len(permitCondition))
-		permitFilter4.DisplayData = winsys.CreateDisplayData(TunnelType, "protect ipv4")
-		permitFilter4.SubLayerKey = subLayerKey
-		permitFilter4.LayerKey = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
-		permitFilter4.Action.Type = winsys.FWP_ACTION_PERMIT
-		permitFilter4.Weight.Type = winsys.FWP_UINT8
-		permitFilter4.Weight.Value = uintptr(13)
-		permitFilter4.Flags = winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
-		err = winsys.FwpmFilterAdd0(engine, &permitFilter4, 0, &filterId)
-		if err != nil {
-			return os.NewSyscallError("FwpmFilterAdd0", err)
-		}
-
-		permitFilter6 := winsys.FWPM_FILTER0{}
-		permitFilter6.FilterCondition = &permitCondition[0]
-		permitFilter6.NumFilterConditions = uint32(len(permitCondition))
-		permitFilter6.DisplayData = winsys.CreateDisplayData(TunnelType, "protect ipv6")
-		permitFilter6.SubLayerKey = subLayerKey
-		permitFilter6.LayerKey = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6
-		permitFilter6.Action.Type = winsys.FWP_ACTION_PERMIT
-		permitFilter6.Weight.Type = winsys.FWP_UINT8
-		permitFilter6.Weight.Value = uintptr(13)
-		permitFilter6.Flags = winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
-		err = winsys.FwpmFilterAdd0(engine, &permitFilter6, 0, &filterId)
-		if err != nil {
-			return os.NewSyscallError("FwpmFilterAdd0", err)
-		}
 
 		/*if len(t.options.Inet4Address) == 0 {
 			blockFilter := winsys.FWPM_FILTER0{}
@@ -718,17 +730,19 @@ func (t *NativeTun) Close() error {
 		t.skippedRoutes = nil
 		t.routeAccess.Unlock()
 		t.close.Store(1)
-		windows.SetEvent(t.readWait)
+		if t.readWait != 0 {
+			windows.SetEvent(t.readWait)
+		}
 		t.running.Wait()
 		if t.session != (wintun.Session{}) {
 			t.session.End()
 		}
 		t.adapter.Close()
 		if t.fwpmSession != 0 {
-			winsys.FwpmEngineClose0(t.fwpmSession)
+			err = winsys.FwpmEngineClose0(t.fwpmSession)
 		}
 		if t.interfaceChangeListener != nil {
-			t.interfaceChangeListener.Unregister()
+			err = errors.Join(err, t.interfaceChangeListener.Unregister())
 		}
 		if t.defaultInterfaceListener != nil {
 			t.options.InterfaceMonitor.UnregisterCallback(t.defaultInterfaceListener)
