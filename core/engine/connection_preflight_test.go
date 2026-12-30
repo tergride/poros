@@ -103,10 +103,10 @@ func TestConnectionPreflightKeepsProxy(t *testing.T) {
 	if !windowsTun {
 		t.Skip("only Windows has a system-wide TUN marker")
 	}
-	reasons := []string{ReasonTunTaken, ReasonNoServer}
+	// Even with service support, this test binary is outside the protected installation.
+	reasons := []string{ReasonTunUnavailable, ReasonNoServer}
 	if serviceTun {
-		// This test binary is outside the protected installation.
-		reasons = append(reasons, ReasonTunUnavailable)
+		reasons = append(reasons, ReasonTunTaken)
 	}
 	for _, want := range reasons {
 		t.Run(want, func(t *testing.T) {

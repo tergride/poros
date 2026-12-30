@@ -22,7 +22,7 @@ const connect = useConnect()
 const attempt = useAttempt()
 const router = useRouter()
 const { t, te } = useI18n()
-const { state, on, busy, server, group, blocked, full, held, cancellable, stateText, address, shownIp, ipText, latencyText, speed, serverName } =
+const { state, on, busy, canStart, unavailable, server, group, blocked, full, held, cancellable, stateText, address, shownIp, ipText, latencyText, speed, serverName } =
   useConnectionView()
 // Start, Cancel and Stop take each other's place: Enter on the keyboard goes on from the one that comes.
 const actions = ref<HTMLElement | null>(null)
@@ -44,6 +44,11 @@ const preset = computed({
     else void attempt(() => connect.choosePreset(id))
   },
 })
+const status = computed(() => {
+  if (on.value) return serverName.value
+  if (busy.value || held.value) return stateText.value
+  return unavailable.value || stateText.value
+})
 const lockTitle = computed(() =>
   held.value ? t(full.value ? 'portal.heldFullTitle' : 'portal.heldTitle') : blocked.value ? t('portal.lockTitle') : undefined,
 )
@@ -51,7 +56,7 @@ const lockTitle = computed(() =>
 
 <template>
   <!-- A narrow bar gives the speeds up, which «Connections» and «Statistics» show too, and narrows the presets, so that
-       the switches stay in the window and the server keeps a few words. -->
+       the connection modes stay in the window and the server keeps a few words. -->
   <div class="@container flex flex-none items-center gap-3 border-b border-line bg-s0 px-3.5 py-2.5" data-testid="connbar" :data-state="state">
     <div ref="actions" v-tooltip="lockTitle" class="flex-none">
       <Button v-if="on || held" :disabled="!core.ready" data-testid="stop" @click="attempt(() => connect.stop())">
@@ -64,7 +69,7 @@ const lockTitle = computed(() =>
       <Button
         v-else
         variant="primary"
-        :disabled="!core.server || busy || !core.ready"
+        :disabled="!canStart"
         data-testid="start"
         @click="attempt(() => connect.start())"
       >
@@ -80,7 +85,7 @@ const lockTitle = computed(() =>
         <span
           :class="['size-2 flex-none rounded-full', on ? 'bg-ok' : held ? 'bg-warn' : busy ? 'bg-blue' : 'bg-t3']"
         />
-        <span class="truncate" v-tooltip.cut="on ? serverName : stateText" data-testid="connbar-state">{{ on ? serverName : stateText }}</span>
+        <span class="truncate" v-tooltip.cut="status" data-testid="connbar-state">{{ status }}</span>
       </strong>
       <!-- The name gives way, so that the IP, which opens «IP and DNS», stays in view. -->
       <small class="flex min-w-0 items-center gap-1 text-xs whitespace-nowrap text-t3">

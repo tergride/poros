@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"PorosCore/config"
-	"PorosCore/internal/marker"
 )
 
 // fakeGuard keeps a block that is only a flag, the way the guard process keeps it for a window: a new engine on the
@@ -433,21 +432,15 @@ func TestKillSwitchStandbyOnlyBetweenTunConnections(t *testing.T) {
 	waitIdle(true)
 	setMode(t, k.Engine, KillSwitchOff)
 	waitIdle(false)
-	if !windowsTun {
-		// The independent guard is not a network helper. An explicit request
-		// for system protection with TUN selected must not be accepted.
-		s, _ := k.Settings()
-		s.KillSwitch = KillSwitchConnected
-		if _, err := k.SetSettings(s); reason(err) != ReasonTunUnavailable {
-			t.Fatalf("TUN protection without a helper: %v", err)
-		}
-		setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
-		setMode(t, k.Engine, KillSwitchConnected)
-		waitIdle(false)
-		setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	} else {
-		setMode(t, k.Engine, KillSwitchConnected)
+	s, _ := k.Settings()
+	s.KillSwitch = KillSwitchConnected
+	if _, err := k.SetSettings(s); reason(err) != ReasonTunUnavailable {
+		t.Fatalf("TUN protection without a helper: %v", err)
 	}
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
+	setMode(t, k.Engine, KillSwitchConnected)
+	waitIdle(false)
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
 	waitIdle(true)
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
 	waitIdle(false)
@@ -506,14 +499,6 @@ func TestKillSwitchModeWhileConnected(t *testing.T) {
 
 func openTunGuardTest(t *testing.T, g *fakeGuard) ksTest {
 	t.Helper()
-	// Keep even an elevated Windows test from opening a real adapter.
-	if windowsTun && elevated() && !marker.Taken(marker.Tun) {
-		held, err := marker.Hold(marker.Tun)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(held.Release)
-	}
 	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
 	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
 	return k
@@ -522,28 +507,20 @@ func openTunGuardTest(t *testing.T, g *fakeGuard) ksTest {
 func restoreHeldTun(t *testing.T, k ksTest) {
 	t.Helper()
 	restoreHeldConnection(t, k.Engine)
-	if !windowsTun {
-		// Only Windows automatically arms an independent guard on refusal.
-		// Model that guard explicitly: real helper guards must not retry a prompt.
-		k.conn.lifecycle.Lock()
-		_ = k.armBlock()
-		k.conn.lifecycle.Unlock()
-	}
+	// Real helper guards do not retry an installation or permission prompt.
+	// Exercise recovery of the independent fake guard explicitly.
+	k.conn.lifecycle.Lock()
+	_ = k.armBlock()
+	k.conn.lifecycle.Unlock()
 }
 
 func TestKillSwitchWithTunWithoutItsTun(t *testing.T) {
 	g := &fakeGuard{rights: true}
 	k := openTunGuardTest(t, g)
 	want := ReasonTunUnavailable
-	if windowsTun {
-		want = ReasonNeedsElevation
-		if elevated() {
-			want = ReasonTunTaken
-		}
-	}
 	k.StartConnection()
 	if state := waitState(t, k.states); state.State != ConnectionIdle || state.Error != want {
-		t.Fatalf("TUN without rights: want %s, got %+v", want, state)
+		t.Fatalf("TUN without a service: want %s, got %+v", want, state)
 	}
 	if g.on() || k.KillSwitchState().On {
 		t.Fatal("a start that never ran left a block")

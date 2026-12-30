@@ -4,6 +4,7 @@
 
 <!-- ru -->
 - **Режим подключения.** На главном экране и в трее можно выбрать локальный прокси, System или TUN. Если раньше были включены и System, и TUN, при обновлении или восстановлении из копии Poros оставит TUN и сообщит об этом.
+- **TUN в Windows.** Для TUN нужен подписанный сетевой компонент Poros. Службу можно установить при выборе TUN или в настройках подключения. Запускать ядро с правами администратора больше не нужно. Если в сборке нет службы, выберите System или локальный прокси. Poros сохранит прежний выбор TUN до переключения.
 - **Переносимые профили Windows.** Новые профили и настройки хранятся без шифрования. Любой, у кого есть доступ к папке, может прочитать пароли и ключи. Для защиты задайте мастер-пароль в разделе «Настройки → Резервная копия». Poros запросит его один раз при запуске. Пароль копии задаётся отдельно.
 - **Остановка в Windows.** Если Poros не смог подтвердить снятие блокировки Kill switch, нажмите «Стоп» ещё раз. Пока остаются неподтверждённые правила, установка обновления, восстановление из копии и смена защиты профиля недоступны.
 - **Очистка следов в Windows.** Poros отключает автозапуск и удаляет следы только после подтверждения остановки подключения, возврата системного прокси и снятия блокировки. Если остановка не удалась, окно остаётся открытым. Просмотр списка оставляет без изменений задание прежней версии и отметку о его удалении.
@@ -20,6 +21,7 @@
 
 <!-- en -->
 - **Connection mode.** Choose Local proxy, System, or TUN from the main screen or tray. If you had both System and TUN enabled, Poros keeps TUN and shows a notice when you upgrade or restore a backup.
+- **TUN on Windows.** TUN requires a signed Poros network component. Install the service when you select TUN or in Connection settings. The core no longer needs administrator rights. If your build has no service support, choose System or Local proxy. Poros keeps your saved TUN selection until you switch modes.
 - **Portable Windows profiles.** New profiles and settings are unencrypted. Anyone with access to the folder can read passwords and keys. To encrypt the data, set a master password in **Settings → Backup**. Poros asks for it once per launch. Backups have their own password setting.
 - **Stopping on Windows.** If Poros cannot confirm that the kill switch released the network, press **Stop** again. Poros waits for confirmation before installing an update, restoring a backup, or changing profile protection.
 - **Opening Poros again on Windows.** If Poros cannot tell whether another copy is running, it asks you to try again and exits before opening a profile.

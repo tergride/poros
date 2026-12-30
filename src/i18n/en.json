@@ -517,7 +517,7 @@
     "tun": "All of the computer's traffic, programs without proxy settings included. Needs administrator rights.",
     "system": "Programs that use the Windows system proxy. No rights needed.",
     "desktopSystem": "Programs that use the system proxy go through the server.",
-    "tunUnavailable": "TUN is unavailable in this build. Choose System or the local proxy.",
+    "tunUnavailable": "TUN unavailable. Choose System or Proxy.",
     "systemUnavailable": "The system proxy is unavailable in this session. You can configure the local proxy in individual programs.",
     "localNote": "Only apps configured to use the Poros proxy address and port.",
     "proxyOnly": "If the connection drops, Poros can reject requests to its proxy. There is no system-wide block. Other programs can still connect directly.",

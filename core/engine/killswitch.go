@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"PorosCore/config"
-	"PorosCore/internal/marker"
 )
 
 // After a lost connection, the preset keeps working with a refusal in
@@ -312,12 +311,6 @@ func (e *Engine) startRefusal(settings Settings) {
 			return
 		}
 		tun = true
-	}
-	if settings.Tun && nativeWindowsTun {
-		// The block holds while the TUN comes up, and alone if it cannot. The TUN of another Poros on the computer
-		// leaves the refusal without one.
-		_ = e.armBlock()
-		tun = elevated() && !marker.Taken(marker.Tun) && prepareTun(context.Background())
 	}
 	listen := "127.0.0.1"
 	if settings.AllowLAN {

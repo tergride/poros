@@ -1,4 +1,4 @@
-import { type ConnectionMode, connectionMode } from '@/lib/connectionMode'
+import { type ConnectionMode, connectionMode, modeIssue } from '@/lib/connectionMode'
 import { serverTitle } from '@/lib/format'
 import type { ConnectionState, OTPCode, Preset, Server, SettingsView } from '@/platform/core-types'
 import {
@@ -140,7 +140,7 @@ export function trayMenu(state: TrayState, actions: TrayActions, words: TrayWord
     ? { kind: 'item', text: words.stop(), enabled: !state.coreDown, action: actions.disconnect }
     : active
       ? { kind: 'item', text: words.disconnect(), enabled: !state.coreDown, action: actions.disconnect }
-      : { kind: 'item', text: words.connect(), enabled: Boolean(settings.server) && !state.coreDown, action: actions.connect }
+      : { kind: 'item', text: words.connect(), enabled: Boolean(settings.server) && !state.coreDown && !modeIssue(settings, state), action: actions.connect }
 
   const mode = connectionMode(settings)
   function choice(value: ConnectionMode, text: string, supported = true): TrayItem {

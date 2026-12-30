@@ -34,7 +34,7 @@ on [sing-box](https://github.com/SagerNet/sing-box) and [Xray-core](https://gith
 > [!NOTE]
 > - Poros needs 64-bit Windows 10 or 11 and is tested on Windows 11. It also needs the WebView2 Runtime, which Windows 11 has built in; without it Poros offers the download page.
 > - The files are not signed, so Windows SmartScreen may stop the first start: **More info → Run anyway**.
-> - The local proxy and the system proxy work under a standard Windows account. TUN requires administrator rights. When needed, Poros asks through UAC to elevate the core. The window keeps running with your usual permissions.
+> - Local proxy and System work on Windows without administrator rights or a service. TUN requires a signed Poros network component. You can install it when you select TUN or in **Settings → Connection**. Windows requests administrator approval to install, update, or remove the service. The window and core run with your usual permissions. Only one user can use TUN at a time.
 
 ## What it does
 
@@ -43,7 +43,7 @@ On the first launch, choose the interface mode and startup options. On Windows, 
 - **Simple mode:** subscriptions and servers with latency tests, routing presets with your own lists, an IP and DNS leak check.
 - **Advanced mode:** your own groups and profiles, the profile editor, chains, routing rules, OpenVPN, OpenVPN|BY, OpenConnect, and WireGuard endpoints, DNS with FakeIP exceptions, WARP, settings for inbounds, TUN, protocols, network and security, connections, the log and traffic statistics.
 - **Protocols:** VLESS with REALITY and XHTTP, VMess, Trojan, Shadowsocks and ShadowTLS, Hysteria and Hysteria2, TUIC, AnyTLS, WireGuard, Naive, SSH, Snell, SOCKS and HTTP, OpenVPN, OpenVPN|BY with the Belarusian BTLS, belt and bash, OpenConnect, MASQUE. Subscriptions come as links, base64, Clash YAML and sing-box or Xray JSON.
-- **Kill switch.** In While connected mode, Poros blocks VPN traffic if the server connection drops or restarts. Direct routes in the preset keep working through Poros. This feature is experimental on macOS with TUN. When you start TUN, traffic may go directly to the network until the filters are active. On Windows, a separate process holds the TUN block across core restarts while the Poros window is open. With the WinDivert driver loaded, compatibility mode allows TCP and UDP packets reinjected by the System process for zapret and GoodbyeDPI. The title bar shows when this mode is active. To release the block, press **Stop**, quit Poros, or turn off the kill switch in Settings. If Poros cannot confirm that Windows released the block, press **Stop** again. Updates can proceed once Poros confirms that all its filters have been removed.
+- **Kill switch.** In While connected mode, Poros blocks VPN traffic if the server connection drops or restarts. Direct routes in the preset keep working through Poros. This feature is experimental on macOS with TUN. When you start TUN, traffic may go directly to the network until the filters are active. On Windows, the service and a second process keep the TUN block active across core restarts while the window is open. To release the block, press **Stop**, quit Poros, or turn off the kill switch in Settings. If Poros cannot confirm that Windows released the block, press **Stop** again. Updates can proceed once Poros confirms that all its filters have been removed.
 - **Connection modes.** Choose Local proxy, System, or TUN from the main window or tray. Local proxy only handles apps you configure to use the Poros address and port. TUN routes traffic through a virtual adapter. If a previous installation or backup has both System and TUN enabled, Poros keeps TUN and shows a notice.
 - **System.** Poros prepares the server connection before enabling the system proxy. Traffic may go directly to the network until the OS confirms the change. Only apps that honor the system proxy settings use this proxy.
 - **Restore connection on startup.** Poros reconnects to the same server if the connection was active when you quit. It stays disconnected after you press Stop or on the first launch without a saved state. Minimizing to the tray keeps Poros running.
@@ -87,7 +87,7 @@ Before upgrading, make a password-protected backup. If an earlier version protec
 
 ### Removing Poros
 
-In **Settings → Help**, select **Remove traces**. This removes the Windows startup entry, `poros://` registration, the scheduled task for elevation at sign-in, shortcuts, firewall rules for Poros, and the TUN network entry. Windows may ask for administrator rights. Poros then exits and leaves its folder intact. Keep a copy of any data you need before deleting the folder.
+If you installed the network service, stop TUN and remove the service in **Settings → Connection** before deleting Poros. This affects all users of the PC. In **Settings → Help**, select **Remove traces** to review and remove entries for this copy. Windows may retain entries that require administrator rights. Back up any data you need before deleting the folder.
 
 ## Updates
 

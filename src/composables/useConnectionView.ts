@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useClock } from '@/composables/useClock'
+import { modeIssue } from '@/lib/connectionMode'
 import { formatBytes, formatDuration, serverTitle } from '@/lib/format'
 import { ConnectionRunning, ConnectionStarting, ConnectionStopping } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -21,6 +22,11 @@ export function useConnectionView() {
   const state = computed(() => core.connection.state)
   const on = computed(() => state.value === ConnectionRunning)
   const busy = computed(() => state.value === ConnectionStarting || state.value === ConnectionStopping)
+  const unavailable = computed(() => {
+    const issue = core.settings && modeIssue(core.settings, core.info)
+    return issue ? t(issue) : ''
+  })
+  const canStart = computed(() => !!core.server && !busy.value && core.ready && !unavailable.value)
   const server = computed(() => (on.value ? core.servers.find((s) => s.id === core.connection.serverId) : core.server))
   const group = computed(() => core.groups.find((g) => g.id === server.value?.groupId))
   const empty = computed(() => core.servers.length === 0)
@@ -75,6 +81,8 @@ export function useConnectionView() {
     state,
     on,
     busy,
+    unavailable,
+    canStart,
     server,
     group,
     empty,

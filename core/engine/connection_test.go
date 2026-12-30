@@ -437,7 +437,7 @@ func TestConnectionRefusals(t *testing.T) {
 	other.Release()
 	busy.Close()
 
-	// Windows reports the marker before rights. A core without a compatible
+	// Windows service builds report contention first. A core without a compatible
 	// network helper must refuse TUN before trying to open an interface.
 	otherTun, err := marker.Hold(marker.Tun)
 	if err != nil {
@@ -449,7 +449,7 @@ func TestConnectionRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTaken := ReasonTunUnavailable
-	if windowsTun {
+	if serviceTun {
 		wantTaken = ReasonTunTaken
 	}
 	e.StartConnection()
@@ -462,22 +462,17 @@ func TestConnectionRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An elevated test run must not bring a TUN up.
-	if elevated() {
-		t.Skip("the test runs with administrator rights, with which a TUN would come up")
-	}
 	settings, _ := e.Settings()
 	settings.Tun = true
 	if _, err = e.SetSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	wantRights := ReasonTunUnavailable
-	if windowsTun {
-		wantRights = ReasonNeedsElevation
-	}
 	e.StartConnection()
-	if state := waitState(t, states); state.State != ConnectionIdle || state.Error != wantRights {
-		t.Errorf("TUN without rights: want %s, got %+v", wantRights, state)
+	if state := waitState(t, states); state.State != ConnectionIdle || state.Error != ReasonTunUnavailable {
+		t.Errorf("TUN without a helper: %+v", state)
+	}
+	if elevated() {
+		t.Skip("the remaining check requires an unprivileged process")
 	}
 
 	// A forged handshake takes the rights of its driver, and only for a server it can forge for.

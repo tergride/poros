@@ -11,7 +11,7 @@ import (
 func TestServiceTunnelCapabilitiesWithoutAnInstalledWorker(t *testing.T) {
 	g := NewGuard(os.Getppid(), "", "")
 	e := &Engine{guard: g}
-	if native, helper, pf := e.guardCapabilities(); native || !helper || pf != "" {
+	if helper, pf := e.guardCapabilities(); !helper || pf != "" {
 		t.Fatal("incorrect service capabilities")
 	}
 	if l, err := g.Find(); err != nil || l != nil {

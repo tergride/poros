@@ -47,7 +47,11 @@ func TestQueuedRestartPreservesTheRunningProxy(t *testing.T) {
 		defer e.conn.lifecycle.Unlock()
 		start = callConnectionStart(t, e, nil)
 		setSettings(t, e, func(s *Settings) { s.Tun = true })
-		if _, err := e.StartConnection(); reason(err) != ReasonTunTaken {
+		want := ReasonTunUnavailable
+		if serviceTun {
+			want = ReasonTunTaken
+		}
+		if _, err := e.StartConnection(); reason(err) != want {
 			t.Fatalf("the queued restart hid the live proxy from preflight: %v", err)
 		}
 	}()

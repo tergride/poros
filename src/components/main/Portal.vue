@@ -26,6 +26,8 @@ const {
   state,
   on,
   busy,
+  canStart,
+  unavailable,
   server,
   group,
   empty,
@@ -51,8 +53,7 @@ useKeepFocus(actions, state)
 const hint = computed(() => {
   const s = core.settings
   if (!s) return ''
-  if (s.tun && core.info && !core.info.tunSupported) return t('modes.tunUnavailable')
-  if (s.systemProxy && core.info && !core.info.systemProxySupported) return t('modes.systemUnavailable')
+  if (unavailable.value) return unavailable.value
   if (core.pendingProtection === 'system') return t('portal.hint.pendingSystem')
   if (core.pendingProtection === 'tun') return t('portal.hint.pendingTun')
   if (s.tun && state.value === ConnectionStarting) return t('portal.hint.startingTun')
@@ -176,7 +177,7 @@ const wireGuard = computed(() => core.info?.windowsFirewallPrompt && server.valu
         variant="primary"
         size="start"
         class="flex-1"
-        :disabled="!core.server || busy || !core.ready"
+        :disabled="!canStart"
         data-testid="start"
         @click="attempt(() => connect.start())"
       >

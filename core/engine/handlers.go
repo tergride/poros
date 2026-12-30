@@ -16,7 +16,6 @@ import (
 )
 
 const windowsTun = runtime.GOOS == "windows"
-const nativeWindowsTun = windowsTun && !serviceTun
 
 type pfPermission interface {
 	resetAllowed() bool
@@ -35,19 +34,19 @@ func (e *Engine) pfReset() string {
 }
 
 func (e *Engine) helperGuard() bool {
-	_, helper, _ := e.guardCapabilities()
+	helper, _ := e.guardCapabilities()
 	return helper
 }
 
-func (e *Engine) guardCapabilities() (native, helper bool, pfReset string) {
+func (e *Engine) guardCapabilities() (helper bool, pfReset string) {
 	_, usesHelper := e.guard.(interface{ usesNetworkHelper() })
 	pfReset = e.pfReset()
-	return nativeWindowsTun && e.guard != nil && !usesHelper, usesHelper && pfReset != "required", pfReset
+	return usesHelper && pfReset != "required", pfReset
 }
 
 func (e *Engine) Info() AppInfo {
 	helper := network.Status()
-	nativeGuard, helperGuard, pfReset := e.guardCapabilities()
+	helperGuard, pfReset := e.guardCapabilities()
 	systemProxy := e.sysProxy.Supported()
 	e.conn.mu.Lock()
 	resume := e.conn.resumeServer
@@ -68,13 +67,13 @@ func (e *Engine) Info() AppInfo {
 		ResumeServer: resume, ProfileProtection: protection,
 		KillSwitchMigrated: migrated, ConnectionModeMigrated: modeMigrated,
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
-		Elevated: elevated(), CanElevate: nativeWindowsTun,
-		TunSupported: windowsTun || helper != "", NetworkHelper: helper, WindowsTunCore: network.WorkerRole(),
-		TunRequiresElevation: nativeWindowsTun, TunStrictRouteSupported: windowsTun,
-		WindowsFirewallPrompt: runtime.GOOS == "windows",
-		SystemProxyWinInet:    runtime.GOOS == "windows" && systemProxy,
-		SystemProxySupported:  systemProxy,
-		NativeGuard:           nativeGuard, HelperGuard: helperGuard, PFReset: pfReset,
+		Elevated:     elevated(),
+		TunSupported: serviceTun || helper != "", NetworkHelper: helper, WindowsTunCore: network.WorkerRole(),
+		TunStrictRouteSupported: serviceTun,
+		WindowsFirewallPrompt:   runtime.GOOS == "windows",
+		SystemProxyWinInet:      runtime.GOOS == "windows" && systemProxy,
+		SystemProxySupported:    systemProxy,
+		HelperGuard:             helperGuard, PFReset: pfReset,
 		ScreenScanSupported:    qr.ScreenSupported,
 		GlobalHotkeysSupported: runtime.GOOS == "windows",
 		URLSchemeSupported:     runtime.GOOS == "windows",

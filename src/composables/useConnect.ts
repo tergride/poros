@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
-import { type ConnectionMode, modeSettings } from '@/lib/connectionMode'
+import { type ConnectionMode, modeIssue, modeSettings } from '@/lib/connectionMode'
 import {
   ConnectionIdle,
   ConnectionRunning,
@@ -137,7 +137,7 @@ export const useConnect = defineStore('connect', () => {
 
   async function launch(source: 'manual' | 'switch' | 'resume', target?: ConnectionTarget): Promise<void> {
     const settings = core.settings
-    if (!settings || !canContinue(target)) return
+    if (!settings || !canContinue(target) || modeIssue(settings, core.info)) return
     if (source === 'manual' && !settings.tun && !settings.systemProxy && !modesChosen.value && !modesAsked()) {
       modesOpen.value = true
       return

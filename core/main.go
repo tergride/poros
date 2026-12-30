@@ -23,7 +23,6 @@ import (
 
 	"PorosCore/engine"
 	"PorosCore/internal/boxmain"
-	"PorosCore/internal/guard"
 	"PorosCore/internal/host"
 	"PorosCore/internal/ipc"
 	"PorosCore/internal/jsonrpc"
@@ -401,11 +400,6 @@ func serve(opts options, conn net.Conn) {
 }
 
 func main() {
-	// Before anything prints: stdout is the guard's protocol channel.
-	if len(os.Args) > 1 && os.Args[1] == "--guard" {
-		guard.Run(os.Args[2:])
-	}
-
 	defer func() {
 		if err := recover(); err != nil {
 			// The exit code is all the GUI has to tell a panic from a clean stop.

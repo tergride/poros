@@ -3,10 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -253,26 +251,6 @@ func waitTunGone(ctx context.Context, timeout time.Duration) bool {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-}
-
-// prepareTun waits for the TUN of an earlier start to go and removes an adapter an earlier run left behind; false
-// is a TUN that cannot come up now.
-func prepareTun(ctx context.Context) bool {
-	if !waitTunGone(ctx, tunGoneTimeout) {
-		return false
-	}
-	if removed, err := removeStaleTun(); err != nil {
-		log.Printf("connection: the TUN adapter an earlier run left behind could not be removed: %v", err)
-	} else if removed {
-		log.Print("connection: removed the TUN adapter an earlier run left behind")
-	}
-	return true
-}
-
-// tunFailed tells a start that failed on the TUN, in the words of sing-box's tun inbound.
-func tunFailed(err error) bool {
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "tun interface") || strings.Contains(text, "tun stack")
 }
 
 func coreName(onXray bool) string {

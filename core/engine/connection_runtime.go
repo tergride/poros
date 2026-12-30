@@ -126,17 +126,10 @@ func (r *runningConnection) startEngines(ctx context.Context, built *connectionC
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	if r.tun && !nativeWindowsTun {
+	if r.tun {
 		err = r.openTunnel(ctx, built, guarded, trackTraffic)
 	} else {
 		r.box, r.cancel, err = boxmain.Create(built.singBox, trackTraffic)
-	}
-	if err != nil && r.tun && nativeWindowsTun && !r.refusing && tunFailed(err) && ctx.Err() == nil {
-		// Wintun removes the stalled adapter on failure. A second try makes a new one.
-		log.Printf("connection: the TUN did not open, trying once more: %v", err)
-		if waitTunGone(ctx, tunGoneTimeout) && ctx.Err() == nil {
-			r.box, r.cancel, err = boxmain.Create(built.singBox, trackTraffic)
-		}
 	}
 	if err == nil {
 		return nil
@@ -144,7 +137,7 @@ func (r *runningConnection) startEngines(ctx context.Context, built *connectionC
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if r.tun && !nativeWindowsTun {
+	if r.tun {
 		return failure(ReasonTunUnavailable, "%v", err)
 	}
 	return failure(ReasonStartFailed, "sing-box: %v", err)
@@ -272,7 +265,6 @@ func (r *runningConnection) close(timeout time.Duration) error {
 		err = errors.Join(err, r.network.Close())
 	}
 	// A later start must not mistake our own marks for another Poros instance.
-	// A TUN still present after the timeout is handled by prepareTun.
 	r.marks.release()
 	return err
 }

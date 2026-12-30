@@ -78,6 +78,14 @@ describe('the tray menu', () => {
     expect(menu.items[4]).toMatchObject({ enabled: false })
   })
 
+  it('keeps only Start disabled when the saved TUN is unavailable', () => {
+    const limited = { ...state(), tunSupported: false }
+    expect(trayMenu(limited, actions(), words)[1]).toMatchObject({ text: 'Connect', enabled: false })
+    expect(trayMenu({ ...limited, blocked: true }, actions(), words)[1]).toMatchObject({ text: 'Stop', enabled: true })
+    const system = { ...state({ tun: false, systemProxy: true }), tunSupported: false }
+    expect(trayMenu(system, actions(), words)[1]).toMatchObject({ text: 'Connect', enabled: true })
+  })
+
   it('marks what is chosen and acts on it', () => {
     const act = actions()
     const items = trayMenu(state(), act, words)

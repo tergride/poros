@@ -1,7 +1,52 @@
-import { expect, test } from '@playwright/test'
+import { type Page, expect, test } from '@playwright/test'
 
-import { shot } from './desktopHelpers'
+import { shot, toAdvanced } from './desktopHelpers'
 import { throughWizard } from './firstStart'
+
+async function savedUnavailableTunnel(page: Page) {
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.info = {
+      ...core.info!, canElevate: false, networkHelper: '',
+      tunSupported: false, tunRequiresElevation: false, nativeGuard: false, helperGuard: false,
+    }
+    delete core.info.windowsTunCore
+    await core.updateSettings({ tun: true, systemProxy: false })
+  })
+}
+
+test('unsigned Windows explains an unavailable TUN in the advanced connection bar', async ({ page }) => {
+  await toAdvanced(page)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('segment-advanced')).toBeHidden()
+  await savedUnavailableTunnel(page)
+  await expect(page.getByTestId('connbar-state')).toContainText('TUN недоступен')
+  await expect(page.getByTestId('start')).toBeDisabled()
+  await shot(page, 'windows-unsigned-advanced')
+})
+
+test('unsigned Windows keeps a saved TUN choice visible and allows either portable mode', async ({ page }) => {
+  await throughWizard(page)
+  await savedUnavailableTunnel(page)
+  const tun = page.getByTestId('segment-tun')
+  await expect(tun).toBeChecked()
+  await expect(tun).toBeDisabled()
+  await expect(page.getByTestId('start')).toBeDisabled()
+  await expect(page.getByTestId('portal')).toContainText('TUN недоступен')
+  await shot(page, 'windows-unsigned-mode')
+  await page.getByTestId('segment-system').click()
+  await expect(page.getByTestId('segment-system')).toBeChecked()
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('portal-state')).toContainText('Подключено')
+  await page.getByTestId('segment-proxy').click()
+  await expect(page.getByTestId('segment-proxy')).toBeChecked()
+  await expect(page.getByTestId('portal-state')).toContainText('Подключено')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByTestId('portal-settings').click()
+  await expect(page.getByTestId('helper-install')).toHaveCount(0)
+})
 
 test('Windows service consent keeps proxy mode and never offers to downgrade the shared core', async ({ page }) => {
   await throughWizard(page)
