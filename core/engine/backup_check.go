@@ -25,6 +25,9 @@ func (e *Engine) checkBackup(file backupFile) error {
 		}
 		// Whether the preset and the server are there is settled when the parts are in place.
 		check := *file.Settings
+		if check.Tun {
+			check.SystemProxy = false
+		}
 		if check.KillSwitch == legacyKillSwitch {
 			check.KillSwitch = KillSwitchConnected
 		}

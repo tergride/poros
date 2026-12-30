@@ -123,6 +123,12 @@ func (e *Engine) restoreSettings(tx *profileTx, previous Settings, incoming *Set
 	settings := previous
 	if incoming != nil {
 		settings = *incoming
+		if settings.Tun && settings.SystemProxy {
+			settings.SystemProxy = false
+			if err := tx.mark(keyConnectionModeNotice, true); err != nil {
+				return Settings{}, err
+			}
+		}
 		settings.OnboardingDone = previous.OnboardingDone || settings.OnboardingDone
 		if settings.KillSwitch == legacyKillSwitch {
 			settings.KillSwitch = KillSwitchConnected

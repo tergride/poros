@@ -52,10 +52,11 @@ func (e *Engine) Info() AppInfo {
 	e.conn.mu.Lock()
 	resume := e.conn.resumeServer
 	e.conn.mu.Unlock()
-	var migrated bool
+	var migrated, modeMigrated bool
 	var protection string
 	_ = e.db.View(func(tx *profileTx) error {
 		migrated = tx.flag(keyKillSwitchNotice)
+		modeMigrated = tx.flag(keyConnectionModeNotice)
 		if tx.records != nil {
 			protection = profilePassword
 		} else if tx.fields == nil {
@@ -64,7 +65,8 @@ func (e *Engine) Info() AppInfo {
 		return nil
 	})
 	return AppInfo{
-		ResumeServer: resume, KillSwitchMigrated: migrated, ProfileProtection: protection,
+		ResumeServer: resume, ProfileProtection: protection,
+		KillSwitchMigrated: migrated, ConnectionModeMigrated: modeMigrated,
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: nativeWindowsTun,
 		TunSupported: windowsTun || helper != "", NetworkHelper: helper, WindowsTunCore: network.WorkerRole(),
@@ -166,20 +168,25 @@ func joinHandlers(groups ...map[string]jsonrpc.Handler) map[string]jsonrpc.Handl
 	return handlers
 }
 
+func (e *Engine) acknowledgeNotice(key []byte) jsonrpc.Handler {
+	return noParams(func() (any, error) {
+		return nil, e.db.Update(func(tx *profileTx) error {
+			return tx.mark(key, false)
+		})
+	})
+}
+
 func (e *Engine) appHandlers() map[string]jsonrpc.Handler {
 	return map[string]jsonrpc.Handler{
-		MethodAppInfo: noParams(func() (AppInfo, error) { return e.Info(), nil }),
-		MethodAppAcknowledgeKillSwitch: noParams(func() (any, error) {
-			return nil, e.db.Update(func(tx *profileTx) error {
-				return tx.mark(keyKillSwitchNotice, false)
-			})
-		}),
-		MethodNetworkHelper:  withContext(e.networkHelper),
-		MethodAppDebugInfo:   noParams(e.DebugInfo),
-		MethodSettingsGet:    noParams(func() (SettingsView, error) { return settingsReply(e.Settings()) }),
-		MethodSettingsReveal: withParams(e.revealSetting),
-		MethodSettingsSet:    e.patchSettings,
-		MethodDNSCheck:       withParams(func(p DNSObject) (any, error) { return nil, checkDNSObject(p.Object) }),
+		MethodAppInfo:                      noParams(func() (AppInfo, error) { return e.Info(), nil }),
+		MethodAppAcknowledgeKillSwitch:     e.acknowledgeNotice(keyKillSwitchNotice),
+		MethodAppAcknowledgeConnectionMode: e.acknowledgeNotice(keyConnectionModeNotice),
+		MethodNetworkHelper:                withContext(e.networkHelper),
+		MethodAppDebugInfo:                 noParams(e.DebugInfo),
+		MethodSettingsGet:                  noParams(func() (SettingsView, error) { return settingsReply(e.Settings()) }),
+		MethodSettingsReveal:               withParams(e.revealSetting),
+		MethodSettingsSet:                  e.patchSettings,
+		MethodDNSCheck:                     withParams(func(p DNSObject) (any, error) { return nil, checkDNSObject(p.Object) }),
 		MethodWARPRegister: withContext(func(ctx context.Context, p WARPRegister) (SettingsView, error) {
 			return settingsReply(e.RegisterWARP(ctx, p))
 		}),

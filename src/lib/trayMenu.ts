@@ -1,3 +1,4 @@
+import { type ConnectionMode, connectionMode } from '@/lib/connectionMode'
 import { serverTitle } from '@/lib/format'
 import type { ConnectionState, OTPCode, Preset, Server, SettingsView } from '@/platform/core-types'
 import {
@@ -37,8 +38,7 @@ export interface TrayActions {
   choosePreset(id: string): void
   showPresets(): void
   copyOtp(id: string): void
-  setTun(on: boolean): void
-  setSystemProxy(on: boolean): void
+  setMode(mode: ConnectionMode): void
   show(): void
   exit(): void
 }
@@ -53,6 +53,7 @@ export interface TrayWords {
   connect(): string
   disconnect(): string
   stop(): string
+  proxy(): string
   route(preset: string): string
   presets(): string
   otp(): string
@@ -141,6 +142,11 @@ export function trayMenu(state: TrayState, actions: TrayActions, words: TrayWord
       ? { kind: 'item', text: words.disconnect(), enabled: !state.coreDown, action: actions.disconnect }
       : { kind: 'item', text: words.connect(), enabled: Boolean(settings.server) && !state.coreDown, action: actions.connect }
 
+  const mode = connectionMode(settings)
+  function choice(value: ConnectionMode, text: string, supported = true): TrayItem {
+    if (!supported && mode !== value) return { kind: 'item', text, enabled: false }
+    return { kind: 'check', text, checked: mode === value, action: () => actions.setMode(value) }
+  }
   return [
     { kind: 'item', text: statusText(state, words), enabled: false },
     main,
@@ -148,12 +154,9 @@ export function trayMenu(state: TrayState, actions: TrayActions, words: TrayWord
     { kind: 'submenu', text: words.route(current ? words.presetName(current) : ''), items: presetItems },
     ...otpMenu(state, actions, words),
     separator,
-    state.tunSupported === false && !settings.tun
-      ? { kind: 'item', text: 'TUN', enabled: false }
-      : { kind: 'check', text: 'TUN', checked: settings.tun, action: () => actions.setTun(!settings.tun) },
-    state.systemProxySupported === false && !settings.systemProxy
-      ? { kind: 'item', text: 'System', enabled: false }
-      : { kind: 'check', text: 'System', checked: settings.systemProxy, action: () => actions.setSystemProxy(!settings.systemProxy) },
+    choice('proxy', words.proxy()),
+    choice('system', 'System', state.systemProxySupported),
+    choice('tun', 'TUN', state.tunSupported),
     separator,
     { kind: 'item', text: words.show(), action: actions.show },
     { kind: 'item', text: words.exit(), action: actions.exit },

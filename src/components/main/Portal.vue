@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ChevronRight, Layers, LoaderCircle, Lock, Play, Settings, ShieldAlert, Square, X } from '@lucide/vue'
+import { ChevronRight, Layers, LoaderCircle, Lock, Play, Settings, Square, X } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { I18nT, useI18n } from 'vue-i18n'
 
 import portalArt from '@/assets/img/portal.jpg'
-import { Button, Flag, Switch, vTooltip } from '@/components/ui'
+import ConnectionModeSelect from '@/components/shell/ConnectionModeSelect.vue'
+import { Button, Flag, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useConnectionView } from '@/composables/useConnectionView'
@@ -39,8 +40,6 @@ const {
   latencyText,
   speed,
   presetName,
-  tun,
-  system,
   exitCountry,
   serverName,
 } = useConnectionView()
@@ -57,7 +56,6 @@ const hint = computed(() => {
   if (core.pendingProtection === 'system') return t('portal.hint.pendingSystem')
   if (core.pendingProtection === 'tun') return t('portal.hint.pendingTun')
   if (s.tun && state.value === ConnectionStarting) return t('portal.hint.startingTun')
-  if (s.tun && s.systemProxy) return t('portal.hint.both')
   if (s.tun) return t('portal.hint.tun')
   if (s.systemProxy) return t('portal.hint.system')
   return ''
@@ -189,28 +187,7 @@ const wireGuard = computed(() => core.info?.windowsFirewallPrompt && server.valu
       </Button>
     </div>
 
-    <div class="relative grid grid-cols-2 gap-2">
-      <label
-        :class="[
-          'flex h-11 cursor-pointer items-center gap-2.5 rounded-[10px] border px-3 hover:border-line2',
-          tun ? 'border-line2 bg-s3' : 'border-line bg-s2',
-        ]"
-      >
-        <Switch v-model="tun" :disabled="!core.ready || (!tun && !core.info?.tunSupported)" data-testid="tun" />
-        <b class="flex items-center gap-1.5 text-[13px] font-semibold">
-          TUN<ShieldAlert v-if="core.info?.tunRequiresElevation && !core.status.elevated" class="size-3.5 text-warn" />
-        </b>
-      </label>
-      <label
-        :class="[
-          'flex h-11 cursor-pointer items-center gap-2.5 rounded-[10px] border px-3 hover:border-line2',
-          system ? 'border-line2 bg-s3' : 'border-line bg-s2',
-        ]"
-      >
-        <Switch v-model="system" :disabled="!core.ready || (!system && !core.info?.systemProxySupported)" data-testid="system" />
-        <b class="text-[13px] font-semibold">System</b>
-      </label>
-    </div>
+    <ConnectionModeSelect class="relative w-full [&_[role=radio]]:h-9 [&_[role=radio]]:flex-1" />
     <p v-if="hint || !core.settings" class="relative text-xs text-t3">{{ hint }}</p>
     <I18nT v-else keypath="portal.hint.none" tag="p" scope="global" class="relative text-xs text-t3">
       <template #address>

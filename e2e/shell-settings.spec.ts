@@ -22,7 +22,7 @@ test('the local proxy opens from the app menu and «Connection» with System on 
   await throughWizard(page)
   const dialog = page.getByRole('dialog', { name: 'Локальный прокси' })
   // With System the hint names no proxy: the menu and the settings still open it.
-  await page.getByTestId('system').click()
+  await page.getByTestId('segment-system').click()
   await expect(page.getByTestId('portal-proxy')).toHaveCount(0)
   await page.getByRole('button', { name: 'Меню' }).click()
   await page.getByTestId('menu-proxy').click()

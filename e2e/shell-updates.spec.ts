@@ -73,7 +73,7 @@ test('an update is checked from the menu, downloaded and offered over the server
   await page.keyboard.press('Escape')
   await expect(notes).toBeHidden()
   await expect(page.getByTestId('update-ready')).toBeVisible()
-  await page.getByTestId('system').click()
+  await page.getByTestId('segment-system').click()
   await page.getByTestId('start').click()
   await expect(page.getByTestId('update-ready')).toContainText('Перед установкой нажмите «Стоп».')
   await shot(page, 'main-update-ready')

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, LoaderCircle, Lock, Play, ShieldAlert, Square, X } from '@lucide/vue'
+import { ArrowDown, ArrowUp, LoaderCircle, Lock, Play, Square, X } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
-import { Button, Flag, Select, Switch, vTooltip } from '@/components/ui'
+import ConnectionModeSelect from '@/components/shell/ConnectionModeSelect.vue'
+import { Button, Flag, Select, vTooltip } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useConnectionView } from '@/composables/useConnectionView'
@@ -21,7 +22,7 @@ const connect = useConnect()
 const attempt = useAttempt()
 const router = useRouter()
 const { t, te } = useI18n()
-const { state, on, busy, server, group, blocked, full, held, cancellable, stateText, address, shownIp, ipText, latencyText, speed, tun, system, serverName } =
+const { state, on, busy, server, group, blocked, full, held, cancellable, stateText, address, shownIp, ipText, latencyText, speed, serverName } =
   useConnectionView()
 // Start, Cancel and Stop take each other's place: Enter on the keyboard goes on from the one that comes.
 const actions = ref<HTMLElement | null>(null)
@@ -112,11 +113,6 @@ const lockTitle = computed(() =>
     </div>
 
     <Select v-model="preset" :options="presetOptions" class="w-[170px] flex-none @max-[44rem]:w-[136px]" :aria-label="t('portal.preset')" />
-    <label class="flex flex-none cursor-pointer items-center gap-2 text-[13px] font-semibold">
-      <Switch v-model="tun" :disabled="!core.ready || (!tun && !core.info?.tunSupported)" data-testid="tun" />TUN<ShieldAlert v-if="core.info?.tunRequiresElevation && !core.status.elevated" class="size-3.5 text-warn" />
-    </label>
-    <label class="flex flex-none cursor-pointer items-center gap-2 text-[13px] font-semibold">
-      <Switch v-model="system" :disabled="!core.ready || (!system && !core.info?.systemProxySupported)" data-testid="system" />System
-    </label>
+    <ConnectionModeSelect class="flex-none [&_[role=radio]]:px-2.5" />
   </div>
 </template>

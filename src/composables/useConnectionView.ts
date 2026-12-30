@@ -1,9 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { useSettingAction } from '@/composables/useSetting'
 import { useClock } from '@/composables/useClock'
-import { useConnect } from '@/composables/useConnect'
 import { formatBytes, formatDuration, serverTitle } from '@/lib/format'
 import { ConnectionRunning, ConnectionStarting, ConnectionStopping } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -17,7 +15,6 @@ const cancelAfter = 3000
  */
 export function useConnectionView() {
   const core = useCoreStore()
-  const connect = useConnect()
   const { t, te, locale } = useI18n()
   const now = useClock(1000)
 
@@ -69,8 +66,6 @@ export function useConnectionView() {
     return preset.builtin && te(`presets.name.${preset.id}`) ? t(`presets.name.${preset.id}`) : preset.name
   })
 
-  const tun = useSettingAction('tun', (value) => connect.setTun(value))
-  const system = useSettingAction('systemProxy', (value) => connect.setSystemProxy(value))
   const exitCountry = computed(() => core.network.proxy.countryCode || server.value?.country || '')
   const serverName = computed(() =>
     server.value ? serverTitle(server.value.name, server.value.country) : t(on.value ? 'portal.removedServer' : 'portal.noServer'),
@@ -94,8 +89,6 @@ export function useConnectionView() {
     latencyText,
     speed,
     presetName,
-    tun,
-    system,
     exitCountry,
     serverName,
   }

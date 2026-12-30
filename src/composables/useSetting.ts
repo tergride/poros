@@ -10,25 +10,16 @@ import { useUiStore } from '@/stores/ui'
  * other until the core answers. A refusal is told in the notice line, and the control goes back to the core's value.
  */
 export function useSetting<K extends keyof SettingsFields>(key: K): WritableComputedRef<SettingsFields[K]> {
-  return useSettingAction(key, null)
-}
-
-/** A setting whose writing does more than the core's settings, such as asking for rights first. */
-export function useSettingAction<K extends keyof SettingsFields>(
-  key: K,
-  apply: ((value: SettingsFields[K]) => Promise<unknown>) | null,
-): WritableComputedRef<SettingsFields[K]> {
   const core = useCoreStore()
   const ui = useUiStore()
   const attempt = useAttempt()
-  const write = apply ?? ((value: SettingsFields[K]) => core.updateSettings({ [key]: value }))
   return computed({
     get: () => (key in ui.applying ? ui.applying[key] : core.settings![key]) as SettingsFields[K],
     set: (value) => {
       const applying = ui.applying
       if (key in applying) return
       applying[key] = value
-      void attempt(() => write(value), () => ui.applying === applying).finally(() => {
+      void attempt(() => core.updateSettings({ [key]: value }), () => ui.applying === applying).finally(() => {
         delete applying[key]
       })
     },

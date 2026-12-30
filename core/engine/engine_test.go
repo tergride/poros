@@ -89,7 +89,7 @@ func TestSettingsStartFromDefaultsAndPersist(t *testing.T) {
 	}
 
 	want := DefaultSettings()
-	want.Tun, want.SystemProxy, want.Preset, want.Language, want.SubscriptionUpdateHours = true, true, "hardened", "ru", 24
+	want.Tun, want.Preset, want.Language, want.SubscriptionUpdateHours = true, "hardened", "ru", 24
 	if _, err = e.SetSettings(want); err != nil {
 		t.Fatalf("SetSettings: %v", err)
 	}
@@ -107,6 +107,7 @@ func TestSettingsStartFromDefaultsAndPersist(t *testing.T) {
 func TestSettingsRejectUnknownValues(t *testing.T) {
 	e, events := openTest(t, tempDir(t))
 	for name, change := range map[string]func(*Settings){
+		"combined modes":   func(s *Settings) { s.Tun, s.SystemProxy = true, true },
 		"ui mode":          func(s *Settings) { s.UIMode = "expert" },
 		"language":         func(s *Settings) { s.Language = "de" },
 		"preset":           func(s *Settings) { s.Preset = "nope" },
@@ -204,6 +205,62 @@ func TestFirstRunSurvivesStaleSettings(t *testing.T) {
 	updated, err := e.SetSettings(settings)
 	if err != nil || !updated.OnboardingDone || updated.UIMode != "advanced" {
 		t.Fatal("a stale write must apply other preferences without repeating first run")
+	}
+}
+
+func TestConnectionModeMigration(t *testing.T) {
+	dir := tempDir(t)
+	e, _ := openTest(t, dir)
+	want := DefaultSettings()
+	want.Tun, want.KillSwitch, want.ProxyPassword = true, KillSwitchOff, "test-secret"
+	if _, err := e.SetSettings(want); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Handlers()[MethodSettingsSet](t.Context(), json.RawMessage(`{"systemProxy":true}`)); reason(err) != ReasonInvalidValue {
+		t.Fatalf("allowed a combined mode through a partial update: %v", err)
+	}
+	if err := e.db.Update(func(tx *profileTx) error {
+		data, err := tx.get(bucketSettings, keySettings)
+		if err != nil {
+			return err
+		}
+		var fields map[string]json.RawMessage
+		if err = json.Unmarshal(data, &fields); err != nil {
+			return err
+		}
+		fields["systemProxy"] = json.RawMessage("true")
+		fields["future"] = json.RawMessage(`{"preserve":true}`)
+		data, err = json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		return tx.put(bucketSettings, keySettings, data)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		e.Close()
+		e, _ = openTest(t, dir)
+		if got, err := e.Settings(); err != nil || got != want {
+			t.Fatalf("migration changed the profile on open %d: %v", i, err)
+		}
+		if info := e.Info(); info.ConnectionModeMigrated != (i < 2) || info.KillSwitchMigrated {
+			t.Fatalf("unexpected migration notice on open %d", i)
+		}
+		if err := e.db.View(func(tx *profileTx) error {
+			data, err := tx.get(bucketSettings, keySettings)
+			if !bytes.Contains(data, []byte(`"preserve":true`)) {
+				t.Error("migration lost an unknown setting")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			if _, err := e.Handlers()[MethodAppAcknowledgeConnectionMode](t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

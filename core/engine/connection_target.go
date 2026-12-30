@@ -21,7 +21,7 @@ func (c *connection) liveProxy() bool {
 }
 
 func (t ConnectionTarget) matches(s Settings) bool {
-	return t.Server == s.Server && t.Preset == s.Preset && t.Tun == s.Tun
+	return t.Server == s.Server && t.Preset == s.Preset && t.Tun == s.Tun && t.SystemProxy == s.SystemProxy
 }
 
 // A selection is saved separately so it survives a declined prompt. The previous start can reach

@@ -435,13 +435,12 @@
     "ipChecking": "Checking the IP…",
     "preset": "Preset:",
     "hint": {
-      "both": "TUN routes traffic through the server. System also sets Poros as the system proxy.",
       "tun": "All of the computer's traffic goes through the server, programs without proxy settings included.",
       "system": "Programs that use the system proxy go through the server.",
       "pendingSystem": "Once the system proxy is active, programs that use it will send traffic through the server.",
       "pendingTun": "Waiting for confirmation that TUN protection is active.",
       "startingTun": "TUN is starting. Wait until the status changes to “Connected”.",
-      "none": "Without TUN and System only programs set to the proxy {address} go through the server.",
+      "none": "Only apps configured to use the proxy at {address} go through the server.",
       "wireguard": "With WireGuard, Windows Firewall may ask about PorosCore on the first connection: no need to allow it, the VPN works either way."
     },
     "heldTitle": "The kill switch keeps VPN traffic from going out directly until the connection is back. What the preset sends directly still works. Stop lets all traffic out without the VPN.",
@@ -513,17 +512,20 @@
   },
   "modes": {
     "title": "How traffic goes through the server",
+    "proxy": "Local proxy",
+    "short": "Proxy",
     "tun": "All of the computer's traffic, programs without proxy settings included. Needs administrator rights.",
     "system": "Programs that use the Windows system proxy. No rights needed.",
     "desktopSystem": "Programs that use the system proxy go through the server.",
-    "tunUnavailable": "TUN is unavailable in this build. Turn off TUN to connect through a proxy.",
-    "systemUnavailable": "The system proxy is unavailable in this session. You can turn it off and configure the local proxy in individual programs.",
-    "localNote": "Without TUN or System, only programs configured to use the Poros proxy go through the server.",
+    "tunUnavailable": "TUN is unavailable in this build. Choose System or the local proxy.",
+    "systemUnavailable": "The system proxy is unavailable in this session. You can configure the local proxy in individual programs.",
+    "localNote": "Only apps configured to use the Poros proxy address and port.",
     "proxyOnly": "If the connection drops, Poros can reject requests to its proxy. There is no system-wide block. Other programs can still connect directly.",
     "systemUnconfirmed": "System protection is not active yet. Traffic may go directly to the internet until the operating system confirms the proxy is on.",
-    "note": "Both can be on. The choice is remembered; the switches are on the main screen under Start.",
+    "note": "Poros remembers your choice. You can change the mode on the main screen.",
     "connect": "Connect",
-    "none": "Without TUN and System"
+    "migratedTitle": "TUN mode kept",
+    "migratedText": "You previously had both TUN and System enabled. Poros now uses one mode at a time and kept TUN. To use the system proxy, select System on the main screen."
   },
   "browserLogin": {
     "title": "Sign in to F5 with SAML",
@@ -624,7 +626,7 @@
     "how": "Set it in the program's proxy settings: type HTTP or SOCKS5, address {host}, port {port}. Or copy a ready link:",
     "copy": "Copy the {kind} link",
     "copied": "Copied",
-    "modes": "TUN and System need no such setting: TUN takes every program through Poros, System those that use the proxy.",
+    "modes": "In System mode, apps can use the system proxy. TUN routes traffic through a virtual adapter.",
     "lan": "Devices in your network can connect to port {port} too, at this computer's address in the local network.",
     "lanOff": "Only this computer can connect. “Let other devices connect” in Connection opens it to other devices on the network."
   },
@@ -719,7 +721,7 @@
       "savedFile": "Saved: {path}"
     },
     "conn": {
-      "lead": "How Poros connects and what it does when the connection breaks. TUN and System are on the main screen.",
+      "lead": "How Poros connects and what it does when the connection breaks. Choose a connection mode on the main screen.",
       "killSwitch": "Kill switch",
       "killSwitchHint": {
         "off": "The internet is not blocked, even if the connection to the server breaks.",
@@ -1464,7 +1466,7 @@
     "system_proxy_failed": "the system proxy could not be set",
     "system_proxy_release_failed": "Poros could not confirm that the previous system proxy settings were restored. Press Stop to retry",
     "tun_unavailable": "TUN is unavailable. Check network helper approval, tunnel addresses and network diagnostics",
-    "system_proxy_unavailable": "the system proxy is unavailable in this session. Turn off System to use the local proxy",
+    "system_proxy_unavailable": "the system proxy is unavailable in this session. Choose Proxy on the main screen",
     "no_server": "no server is chosen",
     "server_unsupported": "Poros cannot connect to this server",
     "needs_elevation": "TUN needs administrator rights",

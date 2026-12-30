@@ -233,13 +233,14 @@ func contractMethods() map[string]contractMethod {
 	none := contractMethod{}
 	net := contractMethod{onNet: true}
 	return map[string]contractMethod{
-		MethodAppInfo:                  none,
-		MethodAppElevation:             none,
-		MethodAppAcknowledgeKillSwitch: none,
-		MethodNetworkHelper:            {params: NetworkAction{}, base: func(*contractFuzz) any { return NetworkAction{Action: "check"} }},
-		MethodAppHandOver:              {params: handoverRequest{}, base: func(*contractFuzz) any { return handoverRequest{} }},
-		MethodAppDebugInfo:             none,
-		MethodSettingsGet:              none,
+		MethodAppInfo:                      none,
+		MethodAppElevation:                 none,
+		MethodAppAcknowledgeKillSwitch:     none,
+		MethodAppAcknowledgeConnectionMode: none,
+		MethodNetworkHelper:                {params: NetworkAction{}, base: func(*contractFuzz) any { return NetworkAction{Action: "check"} }},
+		MethodAppHandOver:                  {params: handoverRequest{}, base: func(*contractFuzz) any { return handoverRequest{} }},
+		MethodAppDebugInfo:                 none,
+		MethodSettingsGet:                  none,
 		MethodSettingsReveal: {params: SettingsReveal{}, base: func(f *contractFuzz) any {
 			return SettingsReveal{Field: []string{SecretProxyPassword, SecretWireGuard, SecretMASQUE}[f.r.IntN(3)]}
 		}},

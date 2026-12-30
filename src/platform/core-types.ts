@@ -21,6 +21,7 @@ export interface AppInfo {
    */
   resumeServer?: string;
   killSwitchMigrated?: boolean;
+  connectionModeMigrated?: boolean;
   /**
    * Capabilities belong to this session, independently of saved settings.
    */
@@ -104,7 +105,7 @@ export interface SettingsFields {
    */
   onboardingDone: boolean;
   /**
-   * Tun and SystemProxy are independent: both, either or neither can be on.
+   * Tun and SystemProxy are exclusive. Both false selects the local proxy.
    */
   tun: boolean;
   systemProxy: boolean;
@@ -803,6 +804,7 @@ export interface ConnectionTarget {
   server: string;
   preset: string;
   tun: boolean;
+  systemProxy: boolean;
 }
 /**
  * ConnectionState is the connection as it is.
@@ -2158,6 +2160,10 @@ export const MethodAppElevation = "app.elevation";
  * Methods the core answers.
  */
 export const MethodAppAcknowledgeKillSwitch = "app.acknowledgeKillSwitch";
+/**
+ * Methods the core answers.
+ */
+export const MethodAppAcknowledgeConnectionMode = "app.acknowledgeConnectionMode";
 /**
  * Methods the core answers.
  */

@@ -36,26 +36,26 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     const { save, release } = delayFirstWrite(core)
     if (entry === 'helper') {
       core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
-      await connect.chooseModes(true, false)
+      await connect.setMode('tun', true)
       call.mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
     }
     const first = entry === 'helper' ? connect.confirmTun()
-      : entry === 'dialog' ? connect.chooseModes(true, false) : connect.useSystemInstead()
+      : entry === 'dialog' ? connect.setMode('tun', true) : connect.useSystemInstead()
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
-    const last = connect.setTun(original)
+    const last = connect.setMode(original ? 'tun' : 'system')
     release()
     await Promise.all([first, last])
     expect(core.settings?.tun).toBe(original)
-    expect(save).toHaveBeenLastCalledWith({ tun: original })
+    expect(save).toHaveBeenLastCalledWith({ tun: original, systemProxy: !original })
     expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
     expect(connect.adminOpen).toBe(false)
   })
 
-  it('orders independent System writes even when the first reply is delayed', async () => {
+  it('orders System and proxy choices even when the first reply is delayed', async () => {
     const { core, connect } = await modes()
     const { release } = delayFirstWrite(core)
-    const first = connect.setSystemProxy(false)
-    const latest = connect.setSystemProxy(true)
+    const first = connect.setMode('proxy')
+    const latest = connect.setMode('system')
     release()
     await Promise.all([first, latest])
     expect(core.settings?.systemProxy).toBe(true)
@@ -65,7 +65,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     const { core, connect } = await modes()
     const call = vi.spyOn(core.core(), 'call')
     const { release } = delayFirstWrite(core)
-    const first = connect.chooseModes(true, false)
+    const first = connect.setMode('tun', true)
     const start = connect.start()
     release()
     await Promise.all([first, start])
@@ -77,8 +77,8 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     const { core, connect } = await modes()
     const call = vi.spyOn(core.core(), 'call')
     const { release } = delayFirstWrite(core)
-    const previous = connect.setSystemProxy(false)
-    const choice = entry === 'dialog' ? connect.chooseModes(true, false) : connect.setTun(true)
+    const previous = connect.setMode('proxy')
+    const choice = entry === 'dialog' ? connect.setMode('tun', true) : connect.setMode('tun')
     const start = connect.start()
     release()
     await Promise.all([previous, choice, start])
@@ -118,7 +118,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
   it('does not grant a helper request after selection changed and changed back', async () => {
     const { core, connect } = await modes()
     core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
-    await connect.chooseModes(true, false)
+    await connect.setMode('tun', true)
     expect(connect.pendingTun).not.toBeNull()
     const original = core.settings!
     core.settings = { ...original, server: 'transient' }
@@ -132,7 +132,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
   it('does not transfer a pending request to a new protection choice during a helper check', async () => {
     const { core, connect } = await modes()
     core.info = { ...core.info!, networkHelper: 'missing', helperGuard: false }
-    await connect.setTun(true)
+    await connect.setMode('tun')
     const ready = { ...core.info, networkHelper: 'ready' }
     let installed!: () => void
     const installing = new Promise<typeof ready>((resolve) => (installed = () => resolve(ready)))
@@ -149,11 +149,11 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
   it('does not turn protection off after waiting for an earlier System write', async () => {
     const { core, connect } = await modes()
     core.info = { ...core.info!, networkHelper: 'missing', helperGuard: false }
-    await connect.setTun(true)
+    await connect.setMode('tun')
     const { release } = delayFirstWrite(core)
     const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
     const approval = connect.confirmTun()
-    const system = connect.setSystemProxy(false)
+    const system = connect.setMode('proxy')
     try {
       await vi.waitFor(() => expect(connect.helperBusy).toBe(false))
       await core.updateSettings({ killSwitch: KillSwitchConnected })
@@ -162,30 +162,31 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
       await Promise.all([approval, system])
     }
     expect(call.mock.calls.filter(([method]) => method === MethodSettingsSet).map(([, patch]) => patch))
-      .toEqual([{ killSwitch: KillSwitchConnected }, { systemProxy: false }])
+      .toEqual([{ killSwitch: KillSwitchConnected }, { tun: false, systemProxy: false }])
     expect(core.settings).toMatchObject({ tun: false, systemProxy: false, killSwitch: KillSwitchConnected })
   })
 
-  it('does not reapply a dialog System choice changed during helper approval', async () => {
+  it('cancels the TUN request when the user chooses the local proxy during helper approval', async () => {
     const { core, connect } = await modes()
     core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
-    await connect.chooseModes(true, true)
+    await connect.setMode('tun', true)
     const ready = { ...core.info, networkHelper: 'ready' }
     let installed!: () => void
     const installing = new Promise<typeof ready>((resolve) => (installed = () => resolve(ready)))
     vi.spyOn(core.core(), 'call').mockReturnValueOnce(installing)
     const confirmation = connect.confirmTun()
-    await connect.setSystemProxy(false)
+    await connect.setMode('proxy')
     installed()
     await confirmation
-    expect(core.settings).toMatchObject({ tun: true, systemProxy: false })
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
+    expect(connect.pendingTun).toBeNull()
   })
 
   it('keeps the pending TUN consent when Start comes from another surface', async () => {
     const { core, connect } = await modes()
     core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
     const call = vi.spyOn(core.core(), 'call').mockResolvedValue(core.connection)
-    await connect.setTun(true)
+    await connect.setMode('tun')
     await connect.start()
     expect(connect.pendingTun).toMatchObject({ start: true })
     expect(call).not.toHaveBeenCalled()
@@ -195,15 +196,15 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     const { core, connect } = await modes()
     const ready = { ...core.info!, networkHelper: 'ready', helperGuard: true, tunRequiresElevation: false, canElevate: false }
     core.info = entry === 'install' ? { ...ready, networkHelper: 'missing' } : ready
-    if (entry === 'install') await connect.setTun(true)
+    if (entry === 'install') await connect.setMode('tun')
     let finish!: () => void
     const pending = new Promise<typeof ready>((resolve) => (finish = () => resolve(ready)))
     const call = vi.spyOn(core.core(), 'call')
       .mockReturnValueOnce(pending)
-      .mockResolvedValueOnce({ ...core.settings!, tun: true })
+      .mockResolvedValueOnce({ ...core.settings!, tun: true, systemProxy: false })
       .mockResolvedValueOnce(core.connection)
     const choice = entry === 'install' ? connect.confirmTun()
-      : entry === 'toggle' ? connect.setTun(true) : connect.chooseModes(true, false)
+      : entry === 'toggle' ? connect.setMode('tun') : connect.setMode('tun', true)
     const start = connect.start()
     const again = connect.start()
     const beforeReply = call.mock.calls.map(([method]) => method)
@@ -217,7 +218,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
   it('does not start the previous mode when helper approval is declined after a second Start', async () => {
     const { core, connect } = await modes()
     core.info = { ...core.info!, networkHelper: 'missing', helperGuard: true }
-    await connect.chooseModes(true, false)
+    await connect.setMode('tun', true)
     const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce(core.info).mockResolvedValue(core.connection)
     await Promise.all([connect.confirmTun(), connect.start()])
     expect(call.mock.calls).toEqual([[MethodNetworkHelper, { action: 'install' }]])
@@ -230,7 +231,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     let fail!: () => void
     const pending = new Promise<never>((_, reject) => (fail = () => reject(new Error('late helper error'))))
     const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(pending)
-    const choice = connect.setTun(true)
+    const choice = connect.setMode('tun')
     await connect.start()
     await connect.stop()
     fail()
@@ -246,8 +247,8 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     const { release } = delayFirstWrite(core)
     const invoke = core.core().call.bind(core.core())
     const call = vi.spyOn(core.core(), 'call').mockImplementationOnce(invoke).mockResolvedValueOnce(core.info)
-    const system = connect.setSystemProxy(false)
-    const tun = connect.setTun(true)
+    const system = connect.setMode('proxy')
+    const tun = connect.setMode('tun')
     const start = connect.start()
     release()
     await Promise.all([system, tun, start])
@@ -261,8 +262,8 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     let fail!: () => void
     const pending = new Promise<never>((_, reject) => (fail = () => reject(new Error('previous core closed'))))
     const write = vi.spyOn(core, 'updateSettings').mockReturnValueOnce(pending)
-    const first = connect.setSystemProxy(false)
-    const second = connect.setSystemProxy(true)
+    const first = connect.setMode('proxy')
+    const second = connect.setMode('system')
     await core.restartCore(false)
     fail()
     const result = await Promise.allSettled([first, second])
@@ -270,28 +271,27 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     expect(write).toHaveBeenCalledOnce()
   })
 
-  it('allows the next setting after a failed write without losing its error', async () => {
+  it('discards a superseded failure and applies the latest mode', async () => {
     const { core, connect } = await modes()
     const error = new Error('system setting failed')
     vi.spyOn(core, 'updateSettings').mockRejectedValueOnce(error)
-    const first = connect.setSystemProxy(true)
-    const next = connect.setSystemProxy(false)
-    await expect(first).rejects.toBe(error)
-    await next
-    expect(core.settings?.systemProxy).toBe(false)
+    const first = connect.setMode('proxy')
+    const next = connect.setMode('tun')
+    await Promise.all([first, next])
+    expect(core.settings).toMatchObject({ tun: true, systemProxy: false })
   })
 
   it('lets Stop overtake writes and cancel a queued connection', async () => {
     const { core, connect } = await modes()
     const call = vi.spyOn(core.core(), 'call')
     const { release } = delayFirstWrite(core)
-    const system = connect.setSystemProxy(false)
-    const choice = connect.chooseModes(true, false)
+    const system = connect.setMode('proxy')
+    const choice = connect.setMode('tun', true)
     await connect.stop()
     expect(call.mock.calls).toEqual([[MethodConnectionStop]])
     release()
     await Promise.all([system, choice])
     expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
-    expect(call.mock.calls).toEqual([[MethodConnectionStop], [MethodSettingsSet, { systemProxy: false }]])
+    expect(call.mock.calls).toEqual([[MethodConnectionStop], [MethodSettingsSet, { tun: false, systemProxy: false }]])
   })
 })

@@ -198,7 +198,7 @@ test('an import under a taken name asks to replace the preset or to add a new on
   await page.getByRole('link', { name: /Пресет:/ }).click()
   await presets.filter({ hasText: 'Игры' }).getByRole('radio').click()
   await page.getByRole('link', { name: 'К серверам' }).click()
-  await page.getByTestId('system').click()
+  await page.getByTestId('segment-system').click()
   await page.getByTestId('start').click()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
 
@@ -282,7 +282,7 @@ test('a replaced preset of the connection waits for a restart, chosen or not', a
   await page.getByRole('link', { name: /Пресет:/ }).click()
   await choose('Работа')
   await page.getByRole('link', { name: 'К серверам' }).click()
-  await page.getByTestId('system').click()
+  await page.getByTestId('segment-system').click()
   await page.getByTestId('start').click()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
   await page.getByRole('link', { name: /Пресет:/ }).click()

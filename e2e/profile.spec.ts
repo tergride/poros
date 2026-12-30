@@ -11,7 +11,8 @@ async function fillPassword(page: Page, password: string): Promise<void> {
 test('simple mode keeps the connection running until profile protection is confirmed', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('start').click()
-  await page.getByTestId('modes-none').click()
+  await page.getByTestId('modes-proxy').click()
+  await page.getByTestId('modes-connect').click()
   const portal = page.getByTestId('portal')
   const openBackup = async () => {
     await expect(portal).toHaveAttribute('data-state', 'running')
@@ -42,7 +43,8 @@ test('simple mode keeps the connection running until profile protection is confi
 test('changing protection requires consent to release an idle kill switch', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('start').click()
-  await page.getByTestId('modes-none').click()
+  await page.getByTestId('modes-proxy').click()
+  await page.getByTestId('modes-connect').click()
   await expect(page.getByTestId('portal')).toHaveAttribute('data-state', 'running')
   await page.evaluate(async () => {
     const path = '/src/platform/index.ts'

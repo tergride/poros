@@ -27,8 +27,7 @@ test('the mode chip moves to the advanced mode on the same screen and back', asy
   // A start from the connection bar, as from the portal.
   await page.getByTestId('start').click()
   // System alone: TUN would ask for rights.
-  await page.getByRole('dialog').getByRole('checkbox').first().click()
-  await page.getByRole('dialog').getByRole('checkbox').nth(1).click()
+  await page.getByRole('dialog').getByTestId('modes-system').click()
   await page.getByTestId('modes-connect').click()
   await expect(page.getByTestId('connbar')).toHaveAttribute('data-state', 'running')
   await expect(page.getByTestId('connbar-state')).toHaveText('Germany')
@@ -203,7 +202,7 @@ test('«Hotkeys» records shortcuts, names the wrong ones, and the window and Wi
   await page.keyboard.press('Escape')
 
   // A shortcut of Windows: System comes on as from the tray.
-  await expect(page.getByTestId('system')).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('aria-checked', 'false')
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('poros-hotkey', { detail: 'system' })))
-  await expect(page.getByTestId('system')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('aria-checked', 'true')
 })

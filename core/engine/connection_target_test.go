@@ -46,6 +46,7 @@ func TestConnectionStartTarget(t *testing.T) {
 	setSettings(t, e, func(s *Settings) { s.Server = b })
 	ignored(ConnectionTarget{RequestID: first.RequestID, Server: b, Preset: "all"})
 	ignored(ConnectionTarget{RequestID: first.RequestID, Server: b, Preset: running.Preset, Tun: true})
+	ignored(ConnectionTarget{RequestID: first.RequestID, Server: b, Preset: running.Preset, SystemProxy: true})
 
 	// Both calls arrive after the selection has already returned to A.
 	setSettings(t, e, func(s *Settings) { s.Server = a })

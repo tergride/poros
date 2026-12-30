@@ -405,8 +405,7 @@ for (const { lang, locale } of languages) {
         // System alone connects without rights.
         await page.getByTestId('start').click()
         const modes = page.getByRole('dialog', { name: s.modes.title, exact: true })
-        await modes.getByRole('checkbox').first().click()
-        await modes.getByRole('checkbox').nth(1).click()
+        await modes.getByTestId('modes-system').click()
         await page.getByTestId('modes-connect').click()
         await expect(page.getByTestId('stop')).toBeVisible()
         await check(page, 'long-main-connected')

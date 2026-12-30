@@ -280,6 +280,8 @@ func TestBackupOfAnEarlierVersionWithRightsAtSignIn(t *testing.T) {
 	}
 	raw["settings"].(map[string]any)["adminAutostart"] = true
 	raw["settings"].(map[string]any)["killSwitch"] = "always"
+	raw["settings"].(map[string]any)["tun"] = true
+	raw["settings"].(map[string]any)["systemProxy"] = true
 	delete(raw["settings"].(map[string]any), "onboardingDone")
 	earlier, _ := json.Marshal(raw)
 
@@ -289,7 +291,7 @@ func TestBackupOfAnEarlierVersionWithRightsAtSignIn(t *testing.T) {
 	if _, err := target.SetSettings(current); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = target.RestoreBackup(BackupRestore{Text: string(earlier), Parts: []string{BackupProfiles}}); err != nil || target.Info().KillSwitchMigrated {
+	if _, err = target.RestoreBackup(BackupRestore{Text: string(earlier), Parts: []string{BackupProfiles}}); err != nil || target.Info().KillSwitchMigrated || target.Info().ConnectionModeMigrated {
 		t.Fatalf("restoring just profiles must not migrate settings: %v", err)
 	}
 	if _, err = target.RestoreBackup(BackupRestore{Text: string(earlier)}); err != nil {
@@ -297,6 +299,9 @@ func TestBackupOfAnEarlierVersionWithRightsAtSignIn(t *testing.T) {
 	}
 	if settings, _ := target.Settings(); settings.KillSwitch != KillSwitchConnected || !target.Info().KillSwitchMigrated {
 		t.Fatal("the restored legacy setting must migrate with a notice")
+	}
+	if settings, _ := target.Settings(); !settings.Tun || settings.SystemProxy || !target.Info().ConnectionModeMigrated {
+		t.Fatal("only a restore that includes the old combined mode should select TUN and notify")
 	}
 	if settings, _ := target.Settings(); settings.Server != serverID || settings.LogLines != 700 {
 		t.Errorf("settings: %s %d", settings.Server, settings.LogLines)

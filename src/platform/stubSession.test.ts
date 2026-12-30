@@ -66,11 +66,11 @@ it('cannot continue a previous selection until the new core has received Start',
   const core = createStubCore()
   const { group } = await core.call(MethodSubscriptionsAdd, { url: 'https://sub.example.com/u/1', name: '' })
   const servers = await core.call(MethodServersList, { groupId: group.id })
-  const { server, preset, tun } = await core.call(MethodSettingsSet, { server: servers[0]!.id })
+  const { server, preset, tun, systemProxy } = await core.call(MethodSettingsSet, { server: servers[0]!.id })
   await core.call(MethodConnectionStart)
   await core.restart()
   await vi.runAllTimersAsync()
-  const target = { requestId: 0, server, preset, tun }
+  const target = { requestId: 0, server, preset, tun, systemProxy }
   const state = await core.call(MethodConnectionStart, { target })
   expect(state.state).toBe(ConnectionIdle)
   await vi.advanceTimersByTimeAsync(100)

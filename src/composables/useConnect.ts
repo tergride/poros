@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
+import { type ConnectionMode, modeSettings } from '@/lib/connectionMode'
 import {
   ConnectionIdle,
   ConnectionRunning,
@@ -113,12 +114,11 @@ export const useConnect = defineStore('connect', () => {
     const approved = await checkTun(request, current, { confirmed: true })
     if (!approved) return
     const saved = await writes.save({
-      tun: true,
+      ...modeSettings('tun'),
       ...(core.info?.helperGuard || core.info?.windowsTunCore ? {} : { killSwitch: KillSwitchOff }),
-      ...writes.systemPatch(request),
     }, selected, approved)
     if (!saved || !current()) return
-    if (request.systemProxy !== undefined) modesChosen.value = true
+    modesChosen.value = true
     if (request.start) await launch('switch', request.target)
   }
 
@@ -226,21 +226,6 @@ export const useConnect = defineStore('connect', () => {
     }
   }
 
-  async function chooseModes(tun: boolean, systemProxy: boolean): Promise<void> {
-    if ((tun && !core.info?.tunSupported) || (systemProxy && !core.info?.systemProxySupported)) return
-    const { current, selected } = nextCommand()
-    const request = { start: true, ...writes.modes(systemProxy) }
-    let approved: (() => boolean) | undefined
-    if (tun && core.info?.networkHelper) {
-      approved = await checkTun(request, current)
-      if (!approved) return
-    }
-    const saved = await writes.save({ tun, ...writes.systemPatch(request) }, selected, approved)
-    if (!saved || !current()) return
-    modesChosen.value = true
-    await launch('manual')
-  }
-
   /**
    * Restarts the core with rights after the UAC prompt and connects if asked to. A refusal leaves the banner of
    * what needed them; rights that were only wanted, `reason` null, leave a connection that runs without them.
@@ -298,7 +283,7 @@ export const useConnect = defineStore('connect', () => {
     if (source === 'dialog' && !adminOpen.value) return
     const { current, selected } = nextCommand()
     tunFailed.value = false
-    const saved = await writes.save({ tun: false, systemProxy: true }, selected, writes.selectionGuard())
+    const saved = await writes.save(modeSettings('system'), selected, writes.selectionGuard())
     if (saved && current()) await launch('resume')
   }
 
@@ -312,7 +297,7 @@ export const useConnect = defineStore('connect', () => {
     try {
       if (!core.settings) return
       let approved: (() => boolean) | undefined
-      if ('tun' in choice && choice.tun && core.info?.networkHelper) {
+      if ('mode' in choice && choice.mode === 'tun' && core.info?.networkHelper) {
         const request = { start: startIfIdle || requestId !== undefined }
         approved = await checkTun(request, current, { requestId })
         if (!approved) return
@@ -320,10 +305,17 @@ export const useConnect = defineStore('connect', () => {
       }
       const settings = await writes.select(choice, selected, approved)
       if (!settings || !current()) return
-      if ('tun' in choice && !choice.tun) tunFailed.value = false
+      if ('mode' in choice) {
+        modesChosen.value = true
+        if (!settings.tun) tunFailed.value = false
+        // System and the local proxy share a running core. The core applies
+        // the OS proxy change without restarting the current connection.
+        if (core.running && !core.connection.tun && !settings.tun &&
+          core.connection.serverId === settings.server && core.connection.preset === settings.preset) return
+      }
       if (requestId === undefined) {
         if (startIfIdle && core.connection.state === ConnectionIdle) await launch('manual')
-        else if ('tun' in choice && !choice.tun && core.info?.windowsTunCore === 'installed' &&
+        else if ('mode' in choice && !settings.tun && core.info?.windowsTunCore === 'installed' &&
           core.connection.state === ConnectionIdle && !restartBusy.value) await switchWorker(false)
         return
       }
@@ -336,15 +328,10 @@ export const useConnect = defineStore('connect', () => {
     }
   }
 
-  async function setTun(on: boolean): Promise<void> {
-    if (on && !core.info?.tunSupported) return
-    await select({ tun: on })
-  }
-
-  /** The System switch applies in the current session. */
-  async function setSystemProxy(on: boolean): Promise<void> {
-    if (on && !core.info?.systemProxySupported) return
-    await writes.setSystemProxy(on)
+  async function setMode(mode: ConnectionMode, startIfIdle = false): Promise<void> {
+    if (mode === 'tun' && !core.info?.tunSupported) return
+    if (mode === 'system' && !core.info?.systemProxySupported) return
+    await select({ mode }, startIfIdle)
   }
 
   async function chooseServer(id: string, startIfIdle = false): Promise<void> {
@@ -375,15 +362,13 @@ export const useConnect = defineStore('connect', () => {
     resetConnection,
     resetting,
     restartBusy,
-    chooseModes,
     elevateFromDialog,
     elevateAndConnect,
     elevateForKillSwitch,
     elevateForSpoof,
     tryWithoutRights,
     useSystemInstead,
-    setTun,
-    setSystemProxy,
+    setMode,
     gainRights,
     picking,
     chooseServer,

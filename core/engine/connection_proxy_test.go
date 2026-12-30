@@ -6,12 +6,13 @@ import (
 	"testing"
 )
 
-type pendingStopProxy struct{ attempts atomic.Int32 }
+type pendingStopProxy struct{ attempts, applies atomic.Int32 }
 
 func (*pendingStopProxy) Supported() bool { return true }
 func (p *pendingStopProxy) Active() bool  { return p.attempts.Load() < 2 }
 
-func (*pendingStopProxy) Apply(string, uint16) error {
+func (p *pendingStopProxy) Apply(string, uint16) error {
+	p.applies.Add(1)
 	return errors.New("unexpected proxy activation")
 }
 
@@ -20,6 +21,29 @@ func (p *pendingStopProxy) Clear() error {
 		return errors.New("proxy restore not confirmed")
 	}
 	return nil
+}
+
+func TestSystemProxyWaitsForRuntimeMode(t *testing.T) {
+	for _, tun := range []bool{false, true} {
+		e, _ := openTest(t, tempDir(t))
+		stub := &pendingStopProxy{}
+		e.conn.lifecycle.Lock()
+		e.sysProxy = stub
+		e.conn.running = &runningConnection{tun: tun, systemProxy: !tun}
+		e.conn.lifecycle.Unlock()
+		settings := DefaultSettings()
+		settings.Tun, settings.SystemProxy = !tun, tun
+		if _, err := e.SetSettings(settings); err != nil {
+			t.Fatal(err)
+		}
+		e.syncSystemProxy()
+		e.conn.lifecycle.Lock()
+		e.conn.running = nil
+		e.conn.lifecycle.Unlock()
+		if stub.attempts.Load() != 0 || stub.applies.Load() != 0 {
+			t.Fatalf("changed System before replacing the runtime with TUN=%t", !tun)
+		}
+	}
 }
 
 func TestStopRetainsShutdownErrorAfterProxyRecovery(t *testing.T) {

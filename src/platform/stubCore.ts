@@ -13,6 +13,7 @@ import {
   EventEndpointsChanged,
   MethodAppDebugInfo,
   MethodAppInfo,
+  MethodAppAcknowledgeConnectionMode,
   MethodAppAcknowledgeKillSwitch,
   MethodNetworkHelper,
   MethodCleanupRun,
@@ -130,6 +131,7 @@ function createEngine(host: StubHost): StubEngine {
   const stats = createStubStats(() => session.connection, () => settings.stats, () => catalog.servers)
   const updates = createStubUpdates(emit)
   let killSwitchMigrated = false
+  let connectionModeMigrated = false
 
   function restore(file: StubBackup, chosen: string[]): void {
     if (session.connection.state !== ConnectionIdle) session.stop()
@@ -152,6 +154,10 @@ function createEngine(host: StubHost): StubEngine {
     }
     const next = chosen.includes('settings') && file.settings ? { ...defaultSettings, ...file.settings } : { ...settings }
     next.onboardingDone ||= settings.onboardingDone
+    if (next.tun && next.systemProxy) {
+      next.systemProxy = false
+      connectionModeMigrated = true
+    }
     if (next.killSwitch === 'always') {
       killSwitchMigrated = true
       next.killSwitch = KillSwitchConnected
@@ -177,7 +183,7 @@ function createEngine(host: StubHost): StubEngine {
     ...stats,
     ...createStubBackup(() => ({ ...catalog.snapshot(), presets: routing.copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
     [MethodAppInfo]: () => ({
-      killSwitchMigrated, profileProtection: host.profileProtection,
+      killSwitchMigrated, connectionModeMigrated, profileProtection: host.profileProtection,
       singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: host.elevated,
       canElevate: !host.service, tunSupported: true, tunRequiresElevation: !host.service, tunStrictRouteSupported: true,
       nativeGuard: !host.service, helperGuard: !!host.service, systemProxySupported: true,
@@ -186,6 +192,10 @@ function createEngine(host: StubHost): StubEngine {
       systemProxyWinInet: true, windowsFirewallPrompt: true,
       screenScanSupported: true, globalHotkeysSupported: true, urlSchemeSupported: true,
     }),
+    [MethodAppAcknowledgeConnectionMode]: () => {
+      connectionModeMigrated = false
+      return null
+    },
     [MethodAppAcknowledgeKillSwitch]: () => {
       killSwitchMigrated = false
       return null
@@ -209,6 +219,7 @@ function createEngine(host: StubHost): StubEngine {
         throw failed(ReasonInvalidValue, 'read-only settings')
       }
       const next = patchSettings(settings, patch)
+      if (next.tun && next.systemProxy) throw failed(ReasonInvalidValue, 'choose either TUN or the system proxy')
       next.onboardingDone ||= settings.onboardingDone
       if (!routing.has(next.preset)) throw failed(ReasonUnknownPreset, `there is no preset "${next.preset}"`)
       if (next.server && !catalog.servers.some((s) => s.id === next.server)) throw failed(ReasonNotFound, `there is no server "${next.server}"`)

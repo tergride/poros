@@ -36,6 +36,7 @@ export function useTray(): void {
     connect: () => t('tray.connect'),
     disconnect: () => t('tray.disconnect'),
     stop: () => t('tray.stop'),
+    proxy: () => t('modes.proxy'),
     route: (preset) => t('tray.route', { preset }),
     presets: () => t('tray.presets'),
     otp: () => t('tray.otp'),
@@ -82,8 +83,7 @@ export function useTray(): void {
           if (current()) await appControls.copy(code.code)
         }, current)
       },
-      setTun: (on) => run(() => connect.setTun(on)),
-      setSystemProxy: (on) => run(() => connect.setSystemProxy(on)),
+      setMode: (mode) => run(() => connect.setMode(mode)),
       show: () => void appControls.show(),
       exit: () => void appControls.exit(),
     }
@@ -115,10 +115,10 @@ export function useTray(): void {
         void popupMenu(presetMenu(state, actions, words)).catch(() => undefined)
         break
       case 'system':
-        actions.setSystemProxy(!settings.systemProxy)
+        actions.setMode(settings.systemProxy ? 'proxy' : 'system')
         break
       case 'tun':
-        actions.setTun(!settings.tun)
+        actions.setMode(settings.tun ? 'proxy' : 'tun')
         break
       case 'start': {
         // As the first item of the tray: Stop while a connection runs or the kill switch holds after a lost one.

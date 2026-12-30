@@ -182,8 +182,9 @@ func (e *Engine) settingsChanged(previous, settings Settings) {
 }
 
 var (
-	keyKillSwitchNotice = []byte("killSwitchNotice")
-	keyResumeServer     = []byte("resumeServer")
+	keyKillSwitchNotice     = []byte("killSwitchNotice")
+	keyConnectionModeNotice = []byte("connectionModeNotice")
+	keyResumeServer         = []byte("resumeServer")
 )
 
 const legacyKillSwitch = "always"
@@ -200,12 +201,19 @@ func migrateSettings(tx *profileTx, dataDir string) error {
 		return nil
 	}
 	on, found := fields["adminAutostart"]
+	combined := string(fields["tun"]) == "true" && string(fields["systemProxy"]) == "true"
 	var mode string
 	migrate := json.Unmarshal(fields["killSwitch"], &mode) == nil && mode == legacyKillSwitch
 	var keys map[string]json.RawMessage
 	removeWizard := json.Unmarshal(fields["menuKeys"], &keys) == nil && keys["wizard"] != nil
-	if !found && !migrate && !removeWizard {
+	if !found && !migrate && !removeWizard && !combined {
 		return nil
+	}
+	if combined {
+		fields["systemProxy"] = json.RawMessage("false")
+		if err := tx.mark(keyConnectionModeNotice, true); err != nil {
+			return err
+		}
 	}
 	if removeWizard {
 		delete(keys, "wizard")
@@ -239,6 +247,9 @@ func (e *Engine) validateSettings(settings Settings) error {
 }
 
 func (e *Engine) validateSettingsTx(tx *profileTx, settings Settings) error {
+	if settings.Tun && settings.SystemProxy {
+		return jsonrpc.Failed(ReasonInvalidValue, "choose either TUN or the system proxy")
+	}
 	if !slices.Contains([]string{"simple", "advanced"}, settings.UIMode) {
 		return jsonrpc.Failed(ReasonInvalidValue, "uiMode must be simple or advanced, not %q", settings.UIMode)
 	}

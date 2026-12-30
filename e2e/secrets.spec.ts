@@ -13,8 +13,7 @@ const shot = (page: Page, name: string) =>
 async function startWithSystem(page: Page): Promise<void> {
   await page.getByTestId('start').click()
   const modes = page.getByRole('dialog', { name: 'Как пускать трафик через сервер' })
-  await modes.getByRole('checkbox').first().click()
-  await modes.getByRole('checkbox').nth(1).click()
+  await modes.getByTestId('modes-system').click()
   await page.getByTestId('modes-connect').click()
   await expect(modes).toBeHidden()
 }

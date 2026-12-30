@@ -82,10 +82,10 @@ func TestUnavailableDesktopModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings.SystemProxy = true
 	settings.KillSwitch = KillSwitchOff
 	for _, reason := range []string{ReasonTunUnavailable, ReasonSystemProxyUnavailable} {
 		settings.Tun = reason == ReasonTunUnavailable
+		settings.SystemProxy = reason == ReasonSystemProxyUnavailable
 		if _, err := e.SetSettings(settings); err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestUnavailableDesktopModes(t *testing.T) {
 			t.Fatalf("want idle with %s, got %+v", reason, got)
 		}
 		after, err := e.Settings()
-		if err != nil || after.Tun != settings.Tun || !after.SystemProxy {
+		if err != nil || after.Tun != settings.Tun || after.SystemProxy != settings.SystemProxy {
 			t.Fatalf("saved modes changed after failed start: %v", err)
 		}
 	}

@@ -65,8 +65,7 @@ async function connectWithSystem(page: Page, shot?: string): Promise<void> {
   const modes = page.getByRole('dialog', { name: 'Как пускать трафик через сервер' })
   await expect(modes).toBeVisible()
   if (shot) await snap(page, shot)
-  await modes.getByRole('checkbox').first().click()
-  await modes.getByRole('checkbox').nth(1).click()
+  await modes.getByTestId('modes-system').click()
   await page.getByTestId('modes-connect').click()
   await expect(modes).toBeHidden()
 }

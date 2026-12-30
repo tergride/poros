@@ -401,13 +401,14 @@ ${vless('se.example.com', 'Sweden')}` })
     const start = await core.call(MethodConnectionStart)
     await new Promise((resolve) => setTimeout(resolve, 0))
     try {
-      const { preset, tun } = await core.call(MethodSettingsSet, { tun: true })
+      const { preset, tun, systemProxy } = await core.call(MethodSettingsSet, { tun: true, systemProxy: false })
       const proxy = await core.call(MethodConnectionState)
       expect(proxy).toMatchObject({ state: ConnectionRunning, requestId: start.requestId, tun: false, restartRequired: true })
       const states = vi.fn()
       core.on(EventConnectionChanged, states)
-      const target = { requestId: start.requestId!, server: server!.id, preset, tun }
+      const target = { requestId: start.requestId!, server: server!.id, preset, tun, systemProxy }
       expect(await core.call(MethodConnectionStart, { target: { ...target, tun: false } })).toEqual(proxy)
+      expect(await core.call(MethodConnectionStart, { target: { ...target, systemProxy: true } })).toEqual(proxy)
       expect(await reasonOf(core.call(MethodConnectionStart, { target }))).toBe(ReasonNeedsElevation)
       expect(await core.call(MethodConnectionState)).toEqual(proxy)
       expect(states).not.toHaveBeenCalled()
@@ -420,8 +421,8 @@ ${vless('se.example.com', 'Sweden')}` })
 
   it('only continues the last active start when a selection changes', async () => {
     const core = createStubCore()
-    const { server, preset, tun } = await core.call(MethodSettingsGet)
-    const resume = (requestId: number) => core.call(MethodConnectionStart, { target: { requestId, server, preset, tun } })
+    const { server, preset, tun, systemProxy } = await core.call(MethodSettingsGet)
+    const resume = (requestId: number) => core.call(MethodConnectionStart, { target: { requestId, server, preset, tun, systemProxy } })
     expect((await resume(0)).state).toBe(ConnectionIdle)
     const start = await core.call(MethodConnectionStart)
     expect(await resume(start.requestId!)).toEqual(start)

@@ -16,7 +16,7 @@ test('FakeIP exceptions keep one list and apply the DNS servers with it', async 
   await page.getByTestId('fake-ip').click()
   await expect(card).toContainText('TUN')
   await expect(names).toBeDisabled()
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   await expect(names).toBeEnabled()
   await expect(names).toHaveAccessibleDescription('example.com — только сам домен, *.example.com — домен и все его поддомены.')
   await expect(servers).toHaveCount(0)

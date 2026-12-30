@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { Button, Dialog } from '@/components/ui'
 import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
-import { KillSwitchOff, MethodAppAcknowledgeKillSwitch } from '@/platform/core-types'
+import { KillSwitchOff, MethodAppAcknowledgeConnectionMode, MethodAppAcknowledgeKillSwitch } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 const core = useCoreStore()
@@ -25,15 +25,27 @@ const tunConfirmation = computed(() => {
   return info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow'
 })
 
-async function acknowledgeKillSwitch() {
-  if (acknowledging.value || !core.info?.killSwitchMigrated) return
+const migration = computed(() => {
+  if (!core.loaded) return undefined
+  if (core.info?.connectionModeMigrated) {
+    return { key: 'mode', messages: 'modes', flag: 'connectionModeMigrated', method: MethodAppAcknowledgeConnectionMode } as const
+  }
+  if (core.info?.killSwitchMigrated) {
+    return { key: 'kill-switch', messages: 'killSwitch', flag: 'killSwitchMigrated', method: MethodAppAcknowledgeKillSwitch } as const
+  }
+  return undefined
+})
+
+async function acknowledgeMigration() {
+  const notice = migration.value
+  if (acknowledging.value || !notice || !core.info) return
   const generation = core.generation
   const info = core.info
   acknowledging.value = true
   try {
     await attempt(async () => {
-      await core.core().call(MethodAppAcknowledgeKillSwitch)
-      if (core.generation === generation && core.info === info) info.killSwitchMigrated = false
+      await core.core().call(notice.method)
+      if (core.generation === generation && core.info === info) info[notice.flag] = false
     })
   } finally {
     acknowledging.value = false
@@ -54,14 +66,15 @@ async function browserLogin(allow: boolean) {
 
 <template>
   <Dialog
-    v-if="core.loaded && core.info?.killSwitchMigrated"
+    v-if="migration"
+    :key="migration.key"
     :open="true"
-    :title="t('killSwitch.migratedTitle')"
-    @update:open="acknowledgeKillSwitch"
+    :title="t(`${migration.messages}.migratedTitle`)"
+    @update:open="acknowledgeMigration"
   >
-    <p class="text-t2" data-testid="kill-switch-migration">{{ t('killSwitch.migratedText') }}</p>
+    <p class="text-t2" :data-testid="`${migration.key}-migration`">{{ t(`${migration.messages}.migratedText`) }}</p>
     <template #footer>
-      <Button variant="primary" data-testid="kill-switch-ack" :disabled="acknowledging" @click="acknowledgeKillSwitch">
+      <Button variant="primary" :data-testid="`${migration.key}-ack`" :disabled="acknowledging" @click="acknowledgeMigration">
         {{ t('killSwitch.acknowledge') }}
       </Button>
     </template>

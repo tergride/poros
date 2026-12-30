@@ -107,6 +107,7 @@ import {
   EventEndpointsChanged,
   MethodAppDebugInfo,
   MethodAppInfo,
+  MethodAppAcknowledgeConnectionMode,
   MethodAppAcknowledgeKillSwitch,
   MethodNetworkHelper,
   MethodBackupCreate,
@@ -205,6 +206,7 @@ export type SettingsPatch = Partial<SettingsFields> & {
 /** What each method of core/engine/api.go takes and returns. */
 export interface CoreMethods {
   [MethodAppInfo]: { params: undefined; result: AppInfo }
+  [MethodAppAcknowledgeConnectionMode]: { params: undefined; result: null }
   [MethodAppAcknowledgeKillSwitch]: { params: undefined; result: null }
   [MethodNetworkHelper]: { params: NetworkAction; result: AppInfo }
   [MethodAppDebugInfo]: { params: undefined; result: string }

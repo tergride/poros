@@ -1,25 +1,24 @@
 import { ref, watch } from 'vue'
 
+import { type ConnectionMode, connectionMode, modeSettings } from '@/lib/connectionMode'
 import type { SettingsPatch } from '@/platform/core'
 import type { ConnectionTarget, SettingsView } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
 type ConnectionPatch = Pick<SettingsPatch, 'server' | 'preset' | 'tun' | 'systemProxy' | 'killSwitch'>
 type Change = ConnectionPatch | ((settings: SettingsView) => ConnectionPatch | undefined)
-export type ConnectionChoice = { server: string } | { preset: string } | { tun: boolean }
+export type ConnectionChoice = { server: string } | { preset: string } | { mode: ConnectionMode }
 
 /** Serialize connection choices in the current core without delaying Stop. */
 export function useConnectionSettings() {
   const core = useCoreStore()
   let pending: Promise<SettingsView | undefined> | undefined
-  let systemRevision = 0
 
-  // A System toggle is independent. A new route or protection choice invalidates old consent,
-  // even when a later edit restores the original values before the dialog returns.
+  // Returning to a previous selection never revives an earlier confirmation.
   const selectionRevision = ref(0)
   watch([
     () => core.settings?.server, () => core.settings?.preset,
-    () => core.settings?.tun, () => core.settings?.killSwitch,
+    () => core.settings?.tun, () => core.settings?.systemProxy, () => core.settings?.killSwitch,
   ], () => { selectionRevision.value++ }, { flush: 'sync' })
   watch(() => core.generation, () => { pending = undefined }, { flush: 'sync' })
 
@@ -54,32 +53,16 @@ export function useConnectionSettings() {
   function select(choice: ConnectionChoice, selected: () => boolean, approved?: () => boolean) {
     // Compare with the last completed write even if the UI still shows this choice.
     return save((settings) => {
-      const changed = 'server' in choice ? settings.server !== choice.server
-        : 'preset' in choice ? settings.preset !== choice.preset : settings.tun !== choice.tun
+      if ('mode' in choice) return connectionMode(settings) === choice.mode ? undefined : modeSettings(choice.mode)
+      const changed = 'server' in choice ? settings.server !== choice.server : settings.preset !== choice.preset
       return changed ? choice : undefined
     }, selected, approved)
   }
 
-  function setSystemProxy(on: boolean) {
-    systemRevision++
-    return save({ systemProxy: on })
-  }
-
-  // A tray action can change System while the helper is asking for consent.
-  function modes(systemProxy: boolean) {
-    return { systemProxy, systemRevision }
-  }
-
-  function systemPatch(choice: { systemProxy?: boolean; systemRevision?: number }): ConnectionPatch {
-    return choice.systemRevision === systemRevision && choice.systemProxy !== undefined
-      ? { systemProxy: choice.systemProxy }
-      : {}
-  }
-
   function switchTarget(requestId: number | undefined, settings: SettingsView): ConnectionTarget | undefined {
     if (requestId === undefined) return
-    const { server, preset, tun } = settings
-    return { requestId, server, preset, tun }
+    const { server, preset, tun, systemProxy } = settings
+    return { requestId, server, preset, tun, systemProxy }
   }
 
   function sameRoute(target?: ConnectionTarget): boolean {
@@ -91,7 +74,7 @@ export function useConnectionSettings() {
   }
 
   return {
-    save, select, setSystemProxy, modes, systemPatch, switchTarget, sameRoute, canContinue,
+    save, select, switchTarget, sameRoute, canContinue,
     selectionRevision, selectionGuard,
     get pending() { return pending },
   }

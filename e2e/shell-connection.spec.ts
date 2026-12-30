@@ -16,7 +16,7 @@ test('Windows service consent keeps proxy mode and never offers to downgrade the
     core.settings = { ...core.settings!, systemProxy: true, tun: false, killSwitch: 'off' }
   }, networkHelper)
   await showService('missing')
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   const consent = page.getByRole('dialog', { name: 'Служба Poros' })
   await expect(consent).toContainText('профили остаются в папке Poros')
   await expect(consent).not.toContainText('Mac')
@@ -24,21 +24,21 @@ test('Windows service consent keeps proxy mode and never offers to downgrade the
   await shot(page, 'windows-service-consent')
   await page.keyboard.press('Escape')
   await expect(consent).toBeHidden()
-  await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
-  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('segment-tun')).toHaveAttribute('data-state', 'unchecked')
 
   await showService('repair')
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   await expect(consent).toContainText('Изменение службы Poros прервалось')
   await expect(page.getByTestId('confirm-network-helper')).toHaveText('Восстановить и включить TUN')
   await shot(page, 'windows-service-repair')
   await page.keyboard.press('Escape')
   await expect(consent).toBeHidden()
-  await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
-  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('segment-tun')).toHaveAttribute('data-state', 'unchecked')
 
   await showService('newer')
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   await expect(page.getByTestId('helper-issue')).toContainText('Обновите эту копию Poros')
   await expect(page.getByTestId('confirm-network-helper')).toHaveCount(0)
   await page.keyboard.press('Escape')
@@ -65,14 +65,15 @@ test('Windows service activation returns to the portable proxy when TUN is turne
   })
   await page.getByTestId('start').click()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   await expect(page.getByRole('dialog', { name: 'Служба Poros' })).toContainText('отключите TUN или выйдите из Poros')
   await page.getByTestId('confirm-network-helper').click()
-  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('segment-tun')).toHaveAttribute('data-state', 'checked')
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
-  await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
-  await page.getByTestId('tun').click()
-  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('data-state', 'unchecked')
+  await page.getByTestId('segment-system').click()
+  await expect(page.getByTestId('segment-tun')).toHaveAttribute('data-state', 'unchecked')
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('data-state', 'checked')
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
   await page.getByTestId('portal-settings').click()
   await page.getByTestId('helper-remove').click()
@@ -105,7 +106,7 @@ test('macOS requires explicit PF consent and marks the pending block', async ({ 
     const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
     const core = useCoreStore()
     core.info = { ...core.info!, helperGuard: true, pfReset: 'allowed' }
-    core.settings = { ...core.settings!, tun: true }
+    core.settings = { ...core.settings!, tun: true, systemProxy: false }
     core.killSwitch = { ...core.killSwitch, activating: true }
   })
   await expect(toggle).toBeChecked()
@@ -133,20 +134,25 @@ test('macOS requires explicit PF consent and marks the pending block', async ({ 
   await expect(page.getByTestId('helper-remove')).toBeEnabled()
 })
 
-test('a legacy backup replaces Always with While connected and explains the change once', async ({ page }) => {
+test('a legacy backup keeps only TUN and explains both migrations once', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('portal-settings').click()
   await page.getByRole('link', { name: 'Резервная копия', exact: true }).click()
   const saving = page.waitForEvent('download')
   await page.getByTestId('backup-create').click()
   const file = JSON.parse((await import('node:fs')).readFileSync(await (await saving).path(), 'utf8')) as {
-    settings: { killSwitch: string; onboardingDone?: boolean }
+    settings: { killSwitch: string; onboardingDone?: boolean; tun: boolean; systemProxy: boolean }
   }
   delete file.settings.onboardingDone
   file.settings.killSwitch = 'always'
+  file.settings.tun = file.settings.systemProxy = true
   await page.getByTestId('backup-file').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)) })
   await expect(page.getByTestId('kill-switch-migration')).toHaveCount(0)
+  await expect(page.getByTestId('mode-migration')).toHaveCount(0)
   await page.getByTestId('restore-confirm').click()
+  await expect(page.getByTestId('mode-migration')).toContainText('Poros оставил TUN')
+  await shot(page, 'settings-mode-migration')
+  await page.getByTestId('mode-ack').click()
   await expect(page.getByTestId('kill-switch-migration')).toContainText('До подключения')
   await shot(page, 'settings-kill-switch-migration')
   await page.getByTestId('kill-switch-ack').click()
@@ -156,6 +162,15 @@ test('a legacy backup replaces Always with While connected and explains the chan
   await page.evaluate(() => { location.hash = '/' })
   await expect(page.getByTestId('portal')).toBeVisible()
   await expect(page.getByTestId('wizard-mode-simple')).toHaveCount(0)
+  await expect(page.getByTestId('segment-tun')).toBeChecked()
+  await expect(page.getByTestId('segment-system')).not.toBeChecked()
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    await useCoreStore().load()
+  })
+  await expect(page.getByTestId('mode-migration')).toHaveCount(0)
+  await expect(page.getByTestId('kill-switch-migration')).toHaveCount(0)
 })
 
 test('the first Start asks what to turn on, and TUN asks for rights', async ({ page }) => {
@@ -163,13 +178,12 @@ test('the first Start asks what to turn on, and TUN asks for rights', async ({ p
   await page.getByTestId('start').click()
   await expect(page.getByRole('dialog', { name: 'Как пускать трафик через сервер' })).toBeVisible()
   await shot(page, 'main-modes')
-  await page.getByRole('dialog').getByRole('checkbox').first().click()
-  await page.getByRole('dialog').getByRole('checkbox').nth(1).click()
+  await page.getByRole('dialog').getByTestId('modes-system').click()
   await page.getByTestId('modes-connect').click()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
   await expect(page.getByTestId('portal')).toContainText('Загрузка')
-  await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
-  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('segment-tun')).toHaveAttribute('data-state', 'unchecked')
   await shot(page, 'main-on')
 
   await page.getByTestId('portal-ip').click()
@@ -194,7 +208,7 @@ test('the first Start asks what to turn on, and TUN asks for rights', async ({ p
   await shot(page, 'main-ip-partial')
   await page.keyboard.press('Escape')
 
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   await expect(page.getByRole('dialog', { name: 'Для TUN нужны права администратора' })).toBeVisible()
   await shot(page, 'main-admin')
   await page.getByTestId('admin-restart').click()
@@ -207,7 +221,8 @@ test('the first Start asks what to turn on, and TUN asks for rights', async ({ p
 test('the first Start can connect without TUN and System', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('start').click()
-  await page.getByTestId('modes-none').click()
+  await page.getByTestId('modes-proxy').click()
+  await page.getByTestId('modes-connect').click()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
   await expect(page.getByTestId('portal')).toContainText('настроенные на прокси 127.0.0.1:2090')
   await page.getByTestId('stop').click()
@@ -218,7 +233,7 @@ test('the first Start can connect without TUN and System', async ({ page }) => {
 
 test('settings of a running connection offer a restart', async ({ page }) => {
   await throughWizard(page)
-  await page.getByTestId('system').click()
+  await page.getByTestId('segment-system').click()
   await page.getByTestId('start').click()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
   await page.getByRole('button', { name: 'Меню' }).click()
@@ -244,13 +259,13 @@ test('settings of a running connection offer a restart', async ({ page }) => {
 
 test('System warns before OS confirmation and preserves an existing block on restart', async ({ page }) => {
   await throughWizard(page)
-  await page.getByTestId('system').click()
+  await page.getByTestId('segment-system').click()
   const pending = page.getByTestId('system-unconfirmed')
   const showStart = (protectedAlready: boolean, tun = false) => page.evaluate(async ({ protectedAlready, tun }) => {
     const path = '/src/stores/core.ts'
     const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
     const core = useCoreStore()
-    core.settings = { ...core.settings!, systemProxy: true, tun }
+    core.settings = { ...core.settings!, systemProxy: !tun, tun }
     core.connection = { ...core.connection, state: 'starting' }
     core.killSwitch.on = protectedAlready
   }, { protectedAlready, tun })
@@ -280,7 +295,7 @@ test('System warns before OS confirmation and preserves an existing block on res
 
 test('the kill switch guards System without rights and releases on Stop', async ({ page }) => {
   await throughWizard(page)
-  await page.getByTestId('system').click()
+  await page.getByTestId('segment-system').click()
   await page.getByRole('button', { name: 'Меню' }).click()
   await page.getByRole('menuitem', { name: 'Настройки' }).click()
   await page.getByRole('link', { name: 'Подключение', exact: true }).click()
@@ -320,7 +335,7 @@ test('the kill switch guards System without rights and releases on Stop', async 
   await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
   await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
 
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   await chip.click()
   await expect(page.getByTestId('kill-switch')).toBeVisible()
   await expect(page.getByTestId('segment-always')).toHaveCount(0)
@@ -444,7 +459,7 @@ test('a mark next to the kill switch chip tells its compatible mode', async ({ p
   })
   await throughWizard(page)
   const mark = page.getByTestId('kill-switch-compatible')
-  await page.getByTestId('tun').click()
+  await page.getByTestId('segment-tun').click()
   await page.getByTestId('start').click()
   await expect(mark).toBeHidden()
   await page.getByTestId('admin-restart').click()

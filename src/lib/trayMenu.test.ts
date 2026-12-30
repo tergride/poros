@@ -16,6 +16,7 @@ const words: TrayWords = {
   connect: () => 'Connect',
   disconnect: () => 'Disconnect',
   stop: () => 'Stop',
+  proxy: () => 'Local proxy',
   route: (p) => `Route: ${p}`,
   presets: () => 'Presets…',
   otp: () => 'Codes',
@@ -42,8 +43,7 @@ function actions(): TrayActions {
     choosePreset: vi.fn(),
     showPresets: vi.fn(),
     copyOtp: vi.fn(),
-    setTun: vi.fn(),
-    setSystemProxy: vi.fn(),
+    setMode: vi.fn(),
     show: vi.fn(),
     exit: vi.fn(),
   }
@@ -54,7 +54,7 @@ const texts = (items: TrayItem[]) => items.map((item) => (item.kind === 'separat
 describe('the tray menu', () => {
   it('has no server list: state, start, route, modes, window', () => {
     const items = trayMenu(state(), actions(), words)
-    expect(texts(items)).toEqual(['off', 'Connect', '—', 'Route: home', '—', 'TUN', 'System', '—', 'Show', 'Exit'])
+    expect(texts(items)).toEqual(['off', 'Connect', '—', 'Route: home', '—', 'Local proxy', 'System', 'TUN', '—', 'Show', 'Exit'])
     const route = items[3]
     if (route?.kind !== 'submenu') throw new Error('no route submenu')
     expect(texts(route.items)).toEqual(['all', 'hardened', '—', 'home', '—', 'Presets…'])
@@ -64,7 +64,7 @@ describe('the tray menu', () => {
     const codes = [{ id: 'o1', name: 'GitHub' }, { id: 'o2', name: 'Office' }, { id: 'o3', name: 'Lost', lost: true }] as OTPCode[]
     const act = actions()
     const items = trayMenu({ ...state(), otp: codes }, act, words)
-    expect(texts(items)).toEqual(['off', 'Connect', '—', 'Route: home', 'Codes', '—', 'TUN', 'System', '—', 'Show', 'Exit'])
+    expect(texts(items)).toEqual(['off', 'Connect', '—', 'Route: home', 'Codes', '—', 'Local proxy', 'System', 'TUN', '—', 'Show', 'Exit'])
     const menu = items[4]
     if (menu?.kind !== 'submenu') throw new Error('no codes submenu')
     expect(texts(menu.items)).toEqual(['GitHub', 'Office', 'Lost', '—', 'A click copies'])
@@ -85,7 +85,13 @@ describe('the tray menu', () => {
     if (tun?.kind !== 'check') throw new Error('no TUN item')
     expect(tun.checked).toBe(true)
     tun.action()
-    expect(act.setTun).toHaveBeenCalledWith(false)
+    expect(act.setMode).toHaveBeenCalledWith('tun')
+    const system = items.find((item) => item.kind === 'check' && item.text === 'System')
+    if (system?.kind !== 'check') throw new Error('no System item')
+    expect(system.checked).toBe(false)
+    system.action()
+    expect(act.setMode).toHaveBeenLastCalledWith('system')
+    expect(items.filter((item) => item.kind === 'check' && item.checked)).toEqual([tun])
   })
 
   it('names the server while connected, offers Disconnect, and no Connect without a server', () => {

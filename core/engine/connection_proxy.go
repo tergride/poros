@@ -80,6 +80,11 @@ func (e *Engine) syncSystemProxy() {
 	if running == nil || err != nil {
 		return
 	}
+	// A TUN switch replaces the runtime. Keep its predecessor's proxy until
+	// preflight succeeds, and never enable System on a still-running tunnel.
+	if running.tun != settings.Tun && !running.refusing || running.tun && settings.SystemProxy {
+		return
+	}
 	if !e.conn.proxyReleaseFailed.Load() && settings.SystemProxy == running.systemProxy && settings.SystemProxy == e.sysProxy.Active() {
 		return
 	}

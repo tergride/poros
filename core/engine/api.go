@@ -13,8 +13,9 @@ type AppInfo struct {
 	// Only portable Windows profiles can switch between plain and password protection.
 	ProfileProtection string `json:"profileProtection,omitempty" tstype:"'plain' | 'password'"`
 	// ResumeServer is available only on launch, before the first connection request.
-	ResumeServer       string `json:"resumeServer,omitempty"`
-	KillSwitchMigrated bool   `json:"killSwitchMigrated,omitempty"`
+	ResumeServer           string `json:"resumeServer,omitempty"`
+	KillSwitchMigrated     bool   `json:"killSwitchMigrated,omitempty"`
+	ConnectionModeMigrated bool   `json:"connectionModeMigrated,omitempty"`
 	// Capabilities belong to this session, independently of saved settings.
 	Elevated bool `json:"elevated"`
 	// CanElevate describes the shell action, independently of what TUN needs.
@@ -82,7 +83,7 @@ type SettingsFields struct {
 	Language string `json:"language"`
 	// OnboardingDone stays true in this data folder after the first setup, including after a restore.
 	OnboardingDone bool `json:"onboardingDone"`
-	// Tun and SystemProxy are independent: both, either or neither can be on.
+	// Tun and SystemProxy are exclusive. Both false selects the local proxy.
 	Tun         bool `json:"tun"`
 	SystemProxy bool `json:"systemProxy"`
 	// TunMTU, TunStrictRoute and the addresses of the TUN. TunRouting sends the subnets of rules «Direct» around the
@@ -567,10 +568,11 @@ type ConnectionStart struct {
 // ConnectionTarget applies an already saved selection to a specific attempt.
 // A newer Start, Stop or a different saved selection makes this request a no-op.
 type ConnectionTarget struct {
-	RequestID uint64 `json:"requestId"`
-	Server    string `json:"server"`
-	Preset    string `json:"preset"`
-	Tun       bool   `json:"tun"`
+	RequestID   uint64 `json:"requestId"`
+	Server      string `json:"server"`
+	Preset      string `json:"preset"`
+	Tun         bool   `json:"tun"`
+	SystemProxy bool   `json:"systemProxy"`
 }
 
 // ConnectionState is the connection as it is.
@@ -1484,9 +1486,10 @@ const (
 const (
 	MethodAppInfo = "app.info"
 	// MethodAppElevation lets the shell check liveness and rights without opening the network package.
-	MethodAppElevation             = "app.elevation"
-	MethodAppAcknowledgeKillSwitch = "app.acknowledgeKillSwitch"
-	MethodNetworkHelper            = "network.helper"
+	MethodAppElevation                 = "app.elevation"
+	MethodAppAcknowledgeKillSwitch     = "app.acknowledgeKillSwitch"
+	MethodAppAcknowledgeConnectionMode = "app.acknowledgeConnectionMode"
+	MethodNetworkHelper                = "network.helper"
 	// MethodAppDebugInfo gives the versions, the system and the settings as text for a report, without links,
 	// keys and the user's addresses.
 	MethodAppDebugInfo = "app.debugInfo"

@@ -120,7 +120,7 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     const required =
       edited || active.preset !== source.settings.preset || active.tun !== source.settings.tun ||
       tunMtu !== source.settings.tunMtu || allowLan !== source.settings.allowLan || debugLog !== source.settings.debugLog
-    return { ...state, restartRequired: required || undefined, systemProxy: source.settings.systemProxy }
+    return { ...state, restartRequired: required || undefined, systemProxy: state.tun === source.settings.tun ? source.settings.systemProxy : state.systemProxy }
   }
   // Canceling a login invalidates pending callbacks without consuming a Start or Stop request ID.
   let requestId = 0
@@ -244,7 +244,8 @@ export function createStubConnection(source: Source, emit: StubEmit) {
       const target = params?.target
       if (target) {
         if (target.requestId !== requestId || lastStart !== requestId) return { ...connection }
-        if (target.server !== source.settings.server || target.preset !== source.settings.preset || target.tun !== source.settings.tun) return { ...connection }
+        if (target.server !== source.settings.server || target.preset !== source.settings.preset ||
+          target.tun !== source.settings.tun || target.systemProxy !== source.settings.systemProxy) return { ...connection }
         if ((connection.state === ConnectionStarting || connection.state === ConnectionRunning) && sameSelection()) return { ...connection }
       }
       if (connection.state === ConnectionRunning && !connection.tun && source.settings.tun && !source.elevated && !source.worker) {

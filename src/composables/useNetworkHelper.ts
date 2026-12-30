@@ -7,7 +7,7 @@ import { useUiStore } from '@/stores/ui'
 
 import type { useConnectionSettings } from './useConnectionSettings'
 
-type PendingTun = { start: boolean; systemProxy?: boolean; systemRevision?: number; target?: ConnectionTarget }
+type PendingTun = { start: boolean; target?: ConnectionTarget }
 
 /** One helper operation and one pending TUN choice per core. */
 export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings>) {
@@ -123,7 +123,7 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
         if (writes.pending) await writes.pending.catch(() => undefined)
         if (!current() || !core.settings) return
         const target = writes.switchTarget(options.requestId, core.settings)
-        if (target) request.target = { ...target, tun: true }
+        if (target) request.target = { ...target, tun: true, systemProxy: false }
       }
       const unchanged = writes.selectionGuard()
       approved = () => unchanged() && writes.canContinue(request.target)

@@ -48,7 +48,7 @@ async function prepare(settings: Parameters<ReturnType<typeof useCoreStore>['upd
     onboardingDone: true,
     server: core.servers[0]!.id,
     tun: false,
-    systemProxy: true,
+    systemProxy: !settings.tun,
     killSwitch: KillSwitchOff,
     autoConnect: true,
     runAsAdmin: false,
@@ -94,12 +94,12 @@ describe('Windows service process selection', () => {
     const server = core.settings!.server
     await connect.start()
     await vi.waitFor(() => expect(core.running).toBe(true))
-    await connect.setTun(true)
+    await connect.setMode('tun')
     await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: true, serverId: server }))
     expect(core.info).toMatchObject({ windowsTunCore: 'installed', elevated: false, helperGuard: true })
     expect(core.killSwitch).toMatchObject({ on: true, tunnel: true, error: '' })
     expect(restart.mock.calls).toEqual([[{ tunnel: true }]])
-    await connect.setTun(false)
+    await connect.setMode('system')
     await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: false, systemProxy: true, serverId: server }))
     expect(core.info?.windowsTunCore).toBe('portable')
     expect(core.killSwitch.on).toBe(true)
@@ -111,7 +111,7 @@ describe('Windows service process selection', () => {
   it('installs only with consent and releases the idle worker before removing the service', async () => {
     const { client, core, connect } = await windows(false)
     const restart = vi.spyOn(client, 'restart')
-    await connect.chooseModes(true, false)
+    await connect.setMode('tun', true)
     expect(restart).not.toHaveBeenCalled()
     expect(core.info?.networkHelper).toBe('missing')
     await connect.confirmTun()
@@ -187,7 +187,7 @@ describe('desktop capabilities', () => {
     call.mockRestore()
     expect(core.info?.helperGuard).toBe(false)
     expect(core.settings).toMatchObject({ tun: false, killSwitch: KillSwitchConnected })
-    await connect.setTun(true)
+    await connect.setMode('tun')
     expect(connect.pendingTun).not.toBeNull()
   })
 
@@ -219,7 +219,7 @@ describe('desktop capabilities', () => {
     core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: status }
     const connect = useConnect()
     const call = vi.spyOn(core.core(), 'call')
-    await connect.chooseModes(true, false)
+    await connect.setMode('tun', true)
     expect(connect.tunIssue).toBe(`helper.${status}`)
     expect(connect.pendingTun).not.toBeNull()
     await connect.confirmTun()
@@ -238,7 +238,7 @@ describe('desktop capabilities', () => {
     core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: 'missing', helperGuard: false }
     const connect = useConnect()
     const call = vi.spyOn(core.core(), 'call')
-    await connect.setTun(true)
+    await connect.setMode('tun')
     expect(connect.tunIssue).toBe('helper.windowsGuard')
     await connect.confirmTun()
     expect(call).not.toHaveBeenCalled()
@@ -252,7 +252,7 @@ describe('desktop capabilities', () => {
     const connect = useConnect()
     const generation = core.generation
     const call = vi.spyOn(core.core(), 'call').mockRejectedValueOnce({ code: CodeElevationCancelled, message: 'cancelled' })
-    await connect.chooseModes(true, false)
+    await connect.setMode('tun', true)
     await connect.confirmTun()
     expect(call).toHaveBeenCalledExactlyOnceWith(MethodNetworkHelper, { action: 'install' })
     expect(core.settings).toMatchObject({ tun: false, systemProxy: true })
@@ -266,12 +266,12 @@ describe('desktop capabilities', () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing' }
     const connect = useConnect()
-    await connect.chooseModes(true, false)
-    expect(connect.pendingTun).toMatchObject({ start: true, systemProxy: false })
+    await connect.setMode('tun', true)
+    expect(connect.pendingTun).toMatchObject({ start: true })
     connect.pendingTun = null
     await connect.confirmTun()
     expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })
-    await connect.setTun(true)
+    await connect.setMode('tun')
     const call = vi.spyOn(core.core(), 'call').mockRejectedValueOnce(new Error('declined'))
     await expect(connect.confirmTun()).rejects.toThrow('declined')
     call.mockRestore()
@@ -308,7 +308,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'ready' }
     const connect = useConnect()
-    await connect.setTun(true)
+    await connect.setMode('tun')
     expect(core.settings?.tun).toBe(false)
     const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce(core.info)
     await connect.confirmTun()
@@ -321,7 +321,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
     const connect = useConnect()
-    await connect.setTun(true)
+    await connect.setMode('tun')
     expect(connect.pendingTun).not.toBeNull()
     const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
     await connect.confirmTun()
@@ -334,7 +334,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
     const connect = useConnect()
-    await connect.setTun(true)
+    await connect.setMode('tun')
     const call = vi.spyOn(core.core(), 'call')
       .mockResolvedValueOnce({ ...core.info, networkHelper: 'ready', helperGuard: false })
     try {
@@ -355,7 +355,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
     const connect = useConnect()
-    await connect.chooseModes(true, false)
+    await connect.setMode('tun', true)
     const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
     try {
       const confirming = connect.confirmTun()
@@ -372,7 +372,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: false }
     const connect = useConnect()
-    await connect.chooseModes(true, false)
+    await connect.setMode('tun', true)
     expect(connect.pendingTun).not.toBeNull()
     const ready = { ...core.info, networkHelper: 'ready' }
     let installed!: (info: typeof ready) => void
@@ -380,7 +380,7 @@ describe('desktop capabilities', () => {
     const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(pending)
     try {
       const confirming = connect.confirmTun()
-      await connect.setTun(false)
+      await connect.setMode('system')
       installed(ready)
       await confirming
       expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })
@@ -396,7 +396,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({ tun: removing })
     core.info = { ...core.info!, canElevate: false, networkHelper: removing ? 'ready' : 'missing' }
     const connect = useConnect()
-    if (!removing) await connect.chooseModes(true, false)
+    if (!removing) await connect.setMode('tun', true)
     const ui = useUiStore()
     ui.notice = { tone: 'warn', text: 'Unavailable', reason: ReasonTunUnavailable }
     const reply = { ...core.info, networkHelper: removing ? 'missing' : 'ready' }
@@ -439,8 +439,8 @@ describe('desktop capabilities', () => {
     core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }
     const connect = useConnect()
     await connect.autoStart()
-    await connect.setTun(true)
-    await connect.setSystemProxy(true)
+    await connect.setMode('tun')
+    await connect.setMode('system')
     expect(core.status.elevated).toBe(false)
     expect(connect.adminOpen).toBe(false)
     expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
@@ -450,8 +450,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({ tun: true })
     core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }
     const connect = useConnect()
-    await connect.setTun(false)
-    await connect.setSystemProxy(false)
+    await connect.setMode('proxy')
     expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
     expect(connect.adminOpen).toBe(false)
   })
@@ -490,12 +489,28 @@ describe('changing an active connection', () => {
     await vi.waitFor(() => expect(core.running).toBe(true))
     expect(core.connection.requestId).toBeGreaterThan(0)
     const { server, preset } = core.settings!
-    return { core, connect, target: { requestId: core.connection.requestId, server, preset, tun: true } }
+    return { core, connect, target: { requestId: core.connection.requestId, server, preset, tun: true, systemProxy: false } }
   }
+
+  it('switches between System and the local proxy without restarting the current connection', async () => {
+    const { core, connect } = await runningProxy()
+    const call = vi.spyOn(core.core(), 'call')
+    const requestId = core.connection.requestId
+    try {
+      await connect.setMode('proxy')
+      await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, requestId, tun: false, systemProxy: false }))
+      await connect.setMode('system')
+      await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, requestId, tun: false, systemProxy: true }))
+      expect(call.mock.calls.map(([method]) => method)).toEqual([MethodSettingsSet, MethodSettingsSet])
+    } finally {
+      call.mockRestore()
+      await connect.stop()
+    }
+  })
 
   async function selectTunOverProxy() {
     const proxy = await runningProxy()
-    await proxy.connect.setTun(true)
+    await proxy.connect.setMode('tun')
     expect(proxy.connect.adminOpen).toBe(true)
     return proxy
   }
@@ -573,14 +588,14 @@ describe('changing an active connection', () => {
       .mockImplementationOnce(invoke)
       .mockResolvedValueOnce(core.connection)
     try {
-      await connect.setTun(true)
+      await connect.setMode('tun')
       expect(connect.pendingTun).not.toBeNull()
       expect(call).not.toHaveBeenCalled()
       await connect.confirmTun()
       expect(core.settings?.tun).toBe(true)
       expect(call.mock.calls).toEqual([
         [MethodNetworkHelper, { action: 'install' }],
-        [MethodSettingsSet, { tun: true }],
+        [MethodSettingsSet, { tun: true, systemProxy: false }],
         [MethodConnectionStart, { target }],
       ])
     } finally {
@@ -631,7 +646,7 @@ describe('changing an active connection', () => {
       return saved
     })
     try {
-      if (action === 'TUN') await connect.setTun(true)
+      if (action === 'TUN') await connect.setMode('tun')
       else if (action === 'preset') await connect.choosePreset(preset.id)
       else await connect.chooseServer(server.id)
 
@@ -770,7 +785,7 @@ describe('restoring the last session', () => {
       expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(1)
       await connect.choosePreset(preset.id)
       expect(core.connection.preset).toBe(preset.id)
-      await connect.setTun(true)
+      await connect.setMode('tun')
       expect(connect.adminOpen).toBe(true)
     } finally {
       call.mockRestore()
