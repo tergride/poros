@@ -6,7 +6,6 @@ import (
 	"context"
 	"net"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -20,13 +19,26 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 1 || windows.SetDefaultDllDirectories(windows.LOAD_LIBRARY_SEARCH_SYSTEM32) != nil || svc.Run(tunpkg.ServiceName, new(service)) != nil {
+	if windows.SetDefaultDllDirectories(windows.LOAD_LIBRARY_SEARCH_SYSTEM32) != nil {
+		os.Exit(1)
+	}
+	switch {
+	case len(os.Args) == 1:
+		if svc.Run(tunpkg.ServiceName, new(service)) != nil {
+			os.Exit(1)
+		}
+	case len(os.Args) == 2 && os.Args[1] == "guard":
+		if !systemImage(windows.CurrentProcess()) || runGuard() != nil {
+			os.Exit(1)
+		}
+	default:
 		os.Exit(1)
 	}
 }
 
 type service struct {
-	sessions network.Server
+	sessions   network.Server
+	protection protection
 }
 
 func (s *service) Execute(args []string, controls <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
@@ -34,14 +46,8 @@ func (s *service) Execute(args []string, controls <-chan svc.ChangeRequest, chan
 	if len(args) != 1 || args[0] != tunpkg.ServiceName {
 		return true, 1
 	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil || !user.User.Sid.IsWellKnown(windows.WinLocalSystemSid) {
+	if !systemImage(windows.CurrentProcess()) {
 		return true, 2
-	}
-	dir, err := tunpkg.Directory()
-	exe, e := os.Executable()
-	if err != nil || e != nil || exe != filepath.Join(dir, tunpkg.ServiceFile) {
-		return true, 3
 	}
 	if tunpkg.MaintenancePending() {
 		return true, 8
@@ -77,7 +83,7 @@ func (s *service) Execute(args []string, controls <-chan svc.ChangeRequest, chan
 				continue
 			}
 			if ok && cmd.Cmd == tunpkg.StopIfIdle {
-				if !s.sessions.ReserveMaintenance() {
+				if s.protection.busy() || !s.sessions.ReserveMaintenance() {
 					changes <- running
 					continue
 				}
@@ -101,6 +107,7 @@ func (s *service) serve(ctx context.Context, cancel context.CancelFunc, ln net.L
 	var clients sync.WaitGroup
 	defer clients.Wait()
 	defer cancel()
+	clients.Go(func() { s.protection.watch(ctx) })
 	slots := make(chan struct{}, 8)
 	for {
 		c, err := ln.Accept()
@@ -120,8 +127,8 @@ func (s *service) serve(ctx context.Context, cancel context.CancelFunc, ln net.L
 				}
 				defer peer.Close()
 				_ = s.sessions.Serve(c, func(r network.TunnelRequest) (network.Lease, wintunring.Grant, error) {
-					return prepare(ctx, pkg, peer, r)
-				}, nil)
+					return s.protection.prepare(ctx, pkg, peer, r)
+				}, func(start bool) (network.GuardLease, error) { return s.protection.join(ctx, pkg, peer, start) })
 			})
 		default:
 			c.Close()

@@ -27,6 +27,12 @@ func OpenWorker() (*Package, error) {
 	if _, err := clientUser(windows.CurrentProcess()); err != nil {
 		return nil, err
 	}
+	return OpenReserved()
+}
+
+// OpenReserved also keeps the independent block pinned while the worker
+// or the service is restarting. Callers must check their own process role.
+func OpenReserved() (*Package, error) {
 	if MaintenancePending() {
 		return nil, ErrMaintenanceBusy
 	}

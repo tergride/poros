@@ -23,21 +23,20 @@ import (
 )
 
 type lease struct {
-	ctx     context.Context
-	peer    *tunpkg.Peer
-	image   string
-	request network.TunnelRequest
-	adapter *tun.SharedAdapter
-	rings   *wintunring.Owner
-	routes  []netip.Prefix
+	owner      *protection
+	protection *guardLease
+	ctx        context.Context
+	peer       *tunpkg.Peer
+	image      string
+	request    network.TunnelRequest
+	adapter    *tun.SharedAdapter
+	rings      *wintunring.Owner
+	routes     []netip.Prefix
 }
 
 func options(r network.TunnelRequest) (tun.Options, []netip.Prefix, error) {
 	if err := r.Validate(); err != nil {
 		return tun.Options{}, nil, network.ErrInvalidRequest
-	}
-	if r.Guarded {
-		return tun.Options{}, nil, network.ErrUnsupported
 	}
 	o := tun.Options{
 		Name: network.InterfaceName, MTU: r.MTU,
@@ -90,7 +89,7 @@ func vacant(r network.TunnelRequest) error {
 	return nil
 }
 
-func prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r network.TunnelRequest) (network.Lease, wintunring.Grant, error) {
+func (p *protection) prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r network.TunnelRequest) (network.Lease, wintunring.Grant, error) {
 	var none wintunring.Grant
 	o, routes, err := options(r)
 	if err != nil {
@@ -105,6 +104,12 @@ func prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r netw
 	if err := vacant(r); err != nil {
 		return nil, none, err
 	}
+	l := &lease{ctx: ctx, peer: peer, image: pkg.Core(), request: r, routes: routes, owner: p}
+	if err := p.reserve(l); err != nil {
+		return nil, none, err
+	}
+	// Return the partially created lease too: the server owns cleanup before
+	// sending any negative response and before allowing another client.
 	a, err := tun.CreateSharedAdapter(o, func(version uint32, err error, created bool) error {
 		if e := wintunring.CheckDriver(version, err, created); e != nil {
 			return errors.Join(network.ErrUnsupported, e)
@@ -112,14 +117,15 @@ func prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r netw
 		return nil
 	})
 	if errors.Is(err, tun.ErrSharedAdapterPresent) {
-		return nil, none, network.ErrBusy
+		return l, none, network.ErrBusy
 	}
 	if err != nil {
-		return nil, none, errors.Join(network.ErrAdapter, err)
+		return l, none, errors.Join(network.ErrAdapter, err)
 	}
-	l := &lease{ctx: ctx, peer: peer, image: pkg.Core(), request: r, adapter: a, routes: routes}
-	// Return the partially created lease too: the server owns cleanup before
-	// sending any negative response and before allowing another client.
+	l.adapter = a
+	if err := p.allow(l); err != nil {
+		return l, none, errors.Join(network.ErrService, err)
+	}
 	l.rings, err = wintunring.Register(a.ID, a.Driver)
 	if err != nil {
 		return l, none, errors.Join(network.ErrRings, err)
@@ -152,15 +158,27 @@ func (l *lease) Activate() error {
 	if err := l.ready(); err != nil {
 		return errors.Join(network.ErrVerify, err)
 	}
+	if err := l.owner.check(l); err != nil {
+		return errors.Join(network.ErrVerify, err)
+	}
 	return nil
 }
 
-func (l *lease) Lost() <-chan struct{} { return l.ctx.Done() }
+func (l *lease) Lost() <-chan struct{} {
+	if l.protection != nil {
+		return l.protection.Lost()
+	}
+	return l.ctx.Done()
+}
 
 func (l *lease) Close() error {
-	var err error
+	defer l.owner.released(l)
+	err := l.owner.clear(l)
+	if l.adapter == nil {
+		return err
+	}
 	if l.rings != nil {
-		err = l.rings.Close()
+		err = errors.Join(err, l.rings.Close())
 	}
 	err = errors.Join(err, l.adapter.Close())
 	// WintunCloseAdapter does not confirm removal. Identify our own

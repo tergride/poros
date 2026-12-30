@@ -50,7 +50,7 @@ func TestAdapterOptions(t *testing.T) {
 		t.Fatal("loose route refused")
 	}
 	r.Guarded = true
-	if _, _, err := options(r); !errors.Is(err, network.ErrUnsupported) {
+	if err := new(protection).reserve(&lease{request: r}); !errors.Is(err, network.ErrUnsupported) {
 		t.Fatal("unconfirmed protection")
 	}
 }
