@@ -1,0 +1,151 @@
+//go:build windows && amd64 && poros_tun_service
+
+package network
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"PorosCore/internal/tunpkg"
+	"PorosCore/internal/wintunring"
+
+	"github.com/tailscale/go-winio"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+const (
+	PipeName      = `\\.\pipe\PorosNetwork.v1`
+	InterfaceName = "poros-net"
+)
+
+func systemService(access uint32) (*mgr.Service, error) {
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return nil, err
+	}
+	defer windows.CloseServiceHandle(scm)
+	name, _ := windows.UTF16PtrFromString(tunpkg.ServiceName)
+	h, err := windows.OpenService(scm, name, access)
+	if err != nil {
+		return nil, err
+	}
+	return &mgr.Service{Handle: h}, nil
+}
+
+func dialService(ctx context.Context) (net.Conn, error) {
+	exe, err := os.Executable()
+	dir, dirErr := tunpkg.Directory()
+	if err != nil || dirErr != nil || exe != filepath.Join(dir, tunpkg.CoreFile) || windows.GetCurrentProcessToken().IsElevated() {
+		return nil, ErrUnsupported
+	}
+	service, err := systemService(windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)
+	if err != nil {
+		return nil, err
+	}
+	defer service.Close()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	started := false
+	for {
+		st, err := service.Query()
+		if err != nil {
+			return nil, err
+		}
+		switch st.State {
+		case svc.Running:
+			if st.ProcessId == 0 {
+				return nil, ErrService
+			}
+			c, err := winio.DialPipeAccess(ctx, PipeName, windows.GENERIC_READ|windows.FILE_WRITE_DATA)
+			if err != nil {
+				return nil, err
+			}
+			after, err := service.Query()
+			h, ok := c.(interface{ Fd() uintptr })
+			var pid uint32
+			if !ok || err != nil || after.State != svc.Running || after.ProcessId != st.ProcessId ||
+				windows.GetNamedPipeServerProcessId(windows.Handle(h.Fd()), &pid) != nil || pid != st.ProcessId {
+				c.Close()
+				return nil, ErrService
+			}
+			return c, nil
+		case svc.Stopped:
+			if started {
+				return nil, ErrService
+			}
+			if err := service.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+				return nil, err
+			}
+			started = true
+		case svc.StartPending:
+			started = true
+		default:
+			return nil, ErrService
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+type Session struct {
+	control *channel
+	Device  *wintunring.Device
+	lost    chan struct{}
+	once    sync.Once
+	err     error
+}
+
+func Open(ctx context.Context, r TunnelRequest) (*Session, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	pipe, err := dialService(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, grant, err := claim(ctx, pipe, r)
+	if err != nil {
+		return nil, err
+	}
+	d, err := wintunring.Accept(grant)
+	if err != nil {
+		return nil, errors.Join(err, c.close())
+	}
+	return &Session{control: c, Device: d, lost: make(chan struct{})}, nil
+}
+
+// Activate is called once, after the stack claims the registered rings.
+func (s *Session) Activate(ctx context.Context) error {
+	if err := s.control.start(ctx); err != nil {
+		return err
+	}
+	go func() {
+		defer close(s.lost)
+		select {
+		case <-s.control.done:
+		case <-s.Device.Done():
+		}
+	}()
+	return nil
+}
+
+func (s *Session) Lost() <-chan struct{} { return s.lost }
+
+// The stack must stop reading before the view and event handles can close.
+func (s *Session) Close() error {
+	s.once.Do(func() { s.err = errors.Join(s.control.close(), s.Device.Close()) })
+	return s.err
+}

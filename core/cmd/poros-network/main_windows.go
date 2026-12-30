@@ -1,0 +1,122 @@
+//go:build windows && amd64 && poros_tun_service
+
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"PorosCore/internal/network"
+	"PorosCore/internal/tunpkg"
+	"PorosCore/internal/wintunring"
+
+	"github.com/tailscale/go-winio"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+)
+
+func main() {
+	if len(os.Args) != 1 || svc.Run(tunpkg.ServiceName, new(service)) != nil {
+		os.Exit(1)
+	}
+}
+
+type service struct {
+	sessions network.Server
+}
+
+func (s *service) Execute(args []string, controls <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
+	changes <- svc.Status{State: svc.StartPending, WaitHint: 20000}
+	if len(args) != 1 || args[0] != tunpkg.ServiceName {
+		return true, 1
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil || !user.User.Sid.IsWellKnown(windows.WinLocalSystemSid) {
+		return true, 2
+	}
+	dir, err := tunpkg.Directory()
+	exe, e := os.Executable()
+	if err != nil || e != nil || exe != filepath.Join(dir, tunpkg.ServiceFile) {
+		return true, 3
+	}
+	pkg, err := tunpkg.OpenInstalled()
+	if err != nil {
+		return true, 4
+	}
+	// FILE_WRITE_DATA without FILE_CREATE_PIPE_INSTANCE. Network and
+	// anonymous logons are denied before the process identity check.
+	ln, err := winio.ListenPipe(network.PipeName, &winio.PipeConfig{
+		SecurityDescriptor: "D:P(D;;GA;;;AN)(D;;GA;;;NU)(A;;GA;;;SY)(A;;0x12019b;;;AU)",
+		InputBufferSize:    8192, OutputBufferSize: 1024,
+	})
+	if err != nil {
+		pkg.Close()
+		return true, 5
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer ln.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); defer pkg.Close(); s.serve(ctx, cancel, ln, pkg) }()
+	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	changes <- running
+	for {
+		select {
+		case <-done:
+			return true, 6
+		case cmd, ok := <-controls:
+			if ok && cmd.Cmd == svc.Interrogate {
+				changes <- running
+				continue
+			}
+			if ok && cmd.Cmd != svc.Stop && cmd.Cmd != svc.Shutdown {
+				continue
+			}
+			changes <- svc.Status{State: svc.StopPending, WaitHint: 15000}
+			cancel()
+			ln.Close()
+			select {
+			case <-done:
+				return false, 0
+			case <-time.After(14 * time.Second):
+				return true, 7
+			}
+		}
+	}
+}
+
+func (s *service) serve(ctx context.Context, cancel context.CancelFunc, ln net.Listener, pkg *tunpkg.Package) {
+	var clients sync.WaitGroup
+	defer clients.Wait()
+	defer cancel()
+	slots := make(chan struct{}, 8)
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			clients.Go(func() {
+				defer func() { <-slots }()
+				defer c.Close()
+				stop := context.AfterFunc(ctx, func() { c.Close() })
+				defer stop()
+				peer, err := pkg.Authenticate(c)
+				if err != nil {
+					return
+				}
+				defer peer.Close()
+				_ = s.sessions.Serve(c, func(r network.TunnelRequest) (network.Lease, wintunring.Grant, error) {
+					return prepare(ctx, pkg, peer, r)
+				})
+			})
+		default:
+			c.Close()
+		}
+	}
+}

@@ -29,6 +29,9 @@ func CreateSharedAdapter(options Options, check func(version uint32, err error, 
 		return nil, err
 	}
 	id := generateGUIDByDeviceName(options.Name)
+	if present, err := sharedInterfacePresent(*id); err != nil || present {
+		return nil, errors.Join(err, errors.New("shared adapter identity unavailable"))
+	}
 	adapter, err := wintun.CreateAdapter(options.Name, TunnelType, id)
 	if err != nil {
 		return nil, err
@@ -71,6 +74,21 @@ func (a *SharedAdapter) Configure(permit func(uintptr, windows.GUID) error) erro
 	}
 	return nil
 }
+
+func sharedInterfacePresent(id windows.GUID) (bool, error) {
+	rows, err := winipcfg.GetIfTable2Ex(winipcfg.MibIfEntryNormal)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.InterfaceGUID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (a *SharedAdapter) Present() (bool, error) { return sharedInterfacePresent(a.ID) }
 
 func (a *SharedAdapter) Close() error {
 	return a.native.Close()
