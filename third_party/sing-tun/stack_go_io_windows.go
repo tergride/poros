@@ -27,7 +27,7 @@ const goAFDReadEvents = afd.POLL_RECEIVE | afd.POLL_DISCONNECT | afd.POLL_ABORT 
 
 type goWindowsIO struct {
 	stack        *Go
-	tun          *NativeTun
+	tun          goWindowsDevice
 	iocp         windows.Handle
 	afd          *afd.Device
 	waitPacket   *afd.WaitCompletionPacket
@@ -53,7 +53,7 @@ func newGoPlatformQueues(stack *Go) ([]goPlatformIO, error) {
 }
 
 func (o *goWindowsIO) start() error {
-	nativeTun, isNative := o.stack.tun.(*NativeTun)
+	nativeTun, isNative := o.stack.tun.(goWindowsDevice)
 	if !isNative {
 		return E.New("go: unsupported TUN implementation")
 	}
