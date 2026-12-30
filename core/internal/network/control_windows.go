@@ -8,15 +8,16 @@ import (
 	"io"
 	"time"
 
+	"PorosCore/internal/tunpkg"
 	"PorosCore/internal/wintunring"
 )
 
 const (
-	ProtocolVersion uint16 = 1
-	controlTimeout         = 12 * time.Second
-	claimTimeout           = 40 * time.Second
-	controlHeader          = 4 + 2 + 1 + 1 + 16 + 2
-	grantSize              = len(wintunring.Grant{}) * 8
+	ProtocolVersion = tunpkg.ProtocolVersion
+	controlTimeout  = 12 * time.Second
+	claimTimeout    = 40 * time.Second
+	controlHeader   = 4 + 2 + 1 + 1 + 16 + 2
+	grantSize       = len(wintunring.Grant{}) * 8
 )
 
 type operation byte
