@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 
 import AddSubscriptionDialog from '@/components/main/AddSubscriptionDialog.vue'
-import AdminDialog from '@/components/main/AdminDialog.vue'
 import KnownSubscriptionDialog from '@/components/main/KnownSubscriptionDialog.vue'
 import LinkAgainDialog from '@/components/main/LinkAgainDialog.vue'
 import LinkPresetDialog from '@/components/main/LinkPresetDialog.vue'
@@ -39,12 +38,7 @@ const { t } = useI18n()
 const { conflict } = useAppLifecycle()
 
 const withMenu = computed(() => !core.profileBlocked && ['/main', '/settings', '/preset', '/adv'].some((prefix) => route.path.startsWith(prefix)))
-const showKillSwitch = computed(() => {
-  if (!core.ready || !withMenu.value) return false
-  if (core.helperBlocking || killSwitchBlocking.value) return true
-  const standby = core.connection.state === ConnectionIdle && !core.pendingProtection && !core.killSwitch.error
-  return core.info?.nativeGuard && (standby || core.protectionActive)
-})
+const showKillSwitch = computed(() => core.ready && withMenu.value && core.protectionActive)
 const uiMode = useUiMode()
 
 // The menu's check: on the help page, where its result shows.
@@ -101,7 +95,6 @@ async function addSubscription(): Promise<void> {
         <RouterView />
       </div>
       <ModesDialog />
-      <AdminDialog />
       <LogsDialog v-model:open="ui.logs" />
       <ProxyDialog v-model:open="ui.proxy" />
       <AddSubscriptionDialog v-model:open="ui.addSubscription" />

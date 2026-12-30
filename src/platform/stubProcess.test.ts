@@ -63,7 +63,6 @@ it('keeps a locked folder closed through restart, a failed unlock and a retry', 
   core.failNextOpen('profile_locked')
   await core.restart()
   await finish('profile_locked')
-  await expect(core.elevate()).rejects.toMatchObject({ code: CodeNotRunning })
   await expect(core.profileAccess({ action: 'unlock', password: '' })).rejects.toMatchObject({ code: CodeStartFailed })
   await core.restart()
   await finish('profile_locked')

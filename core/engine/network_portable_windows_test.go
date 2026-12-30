@@ -13,9 +13,9 @@ func TestPortableWindowsNetworkCapabilities(t *testing.T) {
 		t.Fatal("portable build offered a native guard")
 	}
 	info := e.Info()
-	if info.TunSupported || info.TunRequiresElevation || info.CanElevate || info.TunStrictRouteSupported ||
-		info.NativeGuard || info.HelperGuard || info.NetworkHelper != "" || info.WindowsTunCore != "" {
-		t.Fatal("portable build offered TUN or a core elevation")
+	if info.TunSupported || info.TunStrictRouteSupported ||
+		info.HelperGuard || info.NetworkHelper != "" || info.WindowsTunCore != "" {
+		t.Fatal("portable build offered TUN or a network helper")
 	}
 	for _, action := range []string{"check", "install", "remove"} {
 		if _, err := e.networkHelper(t.Context(), NetworkAction{Action: action}); reason(err) != ReasonTunUnavailable {

@@ -103,7 +103,6 @@ export const defaultSettings: Settings = {
   autostart: false,
   startMinimized: false,
   closeToTray: true,
-  runAsAdmin: false,
   killSwitch: KillSwitchConnected,
   textSize: 'normal',
   updateCheck: true,

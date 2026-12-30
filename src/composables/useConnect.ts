@@ -16,7 +16,6 @@ import {
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
-import { type RightsFor, useConnectionRights } from './useConnectionRights'
 import { type ConnectionChoice, useConnectionSettings } from './useConnectionSettings'
 import { useNetworkHelper } from './useNetworkHelper'
 
@@ -38,8 +37,6 @@ function rememberModesAsked(): void {
   }
 }
 
-export type { RightsFor } from './useConnectionRights'
-
 /** All desktop entry points share the same pending command, including tray actions and resets. */
 export const useConnect = defineStore('connect', () => {
   const core = useCoreStore()
@@ -52,32 +49,26 @@ export const useConnect = defineStore('connect', () => {
   const modesOpen = ref(false)
   const pendingTLS = ref<{ target?: ConnectionTarget; reset?: boolean } | null>(null)
   const resetting = ref(false)
-  const {
-    restartBusy, tunFailed, killSwitchFailed, rightsNeeded,
-    wantsRightsAtLaunch, refusedTunSwitch, gainRights, failedWithout,
-  } = useConnectionRights(computed(() => resetting.value || switchingWorker.value))
-  let adminTarget: ConnectionTarget | undefined
+  const restartBusy = computed(() => resetting.value || switchingWorker.value)
   // The home screen can take commands before the remaining startup reads and automatic restore finish.
   let command = 0
   let selection = 0
   let switching: number | undefined
   const picking = ref('')
   const active = () => core.running || core.connection.state === ConnectionStarting
-  const adminOpen = ref(false)
   // The modes were chosen in this run; they count for the next launches once a connection came of them, so that a
   // start that failed does not make the next launch connect on its own.
   const modesChosen = ref(false)
 
   function clearPending(): void {
     switching = undefined
-    adminTarget = undefined
     clearTun()
     pendingTLS.value = null
-    adminOpen.value = modesOpen.value = false
+    modesOpen.value = false
     picking.value = ''
   }
 
-  // A reset or elevation may itself replace the core. Only that command may continue
+  // A reset or TUN mode change may itself replace the core. Only that command may continue
   // across the new generation, and only until the next action (including Stop).
   function nextCommand(intent: 'change' | 'start' = 'change') {
     clearPending()
@@ -94,8 +85,6 @@ export const useConnect = defineStore('connect', () => {
 
   watch(() => core.generation, clearPending, { flush: 'sync' })
   watch(writes.selectionRevision, () => {
-    adminOpen.value = false
-    adminTarget = undefined
     pendingTun.value = null
     pendingTLS.value = null
   }, { flush: 'sync' })
@@ -136,9 +125,9 @@ export const useConnect = defineStore('connect', () => {
   async function confirmTLS(): Promise<void> {
     const request = pendingTLS.value
     if (!request || restartBusy.value || !canContinue(request.target)) return
+    if (request.reset) return reset(true)
     nextCommand()
-    if (request.reset) await reset(true)
-    else await launch('switch', request.target, true)
+    await launch('switch', request.target, true)
   }
 
   async function requestStart(target?: ConnectionTarget, confirmed = false): Promise<void> {
@@ -157,7 +146,6 @@ export const useConnect = defineStore('connect', () => {
         if (unchanged() && canContinue(target)) pendingTLS.value = { target }
         return
       }
-      if (refusedTunSwitch(error)) return
       throw error
     }
   }
@@ -170,11 +158,6 @@ export const useConnect = defineStore('connect', () => {
       return
     }
     if (settings.tun && needsConsent({ start: true, target })) return
-    if (source !== 'resume' && rightsNeeded()) {
-      adminTarget = target
-      adminOpen.value = true
-      return
-    }
     const role = core.info?.windowsTunCore
     if (role && (role === 'installed') !== settings.tun) {
       if (restartBusy.value) return
@@ -229,12 +212,7 @@ export const useConnect = defineStore('connect', () => {
     const settings = core.settings
     if (!settings?.onboardingDone || command || core.connection.state !== ConnectionIdle) return
     const restore = settings.autoConnect && !!settings.server && core.info?.resumeServer === settings.server
-    const reason = restore ? rightsNeeded() : null
-    if (reason || wantsRightsAtLaunch()) {
-      await elevate(restore, reason)
-    } else if (restore) {
-      await connect()
-    }
+    if (restore) await connect()
   }
 
   async function stop(): Promise<void> {
@@ -260,69 +238,13 @@ export const useConnect = defineStore('connect', () => {
           return
         }
       }
-      await core.restartCore(core.status.elevated)
+      await core.restartCore()
       if (owns() && unchanged() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch', undefined, confirmed)
     } catch (error) {
       if (profile === core.profileGeneration) throw error
     } finally {
       if (profile === core.profileGeneration) resetting.value = false
     }
-  }
-
-  /**
-   * Restarts the core with rights after the UAC prompt and connects if asked to. A refusal leaves the banner of
-   * what needed them; rights that were only wanted, `reason` null, leave a connection that runs without them.
-   */
-  async function elevate(thenConnect: boolean, reason: RightsFor | null, target?: ConnectionTarget): Promise<void> {
-    if (restartBusy.value) return
-    const { owns } = nextCommand()
-    if (!canContinue(target)) return
-    const unchanged = writes.selectionGuard()
-    let gained: boolean
-    try {
-      gained = await gainRights()
-    } catch (error) {
-      if (!owns() || !unchanged()) return
-      failedWithout(reason)
-      throw error
-    }
-    if (!owns() || !unchanged()) return
-    if (!gained) {
-      failedWithout(reason)
-      if (reason) return
-    }
-    // A replacement process has its own request IDs.
-    if (thenConnect && sameRoute(target) && (!target || target.tun === core.settings?.tun)) await launch('resume')
-  }
-
-  async function elevateFromDialog(): Promise<void> {
-    if (adminOpen.value) await elevate(true, 'tun', adminTarget)
-  }
-
-  /** The TUN banner's restart: rights, then the connection. */
-  async function elevateAndConnect(): Promise<void> {
-    await elevate(true, 'tun')
-  }
-
-  /** The kill switch banner's restart: the block comes with the new core; a running connection starts again. */
-  async function elevateForKillSwitch(): Promise<void> {
-    await elevate(core.running, 'killSwitch')
-  }
-
-  async function tryWithoutRights(): Promise<void> {
-    if (!adminOpen.value) return
-    const target = adminTarget
-    nextCommand()
-    await launch('resume', target)
-  }
-
-  /** System works without rights: TUN goes off and the connection starts again with System. */
-  async function useSystemInstead(source: 'dialog' | 'banner' = 'banner'): Promise<void> {
-    if (source === 'dialog' && !adminOpen.value) return
-    const { current, selected } = nextCommand()
-    tunFailed.value = false
-    const saved = await writes.save(modeSettings('system'), selected, writes.selectionGuard())
-    if (saved && current()) await launch('resume')
   }
 
   // Saving a choice can cancel a browser login and deliver idle before the save replies.
@@ -345,7 +267,6 @@ export const useConnect = defineStore('connect', () => {
       if (!settings || !current()) return
       if ('mode' in choice) {
         modesChosen.value = true
-        if (!settings.tun) tunFailed.value = false
         // System and the local proxy share a running core. The core applies
         // the OS proxy change without restarting the current connection.
         if (core.running && !core.connection.tun && !settings.tun &&
@@ -390,9 +311,6 @@ export const useConnect = defineStore('connect', () => {
     helperChangeBlocked,
     confirmTun,
     manageHelper,
-    adminOpen,
-    tunFailed,
-    killSwitchFailed,
     pendingTLS,
     start,
     autoStart,
@@ -400,14 +318,8 @@ export const useConnect = defineStore('connect', () => {
     resetConnection: () => reset(false),
     resetting,
     restartBusy,
-    elevateFromDialog,
-    elevateAndConnect,
-    elevateForKillSwitch,
     confirmTLS,
-    tryWithoutRights,
-    useSystemInstead,
     setMode,
-    gainRights,
     picking,
     chooseServer,
     choosePreset,

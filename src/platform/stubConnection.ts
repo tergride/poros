@@ -19,10 +19,9 @@ import {
   KillSwitchConnected,
   KillSwitchOff,
   ReasonKillSwitchFailed,
-  ReasonKillSwitchNeedsElevation,
   ReasonLoginBlocked,
   ReasonLoginCancelled,
-  ReasonNeedsElevation,
+  ReasonTunUnavailable,
   ReasonSpoofUnavailable,
   ReasonNoServer,
   ReasonSecretsLost,
@@ -48,7 +47,6 @@ type SessionMethods =
 
 interface Source {
   readonly settings: Settings
-  readonly elevated: boolean
   readonly worker: boolean
   readonly servers: readonly Server[]
   readonly profiles: ReadonlyMap<string, Profile>
@@ -212,12 +210,11 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     emit(EventKillSwitchChanged, { ...block })
   }
   const arm = (tun: boolean): boolean => {
-    if (tun && !source.elevated && !source.worker) {
-      setBlock({ on: true, full: false, compatible: false, error: ReasonKillSwitchNeedsElevation, errorText: 'the kill switch needs administrator rights' })
+    if (tun && !source.worker) {
+      setBlock({ ...noBlock, error: ReasonKillSwitchFailed, errorText: 'no active network worker' })
       return false
     }
-    const compatible = tun && !source.worker && !!(globalThis as { porosWinDivert?: boolean }).porosWinDivert
-    setBlock({ on: true, full: false, tunnel: tun || undefined, compatible, error: '', errorText: '' })
+    setBlock({ ...noBlock, on: true, tunnel: tun || undefined })
     return true
   }
   const disarm = () => setBlock({ ...noBlock })
@@ -251,8 +248,8 @@ export function createStubConnection(source: Source, emit: StubEmit) {
           target.tun !== source.settings.tun || target.systemProxy !== source.settings.systemProxy) return { ...connection }
         if ((connection.state === ConnectionStarting || connection.state === ConnectionRunning) && sameSelection()) return { ...connection }
       }
-      if (connection.state === ConnectionRunning && !connection.tun && source.settings.tun && !source.elevated && !source.worker) {
-        throw failed(ReasonNeedsElevation, 'TUN needs administrator rights')
+      if (connection.state === ConnectionRunning && !connection.tun && source.settings.tun && !source.worker) {
+        throw failed(ReasonTunUnavailable, 'TUN requires the network worker')
       }
       const approval = params?.withoutSpoof
       if (approval && (approval.requestId !== requestId || approval.server !== source.settings.server ||
@@ -268,8 +265,8 @@ export function createStubConnection(source: Source, emit: StubEmit) {
         const chosen = source.servers.find((s) => s.id === serverId)
         if (!chosen) return { ...idle, error: ReasonNoServer, errorText: 'no server is chosen' }
         if (chosen.need?.length) return { ...idle, error: ReasonSecretsLost, errorText: lostSecrets(chosen).message }
-        if (tun && !source.elevated && !source.worker) {
-          return { ...idle, error: ReasonNeedsElevation, errorText: 'TUN needs administrator rights' }
+        if (tun && !source.worker) {
+          return { ...idle, error: ReasonTunUnavailable, errorText: 'TUN requires the network worker' }
         }
         const running: ConnectionState = {
           ...idle,

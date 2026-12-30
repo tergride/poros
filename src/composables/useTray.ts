@@ -57,7 +57,7 @@ export function useTray(): void {
     const previous = ui.notice
     await attempt(action, current)
     if (current && !current()) return
-    if (connect.modesOpen || connect.adminOpen || !core.ready || (ui.notice?.tone === 'warn' && ui.notice !== previous)) await appControls.show()
+    if (connect.modesOpen || !core.ready || (ui.notice?.tone === 'warn' && ui.notice !== previous)) await appControls.show()
   }
 
   async function showAt(path: string): Promise<void> {

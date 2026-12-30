@@ -53,7 +53,7 @@ it.each(['edit', 'paste', 'restart'])('keeps the newer input after a delayed pas
   await wrapper.get('button').trigger('click')
   if (action === 'edit') await input.setValue(second)
   if (action === 'paste') await wrapper.get('button').trigger('click')
-  if (action === 'restart') await useCoreStore().restartCore(false)
+  if (action === 'restart') await useCoreStore().restartCore()
   read.resolve(first)
   await flushPromises()
   expect(input.element.value).toBe(second)
@@ -69,7 +69,7 @@ it('accepts a new submission immediately after restart and ignores a late failur
   await input.setValue(first)
   await input.trigger('keydown.enter')
   expect(input.element.disabled).toBe(true)
-  await core.restartCore(false)
+  await core.restartCore()
   const busyAfterRestart = input.element.disabled
   await input.setValue(second)
   await input.trigger('keydown.enter')

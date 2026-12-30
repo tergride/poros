@@ -40,7 +40,6 @@ type GuardLink interface {
 	Close() error
 }
 
-var errGuardRights = errors.New("the kill switch needs administrator rights")
 var errGuardUnconfirmed = errors.New("the kill switch control channel is unconfirmed")
 
 // errGuardTaken is a block of Windows that another Poros on the computer holds: two blocks would shut out each other's
@@ -92,10 +91,7 @@ func (e *Engine) armBlock() error {
 	}
 	if err != nil {
 		reason := ReasonKillSwitchFailed
-		switch {
-		case errors.Is(err, errGuardRights):
-			reason = ReasonKillSwitchNeedsElevation
-		case errors.Is(err, errGuardTaken):
+		if errors.Is(err, errGuardTaken) {
 			reason = ReasonKillSwitchTaken
 		}
 		e.failKillSwitch(reason, err)

@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
-use crate::core_launch::{self, Arguments, ElevationError, Process};
+use crate::core_launch::{self, Arguments, Process};
 use crate::core_profile::{self, ProfileRequest, ProfileSession};
 pub(crate) use crate::core_rpc::CODE_TIMEOUT;
 pub use crate::core_rpc::CoreError;
@@ -88,10 +88,10 @@ impl CoreStatus {
     }
 }
 
-/// The user declined the UAC prompt; the running core stays.
-#[cfg(windows)]
+/// Windows declined the network installer's UAC prompt.
+#[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
 pub const CODE_ELEVATION_CANCELLED: i64 = -33002;
-/// The core could not be started, with or without rights.
+/// The core could not be started.
 pub const CODE_START_FAILED: i64 = -33003;
 /// The updater could not be started; Poros runs on.
 pub const CODE_UPDATE_FAILED: i64 = -33004;
@@ -312,7 +312,7 @@ async fn recover(config: &CoreConfig, _shared: &Shared) -> Result<Prepared, Core
     {
         return network::prepare(config, None).await;
     }
-    prepare(config, false, None).await
+    prepare(config, None).await
 }
 
 async fn supervise(config: CoreConfig, shared: Arc<Shared>, mut requests: mpsc::Receiver<Request>) {
@@ -329,7 +329,7 @@ async fn supervise(config: CoreConfig, shared: Arc<Shared>, mut requests: mpsc::
             Some(prepared) => prepared,
             None => match recover(&config, &shared).await {
                 Ok(prepared) => {
-                    shared.set_status(CoreState::Starting, prepared.process.via_uac(), None);
+                    shared.set_status(CoreState::Starting, false, None);
                     prepared
                 }
                 Err(err) => {
@@ -341,7 +341,6 @@ async fn supervise(config: CoreConfig, shared: Arc<Shared>, mut requests: mpsc::
                 }
             },
         };
-        let via_uac = prepared.process.via_uac();
         let (outcome, ready_for) = run_once(
             &config,
             &shared,
@@ -384,17 +383,7 @@ async fn supervise(config: CoreConfig, shared: Arc<Shared>, mut requests: mpsc::
             }
             continue;
         }
-        // An elevated core comes back without rights: asking for them again after every failure would put a UAC
-        // prompt in front of the user each time. The interface offers to turn TUN back on.
-        let reason = if via_uac {
-            format!(
-                "the core with administrator rights stopped, so TUN is off: {}",
-                outcome.reason
-            )
-        } else {
-            outcome.reason
-        };
-        shared.report(CoreState::Down, false, Some(reason), outcome.kind);
+        shared.report(CoreState::Down, false, Some(outcome.reason), outcome.kind);
         let Some(delay) = restart_delay(&mut restarts, ready_for) else {
             match wait_for_request(&config, &shared, &mut stop, &mut requests).await {
                 Some(prepared) => {
@@ -452,11 +441,7 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 }
 
 /// Creates a channel and starts a core for it; `replaces` is the core that must exit first.
-async fn prepare(
-    config: &CoreConfig,
-    elevated: bool,
-    replaces: Option<u32>,
-) -> Result<Prepared, CoreError> {
+async fn prepare(config: &CoreConfig, replaces: Option<u32>) -> Result<Prepared, CoreError> {
     let (name, token) = match (channel::name(), random_hex(16)) {
         (Ok(name), Ok(token)) => (name, token),
         (Err(err), _) | (_, Err(err)) => {
@@ -472,47 +457,19 @@ async fn prepare(
             format!("cannot create the core channel: {err}"),
         )
     })?;
-    let mut process = if elevated {
-        let program = config.program.clone();
-        let data_dir = config.data_dir.clone();
+    let args = Arguments {
+        channel: &name,
         #[cfg(windows)]
-        let token = token.clone();
-        // The call waits for the user's answer in the UAC prompt.
-        let started = tokio::task::spawn_blocking(move || {
-            let args = Arguments {
-                channel: &name,
-                #[cfg(windows)]
-                token: &token,
-                data_dir: &data_dir,
-                wait_pid: replaces,
-            };
-            core_launch::spawn_elevated(&program, &args)
-        })
-        .await
-        .map_err(|err| CoreError::local(CODE_START_FAILED, err.to_string()))?;
-        started.map_err(|err| match err {
-            #[cfg(windows)]
-            ElevationError::Cancelled => CoreError::local(
-                CODE_ELEVATION_CANCELLED,
-                "administrator rights were not given",
-            ),
-            ElevationError::Failed(message) => CoreError::local(CODE_START_FAILED, message),
-        })?
-    } else {
-        let args = Arguments {
-            channel: &name,
-            #[cfg(windows)]
-            token: &token,
-            data_dir: &config.data_dir,
-            wait_pid: replaces,
-        };
-        core_launch::spawn(&config.program, &args, stdin).map_err(|err| {
-            CoreError::local(
-                CODE_START_FAILED,
-                format!("cannot start {}: {err}", config.program.display()),
-            )
-        })?
+        token: &token,
+        data_dir: &config.data_dir,
+        wait_pid: replaces,
     };
+    let mut process = core_launch::spawn(&config.program, &args, stdin).map_err(|err| {
+        CoreError::local(
+            CODE_START_FAILED,
+            format!("cannot start {}: {err}", config.program.display()),
+        )
+    })?;
     let stderr = Tail::collect(&mut process);
     Ok(Prepared {
         listener,

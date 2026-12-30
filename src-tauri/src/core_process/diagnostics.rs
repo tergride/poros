@@ -18,9 +18,7 @@ pub(super) struct Tail(Arc<Mutex<VecDeque<u8>>>);
 impl Tail {
     pub(super) fn collect(process: &mut Process) -> Self {
         let tail = Self::default();
-        if let Process::Child(child) = process
-            && let Some(stderr) = child.stderr.take()
-        {
+        if let Some(stderr) = process.child.stderr.take() {
             let output = tail.clone();
             tauri::async_runtime::spawn(async move {
                 output.read(stderr).await;

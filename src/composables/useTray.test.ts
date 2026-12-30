@@ -56,7 +56,7 @@ it.each(['missing', 'ready'])('shows a hidden window for a helper prompt or a fa
   const show = vi.spyOn(platform.appControls, 'show').mockResolvedValue()
   try {
     await core.start()
-    core.info = { ...core.info!, canElevate: false, helperGuard: true, networkHelper }
+    core.info = { ...core.info!, helperGuard: true, networkHelper }
     if (networkHelper === 'ready') vi.spyOn(core.core(), 'call').mockRejectedValueOnce(new Error('helper unavailable'))
     open()
     const tun = popup.mock.calls[0]![0].find((item) => item.kind === 'check' && item.text === 'TUN')

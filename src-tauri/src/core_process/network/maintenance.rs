@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 use tokio::process::Command;
 
 use super::{CREATE_NO_WINDOW, Setup, failure};
-use crate::core_launch::{self, ElevationError};
-use crate::core_process::{CODE_ELEVATION_CANCELLED, Core, CoreError, CoreState};
+use crate::core_process::{Core, CoreError, CoreState};
 use crate::core_rpc::CODE_NOT_RUNNING;
+
+mod elevation;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
@@ -96,19 +97,9 @@ impl Setup {
     }
 
     async fn apply(self, action: Action) -> Result<(), CoreError> {
-        let mut process = tokio::task::spawn_blocking(move || {
-            core_launch::spawn_network_setup(&self.path, action == Action::Install)
-        })
-        .await
-        .map_err(|_| failure("could not launch network setup"))?
-        .map_err(|error| match error {
-            ElevationError::Cancelled => CoreError::local(
-                CODE_ELEVATION_CANCELLED,
-                "network maintenance was cancelled",
-            ),
-            ElevationError::Failed(_) => failure("Windows could not start network setup"),
-        })?;
-        checked(process.wait().await.code)
+        tokio::task::spawn_blocking(move || self.run(action))
+            .await
+            .map_err(|_| failure("could not launch network setup"))?
     }
 }
 

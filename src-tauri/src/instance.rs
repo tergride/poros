@@ -206,9 +206,7 @@ mod windows {
     }
 
     fn create(name: &str, first: bool) -> io::Result<NamedPipeServer> {
-        // Instance handoff never needs a different administrator's token.
-        let sid = pipe_security::user_sid()?;
-        let mut security = pipe_security::from_sddl(&format!("D:P(A;;GA;;;{sid})"))?;
+        let mut security = pipe_security::attributes()?;
         // SAFETY: the attributes and their descriptor live until create returns.
         unsafe {
             ServerOptions::new()

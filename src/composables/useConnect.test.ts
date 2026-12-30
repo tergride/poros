@@ -21,7 +21,6 @@ import {
   MethodSubscriptionsAdd,
   ReasonKillSwitchReleaseFailed,
   ReasonLoginCancelled,
-  ReasonNeedsElevation,
   ReasonTunTaken,
   ReasonTunUnavailable,
   type SettingsView,
@@ -34,7 +33,7 @@ import { useConnect } from './useConnect'
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
-/** A core without rights over a subscription, with the given settings. */
+/** A standard user core with a subscription, with the given settings. */
 async function prepare(settings: Parameters<ReturnType<typeof useCoreStore>['updateSettings']>[0]) {
   const core = useCoreStore()
   await core.start()
@@ -51,24 +50,10 @@ async function prepare(settings: Parameters<ReturnType<typeof useCoreStore>['upd
     systemProxy: !settings.tun,
     killSwitch: KillSwitchOff,
     autoConnect: true,
-    runAsAdmin: false,
     spoofDefault: false,
     ...settings,
   })
   return core
-}
-
-/** The UAC prompt answered no while `run` runs. */
-async function declining(core: ReturnType<typeof useCoreStore>, run: () => Promise<void>) {
-  const client = core.core()
-  const elevate = client.elevate
-  const cancelled: CoreError = { code: CodeElevationCancelled, message: 'administrator rights were not given' }
-  client.elevate = () => Promise.reject(cancelled)
-  try {
-    await run()
-  } finally {
-    client.elevate = elevate
-  }
 }
 
 describe('Windows service process selection', () => {
@@ -111,7 +96,6 @@ describe('Windows service process selection', () => {
   it('switches a running proxy to the verified worker and back without carrying a request ID', async () => {
     const { client, core, connect } = await windows(true)
     await core.updateSettings({ killSwitch: 'connected' })
-    const elevate = vi.spyOn(client, 'elevate')
     const restart = vi.spyOn(client, 'restart')
     const server = core.settings!.server
     await connect.start()
@@ -127,7 +111,7 @@ describe('Windows service process selection', () => {
     expect(core.killSwitch.on).toBe(true)
     expect(core.killSwitch.tunnel).toBeFalsy()
     expect(restart.mock.calls).toEqual([[{ tunnel: true }], []])
-    expect(elevate).not.toHaveBeenCalled()
+    expect(core.status.elevated).toBe(false)
   })
 
   it('installs only with consent and releases the idle worker before removing the service', async () => {
@@ -201,13 +185,13 @@ describe('Windows service process selection', () => {
 describe('desktop capabilities', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('starts TUN without elevation when only other actions need administrator rights', async () => {
+  it('starts TUN directly with an available system helper', async () => {
     const core = await prepare({ tun: true })
-    core.info = { ...core.info!, canElevate: true, tunRequiresElevation: false, helperGuard: true, networkHelper: 'ready' }
+    core.info = { ...core.info!, windowsTunCore: undefined, helperGuard: true, networkHelper: 'ready' }
     const connect = useConnect()
     const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce(core.connection)
     await connect.start()
-    expect(connect.adminOpen).toBe(false)
+    expect(connect.pendingTun).toBeNull()
     expect(call).toHaveBeenCalledWith(MethodConnectionStart)
     call.mockRestore()
   })
@@ -215,7 +199,7 @@ describe('desktop capabilities', () => {
   it('keeps PF consent separate from TUN installation and connection settings', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     const connect = useConnect()
-    const info = { ...core.info!, canElevate: false, networkHelper: 'ready', pfReset: 'required', helperGuard: false }
+    const info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'ready', pfReset: 'required', helperGuard: false }
     core.info = info
     const call = vi.spyOn(core.core(), 'call')
     call.mockResolvedValueOnce({ ...info, pfReset: 'allowed', helperGuard: true })
@@ -255,7 +239,7 @@ describe('desktop capabilities', () => {
 
   it.each(['newer', 'unavailable'])('does not request Windows maintenance when the component is %s', async (status) => {
     const core = await prepare({})
-    core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: status }
+    core.info = { ...core.info!, windowsTunCore: 'portable', networkHelper: status }
     const connect = useConnect()
     const call = vi.spyOn(core.core(), 'call')
     await connect.setMode('tun', true)
@@ -274,7 +258,7 @@ describe('desktop capabilities', () => {
 
   it('retains the selected Windows protection when the service cannot enforce it', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
-    core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: 'missing', helperGuard: false }
+    core.info = { ...core.info!, windowsTunCore: 'portable', networkHelper: 'missing', helperGuard: false }
     const connect = useConnect()
     const call = vi.spyOn(core.core(), 'call')
     await connect.setMode('tun')
@@ -287,7 +271,7 @@ describe('desktop capabilities', () => {
 
   it('keeps Windows proxy settings and the same process when installation is refused', async () => {
     const core = await prepare({})
-    core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: 'missing' }
+    core.info = { ...core.info!, windowsTunCore: 'portable', networkHelper: 'missing' }
     const connect = useConnect()
     const generation = core.generation
     const call = vi.spyOn(core.core(), 'call').mockRejectedValueOnce({ code: CodeElevationCancelled, message: 'cancelled' })
@@ -303,7 +287,7 @@ describe('desktop capabilities', () => {
 
   it('keeps the previous modes if helper installation or the warning is declined', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
-    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing' }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'missing' }
     const connect = useConnect()
     await connect.setMode('tun', true)
     expect(connect.pendingTun).toMatchObject({ start: true })
@@ -322,7 +306,7 @@ describe('desktop capabilities', () => {
     const core = await prepare({})
     const connect = useConnect()
     const ui = useUiStore()
-    const ready = { ...core.info!, canElevate: false, networkHelper: 'ready' }
+    const ready = { ...core.info!, windowsTunCore: undefined, networkHelper: 'ready', helperGuard: false }
     const call = vi.spyOn(core.core(), 'call')
     ui.notice = { tone: 'warn', text: 'Previous warning', reason }
     call.mockResolvedValueOnce(ready)
@@ -345,7 +329,7 @@ describe('desktop capabilities', () => {
 
   it('enables TUN without a system block only after consent and a successful helper check', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
-    core.info = { ...core.info!, canElevate: false, networkHelper: 'ready' }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'ready', helperGuard: false }
     const connect = useConnect()
     await connect.setMode('tun')
     expect(core.settings?.tun).toBe(false)
@@ -358,7 +342,7 @@ describe('desktop capabilities', () => {
 
   it('preserves the selected protection when the helper provides a system guard', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
-    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'missing', helperGuard: true }
     const connect = useConnect()
     await connect.setMode('tun')
     expect(connect.pendingTun).not.toBeNull()
@@ -371,7 +355,7 @@ describe('desktop capabilities', () => {
 
   it('asks again if the newly installed helper cannot keep the selected protection', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
-    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'missing', helperGuard: true }
     const connect = useConnect()
     await connect.setMode('tun')
     const call = vi.spyOn(core.core(), 'call')
@@ -392,7 +376,7 @@ describe('desktop capabilities', () => {
 
   it('respects Stop while waiting for the network helper', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
-    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: true }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'missing', helperGuard: true }
     const connect = useConnect()
     await connect.setMode('tun', true)
     const call = vi.spyOn(core.core(), 'call').mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
@@ -409,7 +393,7 @@ describe('desktop capabilities', () => {
 
   it('ignores a late helper installation after TUN was turned off', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
-    core.info = { ...core.info!, canElevate: false, networkHelper: 'missing', helperGuard: false }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'missing', helperGuard: false }
     const connect = useConnect()
     await connect.setMode('tun', true)
     expect(connect.pendingTun).not.toBeNull()
@@ -433,7 +417,7 @@ describe('desktop capabilities', () => {
   it.each(['install', 'remove', 'failure'])('ignores a late helper %s after core replacement', async (outcome) => {
     const removing = outcome === 'remove'
     const core = await prepare({ tun: removing })
-    core.info = { ...core.info!, canElevate: false, networkHelper: removing ? 'ready' : 'missing' }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: removing ? 'ready' : 'missing' }
     const connect = useConnect()
     if (!removing) await connect.setMode('tun', true)
     const ui = useUiStore()
@@ -447,7 +431,7 @@ describe('desktop capabilities', () => {
     try {
       const request = removing ? connect.manageHelper('remove') : connect.confirmTun()
       expect(connect.helperBusy).toBe(true)
-      await core.restartCore(false)
+      await core.restartCore()
       const current = core.info
       expect(connect.helperBusy).toBe(false)
       finish()
@@ -462,36 +446,25 @@ describe('desktop capabilities', () => {
     }
   })
 
-  it('drops the previous rights warning when the next connection fails for another reason', async () => {
-    const core = await prepare({ tun: true })
-    const connect = useConnect()
-    core.connection = { ...core.connection, error: ReasonNeedsElevation }
-    await nextTick()
-    expect(connect.tunFailed).toBe(true)
-    core.connection = { ...core.connection, error: ReasonTunUnavailable }
-    await nextTick()
-    expect(connect.tunFailed).toBe(false)
-  })
-
   it('keeps the core unprivileged and prevents unsupported mode changes', async () => {
-    const core = await prepare({ runAsAdmin: true, systemProxy: false, autoConnect: false })
-    core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }
+    const core = await prepare({ systemProxy: false, autoConnect: false })
+    core.info = { ...core.info!, tunSupported: false, systemProxySupported: false }
     const connect = useConnect()
     await connect.autoStart()
     await connect.setMode('tun')
     await connect.setMode('system')
     expect(core.status.elevated).toBe(false)
-    expect(connect.adminOpen).toBe(false)
+    expect(connect.pendingTun).toBeNull()
     expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
   })
 
   it('lets the user turn off unsupported modes saved on a different system', async () => {
     const core = await prepare({ tun: true })
-    core.info = { ...core.info!, canElevate: false, tunSupported: false, systemProxySupported: false }
+    core.info = { ...core.info!, tunSupported: false, systemProxySupported: false }
     const connect = useConnect()
     await connect.setMode('proxy')
     expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
-    expect(connect.adminOpen).toBe(false)
+    expect(connect.pendingTun).toBeNull()
   })
 })
 
@@ -602,15 +575,15 @@ describe('changing an active connection', () => {
   async function selectTunOverProxy() {
     const proxy = await runningProxy()
     await proxy.connect.setMode('tun')
-    expect(proxy.connect.adminOpen).toBe(true)
+    expect(proxy.connect.pendingTun).not.toBeNull()
     return proxy
   }
 
   it('does not reconnect a different selection after a reset', async () => {
     const { core, connect } = await runningProxy()
     const restart = core.restartCore
-    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async (elevated) => {
-      await restart(elevated)
+    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async () => {
+      await restart()
       await core.updateSettings({ server: core.servers[1]!.id })
     })
     const call = vi.spyOn(core.core(), 'call')
@@ -624,53 +597,26 @@ describe('changing an active connection', () => {
     }
   })
 
-  it('offers rights over the running proxy and passes other TUN failures to the caller', async () => {
-    const { core, connect, target } = await selectTunOverProxy()
-    const proxy = core.connection
-    const call = vi.spyOn(core.core(), 'call')
-    try {
-      await connect.tryWithoutRights()
-      expect(call.mock.calls).toEqual([[MethodConnectionStart, { target }]])
-      expect(connect.adminOpen).toBe(false)
-      expect(connect.tunFailed).toBe(true)
-      expect(core.connection).toEqual(proxy)
-
-      const taken: CoreError = { code: 1, message: 'TUN in use', data: { reason: ReasonTunTaken } }
-      call.mockRejectedValueOnce(taken)
-      await expect(connect.connect()).rejects.toBe(taken)
-      expect(connect.tunFailed).toBe(false)
-    } finally {
-      call.mockRestore()
-      await connect.stop()
-    }
-  })
-
-  it.each([
-    { action: 'Stop', reply: 'tryWithoutRights' },
-    { action: 'Stop', reply: 'elevateFromDialog' },
-    { action: 'core replacement', reply: 'tryWithoutRights' },
-    { action: 'core replacement', reply: 'elevateFromDialog' },
-  ] as const)('closes the TUN prompt on $action and ignores a late $reply', async ({ action, reply }) => {
+  it.each(['Stop', 'core replacement'])('ignores a late installation after %s', async (action) => {
     const { core, connect } = await selectTunOverProxy()
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: true })
+    expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: false, systemProxy: true })
     if (action === 'Stop') await connect.stop()
-    else await core.restartCore(false)
+    else await core.restartCore()
     const call = vi.spyOn(core.core(), 'call')
-    const elevate = vi.spyOn(core.core(), 'elevate')
     try {
-      expect(connect.adminOpen).toBe(false)
-      await connect[reply]()
-      expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(0)
-      expect(elevate).not.toHaveBeenCalled()
-      expect(connect.adminOpen).toBe(false)
+      expect(connect.pendingTun).toBeNull()
+      await connect.confirmTun()
+      expect(call).not.toHaveBeenCalled()
+      expect(core.status.elevated).toBe(false)
     } finally {
       call.mockRestore()
-      elevate.mockRestore()
     }
   })
 
   it('keeps the original proxy request when installing the TUN helper', async () => {
     const { core, connect, target } = await runningProxy()
-    core.info = { ...core.info!, canElevate: false, tunRequiresElevation: false, networkHelper: 'missing', helperGuard: true }
+    core.info = { ...core.info!, windowsTunCore: undefined, networkHelper: 'missing', helperGuard: true }
     const ready = { ...core.info, networkHelper: 'ready' }
     const client = core.core()
     const invoke = client.call.bind(client)
@@ -701,12 +647,12 @@ describe('changing an active connection', () => {
     const pending = new Promise<never>((_, reject) => (refuse = reject))
     const call = vi.spyOn(core.core(), 'call').mockReturnValueOnce(pending)
     try {
-      const attempt = connect.tryWithoutRights()
+      const attempt = connect.confirmTun()
       if (action === 'Stop') await connect.stop()
-      else await core.restartCore(false)
-      refuse({ code: 1, message: 'no rights', data: { reason: ReasonNeedsElevation } })
+      else await core.restartCore()
+      refuse({ code: 1, message: 'service unavailable', data: { reason: ReasonTunUnavailable } })
       await attempt
-      expect(connect.tunFailed).toBe(false)
+      expect(connect.pendingTun).toBeNull()
     } finally {
       call.mockRestore()
     }
@@ -745,7 +691,9 @@ describe('changing an active connection', () => {
         expect(core.settings?.server).toBe(server.id)
         expect(core.connection.state).toBe(ConnectionIdle)
       } else if (action === 'TUN') {
-        expect(connect.adminOpen).toBe(true)
+        expect(connect.pendingTun).not.toBeNull()
+        expect(save).not.toHaveBeenCalled()
+        expect(core.connection.login).toBeDefined()
       } else {
         if (action === 'preset') {
           await vi.waitFor(() => expect(core.connection.login).toBeDefined())
@@ -819,7 +767,7 @@ describe('changing an active connection', () => {
 describe('restoring the last session', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('does not connect on a first launch or ask for TUN rights after Stop', async () => {
+  it('does not connect on a first launch or ask to install the TUN service after Stop', async () => {
     const core = await prepare({ tun: true })
     await useConnect().autoStart()
     expect(core.status.elevated).toBe(false)
@@ -827,7 +775,7 @@ describe('restoring the last session', () => {
   })
 
   it('does not override a manual Stop while the remaining startup requests finish', async () => {
-    const core = await prepare({ runAsAdmin: true })
+    const core = await prepare({})
     core.info!.resumeServer = core.settings!.server
     const connect = useConnect()
     await connect.stop()
@@ -877,7 +825,7 @@ describe('restoring the last session', () => {
       await connect.choosePreset(preset.id)
       expect(core.connection.preset).toBe(preset.id)
       await connect.setMode('tun')
-      expect(connect.adminOpen).toBe(true)
+      expect(connect.pendingTun).not.toBeNull()
     } finally {
       call.mockRestore()
       await connect.stop()
@@ -942,8 +890,8 @@ describe('restoring the last session', () => {
     await connect.connect()
     await vi.waitFor(() => expect(core.running).toBe(true))
     const restart = core.restartCore
-    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async (elevated) => {
-      await restart(elevated)
+    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async () => {
+      await restart()
       await connect.stop()
     })
     const call = vi.spyOn(core.core(), 'call')
@@ -973,7 +921,7 @@ describe('restoring the last session', () => {
     }
   })
 
-  it('discards the previous reset and pending rights prompt when a profile needs input', async () => {
+  it('discards the previous reset and pending installation prompt when a profile needs input', async () => {
     const client = createStubCore()
     const useCore = vi.spyOn(platform, 'useCore').mockResolvedValue(client)
     const statuses = vi.spyOn(client, 'onStatus')
@@ -986,13 +934,13 @@ describe('restoring the last session', () => {
       const call = vi.spyOn(client, 'call')
       const restart = core.restartCore
       vi.spyOn(core, 'restartCore').mockImplementationOnce(async () => {
-        connect.killSwitchFailed = true
+        connect.pendingTun = { start: true }
         status({ state: 'down', elevated: false, reason: 'profile_locked' })
-        await restart(false)
+        await restart()
       })
       await connect.resetConnection()
       expect(connect.resetting).toBe(false)
-      expect(connect.killSwitchFailed).toBe(false)
+      expect(connect.pendingTun).toBeNull()
       expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
     } finally {
       useCore.mockRestore()
@@ -1008,115 +956,5 @@ describe('restoring the last session', () => {
     core.info!.resumeServer = 'other'
     await useConnect().autoStart()
     expect(core.connection.state).toBe(ConnectionIdle)
-  })
-})
-
-describe('rights at launch', () => {
-  beforeEach(() => setActivePinia(createPinia()))
-
-  it('does not restore a new server after an automatic request for rights', async () => {
-    const core = await prepare({ runAsAdmin: true })
-    core.info!.resumeServer = core.settings!.server
-    const restart = core.restartCore
-    const replacing = vi.spyOn(core, 'restartCore').mockImplementationOnce(async (elevated) => {
-      await restart(elevated)
-      await core.updateSettings({ server: core.servers[1]!.id })
-    })
-    const call = vi.spyOn(core.core(), 'call')
-    try {
-      await useConnect().autoStart()
-      expect(core.status.elevated).toBe(true)
-      expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
-    } finally {
-      replacing.mockRestore()
-      call.mockRestore()
-    }
-  })
-
-  it.each(['elevateAndConnect', 'resetConnection'] as const)(
-    'ignores a second %s while an elevation is pending without losing the first start',
-    async (again) => {
-      const core = await prepare({ tun: true })
-      const connect = useConnect()
-      let approve!: () => void
-      const wait = new Promise<void>((resolve) => (approve = resolve))
-      const restart = vi.spyOn(core, 'restartCore').mockImplementation(() => wait)
-      const call = vi.spyOn(core.core(), 'call').mockResolvedValue(core.connection)
-      try {
-        const first = connect.elevateAndConnect()
-        expect(connect.restartBusy).toBe(true)
-        const second = connect[again]()
-        approve()
-        await Promise.all([first, second])
-        expect(connect.restartBusy).toBe(false)
-        expect(restart.mock.calls).toEqual([[true]])
-        expect(call.mock.calls).toEqual([[MethodConnectionStart]])
-      } finally {
-        restart.mockRestore()
-        call.mockRestore()
-      }
-    },
-  )
-
-  it('does not interrupt a reset for a request from a warning banner', async () => {
-    const core = await prepare({})
-    const connect = useConnect()
-    let finish!: () => void
-    const wait = new Promise<void>((resolve) => (finish = resolve))
-    const restart = vi.spyOn(core, 'restartCore').mockImplementation(() => wait)
-    try {
-      const first = connect.resetConnection()
-      const second = connect.elevateForKillSwitch()
-      expect(connect.restartBusy).toBe(true)
-      finish()
-      await Promise.all([first, second])
-      expect(restart.mock.calls).toEqual([[false]])
-      expect(connect.restartBusy).toBe(false)
-    } finally {
-      restart.mockRestore()
-    }
-  })
-
-  it('lets Stop cancel a pending elevation without restarting or reviving its warning', async () => {
-    const core = await prepare({ tun: true })
-    const connect = useConnect()
-    let decline!: () => void
-    const prompt = new Promise<never>((_, reject) => {
-      decline = () => reject(Object.assign(new Error('declined'), { code: CodeElevationCancelled }))
-    })
-    const restart = vi.spyOn(core, 'restartCore').mockReturnValueOnce(prompt)
-    const call = vi.spyOn(core.core(), 'call')
-    try {
-      const first = connect.elevateAndConnect()
-      await connect.stop()
-      decline()
-      await first
-      expect(call.mock.calls).toEqual([[MethodConnectionStop]])
-      expect(connect.tunFailed).toBe(false)
-      expect(connect.restartBusy).toBe(false)
-    } finally {
-      restart.mockRestore()
-      call.mockRestore()
-    }
-  })
-
-  it('runs with rights from the launch and connects in the new core', async () => {
-    const core = await prepare({ runAsAdmin: true })
-    core.info!.resumeServer = core.settings!.server
-    await useConnect().autoStart()
-    await settle()
-    expect(core.status.elevated).toBe(true)
-    expect(core.connection.state).not.toBe(ConnectionIdle)
-  })
-
-  it('connects without rights when the prompt is declined and the connection needs none', async () => {
-    const core = await prepare({ runAsAdmin: true })
-    core.info!.resumeServer = core.settings!.server
-    const connect = useConnect()
-    await declining(core, () => connect.autoStart())
-    await settle()
-    expect(core.status.elevated).toBe(false)
-    expect(core.connection.state).not.toBe(ConnectionIdle)
-    expect(connect.tunFailed).toBe(false)
   })
 })

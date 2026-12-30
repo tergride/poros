@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Play, ShieldAlert } from '@lucide/vue'
+import { Play } from '@lucide/vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -47,10 +47,8 @@ watch(
       <label class="flex cursor-pointer gap-3.5 rounded-xl border border-line bg-s2 px-4 py-[15px] hover:border-line2">
         <RadioItem value="tun" data-testid="modes-tun" :disabled="!core.info?.tunSupported" />
         <span>
-          <strong class="mb-0.5 flex items-center gap-1.5 font-medium">
-            TUN<ShieldAlert v-if="core.info?.tunRequiresElevation && !core.status.elevated" class="size-3.5 text-warn" />
-          </strong>
-          <span class="text-xs text-t3">{{ t(core.info?.networkHelper ? 'helper.mode' : core.info?.tunSupported ? 'modes.tun' : 'modes.tunUnavailable') }}</span>
+          <strong class="mb-0.5 block font-medium">TUN</strong>
+          <span class="text-xs text-t3">{{ t(!core.info?.tunSupported ? 'modes.tunUnavailable' : core.info.windowsTunCore ? 'modes.tun' : 'helper.mode') }}</span>
         </span>
       </label>
       <p class="text-xs text-t3">{{ t('modes.note') }}</p>

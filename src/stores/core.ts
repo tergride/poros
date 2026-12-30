@@ -319,10 +319,8 @@ export const useCoreStore = defineStore('core', () => {
       (source !== undefined && status.value.generation !== source + 1)) throw unavailable()
   }
 
-  async function restartCore(elevated: boolean): Promise<void> {
-    await replaceCore((client) => elevated ? client.elevate() : client.restart())
-    // A regular restart may inherit rights. After a crash, an elevated core can come back without them.
-    if (elevated && !status.value.elevated) throw new Error('the restarted core has no administrator rights')
+  function restartCore(): Promise<void> {
+    return replaceCore((client) => client.restart())
   }
 
   return {

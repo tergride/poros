@@ -19,7 +19,6 @@ const autostart = useSetting('autostart')
 const autoConnect = useSetting('autoConnect')
 const startMinimized = useSetting('startMinimized')
 const closeToTray = useSetting('closeToTray')
-const runAsAdmin = useSetting('runAsAdmin')
 
 // The switch shows what Windows holds and changes it at once.
 const scheme = ref<UrlScheme | null>(null)
@@ -58,9 +57,6 @@ const schemeHint = computed(() =>
       :hint="autostart ? t('settings.start.startMinimizedHint') : t(unixDesktop ? 'settings.start.loginOnly' : 'settings.start.autostartOnly')"
     >
       <Switch v-model="startMinimized" :disabled="!autostart" data-testid="start-minimized" />
-    </OptionRow>
-    <OptionRow v-if="core.info?.canElevate" :title="t('settings.start.runAsAdmin')" :hint="t('settings.start.runAsAdminHint')">
-      <Switch v-model="runAsAdmin" data-testid="run-as-admin" />
     </OptionRow>
     <OptionRow :title="t('wizard.start.autoConnect')" :hint="t('wizard.start.autoConnectHint')">
       <Switch v-model="autoConnect" data-testid="restore-connection" />

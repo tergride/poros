@@ -156,9 +156,8 @@ async fn calls_the_core_and_receives_its_events() {
     assert!(info["singBox"].as_str().is_some_and(|v| !v.is_empty()));
     assert!(info["xray"].as_str().is_some_and(|v| !v.is_empty()));
     assert!(info["tunSupported"].is_boolean());
-    assert!(info["tunRequiresElevation"].is_boolean());
     assert!(info["tunStrictRouteSupported"].is_boolean());
-    assert!(info["nativeGuard"].is_boolean());
+    assert!(info["helperGuard"].is_boolean());
     assert!(info["windowsFirewallPrompt"].is_boolean());
     assert!(info["systemProxyWinInet"].is_boolean());
     assert!(info["systemProxySupported"].is_boolean());
@@ -199,6 +198,7 @@ async fn calls_the_core_and_receives_its_events() {
         .call(generation, "settings.get", Value::Null)
         .await
         .expect("settings.get");
+    assert!(settings.get("runAsAdmin").is_none());
     assert_eq!(settings["hasProxyPassword"], false);
     assert!(settings.get("proxyPassword").is_none());
     let next = core
@@ -584,7 +584,6 @@ async fn switches_to_a_verified_tunnel_worker() {
     let program = std::env::var_os("POROS_TEST_CORE").unwrap();
     let (core, data, _events) = start_test_core(program);
     wait_ready(&core, false, CONNECT_TIMEOUT).await;
-    assert!(core.elevate(core.status().revision).await.is_err());
     core.call(
         core.status().generation,
         "settings.set",
@@ -735,46 +734,6 @@ async fn maintains_the_network_component_without_elevating_the_core() {
     core.shutdown().await;
     std::fs::remove_dir_all(data).unwrap();
     println!("MAINTENANCE {scenario} verified");
-}
-
-/// Goes through UAC, so it runs only in the test machine with POROS_TEST_ELEVATE=1, where the prompt is
-/// turned off for the run.
-#[cfg(not(all(windows, target_arch = "x86_64", feature = "windows-tun-service")))]
-#[tokio::test(flavor = "multi_thread")]
-async fn elevates_the_core_and_comes_back_without_rights() {
-    let (Some(program), Some(_)) = (
-        std::env::var_os("POROS_TEST_CORE"),
-        std::env::var_os("POROS_TEST_ELEVATE"),
-    ) else {
-        eprintln!("POROS_TEST_CORE and POROS_TEST_ELEVATE are not set, skipping");
-        return;
-    };
-    let (core, data_dir, _events) = start_test_core(program);
-    wait_ready(&core, false, CONNECT_TIMEOUT).await;
-    let info = core
-        .call(core.status().generation, "app.info", Value::Null)
-        .await
-        .expect("app.info");
-    assert_eq!(info["elevated"], Value::Bool(false));
-
-    core.elevate(core.status().revision).await.expect("elevate");
-    wait_ready(&core, true, HANDOVER_TIMEOUT).await;
-    let info = core
-        .call(core.status().generation, "app.info", Value::Null)
-        .await
-        .expect("app.info");
-    assert_eq!(info["elevated"], Value::Bool(true), "{info}");
-
-    core.restart(core.status().revision).await.expect("restart");
-    wait_ready(&core, false, HANDOVER_TIMEOUT).await;
-    let info = core
-        .call(core.status().generation, "app.info", Value::Null)
-        .await
-        .expect("app.info");
-    assert_eq!(info["elevated"], Value::Bool(false), "{info}");
-
-    core.shutdown().await;
-    std::fs::remove_dir_all(&data_dir).expect("the stopped core must release its data folder");
 }
 
 /// A data file the core cannot read stops it at once, without restarts, until the user asks for clean data;

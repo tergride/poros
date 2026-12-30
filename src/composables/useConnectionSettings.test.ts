@@ -10,7 +10,7 @@ async function modes(tun = false) {
   const core = useCoreStore()
   await core.start()
   await core.updateSettings({ tun, systemProxy: !tun, killSwitch: KillSwitchOff })
-  core.info = { ...core.info!, tunSupported: true, systemProxySupported: true, tunRequiresElevation: true, canElevate: true, networkHelper: '' }
+  core.info = { ...core.info!, tunSupported: true, systemProxySupported: true, windowsTunCore: undefined, networkHelper: '' }
   return { core, connect: useConnect() }
 }
 
@@ -29,8 +29,8 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
   beforeEach(() => setActivePinia(createPinia()))
   afterEach(() => vi.restoreAllMocks())
 
-  it.each(['dialog', 'helper', 'fallback'])('honors reselecting TUN while the %s write is pending', async (entry) => {
-    const original = entry === 'fallback'
+  it.each(['dialog', 'helper', 'system'])('honors a new mode while the %s write is pending', async (entry) => {
+    const original = entry === 'system'
     const { core, connect } = await modes(original)
     const call = vi.spyOn(core.core(), 'call')
     const { save, release } = delayFirstWrite(core)
@@ -40,7 +40,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
       call.mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
     }
     const first = entry === 'helper' ? connect.confirmTun()
-      : entry === 'dialog' ? connect.setMode('tun', true) : connect.useSystemInstead()
+      : entry === 'dialog' ? connect.setMode('tun', true) : connect.setMode('system')
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
     const last = connect.setMode(original ? 'tun' : 'system')
     release()
@@ -48,7 +48,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     expect(core.settings?.tun).toBe(original)
     expect(save).toHaveBeenLastCalledWith({ tun: original, systemProxy: !original })
     expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
-    expect(connect.adminOpen).toBe(false)
+    expect(connect.pendingTun).toBeNull()
   })
 
   it('orders System and proxy choices even when the first reply is delayed', async () => {
@@ -61,54 +61,43 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     expect(core.settings?.systemProxy).toBe(true)
   })
 
-  it('waits for the mode dialog write before checking rights for a new Start', async () => {
+  it('keeps the active mode until the user consents to installing the TUN helper', async () => {
     const { core, connect } = await modes()
+    core.info = { ...core.info!, networkHelper: 'missing' }
     const call = vi.spyOn(core.core(), 'call')
-    const { release } = delayFirstWrite(core)
-    const first = connect.setMode('tun', true)
-    const start = connect.start()
-    release()
-    await Promise.all([first, start])
-    expect(connect.adminOpen).toBe(true)
-    expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
+    await connect.setMode('tun', true)
+    await connect.start()
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: true })
+    expect(connect.pendingTun).toMatchObject({ start: true })
+    expect(call).not.toHaveBeenCalled()
   })
 
   it.each(['dialog', 'toggle'])('waits for a queued %s choice before starting', async (entry) => {
     const { core, connect } = await modes()
     const call = vi.spyOn(core.core(), 'call')
     const { release } = delayFirstWrite(core)
+    core.info = { ...core.info!, networkHelper: 'missing' }
     const previous = connect.setMode('proxy')
     const choice = entry === 'dialog' ? connect.setMode('tun', true) : connect.setMode('tun')
     const start = connect.start()
     release()
     await Promise.all([previous, choice, start])
-    expect(core.settings).toMatchObject({ tun: true, systemProxy: false })
-    expect(connect.adminOpen).toBe(true)
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: false })
+    expect(connect.pendingTun).toMatchObject({ start: true })
     expect(call.mock.calls.some(([method]) => method === MethodConnectionStart)).toBe(false)
   })
 
-  it.each(['tryWithoutRights', 'elevateFromDialog', 'useSystemInstead'] as const)('drops a late %s after the preset changed', async (reply) => {
+  it('keeps System available after dismissing the TUN prompt', async () => {
     const { core, connect } = await modes(true)
+    core.info = { ...core.info!, networkHelper: 'missing' }
     await connect.start()
-    expect(connect.adminOpen).toBe(true)
-    const call = vi.spyOn(core.core(), 'call').mockResolvedValue(core.connection)
-    const elevate = vi.spyOn(core, 'restartCore').mockResolvedValue()
-    core.settings = { ...core.settings!, preset: 'after-dialog' }
-    if (reply === 'useSystemInstead') await connect.useSystemInstead('dialog')
-    else await connect[reply]()
-    expect(elevate).not.toHaveBeenCalled()
-    expect(call).not.toHaveBeenCalled()
-    expect(connect.adminOpen).toBe(false)
-  })
-
-  it('keeps the System fallback available for the current TUN prompt', async () => {
-    const { core, connect } = await modes(true)
-    await connect.start()
-    expect(connect.adminOpen).toBe(true)
+    expect(connect.pendingTun).not.toBeNull()
     const call = vi.spyOn(core.core(), 'call')
       .mockResolvedValueOnce({ ...core.settings!, tun: false, systemProxy: true })
       .mockResolvedValueOnce(core.connection)
-    await connect.useSystemInstead('dialog')
+    await connect.setMode('system', true)
+    await connect.confirmTun()
+    expect(connect.pendingTun).toBeNull()
     expect(call.mock.calls).toEqual([
       [MethodSettingsSet, { tun: false, systemProxy: true }],
       [MethodConnectionStart],
@@ -194,7 +183,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
 
   it.each(['install', 'dialog', 'toggle'])('joins the pending TUN %s on a repeated Start', async (entry) => {
     const { core, connect } = await modes()
-    const ready = { ...core.info!, networkHelper: 'ready', helperGuard: true, tunRequiresElevation: false, canElevate: false }
+    const ready = { ...core.info!, networkHelper: 'ready', helperGuard: true }
     core.info = entry === 'install' ? { ...ready, networkHelper: 'missing' } : ready
     if (entry === 'install') await connect.setMode('tun')
     let finish!: () => void
@@ -246,15 +235,18 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     core.info = { ...core.info!, networkHelper: 'ready', helperGuard: true }
     const { release } = delayFirstWrite(core)
     const invoke = core.core().call.bind(core.core())
-    const call = vi.spyOn(core.core(), 'call').mockImplementationOnce(invoke).mockResolvedValueOnce(core.info)
+    const call = vi.spyOn(core.core(), 'call').mockImplementationOnce(invoke)
+      .mockResolvedValueOnce(core.info)
+      .mockImplementationOnce(invoke)
+      .mockResolvedValueOnce(core.connection)
     const system = connect.setMode('proxy')
     const tun = connect.setMode('tun')
     const start = connect.start()
     release()
     await Promise.all([system, tun, start])
-    expect(call.mock.calls.map(([method]) => method)).toEqual([MethodSettingsSet, MethodNetworkHelper, MethodSettingsSet])
+    expect(call.mock.calls.map(([method]) => method)).toEqual([MethodSettingsSet, MethodNetworkHelper, MethodSettingsSet, MethodConnectionStart])
     expect(core.settings).toMatchObject({ tun: true, systemProxy: false })
-    expect(connect.adminOpen).toBe(true)
+    expect(connect.pendingTun).toBeNull()
   })
 
   it('discards queued writes and the old failure when the core is replaced', async () => {
@@ -264,7 +256,7 @@ describe('connection settings shared by dialogs, tray and mode switches', () => 
     const write = vi.spyOn(core, 'updateSettings').mockReturnValueOnce(pending)
     const first = connect.setMode('proxy')
     const second = connect.setMode('system')
-    await core.restartCore(false)
+    await core.restartCore()
     fail()
     const result = await Promise.allSettled([first, second])
     expect(result.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])

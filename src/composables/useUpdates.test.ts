@@ -91,7 +91,7 @@ it('closes the old disconnect notice on restart but still defers the same releas
   core.killSwitch.on = true
   await updates.install()
   expect(updates.disconnectOpen).toBe(true)
-  await core.restartCore(false)
+  await core.restartCore()
   expect(updates.disconnectOpen).toBe(false)
   core.updates = downloaded
   expect(updates.offer).toBe(false)

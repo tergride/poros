@@ -24,8 +24,7 @@ export interface StubCore extends CoreClient {
 }
 
 export interface StubHost {
-  readonly elevated: boolean
-  service?: { ready: boolean; worker: boolean }
+  service: { ready: boolean; worker: boolean }
   readonly profileProtection: Protection
   emit: StubEmit
 }
@@ -56,7 +55,7 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
   let required: 'profile_choice' | 'profile_locked' | typeof StatusDataDamaged | undefined
   const ready = createStubTimer()
   const host: StubHost = {
-    get elevated() { return status.elevated },
+    service: { ready: false, worker: false },
     get profileProtection() { return protection },
     emit: (event, params) => events.emit(status.generation, event, params),
   }
@@ -67,13 +66,13 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
     events.observe(status, true)
   }
 
-  function replace(options: { elevated?: boolean; mode?: Protection; stop?: boolean; reset?: boolean } = {}): void {
-    const { elevated = false, mode, stop = false, reset = false } = options
+  function replace(options: { mode?: Protection; stop?: boolean; reset?: boolean } = {}): void {
+    const { mode, stop = false, reset = false } = options
     if (status.state === 'starting') throw rejected()
-    if (host.service) host.service.worker = false
+    host.service.worker = false
     const prompt = failure ?? (mode ? undefined : required)
     failure = undefined
-    report({ state: 'starting', elevated })
+    report({ state: 'starting', elevated: false })
     engine.restart(stop)
     ready.schedule(() => {
       if (prompt) {
@@ -85,7 +84,7 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
       if (reset) engine = create(host)
       if (mode) protection = mode
       engine.syncBlock()
-      report({ state: 'ready', elevated })
+      report({ state: 'ready', elevated: false })
     })
   }
 
@@ -116,14 +115,10 @@ export function createStubProcess(create: (host: StubHost) => StubEngine): StubC
       const run = engine.methods[method] as (params: unknown) => CoreMethods[typeof method]['result']
       return run(params[0])
     },
-    async elevate() {
-      if (status.reason || host.service) throw unavailable()
-      replace({ elevated: true })
-    },
     async restart(options) {
-      if (options?.tunnel && !host.service?.ready) throw failed(ReasonTunUnavailable, 'missing network service')
+      if (options?.tunnel && !host.service.ready) throw failed(ReasonTunUnavailable, 'missing network service')
       replace()
-      if (host.service) host.service.worker = !!options?.tunnel
+      host.service.worker = !!options?.tunnel
     },
     async resetData() {
       if (status.reason !== StatusDataDamaged) throw rejected()

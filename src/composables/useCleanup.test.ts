@@ -2,11 +2,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as platform from '@/platform'
-import { CodeElevationCancelled, type CoreClient, type CoreError, appControls, shellCleanup } from '@/platform'
+import { type CoreClient, appControls, shellCleanup } from '@/platform'
 import {
   type CleanupItem,
   CleanupFirewall,
-  CleanupProfile,
   CleanupShortcuts,
   MethodCleanupRun,
   MethodCleanupScan,
@@ -34,10 +33,10 @@ function fakeCleanup(client: CoreClient, found: CleanupItem[], runs: CleanupItem
   return calls
 }
 
-async function ready(elevated = false) {
+async function ready() {
   const core = useCoreStore()
   await core.start()
-  await (elevated ? core.core().elevate() : core.core().restart())
+  await core.core().restart()
   await settle()
   return core
 }
@@ -85,26 +84,22 @@ describe('the removal of Poros traces', () => {
       const core = await ready()
       const failure = { code: -32000, message: 'disconnect failed', data: { reason } }
       vi.spyOn(core.core(), 'call').mockRejectedValueOnce(failure)
-      const elevate = vi.spyOn(core.core(), 'elevate')
       const shell = vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
       const cleanup = useCleanup()
       await expect(cleanup.run()).rejects.toBe(failure)
       expect(shell).not.toHaveBeenCalled()
-      expect(elevate).not.toHaveBeenCalled()
       expect(appControls.exit).not.toHaveBeenCalled()
       expect(cleanup.busy.value).toBe(false)
     },
   )
 
-  it('asks for rights once for what takes them, then exits with nothing left', async () => {
+  it('exits when a single pass removes all entries', async () => {
     const core = await ready()
-    const calls = fakeCleanup(core.core(), [shortcuts, firewall], [[firewall], []])
-    const elevate = vi.spyOn(core.core(), 'elevate')
+    const calls = fakeCleanup(core.core(), [shortcuts], [[]])
     const shell = vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
     const cleanup = useCleanup()
     await cleanup.run()
-    expect(elevate).toHaveBeenCalledOnce()
-    expect(calls.runs).toBe(2)
+    expect(calls.runs).toBe(1)
     // The shell goes after the core: the autostart is off by then.
     expect(shell).toHaveBeenCalledOnce()
     expect(appControls.exit).toHaveBeenCalledOnce()
@@ -122,7 +117,6 @@ describe('the removal of Poros traces', () => {
       status({ state: 'ready', elevated: false })
       await core.load()
     }
-    const elevate = vi.spyOn(client, 'elevate')
     const shell = vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
     if (step === 'core') {
       vi.spyOn(client, 'call').mockImplementationOnce(async () => {
@@ -138,56 +132,31 @@ describe('the removal of Poros traces', () => {
     }
     const cleanup = useCleanup()
     await cleanup.run()
-    expect(elevate).not.toHaveBeenCalled()
     expect(shell).toHaveBeenCalledTimes(step === 'core' ? 0 : 1)
     expect(appControls.exit).not.toHaveBeenCalled()
     expect(cleanup.busy.value).toBe(false)
   })
 
-  it('tells what stays when the rights are refused, and does not exit', async () => {
+  it('reports inaccessible entries from both processes without restarting or exiting', async () => {
     const core = await ready()
-    fakeCleanup(core.core(), [firewall], [[firewall]])
-    const cancelled: CoreError = { code: CodeElevationCancelled, message: 'administrator rights were not given' }
-    vi.spyOn(core.core(), 'elevate').mockRejectedValue(cancelled)
+    const restart = vi.spyOn(core.core(), 'restart')
+    const calls = fakeCleanup(core.core(), [firewall], [[firewall]])
     vi.spyOn(shellCleanup, 'run').mockResolvedValue([{ kind: 'urlScheme', count: 1, error: 'access denied' }])
     const cleanup = useCleanup()
     await cleanup.run()
+    expect(calls.runs).toBe(1)
+    expect(restart).not.toHaveBeenCalled()
     expect(cleanup.left.value).toEqual([{ kind: 'urlScheme', count: 1, error: 'access denied' }, firewall])
     expect(appControls.exit).not.toHaveBeenCalled()
   })
 
-  it('does not ask for rights for a trace that failed with them', async () => {
-    const core = await ready(true)
+  it('preserves the error reported for a trace that could not be removed', async () => {
+    const core = await ready()
     const failed = { ...firewall, error: 'netsh failed' }
     fakeCleanup(core.core(), [firewall], [[failed]])
-    const elevate = vi.spyOn(core.core(), 'elevate')
     vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
     const cleanup = useCleanup()
     await cleanup.run()
-    expect(elevate).not.toHaveBeenCalled()
     expect(cleanup.left.value).toEqual([failed])
-  })
-
-  it('looks at the user profile with a core without rights after one of another account', async () => {
-    const core = await ready(true)
-    const calls = fakeCleanup(core.core(), [], [[{ kind: CleanupProfile, count: 0 }], []])
-    const restart = vi.spyOn(core.core(), 'restart')
-    vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
-    const cleanup = useCleanup()
-    await cleanup.run()
-    expect(restart).toHaveBeenCalledOnce()
-    expect(calls.runs).toBe(2)
-    expect(appControls.exit).toHaveBeenCalledOnce()
-  })
-
-  it('takes the profile as cleaned when a core of another account comes with the rights', async () => {
-    const core = await ready()
-    fakeCleanup(core.core(), [firewall], [[firewall], [{ kind: CleanupProfile, count: 0 }]])
-    const restart = vi.spyOn(core.core(), 'restart')
-    vi.spyOn(shellCleanup, 'run').mockResolvedValue([])
-    const cleanup = useCleanup()
-    await cleanup.run()
-    expect(restart).not.toHaveBeenCalled()
-    expect(appControls.exit).toHaveBeenCalledOnce()
   })
 })

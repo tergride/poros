@@ -1,5 +1,4 @@
-//! The «Save as» window of the system for a file the interface made, such as a backup. The shell writes the file, so
-//! it belongs to the user even while the core runs with the rights of an administrator.
+//! Saves a file from the window through the system file picker.
 
 use std::io;
 use std::path::PathBuf;

@@ -152,7 +152,7 @@ pub(super) async fn prepare(
         program,
         data_dir: config.data_dir.clone(),
     };
-    let mut next = super::prepare(&worker, false, replaces).await?;
+    let mut next = super::prepare(&worker, replaces).await?;
     let expected = next.process.pid();
     let result = tokio::select! {
         ready = next.listener.connect(expected) => {

@@ -96,7 +96,7 @@ func (g *fakeGuard) Arm() (GuardLink, error) {
 		return nil, errGuardTaken
 	}
 	if !g.rights {
-		return nil, errGuardRights
+		return nil, errors.New("guard refused activation")
 	}
 	g.arms++
 	g.waiting.Store(false)
@@ -542,7 +542,7 @@ func TestKillSwitchWithTunWithoutItsTun(t *testing.T) {
 	}
 }
 
-func TestKillSwitchHeldTunAsksForRights(t *testing.T) {
+func TestKillSwitchHeldTunFailsWithoutGuard(t *testing.T) {
 	g := &fakeGuard{}
 	k := openTunGuardTest(t, g)
 	restoreHeldTun(t, k)
@@ -551,8 +551,8 @@ func TestKillSwitchHeldTunAsksForRights(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	state := k.KillSwitchState()
-	if state.Error != ReasonKillSwitchNeedsElevation || !state.On || !refusing(k.Engine) {
-		t.Fatalf("the refusal runs without its TUN and asks for rights: %+v", state)
+	if state.Error != ReasonKillSwitchFailed || !state.On || !refusing(k.Engine) {
+		t.Fatalf("the refusal must stay active when the guard fails: %+v", state)
 	}
 
 	unsupported := openTunGuardTest(t, nil)

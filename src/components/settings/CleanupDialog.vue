@@ -32,7 +32,6 @@ const summary = computed(() => {
   if (cleanup.left.value) return t('cleanup.left')
   return items.value.some((item) => item.error) ? t('cleanup.incomplete') : t('cleanup.found')
 })
-// A core with rights already asks Windows for nothing.
 const needsRights = computed(() => !cleanup.left.value && !core.status.elevated && items.value.some((item) => item.rights))
 
 function why(item: CleanupItem): string {
@@ -53,7 +52,8 @@ async function run(): Promise<void> {
   <Dialog v-model:open="open" :title="t('cleanup.title')" class="w-[560px]">
     <template #icon><Eraser /></template>
     <div class="grid gap-3" data-testid="cleanup-dialog">
-      <p class="text-t2">{{ t(unixDesktop ? 'cleanup.desktopLead' : 'cleanup.lead') }}</p>
+      <p v-if="!cleanup.left.value" class="text-t2">{{ t(unixDesktop ? 'cleanup.desktopLead' : 'cleanup.lead') }}</p>
+      <p v-if="core.info?.windowsTunCore && core.info.networkHelper !== 'missing'" class="text-t2">{{ t('cleanup.service') }}</p>
       <p v-if="!cleanup.found.value && !error" class="flex items-center gap-2 text-t3">
         <LoaderCircle class="size-4 animate-spin" />{{ t('cleanup.scanning') }}
       </p>

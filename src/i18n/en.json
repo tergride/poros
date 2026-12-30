@@ -259,7 +259,7 @@
     "maximize": "Maximize",
     "close": "Close",
     "administrator": "Administrator",
-    "administratorHint": "The Poros core runs with administrator rights: TUN and the kill switch with TUN turn on without asking for rights. The Poros window runs without them.",
+    "administratorHint": "The core is running as an administrator. To use TUN, restart Poros with standard permissions.",
     "killSwitch": "Kill switch",
     "killSwitchCompatible": "Kill switch in compatible mode",
     "killSwitchCompatibleHint": "Conflict found: the WinDivert driver, used by zapret and GoodbyeDPI, is loaded. The kill switch works in compatible mode: it lets out the packets WinDivert sends on and blocks the rest as usual.",
@@ -268,7 +268,7 @@
     },
     "killSwitchBlocking": {
       "held": "The kill switch blocks VPN traffic now: the connection to the server dropped. Poros refuses the connections meant for the server, and what the preset sends directly works. Stop opens all traffic without the VPN. Click to open the kill switch setting.",
-      "heldFull": "The kill switch blocks the whole internet now: the Poros core restarted without rights, and TUN is down. Until it is back, Windows lets only Poros and the local network out. Connect again with rights or press Stop to open the internet without the VPN. Click to open the kill switch setting."
+      "heldFull": "TUN is down. The kill switch blocks direct internet access. Local devices are still reachable. Reconnect or press Stop to lift the block. Click to open the kill switch setting."
     }
   },
   "menu": {
@@ -514,7 +514,7 @@
     "title": "How traffic goes through the server",
     "proxy": "Local proxy",
     "short": "Proxy",
-    "tun": "All of the computer's traffic, programs without proxy settings included. Needs administrator rights.",
+    "tun": "Route traffic through a virtual network adapter. Poros will offer to install the service the first time you select TUN.",
     "system": "Programs that use the Windows system proxy. No rights needed.",
     "desktopSystem": "Programs that use the system proxy go through the server.",
     "tunUnavailable": "TUN unavailable. Choose System or Proxy.",
@@ -587,17 +587,6 @@
     "body": "This connection uses TLS spoofing, which is unavailable in this version of Poros. The server may be unreachable without it.",
     "settings": "Regular TLS and SNI stay the same. This choice applies only to this connection. Your saved settings stay intact.",
     "continue": "Connect without spoofing"
-  },
-  "admin": {
-    "title": "TUN needs administrator rights",
-    "text": "TUN creates a network adapter in Windows, which only an administrator may do. The Poros core restarts with rights and connects to the server right away.",
-    "fallback": "System works without rights.",
-    "useSystem": "Use System instead of TUN",
-    "tryWithout": "Try without rights",
-    "restart": "Restart with rights",
-    "failed": "TUN did not start without administrator rights.",
-    "useSystemShort": "Use System",
-    "killSwitchFailed": "The kill switch did not turn on without administrator rights."
   },
   "killSwitch": {
     "migratedTitle": "Kill switch mode changed",
@@ -728,10 +717,6 @@
     "conn": {
       "lead": "How Poros connects and what it does when the connection breaks. Choose a connection mode on the main screen.",
       "killSwitch": "Kill switch",
-      "killSwitchHint": {
-        "off": "The internet is not blocked, even if the connection to the server breaks.",
-        "connected": "If the connection drops or restarts, Poros blocks VPN traffic from going directly. Press Stop to release the block."
-      },
       "killSwitchOff": "Off",
       "killSwitchConnected": "While connected",
       "proxy": "Local proxy",
@@ -745,8 +730,7 @@
       "ipv6": "IPv6",
       "ipv6Hint": "Lets connections use IPv6. Off, sites resolve to IPv4 addresses only, and IPv6 connections are refused rather than going past the server.",
       "reality": "REALITY on Xray",
-      "realityHint": "VLESS servers with REALITY run on Xray. Off, they run on sing-box.",
-      "killSwitchNote": "If the server connection drops, Poros keeps TUN and System running and blocks traffic routed through the server. Direct routes in the preset keep working. During a reconnect or a core restart with TUN, the Windows guard temporarily allows only Poros and local network traffic. With the WinDivert driver loaded, compatibility mode also allows TCP and UDP packets reinjected by the System process. Press Stop to release the block."
+      "realityHint": "VLESS servers with REALITY run on Xray. Off, they run on sing-box."
     },
     "dns": {
       "lead": "How Poros learns the addresses of sites and who sees these queries.",
@@ -834,8 +818,6 @@
       "urlSchemeOther": "Another copy of Poros opens them now: {program}. Turn on to let this one open them.",
       "autostartOnly": "Works when Poros starts with Windows.",
       "loginOnly": "Available when Poros starts at login.",
-      "runAsAdmin": "Run with administrator rights",
-      "runAsAdminHint": "Windows asks for permission when Poros starts. TUN will then work without another prompt. Only the core gets administrator rights.",
       "urlSchemeTitle": "poros:// links",
       "urlSchemeThis": "poros:// links open in this copy of Poros.",
       "urlSchemeOtherCopy": "poros:// links open in another copy of Poros: {program}.",
@@ -902,7 +884,7 @@
       "macExperimental": "Experimental build {version} for macOS. Use test data only. Unlock Keychain before starting Poros. Networking is still being tested. Install updates manually.",
       "cleanupTitle": "Removal",
       "cleanup": "Remove Poros traces",
-      "cleanupHint": "Removes from Windows what Poros left outside its folder: the start with Windows, poros:// links, shortcuts, firewall rules, the TUN network. Then Poros exits, and the folder can be deleted.",
+      "cleanupHint": "Removes accessible Windows entries, including startup, poros:// links, and shortcuts. Poros lists any remaining entries that require administrator privileges.",
       "desktopCleanupHint": "Disables login startup, restores previous system proxy settings and closes Poros. Your data and the network helper stay in place.",
       "cleanupButton": "Remove traces…"
     },
@@ -1474,9 +1456,7 @@
     "system_proxy_unavailable": "the system proxy is unavailable in this session. Choose Proxy on the main screen",
     "no_server": "no server is chosen",
     "server_unsupported": "Poros cannot connect to this server",
-    "needs_elevation": "TUN needs administrator rights",
     "spoof_unavailable": "TLS spoofing is unavailable",
-    "kill_switch_needs_elevation": "the kill switch needs administrator rights",
     "kill_switch_failed": "the kill switch did not turn on",
     "kill_switch_release_failed": "Poros could not confirm that the kill switch released the network. Press Stop again. If the error persists, quit and reopen Poros",
     "stop_failed": "Poros could not confirm that the connection closed. Reset it in Help",
@@ -2424,17 +2404,18 @@
   "cleanup": {
     "desktopLead": "Poros will disconnect, disable login startup, restore the proxy settings it changed and quit. Profiles, settings and the network helper will stay on this computer.",
     "title": "Remove Poros traces",
-    "lead": "Poros disconnects, turns off the start with Windows, removes from Windows what it left outside its folder, and exits. The folder with the program and its data stays; you can delete it yourself.",
+    "lead": "Poros will disconnect, turn off startup with Windows, and remove entries it can access. The program and its data will remain in the Poros folder.",
+    "service": "You can remove the shared service separately in connection settings.",
     "scanning": "Looking for traces of Poros…",
     "incomplete": "Some items could not be checked",
     "unchecked": "Check failed. Poros will check again before removal.",
-    "found": "To be removed:",
+    "found": "Entries found",
     "nothing": "Nothing of Poros was found outside its folder.",
     "rights": "Needs administrator rights",
-    "rightsNote": "The marked ones need administrator rights: Windows will ask for them.",
+    "rightsNote": "Removing the marked entries requires administrator privileges. Poros will leave these entries on your computer.",
     "run": "Remove traces and exit",
     "left": "Not everything could be removed. Left:",
-    "leftRights": "without administrator rights",
+    "leftRights": "administrator privileges required",
     "leftError": "failed: {error}",
     "exit": "Exit",
     "kind": {

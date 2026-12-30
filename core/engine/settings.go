@@ -201,12 +201,13 @@ func migrateSettings(tx *profileTx, dataDir string) error {
 		return nil
 	}
 	on, found := fields["adminAutostart"]
+	_, runAsAdmin := fields["runAsAdmin"]
 	combined := string(fields["tun"]) == "true" && string(fields["systemProxy"]) == "true"
 	var mode string
 	migrate := json.Unmarshal(fields["killSwitch"], &mode) == nil && mode == legacyKillSwitch
 	var keys map[string]json.RawMessage
 	removeWizard := json.Unmarshal(fields["menuKeys"], &keys) == nil && keys["wizard"] != nil
-	if !found && !migrate && !removeWizard && !combined {
+	if !found && !runAsAdmin && !migrate && !removeWizard && !combined {
 		return nil
 	}
 	if combined {
@@ -235,6 +236,7 @@ func migrateSettings(tx *profileTx, dataDir string) error {
 		}
 	}
 	delete(fields, "adminAutostart")
+	delete(fields, "runAsAdmin")
 	data, err = json.Marshal(fields)
 	if err != nil {
 		return err

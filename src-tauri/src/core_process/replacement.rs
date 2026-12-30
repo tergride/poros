@@ -14,7 +14,6 @@ use crate::core_rpc::{CODE_NOT_RUNNING, Link};
 
 enum Action {
     Restart,
-    Elevate,
     #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
     Tunnel,
     ResetData,
@@ -35,20 +34,6 @@ fn stopped() -> CoreError {
 }
 
 impl Core {
-    pub async fn elevate(&self, revision: u64) -> Result<(), CoreError> {
-        if cfg!(all(
-            windows,
-            target_arch = "x86_64",
-            feature = "windows-tun-service"
-        )) {
-            return Err(CoreError::local(
-                CODE_START_FAILED,
-                "core elevation is disabled",
-            ));
-        }
-        self.replace(revision, Action::Elevate).await
-    }
-
     #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
     pub async fn tunnel(&self, revision: u64) -> Result<(), CoreError> {
         self.replace(revision, Action::Tunnel).await
@@ -98,9 +83,6 @@ impl Core {
                     CODE_NOT_RUNNING,
                     "open a portable profile first",
                 ));
-            }
-            Action::Elevate if status.needs_input() => {
-                return Err(CoreError::local(CODE_NOT_RUNNING, "open the profile first"));
             }
             _ => {}
         }
@@ -178,7 +160,6 @@ impl Request {
             }
         }
 
-        let elevated = matches!(self.action, Action::Elevate);
         let pid = running.and_then(|(_, pid)| pid);
         #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
         let recover_worker = running.is_none()
@@ -196,7 +177,7 @@ impl Request {
             )),
             #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
             _ if installed => super::network::prepare(config, pid).await,
-            _ => prepare(config, elevated, pid).await,
+            _ => prepare(config, pid).await,
         };
         let mut next = match launch {
             Ok(next) => next,
@@ -264,7 +245,7 @@ impl Request {
         if running.is_some() {
             shared.rpc.detach();
         }
-        shared.set_status(CoreState::Starting, next.process.via_uac(), None);
+        shared.set_status(CoreState::Starting, false, None);
         drop(self.reservation);
         let _ = self.reply.send(Ok(()));
         Some(next)

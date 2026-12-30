@@ -40,7 +40,6 @@ const modes = computed(() => [
   { value: KillSwitchOff, label: t('settings.conn.killSwitchOff') },
   { value: KillSwitchConnected, label: t('settings.conn.killSwitchConnected') },
 ])
-// Turning it on may ask for rights.
 const killSwitch = useSetting('killSwitch')
 const helperHint = computed(() => {
   if (core.killSwitch.activating) return t('helper.pfActivating')
@@ -53,7 +52,6 @@ const protectionHint = computed(() => {
   if (core.killSwitch.error === ReasonKillSwitchReleaseFailed) return sentence(t('reason.kill_switch_release_failed'))
   if (core.killSwitch.guardUnknown) return t('killSwitch.disconnected')
   if (core.killSwitch.activating) return t('helper.pfActivating')
-  if (core.info?.nativeGuard) return t(`settings.conn.killSwitchHint.${killSwitch.value}`)
   if (!core.info?.networkHelper || !core.settings?.tun) return t('modes.proxyOnly')
   if (core.info.pfReset === 'required') return t('helper.pfRequired')
   if (connect.tunIssue === 'helper.windowsGuard') return t(connect.tunIssue)
@@ -90,7 +88,7 @@ const protectionHint = computed(() => {
     <OptionRow
       :title="t('settings.conn.killSwitch')"
       :hint="protectionHint"
-      :note="core.info?.nativeGuard ? t('settings.conn.killSwitchNote') : core.info?.helperGuard && core.settings?.tun ? t(core.info.windowsTunCore ? 'helper.windowsGuardNote' : 'helper.guardNote') : undefined"
+      :note="core.info?.helperGuard && core.settings?.tun ? t(core.info.windowsTunCore ? 'helper.windowsGuardNote' : 'helper.guardNote') : undefined"
       data-testid="kill-switch"
     >
       <Segmented v-if="!core.info?.networkHelper || !core.settings?.tun || core.info.helperGuard || connect.tunIssue === 'helper.windowsGuard'" v-model="killSwitch" :disabled="core.killSwitch.activating || (core.info?.helperGuard && core.connection.tun)" :options="modes" :aria-label="t('settings.conn.killSwitch')" />

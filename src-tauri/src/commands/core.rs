@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::core_process::{Core, CoreError, CoreStatus};
-use crate::{applog, core_profile};
+use crate::core_profile;
 
 #[tauri::command]
 pub(super) async fn core_call(
@@ -36,23 +36,6 @@ fn check_window_method(method: &str) -> Result<(), CoreError> {
 #[tauri::command]
 pub(super) fn core_status(core: tauri::State<'_, Core>) -> CoreStatus {
     core.status()
-}
-
-/// Restarts the core with administrator rights for TUN.
-#[tauri::command]
-pub(super) async fn core_elevate(
-    core: tauri::State<'_, Core>,
-    revision: u64,
-) -> Result<(), CoreError> {
-    applog::write("shell: asking for administrator rights");
-    let result = core.elevate(revision).await;
-    if let Err(error) = &result {
-        applog::write(&format!(
-            "shell: the core did not get the rights: {}",
-            error.message
-        ));
-    }
-    result
 }
 
 /// Restarts the core without rights; it also brings back a core that gave up.

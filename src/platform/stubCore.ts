@@ -121,8 +121,7 @@ function createEngine(host: StubHost): StubEngine {
   }, emit)
   const session = createStubConnection({
     get settings() { return settings },
-    get elevated() { return host.elevated },
-    get worker() { return !!host.service?.worker },
+    get worker() { return host.service.worker },
     get servers() { return catalog.servers },
     profiles: catalog.profiles,
     get group() { return catalog.selectedGroup },
@@ -184,11 +183,11 @@ function createEngine(host: StubHost): StubEngine {
     ...createStubBackup(() => ({ ...catalog.snapshot(), presets: routing.copies, settings, endpoints: endpoints.all, otp: otp.all }), restore),
     [MethodAppInfo]: () => ({
       killSwitchMigrated, connectionModeMigrated, profileProtection: host.profileProtection,
-      singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: host.elevated,
-      canElevate: !host.service, tunSupported: true, tunRequiresElevation: !host.service, tunStrictRouteSupported: true,
-      nativeGuard: !host.service, helperGuard: !!host.service, systemProxySupported: true,
-      windowsTunCore: host.service ? (host.service.worker ? 'installed' : 'portable') : undefined,
-      networkHelper: host.service ? (host.service.ready ? 'ready' : 'missing') : '',
+      singBox: 'stub', xray: 'stub', dataDir: 'browser', elevated: false,
+      tunSupported: true, tunStrictRouteSupported: true,
+      helperGuard: true, systemProxySupported: true,
+      windowsTunCore: host.service.worker ? 'installed' : 'portable',
+      networkHelper: host.service.ready ? 'ready' : 'missing',
       systemProxyWinInet: true, windowsFirewallPrompt: true,
       screenScanSupported: true, globalHotkeysSupported: true, urlSchemeSupported: true,
     }),
@@ -201,7 +200,7 @@ function createEngine(host: StubHost): StubEngine {
       return null
     },
     [MethodNetworkHelper]: ({ action }) => {
-      if (host.service && (action === 'install' || action === 'remove')) {
+      if (action === 'install' || action === 'remove') {
         if (host.service.worker) throw failed(ReasonTunTaken, 'network component in use')
         host.service.ready = action === 'install'
       }
@@ -276,7 +275,7 @@ function createEngine(host: StubHost): StubEngine {
         settings = { ...settings, autostart: false }
         emit(EventSettingsChanged, settingsView(settings))
       }
-      traces = traces.filter((trace) => trace.rights && !host.elevated)
+      traces = traces.filter((trace) => trace.rights)
       return { items: traces.map((trace) => ({ ...trace })) }
     },
     [MethodEndpointsList]: () => endpoints.list(),

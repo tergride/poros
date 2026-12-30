@@ -16,7 +16,6 @@ import {
   ConnectionStarting,
   GroupManual,
   ReasonKillSwitchFailed,
-  ReasonKillSwitchNeedsElevation,
   ReasonKillSwitchReleaseFailed,
   ReasonKillSwitchTaken,
   ReasonSecretsLost,
@@ -63,9 +62,7 @@ async function installUpdate(): Promise<void> {
 }
 
 // A failed start can release its guard before the connection error arrives.
-const guardBanner = computed(() => core.connection.error === ReasonKillSwitchNeedsElevation
-  ? connect.killSwitchFailed
-  : core.connection.error === core.killSwitch.error &&
+const guardBanner = computed(() => core.connection.error === core.killSwitch.error &&
     [ReasonKillSwitchFailed, ReasonKillSwitchTaken, ReasonKillSwitchReleaseFailed].includes(core.connection.error))
 const killSwitchBroken = computed(() => core.killSwitch.error === ReasonKillSwitchFailed)
 const guardDetached = computed(() => core.killSwitch.guardUnknown && !core.protectionActive && core.connection.state === ConnectionIdle)
@@ -77,7 +74,6 @@ const connectionError = computed(
   () =>
     !!core.connection.error &&
     core.connection.error !== ReasonSystemProxyReleaseFailed &&
-    !connect.tunFailed &&
     !guardBanner.value &&
     !windowsGuardLost.value &&
     errorClosed.value !== `${core.connection.error}:${core.connection.since}:${core.connection.errorText}`,
@@ -110,21 +106,6 @@ const lostGroup = computed(() => {
   <Banner v-if="ui.subscriptionBatch" tone="info" data-testid="subscription-progress">
     <template #icon><RefreshCw class="size-4 animate-spin" /></template>
     {{ t('list.updating', ui.subscriptionBatch) }}
-  </Banner>
-  <Banner v-if="connect.tunFailed" data-testid="tun-failed">
-    {{ t('admin.failed') }}
-    <template #actions>
-      <Button size="sm" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateAndConnect())">{{ t('admin.restart') }}</Button>
-      <Button size="sm" @click="attempt(() => connect.useSystemInstead())">{{ t('admin.useSystemShort') }}</Button>
-      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.tunFailed = false"><X /></Button>
-    </template>
-  </Banner>
-  <Banner v-if="connect.killSwitchFailed && !connect.tunFailed" data-testid="kill-switch-failed">
-    {{ t('admin.killSwitchFailed') }}
-    <template #actions>
-      <Button size="sm" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateForKillSwitch())">{{ t('admin.restart') }}</Button>
-      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.killSwitchFailed = false"><X /></Button>
-    </template>
   </Banner>
   <Banner v-if="core.proxyRecoveryPending || core.killSwitch.error === ReasonKillSwitchReleaseFailed"
     :data-testid="core.proxyRecoveryPending ? 'proxy-release-failed' : 'kill-switch-release-failed'">

@@ -33,7 +33,6 @@ pub(super) fn invoke(invoke: tauri::ipc::Invoke<tauri::Wry>) -> bool {
         desktop::cleanup_run,
         core::core_call,
         core::core_status,
-        core::core_elevate,
         core::core_restart,
         core::core_profile_access,
         core::core_reset_data

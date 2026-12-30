@@ -71,11 +71,11 @@ func TestPFActivationRequiresConfirmation(t *testing.T) {
 			g.failure = errors.New("state reset failed")
 		}
 		e.guard = g
-		if info := e.Info(); info.PFReset != "required" || info.NativeGuard || info.HelperGuard || e.helperGuard() {
+		if info := e.Info(); info.PFReset != "required" || info.HelperGuard || e.helperGuard() {
 			t.Fatal("PF enabled without consent")
 		}
 		info, err := e.networkHelper(context.Background(), NetworkAction{Action: "allowPFReset"})
-		if err != nil || info.PFReset != "allowed" || !info.HelperGuard || info.NativeGuard || !e.helperGuard() {
+		if err != nil || info.PFReset != "allowed" || !info.HelperGuard || !e.helperGuard() {
 			t.Fatal("permission not applied", err)
 		}
 		result := make(chan error, 1)

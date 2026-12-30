@@ -85,7 +85,7 @@ import {
   ReasonInvalidEntry,
   ReasonInvalidLink,
   ReasonInvalidValue,
-  ReasonNeedsElevation,
+  ReasonTunUnavailable,
   ReasonNoPrefix,
   ReasonInvalidURL,
   ReasonNoServer,
@@ -377,11 +377,11 @@ ${vless('se.example.com', 'Sweden')}` })
     await core.call(MethodSettingsSet, { server: server!.id, tun: true })
     await core.call(MethodConnectionStart)
     await settle()
-    // TUN needs a core with administrator rights.
-    expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ state: ConnectionIdle, error: ReasonNeedsElevation }))
-    await core.elevate()
+    expect(states).toHaveBeenLastCalledWith(expect.objectContaining({ state: ConnectionIdle, error: ReasonTunUnavailable }))
+    core.windowsService(true)
+    await core.restart({ tunnel: true })
     await settle()
-    expect(await core.status()).toEqual({ state: 'ready', elevated: true, generation: 2, revision: 3 })
+    expect(await core.status()).toEqual({ state: 'ready', elevated: false, generation: 2, revision: 3 })
     await core.call(MethodConnectionStart)
     await settle()
     expect(states).toHaveBeenLastCalledWith(
@@ -409,7 +409,7 @@ ${vless('se.example.com', 'Sweden')}` })
       const target = { requestId: start.requestId!, server: server!.id, preset, tun, systemProxy }
       expect(await core.call(MethodConnectionStart, { target: { ...target, tun: false } })).toEqual(proxy)
       expect(await core.call(MethodConnectionStart, { target: { ...target, systemProxy: true } })).toEqual(proxy)
-      expect(await reasonOf(core.call(MethodConnectionStart, { target }))).toBe(ReasonNeedsElevation)
+      expect(await reasonOf(core.call(MethodConnectionStart, { target }))).toBe(ReasonTunUnavailable)
       expect(await core.call(MethodConnectionState)).toEqual(proxy)
       expect(states).not.toHaveBeenCalled()
       await core.call(MethodSettingsSet, { tun: false })

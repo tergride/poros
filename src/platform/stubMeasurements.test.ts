@@ -81,10 +81,10 @@ it('finishes with empty results when the provider replaced all profiles', async 
   for (const report of [speed, ip]) expect(report).toHaveBeenCalledWith({ done: true, results: [] })
 })
 
-it.each(['stop', 'restart', 'elevate'] as const)('drops all old reports on %s', async (action) => {
+it.each(['stop', 'restart'] as const)('drops all old reports on %s', async (action) => {
   const { core, query, latency, speed, ip } = await measuring()
   if (action === 'stop') await core.call(MethodServersStopTests)
-  else await core[action]()
+  else await core.restart()
   await vi.runAllTimersAsync()
   for (const report of [latency, speed, ip]) expect(report).not.toHaveBeenCalled()
   await core.call(MethodServersTest, query)

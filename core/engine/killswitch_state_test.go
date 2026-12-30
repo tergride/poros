@@ -76,7 +76,7 @@ func TestKillSwitchTunArmFailure(t *testing.T) {
 		t.Fatal("expected the guard to refuse activation")
 	}
 	e.setGuarding(true, running)
-	if state := e.KillSwitchState(); state.On || state.Tunnel || state.Full || state.Error != ReasonKillSwitchNeedsElevation {
+	if state := e.KillSwitchState(); state.On || state.Tunnel || state.Full || state.Error != ReasonKillSwitchFailed {
 		t.Fatalf("a running TUN cannot confirm a failed block: %+v", state)
 	}
 }

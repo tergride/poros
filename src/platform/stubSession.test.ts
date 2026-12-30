@@ -165,19 +165,20 @@ it('drops pending and ready offers when switching update channels', async () => 
   expect(await core.call(MethodUpdatesState)).toEqual(empty)
 })
 
-it('rejects a second command during elevation and accepts it after the handshake', async () => {
+it('rejects a second command during worker replacement and accepts it after the handshake', async () => {
   vi.useFakeTimers()
   const core = createStubCore()
   const ready: boolean[] = []
   core.onStatus((status) => {
     if (status.state === 'ready') ready.push(status.elevated)
   })
-  await core.elevate()
+  core.windowsService(true)
+  await core.restart({ tunnel: true })
   await expect(core.restart()).rejects.toMatchObject({ code: CodeStartFailed })
   await vi.runAllTimersAsync()
-  expect(ready).toEqual([true])
+  expect(ready).toEqual([false])
   await core.restart()
   await vi.runAllTimersAsync()
-  expect(ready).toEqual([true, false])
+  expect(ready).toEqual([false, false])
   expect(await core.status()).toMatchObject({ state: 'ready', elevated: false })
 })

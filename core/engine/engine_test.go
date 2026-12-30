@@ -323,7 +323,8 @@ func TestKillSwitchMigration(t *testing.T) {
 // Earlier versions stored rights at sign-in: the setting goes from the data, other settings keep their
 // protection mode, and a task of the setting that may be there is marked for removal.
 func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
-	for _, on := range []bool{true, false} {
+	for _, previous := range []string{"true", "false", ""} {
+		on := previous == "true"
 		dir := tempDir(t)
 		e, _ := openTest(t, dir)
 		want := DefaultSettings()
@@ -336,7 +337,11 @@ func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
 			if err := json.Unmarshal(tx.raw.Bucket(bucketSettings).Get(keySettings), &fields); err != nil {
 				return err
 			}
-			fields["adminAutostart"] = json.RawMessage(strconv.FormatBool(on))
+			if previous != "" {
+				fields["adminAutostart"] = json.RawMessage(previous)
+			}
+			fields["runAsAdmin"] = json.RawMessage(strconv.FormatBool(!on))
+			fields["futureSetting"] = json.RawMessage("42")
 			data, err := json.Marshal(fields)
 			if err != nil {
 				return err
@@ -354,7 +359,8 @@ func TestRightsAtSignInGoFromStoredSettings(t *testing.T) {
 		}
 		err = reopened.db.View(func(tx *profileTx) error {
 			data := tx.raw.Bucket(bucketSettings).Get(keySettings)
-			if bytes.Contains(data, []byte("adminAutostart")) || bytes.Contains(data, []byte(want.ProxyPassword)) != (tx.fields == nil) {
+			if bytes.Contains(data, []byte("adminAutostart")) || bytes.Contains(data, []byte("runAsAdmin")) ||
+				!bytes.Contains(data, []byte(`"futureSetting":42`)) || bytes.Contains(data, []byte(want.ProxyPassword)) != (tx.fields == nil) {
 				t.Errorf("adminAutostart %t: migration left the old flag or changed credential protection", on)
 			}
 			return nil

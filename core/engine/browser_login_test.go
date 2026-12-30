@@ -306,7 +306,7 @@ func TestF5LoginProtection(t *testing.T) {
 				}
 			}
 			err := <-done
-			want := map[string]string{"cancel": ReasonLoginCancelled, "held": ReasonLoginBlocked, "refused": ReasonKillSwitchNeedsElevation}[mode]
+			want := map[string]string{"cancel": ReasonLoginCancelled, "held": ReasonLoginBlocked, "refused": ReasonKillSwitchFailed}[mode]
 			var problem connError
 			if want == "" && err != nil || want != "" && (!errors.As(err, &problem) || problem.reason != want) {
 				t.Fatalf("want %q, got %v", want, err)

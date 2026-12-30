@@ -279,6 +279,7 @@ func TestBackupOfAnEarlierVersionWithRightsAtSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw["settings"].(map[string]any)["adminAutostart"] = true
+	raw["settings"].(map[string]any)["runAsAdmin"] = true
 	raw["settings"].(map[string]any)["killSwitch"] = "always"
 	raw["settings"].(map[string]any)["tun"] = true
 	raw["settings"].(map[string]any)["systemProxy"] = true

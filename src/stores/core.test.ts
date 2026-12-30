@@ -36,9 +36,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 describe('the core store over a new core', () => {
   it('distinguishes confirmed helper protection from proxy mode and helper loss', () => {
     const core = useCoreStore()
-    core.info = { singBox: '', xray: '', dataDir: '', elevated: false, canElevate: false, tunSupported: true,
-      tunRequiresElevation: false, tunStrictRouteSupported: false, windowsFirewallPrompt: false,
-      nativeGuard: false, helperGuard: true, networkHelper: 'ready', systemProxySupported: true, systemProxyWinInet: false,
+    core.info = { singBox: '', xray: '', dataDir: '', elevated: false, tunSupported: true,
+      tunStrictRouteSupported: false, windowsFirewallPrompt: false,
+      helperGuard: true, networkHelper: 'ready', systemProxySupported: true, systemProxyWinInet: false,
       screenScanSupported: false, globalHotkeysSupported: false, urlSchemeSupported: false }
     core.killSwitch.on = true
     expect(core.helperBlocking).toBe(false)
@@ -119,9 +119,9 @@ describe('the core store over a new core', () => {
     expect(core.settings?.debugLog).toBe(debugLog)
     vi.useFakeTimers()
     try {
-      await client.elevate()
+      await client.restart()
       await vi.advanceTimersByTimeAsync(0)
-      expect(await client.status()).toMatchObject({ state: 'ready', elevated: true })
+      expect(await client.status()).toMatchObject({ state: 'ready', elevated: false, generation: 2 })
       expect(core.status).toEqual(status)
     } finally {
       vi.useRealTimers()
@@ -213,7 +213,7 @@ describe('the core store over a new core', () => {
       if (method === MethodKillSwitchState) return { ...protectedState }
       return call(method, ...params)
     })
-    await core.restartCore(false)
+    await core.restartCore()
     expect(core.connection).toEqual(running)
     expect(core.killSwitch).toEqual(protectedState)
     release()
@@ -543,17 +543,16 @@ describe('the core store over a new core', () => {
     expect(core.settings?.closeToTray).toBe(closeToTray)
   })
 
-  it.each([false, true])('accepts a fully loaded replacement before the restart command returns (%s)', async (elevated) => {
+  it('accepts a fully loaded replacement before the restart command returns', async () => {
     const core = useCoreStore()
     await core.start()
     const client = core.core()
-    const method = elevated ? 'elevate' : 'restart'
-    const original = client[method].bind(client)
-    vi.spyOn(client, method).mockImplementation(async () => {
+    const original = client.restart.bind(client)
+    vi.spyOn(client, 'restart').mockImplementation(async () => {
       await original()
-      await vi.waitFor(() => expect(core.status).toMatchObject({ state: 'ready', elevated }))
+      await vi.waitFor(() => expect(core.status).toMatchObject({ state: 'ready', elevated: false, generation: 2 }))
     })
-    await core.restartCore(elevated)
+    await core.restartCore()
   })
 
   it.each([false, true])('rejects a failed replacement snapshot even after a retry, delayed reply = %s', async (delayed) => {
@@ -568,13 +567,13 @@ describe('the core store over a new core', () => {
       await gate
     })
     vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('interrupted snapshot'))
-    const result = core.restartCore(false).catch((error: unknown) => error)
+    const result = core.restartCore().catch((error: unknown) => error)
     await vi.waitFor(() => expect(core.loadFailed).toBe(true))
     await core.start()
     expect(core.loadFailed).toBe(false)
     reply()
     expect(await result).toBeInstanceOf(CoreSnapshotError)
-    await core.restartCore(false)
+    await core.restartCore()
     expect(core.ready).toBe(true)
   })
 
@@ -584,7 +583,7 @@ describe('the core store over a new core', () => {
     vi.spyOn(core.core(), 'restart').mockResolvedValue()
     vi.useFakeTimers()
     try {
-      const result = core.restartCore(false).then(() => 'continued', () => 'cancelled')
+      const result = core.restartCore().then(() => 'continued', () => 'cancelled')
       await vi.advanceTimersByTimeAsync(0)
       core.$dispose()
       await vi.advanceTimersByTimeAsync(0)
@@ -595,16 +594,6 @@ describe('the core store over a new core', () => {
     }
   })
 
-  it('accepts a restarted child that inherited administrator rights from the window', async () => {
-    const core = useCoreStore()
-    await core.start()
-    const client = core.core()
-    vi.spyOn(client, 'restart').mockImplementation(() => client.elevate())
-    await core.restartCore(false)
-    expect(core.status.elevated).toBe(true)
-    expect(core.info?.elevated).toBe(true)
-  })
-
   it('ends a restart that requires user intervention without waiting for a later retry', async () => {
     const client = await platform.useCore()
     const statuses = vi.spyOn(client, 'onStatus')
@@ -613,7 +602,7 @@ describe('the core store over a new core', () => {
     vi.spyOn(client, 'restart').mockImplementation(async () => {
       statuses.mock.calls[0]![0]({ state: 'down', elevated: false, reason: platform.StatusKeyUnavailable, error: 'key unavailable' })
     })
-    await expect(core.restartCore(false)).rejects.toThrow('key unavailable')
+    await expect(core.restartCore()).rejects.toThrow('key unavailable')
   })
 
   it.each(['profile_locked', platform.StatusKeyUnavailable, platform.StatusDataDamaged] as const)(
@@ -631,19 +620,11 @@ describe('the core store over a new core', () => {
         status({ state: 'ready', elevated: false })
         await core.load()
       })
-      await expect(core.restartCore(false)).rejects.toThrow('the profile changed during the restart')
+      await expect(core.restartCore()).rejects.toThrow('the profile changed during the restart')
       expect(core.ready).toBe(true)
       expect(core.profileBlocked).toBe(false)
     },
   )
-
-  it('rejects a fallback core that lost the requested rights', async () => {
-    const core = useCoreStore()
-    await core.start()
-    const client = core.core()
-    vi.spyOn(client, 'elevate').mockImplementation(() => client.restart())
-    await expect(core.restartCore(true)).rejects.toThrow('administrator rights')
-  })
 
   it('stops waiting when a replacement never becomes ready', async () => {
     const core = useCoreStore()
@@ -651,7 +632,7 @@ describe('the core store over a new core', () => {
     vi.spyOn(core.core(), 'restart').mockResolvedValue()
     vi.useFakeTimers()
     try {
-      const result = expect(core.restartCore(false)).rejects.toThrow('the core did not become ready')
+      const result = expect(core.restartCore()).rejects.toThrow('the core did not become ready')
       await vi.advanceTimersByTimeAsync(120_000)
       await result
     } finally {

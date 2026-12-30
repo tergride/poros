@@ -9,8 +9,8 @@ async function savedUnavailableTunnel(page: Page) {
     const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
     const core = useCoreStore()
     core.info = {
-      ...core.info!, canElevate: false, networkHelper: '',
-      tunSupported: false, tunRequiresElevation: false, nativeGuard: false, helperGuard: false,
+      ...core.info!, networkHelper: '',
+      tunSupported: false, helperGuard: false,
     }
     delete core.info.windowsTunCore
     await core.updateSettings({ tun: true, systemProxy: false })
@@ -80,8 +80,8 @@ test('Windows service consent keeps proxy mode and never offers to downgrade the
     const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
     const core = useCoreStore()
     core.info = {
-      ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper,
-      tunRequiresElevation: false, nativeGuard: false, helperGuard: false,
+      ...core.info!, windowsTunCore: 'portable', networkHelper,
+      helperGuard: false,
     }
     core.settings = { ...core.settings!, systemProxy: true, tun: false, killSwitch: 'off' }
   }, networkHelper)
@@ -158,8 +158,8 @@ test('macOS requires explicit PF consent and marks the pending block', async ({ 
     const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
     const core = useCoreStore()
     core.info = {
-      ...core.info!, canElevate: false, networkHelper: 'ready', pfReset: 'required',
-      tunRequiresElevation: false, tunStrictRouteSupported: false, nativeGuard: false,
+      ...core.info!, networkHelper: 'ready', pfReset: 'required',
+      tunStrictRouteSupported: false, windowsTunCore: undefined,
       windowsFirewallPrompt: false, systemProxyWinInet: false,
     }
   })
@@ -243,7 +243,7 @@ test('a legacy backup keeps only TUN and explains both migrations once', async (
   await expect(page.getByTestId('kill-switch-migration')).toHaveCount(0)
 })
 
-test('the first Start asks what to turn on, and TUN asks for rights', async ({ page }) => {
+test('the first Start asks what to turn on, and TUN offers to install the service', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('start').click()
   await expect(page.getByRole('dialog', { name: 'Как пускать трафик через сервер' })).toBeVisible()
@@ -279,10 +279,12 @@ test('the first Start asks what to turn on, and TUN asks for rights', async ({ p
   await page.keyboard.press('Escape')
 
   await page.getByTestId('segment-tun').click()
-  await expect(page.getByRole('dialog', { name: 'Для TUN нужны права администратора' })).toBeVisible()
-  await shot(page, 'main-admin')
-  await page.getByTestId('admin-restart').click()
-  await expect(page.getByTestId('admin-chip')).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Служба Poros' })).toBeVisible()
+  await expect(page.getByTestId('segment-system')).toHaveAttribute('data-state', 'checked')
+  await shot(page, 'main-service-install')
+  await page.getByTestId('confirm-network-helper').click()
+  await expect(page.getByTestId('segment-tun')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('admin-chip')).toHaveCount(0)
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
   await page.getByTestId('stop').click()
   await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
@@ -373,22 +375,8 @@ test('the kill switch guards System without rights and releases on Stop', async 
   await expect(page.getByTestId('segment-connected')).toHaveAttribute('data-state', 'checked')
   await shot(page, 'settings-conn')
 
-  // With System alone the kill switch needs no rights; how it works shows while the pointer rests on the setting.
-  await expect(page.getByTestId('kill-switch')).not.toContainText('Если связь с сервером пропадёт')
-  const note = page.getByTestId('kill-switch').getByTestId('option-text')
-  await note.hover()
-  await expect(page.getByTestId('tooltip')).toContainText('Если связь с сервером пропадёт')
-  await shot(page, 'settings-conn-note')
-  await page.mouse.move(0, 0)
-  await expect(page.getByTestId('tooltip')).toBeHidden()
-  // Navigate from the adjacent radio so the browser applies :focus-visible.
-  await page.getByTestId('segment-connected').press('Shift+Tab')
-  await expect(note).toBeFocused()
-  await expect(page.getByTestId('tooltip')).toContainText('Если связь с сервером пропадёт')
-  await page.keyboard.press('Tab')
-  await expect(note).not.toBeFocused()
-  await expect(page.getByTestId('tooltip')).toBeHidden()
-  await expect(page.getByTestId('kill-switch')).toContainText('Poros блокирует прямой выход трафика VPN')
+  await expect(page.getByTestId('kill-switch')).toContainText('Системной блокировки нет')
+  await expect(page.getByTestId('kill-switch-chip')).toBeHidden()
 
   await page.getByRole('link', { name: 'К серверам' }).click()
   await page.getByTestId('start').click()
@@ -401,21 +389,13 @@ test('the kill switch guards System without rights and releases on Stop', async 
   await chip.hover()
   await expect(page.getByTestId('tooltip')).toContainText('Kill switch при подключении')
   await shot(page, 'main-ks-on')
-  await page.getByTestId('stop').click()
-  await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
-  await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
-
-  await page.getByTestId('segment-tun').click()
   await chip.click()
   await expect(page.getByTestId('kill-switch')).toBeVisible()
   await expect(page.getByTestId('segment-always')).toHaveCount(0)
-  await page.getByTestId('segment-off').click()
-  await expect(chip).toBeHidden()
-  await page.getByTestId('segment-connected').click()
-  await expect(chip).toBeVisible()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('link', { name: 'К серверам' }).click()
+  await page.getByTestId('stop').click()
   await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
+  await expect(chip).toBeHidden()
   await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
 })
 
@@ -523,22 +503,21 @@ test('one Stop retries proxy and guard recovery without hiding the connection er
   await expect(warning).toBeHidden()
 })
 
-test('a mark next to the kill switch chip tells its compatible mode', async ({ page }) => {
-  await page.addInitScript(() => {
-    ;(window as { porosWinDivert?: boolean }).porosWinDivert = true
-  })
+test('installing the service while idle leaves protection inactive until TUN starts', async ({ page }) => {
   await throughWizard(page)
-  const mark = page.getByTestId('kill-switch-compatible')
+  const chip = page.getByTestId('kill-switch-chip')
   await page.getByTestId('segment-tun').click()
+  await page.getByTestId('confirm-network-helper').click()
+  await expect(page.getByTestId('segment-tun')).toHaveAttribute('data-state', 'checked')
+  await expect(chip).toBeHidden()
+  await expect(page.getByTestId('portal-state')).toHaveText('Не подключено')
   await page.getByTestId('start').click()
-  await expect(mark).toBeHidden()
-  await page.getByTestId('admin-restart').click()
-  await expect(page.getByTestId('admin-chip')).toBeVisible()
   await expect(page.getByTestId('portal-state')).toContainText('Подключено')
-  await expect(mark).toBeVisible()
-  await expect(mark).toHaveAttribute('data-tooltip', /^Обнаружен конфликт: загружен драйвер WinDivert.*совместимом режиме/)
-  await expect(page.getByTestId('kill-switch-chip')).not.toHaveAttribute('data-blocking')
-  await shot(page, 'main-ks-compatible')
-  await mark.click()
+  await expect(page.getByTestId('admin-chip')).toHaveCount(0)
+  await expect(chip).toBeVisible()
+  await expect(chip).not.toHaveAttribute('data-blocking')
+  await shot(page, 'main-ks-service')
+  await chip.click()
   await expect(page.getByTestId('kill-switch')).toBeVisible()
+  await expect(page.getByTestId('segment-off')).toBeDisabled()
 })

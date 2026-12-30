@@ -26,19 +26,10 @@ export interface AppInfo {
    * Capabilities belong to this session, independently of saved settings.
    */
   elevated: boolean;
-  /**
-   * CanElevate describes the shell action, independently of what TUN needs.
-   */
-  canElevate: boolean;
   tunSupported: boolean;
-  tunRequiresElevation: boolean;
   tunStrictRouteSupported: boolean;
   windowsFirewallPrompt: boolean;
   systemProxyWinInet: boolean;
-  /**
-   * NativeGuard means the core can manage the system block without a network helper.
-   */
-  nativeGuard: boolean;
   /**
    * HelperGuard means the optional TUN helper can provide the system block.
    */
@@ -324,11 +315,6 @@ export interface SettingsFields {
   autostart: boolean;
   startMinimized: boolean;
   closeToTray: boolean;
-  /**
-   * RunAsAdmin asks for rights through UAC as Poros starts, so TUN and the kill switch ask nothing later. Only the
-   * core gets them, as always.
-   */
-  runAsAdmin: boolean;
   /**
    * KillSwitch is off or connected. Connected holds the traffic of a lost
    * connection until Stop, including while reconnecting.
@@ -2701,17 +2687,9 @@ export const ReasonNoServer = "no_server";
  */
 export const ReasonServerUnsupported = "server_unsupported";
 /**
- * ReasonNeedsElevation is TUN in a core without administrator rights.
- */
-export const ReasonNeedsElevation = "needs_elevation";
-/**
  * ReasonSpoofUnavailable leaves the current session intact until the caller explicitly confirms a retry.
  */
 export const ReasonSpoofUnavailable = "spoof_unavailable";
-/**
- * ReasonKillSwitchNeedsElevation is the kill switch in a core without administrator rights.
- */
-export const ReasonKillSwitchNeedsElevation = "kill_switch_needs_elevation";
 /**
  * ReasonKillSwitchFailed is a block of the kill switch that did not turn on or went away.
  */

@@ -21,7 +21,7 @@ mod platform {
 
     impl Listener {
         /// A single instance that must be the first with this name, so nothing can sit in front of it, open to
-        /// this account and administrators only.
+        /// the current account only.
         pub fn bind(name: &str, _token: &str) -> io::Result<(Self, std::process::Stdio)> {
             let mut security = pipe_security::attributes()?;
             // SAFETY: the attributes and their descriptor live until create returns.

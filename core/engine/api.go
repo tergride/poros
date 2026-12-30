@@ -17,16 +17,11 @@ type AppInfo struct {
 	KillSwitchMigrated     bool   `json:"killSwitchMigrated,omitempty"`
 	ConnectionModeMigrated bool   `json:"connectionModeMigrated,omitempty"`
 	// Capabilities belong to this session, independently of saved settings.
-	Elevated bool `json:"elevated"`
-	// CanElevate describes the shell action, independently of what TUN needs.
-	CanElevate              bool `json:"canElevate"`
+	Elevated                bool `json:"elevated"`
 	TunSupported            bool `json:"tunSupported"`
-	TunRequiresElevation    bool `json:"tunRequiresElevation"`
 	TunStrictRouteSupported bool `json:"tunStrictRouteSupported"`
 	WindowsFirewallPrompt   bool `json:"windowsFirewallPrompt"`
 	SystemProxyWinInet      bool `json:"systemProxyWinInet"`
-	// NativeGuard means the core can manage the system block without a network helper.
-	NativeGuard bool `json:"nativeGuard"`
 	// HelperGuard means the optional TUN helper can provide the system block.
 	HelperGuard bool `json:"helperGuard"`
 	// PFReset is required or allowed on Mac, absent on other platforms.
@@ -227,9 +222,6 @@ type SettingsFields struct {
 	Autostart      bool `json:"autostart"`
 	StartMinimized bool `json:"startMinimized"`
 	CloseToTray    bool `json:"closeToTray"`
-	// RunAsAdmin asks for rights through UAC as Poros starts, so TUN and the kill switch ask nothing later. Only the
-	// core gets them, as always.
-	RunAsAdmin bool `json:"runAsAdmin"`
 	// KillSwitch is off or connected. Connected holds the traffic of a lost
 	// connection until Stop, including while reconnecting.
 	KillSwitch string `json:"killSwitch"`
@@ -1713,12 +1705,8 @@ const (
 	ReasonNoServer = "no_server"
 	// ReasonServerUnsupported is a server neither core runs.
 	ReasonServerUnsupported = "server_unsupported"
-	// ReasonNeedsElevation is TUN in a core without administrator rights.
-	ReasonNeedsElevation = "needs_elevation"
 	// ReasonSpoofUnavailable leaves the current session intact until the caller explicitly confirms a retry.
 	ReasonSpoofUnavailable = "spoof_unavailable"
-	// ReasonKillSwitchNeedsElevation is the kill switch in a core without administrator rights.
-	ReasonKillSwitchNeedsElevation = "kill_switch_needs_elevation"
 	// ReasonKillSwitchFailed is a block of the kill switch that did not turn on or went away.
 	ReasonKillSwitchFailed = "kill_switch_failed"
 	// ReasonKillSwitchReleaseFailed means a Stop did not confirm removal of this window's system block.

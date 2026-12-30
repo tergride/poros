@@ -94,7 +94,7 @@ it('sends each desktop command to the process or prompt that the window observed
   const status = { state: 'ready', elevated: false, generation: 0, revision: 1 } as const
   emit('core-status', status)
   await core.call('settings.get')
-  await core.elevate()
+  await core.restart({ tunnel: true })
   emit('core-status', { ...status, generation: 1, revision: 3 })
   emit('core-status', status)
   await core.call('settings.set', { debugLog: true })
@@ -106,7 +106,7 @@ it('sends each desktop command to the process or prompt that the window observed
   await core.resetData()
   expect(vi.mocked(invoke).mock.calls).toEqual([
     ['core_call', { generation: 0, method: 'settings.get', params: null }],
-    ['core_elevate', { revision: 1 }],
+    ['core_restart', { revision: 1, tunnel: true }],
     ['core_call', { generation: 1, method: 'settings.set', params: { debugLog: true } }],
     ['app_browser_login', { generation: 1, id: 'login', allow: false }],
     ['core_restart', { revision: 3 }],
