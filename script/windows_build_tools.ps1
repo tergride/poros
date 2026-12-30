@@ -1,0 +1,35 @@
+#Requires -Version 7.0
+
+function Set-PorosWindowsBuildTools([string]$Toolchain) {
+    if (!$Toolchain) { return }
+    $env:GOPATH = "$Toolchain\gopath"
+    $env:GOCACHE = "$Toolchain\gocache"
+    $env:RUSTUP_HOME = "$Toolchain\rust\rustup"
+    $env:CARGO_HOME = "$Toolchain\rust\cargo"
+    $env:npm_config_cache = "$Toolchain\npm-cache"
+    $env:PATH = "$Toolchain\go\go\bin;$Toolchain\rust\cargo\bin;$Toolchain\node;$env:PATH"
+}
+
+function Get-PorosNetworkBuildPath([string]$PublicKey, [uint64]$Sequence) {
+    if (!$PublicKey -and !$Sequence) { return }
+    if ($PublicKey -cnotmatch '\A[0-9a-fA-F]{64}\z' -or $PublicKey -match '^0+$' -or !$Sequence) {
+        throw 'Specify a hex Ed25519 public key and a positive network package sequence together.'
+    }
+    Join-Path (Split-Path $PSScriptRoot -Parent) "deployment\windows-network\$Sequence"
+}
+
+# The verifier is built from this checkout, never extracted from the package.
+function Invoke-PorosNetworkManifest {
+    param(
+        [ValidateSet('prepare','attach','verify')][string]$Mode,
+        [string]$Path, [string]$PublicKey, [uint64]$Sequence, [string]$File
+    )
+    if (!(Get-PorosNetworkBuildPath $PublicKey $Sequence)) { throw 'Missing network signing parameters.' }
+    $arguments = @($Mode, $Path, "$Sequence")
+    if ($File) { $arguments += $File }
+    Push-Location (Join-Path $PSScriptRoot '..\core')
+    try {
+        go run -mod=readonly -tags poros_tun_service -ldflags "-X PorosCore/internal/tunpkg.PublicKey=$PublicKey" ./cmd/poros-network-manifest @arguments
+        if ($LASTEXITCODE) { throw "Cannot $Mode the network package manifest." }
+    } finally { Pop-Location }
+}

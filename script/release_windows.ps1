@@ -12,6 +12,8 @@
 #   script\release_windows.ps1 -DryRun  checks and builds Windows locally, publishes nothing
 #   script\release_windows.ps1 -PackageOnly  builds Windows without checking or publishing releases
 #
+# For a local service trial, add -NetworkPublicKey and -NetworkSequence to -PackageOnly.
+# Repeat the same command with -NetworkSignature FILE to package that exact build.
 # -PackageOnly also works with the build tools and windres on PATH.
 [CmdletBinding(DefaultParameterSetName = 'Release')]
 param(
@@ -19,6 +21,9 @@ param(
     [Parameter(ParameterSetName = 'Release')][switch]$Beta,
     [Parameter(ParameterSetName = 'Release')][long]$DesktopRun,
     [Parameter(Mandatory, ParameterSetName = 'Package')][switch]$PackageOnly,
+    [Parameter(ParameterSetName = 'Package')][string]$NetworkPublicKey,
+    [Parameter(ParameterSetName = 'Package')][uint64]$NetworkSequence,
+    [Parameter(ParameterSetName = 'Package')][string]$NetworkSignature,
     [Parameter(Mandatory, ParameterSetName = 'Release')]
     [Parameter(ParameterSetName = 'Package')][string]$Toolchain
 )
@@ -28,8 +33,20 @@ $repository = 'tergride/poros'
 $root = Split-Path $PSScriptRoot -Parent
 $deployment = Join-Path $root 'deployment\windows-amd64'
 $output = Join-Path $root 'deployment\release'
+. (Join-Path $PSScriptRoot 'windows_build_tools.ps1')
+$network = Get-PorosNetworkBuildPath $NetworkPublicKey $NetworkSequence
+if ($NetworkSignature) {
+    if (!$network -or !$PackageOnly) { throw 'A network signature requires a local network package build.' }
+    $NetworkSignature = (Resolve-Path -LiteralPath $NetworkSignature).ProviderPath
+}
+if ($network) {
+    if (!$PackageOnly) { throw 'Network builds are local only.' }
+    $deployment = Join-Path $network 'windows-amd64'
+    $output = Join-Path $network 'release'
+}
 # The archive is flat: the program, its license and the notices; the data folder is never in it.
 $programFiles = 'Poros.exe', 'PorosCore.exe', 'updater.exe', 'libcronet.dll'
+if ($network) { $programFiles += 'PorosNetwork.exe', 'PorosNetworkSetup.exe', 'PorosNetwork.manifest' }
 $licenseFile = '^(licen[cs]e|copying|notice|unlicense|(tailscale|wireguard)-license$)'
 # The license texts in the first part of THIRD-PARTY-NOTICES.txt, for a package without a license file of its own.
 $licenseTexts = @{
@@ -164,8 +181,9 @@ function Write-Notices([string]$Path, [string]$Setup) {
     [void]$text.Append(((Get-Content (Join-Path $root 'THIRD-PARTY-NOTICES.txt') -Raw -Encoding utf8) -replace "`r`n", "`n").TrimEnd())
     Add-Packages $text 'Rust crates in Poros.exe' @(Get-RustCrates)
     Add-Packages $text 'npm packages of the interface in Poros.exe, with the dependencies of their build tools' @(Get-NpmPackages)
-    $binaries = @('PorosCore.exe', 'updater.exe' | ForEach-Object { Join-Path $deployment $_ }) + $Setup
-    Add-Packages $text 'Go modules in PorosCore.exe, updater.exe and the self-extracting archive' @(Get-GoModules $binaries)
+    $goFiles = @($programFiles | Where-Object { $_ -like '*.exe' -and $_ -ne 'Poros.exe' })
+    $binaries = @($goFiles | ForEach-Object { Join-Path $deployment $_ }) + $Setup
+    Add-Packages $text "Go modules in $($goFiles -join ', ') and the self-extracting archive" @(Get-GoModules $binaries)
     Write-Utf8 $Path $text.ToString()
 }
 
@@ -326,9 +344,23 @@ if (!$PackageOnly -and ($DesktopRun -or !$DryRun)) {
     return
 }
 
-$env:POROS_VERSION = $version
-try { & (Join-Path $PSScriptRoot 'build_windows.ps1') -Toolchain $Toolchain }
-finally { Remove-Item Env:POROS_VERSION -ErrorAction Ignore }
+if ($NetworkSignature) {
+    Set-PorosWindowsBuildTools $Toolchain
+    $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
+    $receipt = Get-Content -LiteralPath (Join-Path $network 'build.json') -Raw | ConvertFrom-Json
+    if ($receipt.version -cne $version -or $receipt.publicKey -ne $NetworkPublicKey -or
+        $receipt.app -ne (Get-FileHash -LiteralPath (Join-Path $deployment 'Poros.exe')).Hash -or
+        $receipt.updater -ne (Get-FileHash -LiteralPath (Join-Path $deployment 'updater.exe')).Hash) {
+        throw 'The Windows build or the network signing key changed. Use the original build.'
+    }
+    Invoke-PorosNetworkManifest attach $deployment $NetworkPublicKey $NetworkSequence $NetworkSignature
+} else {
+    $env:POROS_VERSION = $version
+    try {
+        & (Join-Path $PSScriptRoot 'build_windows.ps1') -Toolchain $Toolchain -NetworkPublicKey $NetworkPublicKey -NetworkSequence $NetworkSequence
+    } finally { Remove-Item Env:POROS_VERSION -ErrorAction Ignore }
+    if ($network) { return }
+}
 Set-Location $root
 if (-not $PackageOnly -and ((git status --porcelain) -join "`n") -ne ($status -join "`n")) {
     $message = 'the build changed files of the repository: see git status'
@@ -336,8 +368,14 @@ if (-not $PackageOnly -and ((git status --porcelain) -join "`n") -ne ($status -j
     Write-Warning "$message; going on because of -DryRun."
 }
 
-if (Test-Path $output) { Remove-Item -Recurse -Force $output }
-New-Item -ItemType Directory -Force $output | Out-Null
+if ($network) {
+    if (Test-Path -LiteralPath $output) { throw 'A package for this network build already exists.' }
+    $finalOutput = $output
+    $output = Join-Path $network ('.package-' + [guid]::NewGuid().ToString('N'))
+} elseif (Test-Path $output) {
+    Remove-Item -Recurse -Force $output
+}
+New-Item -ItemType Directory -Path $output | Out-Null
 $setupProgram = Join-Path $output 'setup-program.exe'
 Build-Setup $setupProgram
 $notices = Join-Path $output 'THIRD-PARTY-NOTICES.txt'
@@ -364,5 +402,17 @@ $feed = [ordered]@{
 }
 $feedPath = Join-Path $output 'latest.json'
 Write-Utf8 $feedPath (($feed | ConvertTo-Json) + "`n")
+if ($network) {
+    & (Join-Path $PSScriptRoot 'test_windows_package.ps1') -Path $output -NetworkPublicKey $NetworkPublicKey -NetworkSequence $NetworkSequence
+    $base = (Resolve-Path -LiteralPath $network).ProviderPath
+    if ([IO.Path]::GetDirectoryName((Resolve-Path -LiteralPath $output).ProviderPath) -ne $base -or
+        [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($finalOutput)) -ne $base) {
+        throw 'Unexpected network package output path.'
+    }
+    [IO.Directory]::Move($output, $finalOutput)
+    $archive = Join-Path $finalOutput $file
+    $setup = [IO.Path]::ChangeExtension($archive, 'exe')
+    $feedPath = Join-Path $finalOutput 'latest.json'
+}
 
 "$tag is built and not published:`n  $archive`n  $setup`n  $feedPath"

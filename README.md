@@ -154,6 +154,24 @@ script\release_windows.ps1 -PackageOnly
 script\test_windows_package.ps1
 ```
 
+#### Experimental Windows service package
+
+For a local Windows x64 build with the optional TUN service, set `$publicKey` to the 64 hexadecimal digits of an Ed25519 public key and `$sequence` to a new positive, increasing package number. Keep the private key with the signer. Use the same checkout and tool versions for both steps.
+
+```powershell
+$build = @{ PackageOnly = $true; NetworkPublicKey = $publicKey; NetworkSequence = $sequence }
+script\release_windows.ps1 @build
+```
+
+Check the four components and the build number in `deployment\windows-network\<sequence>\PorosNetwork.payload` before signing the exact binary payload with Ed25519. Return the raw 64-byte detached signature as `$signatureFile`. The build reads the original files again and verifies the signature before packaging.
+
+```powershell
+script\release_windows.ps1 @build -NetworkSignature $signatureFile
+script\test_windows_package.ps1 -Path "deployment\windows-network\$sequence\release" -NetworkPublicKey $publicKey -NetworkSequence $sequence
+```
+
+The signature covers the service, its setup utility, PorosCore and libcronet. The ZIP also contains the app, updater, license and notices. Extracting it leaves the service uninstalled. This build uses a standard account for the app and core. Installing, updating or removing the service requires administrator approval. Test it on an isolated Windows system.
+
 ### Android check build
 
 The Android 10+ debug APK (`dev.tergride.poros.check`) previews HTTPS subscriptions, server links, files, and QR codes from images before saving them. You can refresh subscriptions manually, choose a server and routing preset, and create or restore password-protected Poros backups. Restoring replaces the current groups and servers. Compatible routing presets are optional. Desktop settings and OTP codes stay in the backup.

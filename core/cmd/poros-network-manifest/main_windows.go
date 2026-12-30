@@ -6,6 +6,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -56,7 +57,26 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	return writeNew(out, message)
+	err = writeNew(out, message)
+	if args[0] != "attach" || !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	// An interrupted packaging run may already have written the manifest.
+	// Reuse it only after verifying the signature against the build again.
+	info, err := os.Lstat(out)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(message)) {
+		return errors.New("unexpected existing network manifest")
+	}
+	file, err := os.Open(out)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	stored, err := io.ReadAll(io.LimitReader(file, info.Size()+1))
+	if err != nil || !bytes.Equal(stored, message) {
+		return errors.New("existing network manifest differs")
+	}
+	return nil
 }
 
 func readSignature(path string) ([]byte, error) {

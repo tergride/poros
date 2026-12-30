@@ -1,21 +1,17 @@
 #Requires -Version 7.0
 # Builds the portable Windows folder using the current environment or a tools folder.
 param(
-    [string]$Toolchain
+    [string]$Toolchain,
+    [string]$NetworkPublicKey,
+    [uint64]$NetworkSequence
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$out = Join-Path $root 'deployment\windows-amd64'
-
-if ($Toolchain) {
-    $env:GOPATH = "$Toolchain\gopath"
-    $env:GOCACHE = "$Toolchain\gocache"
-    $env:RUSTUP_HOME = "$Toolchain\rust\rustup"
-    $env:CARGO_HOME = "$Toolchain\rust\cargo"
-    $env:npm_config_cache = "$Toolchain\npm-cache"
-    $env:PATH = "$Toolchain\go\go\bin;$Toolchain\rust\cargo\bin;$Toolchain\node;$env:PATH"
-}
+. (Join-Path $PSScriptRoot 'windows_build_tools.ps1')
+Set-PorosWindowsBuildTools $Toolchain
+$network = Get-PorosNetworkBuildPath $NetworkPublicKey $NetworkSequence
+$out = if ($network) { Join-Path $network 'windows-amd64' } else { Join-Path $root 'deployment\windows-amd64' }
 
 function Invoke-Step([string]$name, [scriptblock]$step) {
     Write-Host "== $name"
@@ -23,7 +19,9 @@ function Invoke-Step([string]$name, [scriptblock]$step) {
     if ($LASTEXITCODE -ne 0) { throw "$name failed with exit code $LASTEXITCODE" }
 }
 
-if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+if ($network) {
+    if (Test-Path -LiteralPath $network) { throw 'This network build already exists. Keep the original files for signing.' }
+} elseif (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
 
 $tags = 'with_quic,with_wireguard,with_utls,with_dhcp,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0,with_purego,with_naive_outbound'
@@ -59,6 +57,12 @@ try {
     # A windows program, not a console one: the sign-in task and the entry that gives the proxy back at sign-in start
     # the core in the user's session, where a console would stand on the desktop.
     $ldflags = "-w -s -H=windowsgui -X 'github.com/sagernet/sing-box/constant.Version=$singbox' -X 'internal/godebug.defaultGODEBUG=multipathtcp=0' -checklinkname=0"
+    if ($network) {
+        $tags += ',poros_tun_service'
+        $ldflags += " -X PorosCore/internal/tunpkg.PublicKey=$NetworkPublicKey"
+        Build-Component 'PorosNetwork' './cmd/poros-network' 'POROS_NETWORK' $ldflags
+        Build-Component 'PorosNetworkSetup' './cmd/poros-network-setup' 'POROS_NETWORK_SETUP' $ldflags
+    }
     Build-Component 'PorosCore' '.' 'POROS_CORE' $ldflags
     Build-Component 'updater' './cmd/updater' 'POROS_UPDATER' '-w -s -H=windowsgui'
 }
@@ -69,11 +73,24 @@ finally {
 Push-Location $root
 try {
     if (-not (Test-Path 'node_modules')) { Invoke-Step 'npm ci' { npm ci } }
-    Invoke-Step 'app' { npx tauri build --no-bundle }
+    if ($network) {
+        $previousSetup = $env:POROS_NETWORK_SETUP
+        try {
+            $env:POROS_NETWORK_SETUP = Join-Path $out 'PorosNetworkSetup.exe'
+            Invoke-Step 'app' { npx tauri build --no-bundle --features windows-tun-service }
+        } finally { $env:POROS_NETWORK_SETUP = $previousSetup }
+    } else {
+        Invoke-Step 'app' { npx tauri build --no-bundle }
+    }
     Copy-Item 'src-tauri\target\release\Poros.exe' $out
-    foreach ($exe in 'Poros', 'PorosCore', 'updater') {
+    $descriptions = @{ Poros = 'Poros'; PorosCore = 'Poros Core'; updater = 'Poros Updater' }
+    if ($network) {
+        $descriptions.PorosNetwork = 'Poros Network'
+        $descriptions.PorosNetworkSetup = 'Poros Network Setup'
+    }
+    foreach ($exe in $descriptions.Keys) {
         $info = (Get-Item "$out\$exe.exe").VersionInfo
-        $description = @{ Poros = 'Poros'; PorosCore = 'Poros Core'; updater = 'Poros Updater' }[$exe]
+        $description = $descriptions[$exe]
         if ($info.FileVersion -cne $version -or $info.ProductVersion -cne $version -or
             $info.CompanyName -cne 'Tergride' -or $info.ProductName -cne 'Poros' -or
             $info.FileDescription -cne $description -or $info.LegalCopyright -cne '© 2026 Tergride') {
@@ -83,6 +100,18 @@ try {
 }
 finally {
     Pop-Location
+}
+
+if ($network) {
+    $request = Join-Path $network 'PorosNetwork.payload'
+    Invoke-PorosNetworkManifest prepare $out $NetworkPublicKey $NetworkSequence $request
+    [ordered]@{
+        version = $version
+        publicKey = $NetworkPublicKey
+        app = (Get-FileHash -LiteralPath (Join-Path $out 'Poros.exe')).Hash
+        updater = (Get-FileHash -LiteralPath (Join-Path $out 'updater.exe')).Hash
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $network 'build.json') -Encoding utf8NoBOM
+    Write-Host "== awaiting detached signature for $request"
 }
 
 Write-Host "== done: $out"

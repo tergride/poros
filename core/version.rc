@@ -8,6 +8,16 @@
 #define DESCRIPTION "Poros Core"
 #define INTERNAL_NAME "PorosCore"
 #define ORIGINAL_NAME "PorosCore.exe"
+#elif defined(POROS_NETWORK)
+1 ICON "icon.ico"
+#define DESCRIPTION "Poros Network"
+#define INTERNAL_NAME "PorosNetwork"
+#define ORIGINAL_NAME "PorosNetwork.exe"
+#elif defined(POROS_NETWORK_SETUP)
+1 ICON "icon.ico"
+#define DESCRIPTION "Poros Network Setup"
+#define INTERNAL_NAME "PorosNetworkSetup"
+#define ORIGINAL_NAME "PorosNetworkSetup.exe"
 #elif defined(POROS_UPDATER)
 1 ICON "icon.ico"
 #define DESCRIPTION "Poros Updater"

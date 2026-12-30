@@ -1,10 +1,14 @@
 #Requires -Version 7.0
 # Check the three files together without running the installer.
 param(
-    [string]$Path = (Join-Path $PSScriptRoot '..\deployment\release')
+    [string]$Path = (Join-Path $PSScriptRoot '..\deployment\release'),
+    [string]$NetworkPublicKey,
+    [uint64]$NetworkSequence
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows_build_tools.ps1')
+$network = Get-PorosNetworkBuildPath $NetworkPublicKey $NetworkSequence
 $feed = Get-Content -LiteralPath (Join-Path $Path 'latest.json') -Raw -Encoding utf8 | ConvertFrom-Json
 if ($feed.version -notmatch '^\d+\.\d+\.\d+$' -or $feed.file -cne "Poros-$($feed.version)-windows-amd64.zip") {
     throw 'Unexpected Windows version or archive name in latest.json.'
@@ -18,10 +22,14 @@ if ($archive.Length -ne $feed.size -or $feed.sha256 -cnotmatch '^[0-9a-f]{64}$' 
 }
 $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
 try {
-    $files = 'Poros.exe', 'PorosCore.exe', 'updater.exe', 'libcronet.dll', 'LICENSE', 'THIRD-PARTY-NOTICES.txt'
-    if ($zip.Entries.Count -ne $files.Count) { throw 'Unexpected number of files in the ZIP.' }
-    foreach ($file in $files) {
-        if ($zip.GetEntry($file).Length -le 0) { throw "Missing or empty file in the ZIP: $file" }
+    if ($network) {
+        Invoke-PorosNetworkManifest verify $archive.FullName $NetworkPublicKey $NetworkSequence
+    } else {
+        $files = 'Poros.exe', 'PorosCore.exe', 'updater.exe', 'libcronet.dll', 'LICENSE', 'THIRD-PARTY-NOTICES.txt'
+        if ($zip.Entries.Count -ne $files.Count) { throw 'Unexpected number of files in the ZIP.' }
+        foreach ($file in $files) {
+            if ($zip.GetEntry($file).Length -le 0) { throw "Missing or empty file in the ZIP: $file" }
+        }
     }
 }
 finally {

@@ -62,8 +62,8 @@ func TestOfflineSigning(t *testing.T) {
 	if err := attach("42"); err != nil {
 		t.Fatal(err)
 	}
-	if attach("42") == nil {
-		t.Fatal("overwrote a manifest")
+	if err := attach("42"); err != nil {
+		t.Fatal("cannot resume an identical build", err)
 	}
 	archive := filepath.Join(stage, "bundle.zip")
 	check := func(seq string) error { return run([]string{"verify", archive, seq}) }
@@ -121,6 +121,10 @@ func TestOfflineSigning(t *testing.T) {
 		}
 	}
 	pack()
+	write(tunpkg.ManifestFile, append(data, make([]byte, 64)...))
+	if attach("42") == nil {
+		t.Fatal("overwrote a different manifest")
+	}
 	tunpkg.PublicKey = ""
 	if check("42") == nil {
 		t.Fatal("untrusted package accepted")
