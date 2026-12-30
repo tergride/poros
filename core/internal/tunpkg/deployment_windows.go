@@ -15,23 +15,64 @@ import (
 
 const (
 	StopIfIdle    = 128
+	maintenanceSD = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;AU)"
 	directoryDACL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)"
 )
 
 var ErrMaintenanceBusy = errors.New("network package in use")
 
-// The maintenance file excludes competing administrative operations and
-// prevents the SCM from restarting the service during replacement.
-func maintenanceLock(dir string) (windows.Handle, error) {
-	name, err := windows.UTF16PtrFromString(dir + ".maintenance")
+// A hard power loss can leave the marker without an owning handle. Claim
+// only an empty, private marker at its exact path before enabling deletion.
+func openMaintenance(dir string, claim bool, permissions string) (_ *os.File, err error) {
+	path := dir + ".maintenance"
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.DELETE, 0, nil, windows.CREATE_NEW, windows.FILE_FLAG_DELETE_ON_CLOSE|windows.FILE_ATTRIBUTE_TEMPORARY, 0)
-	if errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-		return 0, ErrMaintenanceBusy
+	access, share, mode := uint32(windows.GENERIC_READ), uint32(windows.FILE_SHARE_READ), uint32(windows.OPEN_EXISTING)
+	var attr *windows.SecurityAttributes
+	if claim {
+		sd, err := windows.SecurityDescriptorFromString(permissions)
+		if err != nil {
+			return nil, err
+		}
+		attr = &windows.SecurityAttributes{SecurityDescriptor: sd}
+		attr.Length = uint32(unsafe.Sizeof(*attr))
+		access, share, mode = windows.GENERIC_READ|windows.DELETE, 0, windows.OPEN_ALWAYS
 	}
-	return h, err
+	h, err := windows.CreateFile(name, access, share, attr, mode, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if !claim && errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return nil, nil
+	}
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_DELETE_PENDING) {
+		return nil, ErrMaintenanceBusy
+	}
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(h), path)
+	defer func() {
+		if err != nil {
+			f.Close()
+		}
+	}()
+	var info windows.ByHandleFileInformation
+	if err := verifyPath(h, path, false, &info); err != nil {
+		return nil, err
+	}
+	if info.NumberOfLinks != 1 || info.FileSizeHigh != 0 || info.FileSizeLow != 0 {
+		return nil, errors.New("unexpected maintenance marker")
+	}
+	if err := verifyPermissions(f, permissions); err != nil {
+		return nil, err
+	}
+	if claim {
+		remove := byte(1)
+		if err := windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &remove, 1); err != nil {
+			return nil, err
+		}
+	}
+	return f, nil
 }
 
 func maintenanceActive(dir string) bool { return exists(dir + ".maintenance") }
@@ -64,16 +105,20 @@ func protectedDirectory(path string) error {
 }
 
 func verifyDirectory(f *os.File) error {
+	return verifyPermissions(f, "O:BA"+directoryDACL)
+}
+
+func verifyPermissions(f *os.File, permissions string) error {
 	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
-	expected, err := windows.SecurityDescriptorFromString("O:BA" + directoryDACL)
+	expected, err := windows.SecurityDescriptorFromString(permissions)
 	if err != nil {
 		return err
 	}
 	if value := sd.String(); value == "" || value != expected.String() {
-		return errors.New("untrusted network directory permissions")
+		return errors.New("untrusted network package permissions")
 	}
 	return nil
 }

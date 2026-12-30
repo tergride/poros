@@ -96,8 +96,12 @@ func CheckMaintenance(action string) error {
 		return err
 	}
 	defer src.Close()
-	if maintenanceActive(dir) {
-		return ErrMaintenanceBusy
+	marker, err := openMaintenance(dir, false, maintenanceSD)
+	if err != nil {
+		return err
+	}
+	if marker != nil {
+		defer marker.Close()
 	}
 	return src.checkChange(changeAt(dir), action)
 }
@@ -158,11 +162,11 @@ func Maintain(action string) error {
 		return err
 	}
 	defer src.Close()
-	lock, err := maintenanceLock(dir)
+	lock, err := openMaintenance(dir, true, maintenanceSD)
 	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(lock)
+	defer lock.Close()
 	scm, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -185,13 +189,9 @@ func (d change) maintain(src *Package, scm *mgr.Mgr, action string) (err error) 
 	if err != nil {
 		return err
 	}
-	if s == nil {
-		if exists(d.dir) {
-			return errors.New("unregistered network directory")
-		}
-		if action == "remove" {
-			return nil
-		}
+	installed := exists(d.dir)
+	if !installed && s == nil && action == "remove" {
+		return nil
 	}
 	started := false
 	defer func() {
@@ -202,21 +202,25 @@ func (d change) maintain(src *Package, scm *mgr.Mgr, action string) (err error) 
 			err = errors.Join(err, d.restore(scm))
 		}
 	}()
-	if s != nil {
+	if installed || s != nil {
 		same, err := src.checkReplacement(d.dir, action)
 		if err != nil {
 			return err
 		}
-		if err = stopIdle(s); err != nil {
-			return err
-		}
-		if action == "install" && same {
-			return confirmService(s, d.dir)
+		// If Windows lost the registration, always stage a fresh copy
+		// from the signed source before creating a LocalSystem service.
+		if s != nil {
+			if err = stopIdle(s); err != nil {
+				return err
+			}
+			if action == "install" && same {
+				return confirmService(s, d.dir)
+			}
 		}
 	}
 	if err = protectedDirectory(d.work); err != nil {
 		return err
 	}
 	started = true
-	return d.apply(src, s, scm, action)
+	return d.apply(src, s, scm, action, installed)
 }

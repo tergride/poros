@@ -35,22 +35,70 @@ func TestMaintenanceServiceIdentity(t *testing.T) {
 	}
 }
 
-func TestMaintenanceMutualExclusion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ServiceName)
-	h, err := maintenanceLock(path)
+func TestMaintenanceMarker(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second, err := maintenanceLock(path); err == nil {
-		windows.CloseHandle(second)
-		windows.CloseHandle(h)
-		t.Fatal("duplicate maintenance lock")
+	sid := user.User.Sid.String()
+	permissions := "O:" + sid + "D:P(A;;FA;;;" + sid + ")"
+	path := filepath.Join(t.TempDir(), ServiceName)
+	open := func(claim bool) *os.File {
+		t.Helper()
+		f, err := openMaintenance(path, claim, permissions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
 	}
-	if err := windows.CloseHandle(h); err != nil {
+	if f := open(false); f != nil {
+		f.Close()
+		t.Fatal("preflight created a marker")
+	}
+	h := open(true)
+	for _, claim := range []bool{false, true} {
+		if second, err := openMaintenance(path, claim, permissions); err == nil {
+			second.Close()
+			h.Close()
+			t.Fatal("live maintenance marker reused")
+		}
+	}
+	// Cancel deletion to reproduce a marker with no owning process.
+	keep := byte(0)
+	if err := windows.SetFileInformationByHandle(windows.Handle(h.Fd()), windows.FileDispositionInfo, &keep, 1); err != nil {
+		h.Close()
+		t.Fatal(err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(false).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(true).Close(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(path + ".maintenance"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("lock survived close")
+	}
+}
+
+func TestMaintenanceRejectsForeignMarker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ServiceName)
+	marker := path + ".maintenance"
+	for _, content := range []string{"", "unrelated"} {
+		if err := os.WriteFile(marker, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, claim := range []bool{false, true} {
+			if f, err := openMaintenance(path, claim, maintenanceSD); err == nil {
+				f.Close()
+				t.Fatal("untrusted marker accepted")
+			}
+			if b, err := os.ReadFile(marker); err != nil || string(b) != content {
+				t.Fatal("untrusted marker changed")
+			}
+		}
 	}
 }
 
@@ -121,7 +169,7 @@ func TestMaintenancePreservesUnexpectedFiles(t *testing.T) {
 }
 
 func TestMaintenanceAccessDescriptors(t *testing.T) {
-	for _, text := range []string{"O:BA" + directoryDACL, serviceDACL} {
+	for _, text := range []string{"O:BA" + directoryDACL, serviceDACL, maintenanceSD} {
 		sd, err := windows.SecurityDescriptorFromString(text)
 		if err != nil {
 			t.Fatal(err)

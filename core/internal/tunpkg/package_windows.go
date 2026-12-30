@@ -173,7 +173,7 @@ func (p *pinnedFiles) Close() {
 }
 
 // Keep the verified handles without sharing writes or deletion.
-func (p *pinnedFiles) pin(path string, directory bool) (_ *os.File, err error) {
+func (p *pinnedFiles) pin(path string, directory bool) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -184,28 +184,31 @@ func (p *pinnedFiles) pin(path string, directory bool) (_ *os.File, err error) {
 		return nil, err
 	}
 	f := os.NewFile(uintptr(h), path)
-	defer func() {
-		if err != nil {
-			f.Close()
-		}
-	}()
 	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+	if err := verifyPath(h, path, directory, &info); err != nil {
+		f.Close()
 		return nil, err
+	}
+	p.files = append(p.files, f)
+	return f, nil
+}
+
+func verifyPath(h windows.Handle, path string, directory bool, info *windows.ByHandleFileInformation) error {
+	if err := windows.GetFileInformationByHandle(h, info); err != nil {
+		return err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
 		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
-		return nil, errors.New("reparse point or wrong file type")
+		return errors.New("reparse point or wrong file type")
 	}
 	want := `\\?\` + path
 	buf := make([]uint16, len(want)+1)
 	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if n >= uint32(len(buf)) || windows.UTF16ToString(buf[:n]) != want {
-		return nil, errors.New("noncanonical component path")
+		return errors.New("noncanonical component path")
 	}
-	p.files = append(p.files, f)
-	return f, nil
+	return nil
 }

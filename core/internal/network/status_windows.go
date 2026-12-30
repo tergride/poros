@@ -47,21 +47,32 @@ func WorkerRole() string {
 	return "portable"
 }
 
+func repairStatus() string {
+	err := tunpkg.CheckMaintenance("install")
+	switch {
+	case errors.Is(err, tunpkg.ErrDowngrade):
+		return "newer"
+	case err != nil:
+		return "unavailable"
+	default:
+		return "repair"
+	}
+}
+
 func Status() string {
-	if tunpkg.RepairNeeded() {
-		err := tunpkg.CheckMaintenance("install")
-		switch {
-		case errors.Is(err, tunpkg.ErrDowngrade):
-			return "newer"
-		case err != nil:
-			return "unavailable"
-		default:
-			return "repair"
-		}
+	if tunpkg.MaintenancePending() {
+		return repairStatus()
 	}
 	service, err := systemService(windows.SERVICE_QUERY_CONFIG | windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		return "missing"
+		dir, dirErr := tunpkg.Directory()
+		if dirErr != nil {
+			return "unavailable"
+		}
+		if _, statErr := os.Lstat(dir); errors.Is(statErr, os.ErrNotExist) {
+			return "missing"
+		}
+		return repairStatus()
 	}
 	if err != nil {
 		return "unavailable"

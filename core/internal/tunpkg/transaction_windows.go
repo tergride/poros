@@ -38,11 +38,6 @@ func exists(path string) bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-func RepairNeeded() bool {
-	dir, err := Directory()
-	return err != nil || exists(changeAt(dir).work)
-}
-
 func inspectFolder(path string, allowed []string, folders bool) error {
 	var pinned pinnedFiles
 	defer pinned.Close()
@@ -210,9 +205,6 @@ func (d change) rollback(s *mgr.Service, point recoveryPoint) error {
 		return move(d.removing, d.dir)
 	}
 	if point == restorePrevious {
-		if s == nil {
-			return errors.New("missing previous service registration")
-		}
 		if err := checkIdlePackage(d.previous); err != nil {
 			return err
 		}
@@ -241,17 +233,19 @@ func (d change) rollback(s *mgr.Service, point recoveryPoint) error {
 	return nil
 }
 
-func (d change) apply(src *Package, s *mgr.Service, scm *mgr.Mgr, action string) error {
+func (d change) apply(src *Package, s *mgr.Service, scm *mgr.Mgr, action string, installed bool) error {
 	if action == "remove" {
 		if err := move(d.dir, d.removing); err != nil {
 			return err
 		}
-		if err := s.Delete(); err != nil {
-			return err
+		if s != nil {
+			if err := s.Delete(); err != nil {
+				return err
+			}
 		}
 		return move(d.removing, d.retired)
 	}
-	if s == nil {
+	if !installed {
 		if err := protectedDirectory(d.initial); err != nil {
 			return err
 		}
@@ -259,7 +253,7 @@ func (d change) apply(src *Package, s *mgr.Service, scm *mgr.Mgr, action string)
 	if err := src.stage(d.staged); err != nil {
 		return err
 	}
-	if s != nil {
+	if installed {
 		if err := move(d.dir, d.previous); err != nil {
 			return err
 		}
@@ -271,10 +265,11 @@ func (d change) apply(src *Package, s *mgr.Service, scm *mgr.Mgr, action string)
 		if err := createService(scm, d.dir); err != nil {
 			return err
 		}
-		return os.Remove(d.initial)
-	}
-	if err := confirmService(s, d.dir); err != nil {
+	} else if err := confirmService(s, d.dir); err != nil {
 		return err
+	}
+	if !installed {
+		return os.Remove(d.initial)
 	}
 	return move(d.previous, d.retired)
 }
