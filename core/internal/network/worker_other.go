@@ -2,4 +2,6 @@
 
 package network
 
+func WorkerRole() string { return "" }
+
 func PinWorker(bool) (func(), error) { return nil, nil }

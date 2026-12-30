@@ -37,37 +37,50 @@ func PinWorker(replacing bool) (func(), error) {
 	return p.Close, nil
 }
 
+// WorkerRole describes the running process, not a choice supplied by the window.
+func WorkerRole() string {
+	exe, err := os.Executable()
+	dir, dirErr := tunpkg.Directory()
+	if err == nil && dirErr == nil && exe == filepath.Join(dir, tunpkg.CoreFile) {
+		return "installed"
+	}
+	return "portable"
+}
+
 func Status() string {
 	service, err := systemService(windows.SERVICE_QUERY_CONFIG | windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return "missing"
 	}
 	if err != nil {
-		return "outdated"
+		return "unavailable"
 	}
 	defer service.Close()
 	config, err := service.Config()
 	dir, dirErr := tunpkg.Directory()
 	if err != nil || dirErr != nil || !tunpkg.ServiceMatches(config, dir) {
-		return "outdated"
+		return "unavailable"
 	}
-	installed, err := tunpkg.OpenInstalled()
-	if err != nil {
-		return "outdated"
-	}
-	defer installed.Close()
-	if exe, e := os.Executable(); e == nil && exe == installed.Core() {
+	// The installed worker already holds a verified package for its lifetime.
+	if WorkerRole() == "installed" {
 		return "ready"
 	}
 	source, err := tunpkg.OpenBundle()
 	if err != nil {
-		return "outdated"
+		return "unavailable"
 	}
 	defer source.Close()
-	if !installed.Compatible(source) {
+	compatible, canReplace, err := source.CheckInstalled()
+	switch {
+	case err != nil:
+		return "unavailable"
+	case compatible:
+		return "ready"
+	case canReplace:
 		return "outdated"
+	default:
+		return "newer"
 	}
-	return "ready"
 }
 
 // Only the shell can request an elevated maintenance action. An ordinary

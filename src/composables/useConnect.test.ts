@@ -126,6 +126,54 @@ describe('desktop capabilities', () => {
     }
   })
 
+  it.each(['newer', 'unavailable'])('does not request Windows maintenance when the component is %s', async (status) => {
+    const core = await prepare({})
+    core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: status }
+    const connect = useConnect()
+    const call = vi.spyOn(core.core(), 'call')
+    await connect.chooseModes(true, false)
+    expect(connect.tunIssue).toBe(`helper.${status}`)
+    expect(connect.pendingTun).not.toBeNull()
+    await connect.confirmTun()
+    expect(await connect.manageHelper('install')).toBe(false)
+    expect(await connect.manageHelper('remove')).toBe(false)
+    expect(call).not.toHaveBeenCalled()
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: true })
+    call.mockResolvedValueOnce({ ...core.info, networkHelper: 'ready' })
+    expect(await connect.manageHelper('check')).toBe(true)
+    expect(connect.tunIssue).toBeUndefined()
+    call.mockRestore()
+  })
+
+  it('retains the selected Windows protection when the service cannot enforce it', async () => {
+    const core = await prepare({ killSwitch: KillSwitchConnected })
+    core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: 'missing', helperGuard: false }
+    const connect = useConnect()
+    const call = vi.spyOn(core.core(), 'call')
+    await connect.setTun(true)
+    expect(connect.tunIssue).toBe('helper.windowsGuard')
+    await connect.confirmTun()
+    expect(call).not.toHaveBeenCalled()
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: true, killSwitch: KillSwitchConnected })
+    call.mockRestore()
+  })
+
+  it('keeps Windows proxy settings and the same process when installation is refused', async () => {
+    const core = await prepare({})
+    core.info = { ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper: 'missing' }
+    const connect = useConnect()
+    const generation = core.generation
+    const call = vi.spyOn(core.core(), 'call').mockRejectedValueOnce({ code: CodeElevationCancelled, message: 'cancelled' })
+    await connect.chooseModes(true, false)
+    await connect.confirmTun()
+    expect(call).toHaveBeenCalledExactlyOnceWith(MethodNetworkHelper, { action: 'install' })
+    expect(core.settings).toMatchObject({ tun: false, systemProxy: true })
+    expect(core.generation).toBe(generation)
+    expect(connect.pendingTun).toBeNull()
+    expect(connect.helperBusy).toBe(false)
+    call.mockRestore()
+  })
+
   it('keeps the previous modes if helper installation or the warning is declined', async () => {
     const core = await prepare({ killSwitch: KillSwitchConnected })
     core.info = { ...core.info!, canElevate: false, networkHelper: 'missing' }

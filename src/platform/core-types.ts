@@ -47,7 +47,11 @@ export interface AppInfo {
    */
   pfReset?: string;
   /**
-   * Empty on platforms without an optional helper, otherwise missing, outdated or ready.
+   * WindowsTunCore identifies a service build and its current unprivileged process.
+   */
+  windowsTunCore?: 'portable' | 'installed';
+  /**
+   * Empty without an optional helper. Windows also distinguishes a newer or unverifiable package.
    */
   networkHelper: string;
   systemProxySupported: boolean;

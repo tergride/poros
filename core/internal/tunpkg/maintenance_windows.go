@@ -80,6 +80,49 @@ func stopIdle(s *mgr.Service) error {
 	return ErrMaintenanceBusy
 }
 
+// CheckMaintenance runs without elevation so a damaged package or an active
+// worker can be reported before prompting. Maintain repeats the checks under
+// the machine-wide lock and never relies on this result.
+func CheckMaintenance(action string) error {
+	if action != "install" && action != "remove" {
+		return errors.New("invalid network action")
+	}
+	dir, err := Directory()
+	if err != nil {
+		return err
+	}
+	src, err := OpenBundle()
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if MaintenancePending() {
+		return ErrMaintenanceBusy
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err = src.checkReplacement(dir, action)
+	return err
+}
+
+func (src *Package) checkReplacement(dir, action string) (bool, error) {
+	old, err := openProtected(dir)
+	if err != nil {
+		return false, err
+	}
+	defer old.Close()
+	if action == "install" && !src.CanReplace(old) {
+		return false, ErrDowngrade
+	}
+	if err := old.reserve(true); err != nil {
+		return false, err
+	}
+	return src.Matches(old), nil
+}
+
 func Maintain(action string) error {
 	if action != "install" && action != "remove" {
 		return errors.New("invalid network action")
@@ -128,20 +171,10 @@ func Maintain(action string) error {
 		if err != nil || !ServiceMatches(c, dir) {
 			return errors.New("unexpected network service configuration")
 		}
-		old, err := openProtected(dir)
+		same, err := src.checkReplacement(dir, action)
 		if err != nil {
 			return err
 		}
-		if action == "install" && !src.CanReplace(old) {
-			old.Close()
-			return ErrDowngrade
-		}
-		if err := old.reserve(true); err != nil {
-			old.Close()
-			return err
-		}
-		same := src.Matches(old)
-		old.Close()
 		if err := stopIdle(s); err != nil {
 			return err
 		}

@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 
+import { CodeElevationCancelled, isCoreError } from '@/platform'
 import { type ConnectionTarget, KillSwitchOff, MethodNetworkHelper, ReasonTunUnavailable } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -15,7 +16,25 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
   let checkingTun: PendingTun | undefined
   const helperGeneration = ref<number>()
   const helperBusy = computed(() => helperGeneration.value === core.generation)
-  const helperChangeBlocked = computed(() => helperBusy.value || core.connection.tun || core.systemGuardNeedsStop)
+  const helperIssue = computed(() => {
+    const info = core.info
+    if (!info?.windowsTunCore) return undefined
+    if (info.networkHelper === 'newer') return 'helper.newer'
+    if (info.networkHelper === 'unavailable') return 'helper.unavailable'
+    return undefined
+  })
+  const tunIssue = computed(() => {
+    if (helperIssue.value) return helperIssue.value
+    if (core.info?.windowsTunCore && !core.info.helperGuard && core.settings?.killSwitch !== KillSwitchOff) {
+      return 'helper.windowsGuard'
+    }
+    return undefined
+  })
+  const helperInstallHint = computed(() => {
+    if (core.info?.windowsTunCore) return 'helper.windowsInstall'
+    return core.info?.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint'
+  })
+  const helperChangeBlocked = computed(() => helperBusy.value || core.connection.tun || core.systemGuardNeedsStop || !!helperIssue.value)
 
   async function manageHelper(action: 'install' | 'remove' | 'check' | 'allowPFReset' | 'denyPFReset'): Promise<boolean> {
     if (action === 'check' ? helperBusy.value : helperChangeBlocked.value) return false
@@ -35,6 +54,7 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
       return generation === core.generation && info.networkHelper === 'ready'
     } catch (error) {
       if (generation !== core.generation) return false
+      if (core.info?.windowsTunCore && isCoreError(error) && error.code === CodeElevationCancelled) return false
       throw error
     } finally {
       if (helperGeneration.value === generation) helperGeneration.value = undefined
@@ -82,9 +102,15 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
       const unchanged = writes.selectionGuard()
       approved = () => unchanged() && writes.canContinue(request.target)
       if (!valid() || (!options.confirmed && needsConsent(request))) return
+      if (tunIssue.value) return
       const acceptedWithoutGuard = options.confirmed && !core.info?.helperGuard && core.settings?.killSwitch !== KillSwitchOff
       const install = options.confirmed && core.info?.networkHelper !== 'ready'
-      if (!(await manageHelper(install ? 'install' : 'check')) || !valid()) return
+      const ready = await manageHelper(install ? 'install' : 'check')
+      if (!valid()) return
+      if (!ready || tunIssue.value) {
+        if (core.info?.windowsTunCore && (!install || tunIssue.value)) needsConsent(request)
+        return
+      }
       // An installation can reveal a different protection capability.
       return acceptedWithoutGuard || !needsConsent(request) ? approved : undefined
     } catch (error) {
@@ -95,5 +121,5 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
     }
   }
 
-  return { helperBusy, helperChangeBlocked, manageHelper, pendingTun, clearTun, needsConsent, checkTun, joinTunStart }
+  return { helperIssue, tunIssue, helperInstallHint, helperBusy, helperChangeBlocked, manageHelper, pendingTun, clearTun, needsConsent, checkTun, joinTunStart }
 }

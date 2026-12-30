@@ -240,6 +240,10 @@ impl Core {
         method: &str,
         params: Value,
     ) -> Result<Value, CoreError> {
+        #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+        if method == "network.helper" {
+            return network::maintenance::call(self, generation, params).await;
+        }
         if method == "connection.start" {
             self.changes.check_start()?;
         }

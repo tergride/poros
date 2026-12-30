@@ -136,6 +136,12 @@ func TestConnectionPreflightKeepsProxy(t *testing.T) {
 				}
 			}
 
+			if serviceTun && want == ReasonTunTaken {
+				if _, err := e.networkHelper(t.Context(), NetworkAction{Action: "check"}); reason(err) != want {
+					t.Fatalf("helper check: want %s, got %v", want, err)
+				}
+				unchanged()
+			}
 			stale := target
 			stale.RequestID--
 			if got, err := e.requestConnection(ConnectionStart{Target: &stale}); err != nil || !reflect.DeepEqual(got, before) {

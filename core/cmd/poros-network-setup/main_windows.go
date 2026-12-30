@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"PorosCore/internal/tunpkg"
@@ -23,7 +24,13 @@ func main() {
 		}
 		return
 	}
-	if err := tunpkg.Maintain(os.Args[1]); err != nil {
+	var err error
+	if action, check := strings.CutPrefix(os.Args[1], "check-"); check {
+		err = tunpkg.CheckMaintenance(action)
+	} else {
+		err = tunpkg.Maintain(os.Args[1])
+	}
+	if err != nil {
 		if errors.Is(err, tunpkg.ErrDowngrade) {
 			os.Exit(3)
 		}

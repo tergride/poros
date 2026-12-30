@@ -3,6 +3,42 @@ import { expect, test } from '@playwright/test'
 import { shot } from './desktopHelpers'
 import { throughWizard } from './firstStart'
 
+test('Windows service consent keeps proxy mode and never offers to downgrade the shared core', async ({ page }) => {
+  await throughWizard(page)
+  const showService = (networkHelper: string) => page.evaluate(async (networkHelper) => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.info = {
+      ...core.info!, canElevate: false, windowsTunCore: 'portable', networkHelper,
+      tunRequiresElevation: false, nativeGuard: false, helperGuard: false,
+    }
+    core.settings = { ...core.settings!, systemProxy: true, tun: false, killSwitch: 'off' }
+  }, networkHelper)
+  await showService('missing')
+  await page.getByTestId('tun').click()
+  const consent = page.getByRole('dialog', { name: 'Служба Poros' })
+  await expect(consent).toContainText('профили остаются в папке Poros')
+  await expect(consent).not.toContainText('Mac')
+  await expect(page.getByTestId('confirm-network-helper')).toHaveText('Установить и включить TUN')
+  await shot(page, 'windows-service-consent')
+  await page.keyboard.press('Escape')
+  await expect(consent).toBeHidden()
+  await expect(page.getByTestId('system')).toHaveAttribute('data-state', 'checked')
+  await expect(page.getByTestId('tun')).toHaveAttribute('data-state', 'unchecked')
+
+  await showService('newer')
+  await page.getByTestId('tun').click()
+  await expect(page.getByTestId('helper-issue')).toContainText('Обновите эту копию Poros')
+  await expect(page.getByTestId('confirm-network-helper')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByTestId('portal-settings').click()
+  await expect(page.getByTestId('helper-install')).toHaveCount(0)
+  await expect(page.getByTestId('helper-remove')).toHaveCount(0)
+  await expect(page.getByTestId('helper-check')).toBeEnabled()
+  await shot(page, 'windows-service-newer')
+})
+
 test('macOS requires explicit PF consent and marks the pending block', async ({ page }) => {
   await throughWizard(page)
   await page.getByTestId('portal-settings').click()

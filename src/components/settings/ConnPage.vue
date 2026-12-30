@@ -45,6 +45,7 @@ const killSwitch = useSetting('killSwitch')
 const helperHint = computed(() => {
   if (core.killSwitch.activating) return t('helper.pfActivating')
   if (core.connection.tun || core.systemGuardNeedsStop) return t('helper.stopForChanges')
+  if (core.info?.windowsTunCore && core.info.networkHelper === 'ready') return t('helper.windowsReady')
   return core.info?.networkHelper ? t(`helper.${core.info.networkHelper}`) : ''
 })
 const protectionHint = computed(() => {
@@ -54,6 +55,7 @@ const protectionHint = computed(() => {
   if (core.info?.nativeGuard) return t(`settings.conn.killSwitchHint.${killSwitch.value}`)
   if (!core.info?.networkHelper || !core.settings?.tun) return t('modes.proxyOnly')
   if (core.info.pfReset === 'required') return t('helper.pfRequired')
+  if (connect.tunIssue === 'helper.windowsGuard') return t(connect.tunIssue)
   if (!core.info.helperGuard) return t('helper.noGuard')
   return t(core.connection.tun ? 'helper.stopFirst' : 'helper.guardHint')
 })
@@ -63,11 +65,14 @@ const protectionHint = computed(() => {
   <h2 class="mb-1 font-disp text-[19px] font-normal">{{ t('settings.nav.conn') }}</h2>
   <p class="mb-4 max-w-[640px] text-t2">{{ t('settings.conn.lead') }}</p>
   <SettingsCard>
-    <OptionRow v-if="core.info?.networkHelper" :title="t('helper.title')" :hint="helperHint" :note="t(core.info.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint')">
-      <Button v-if="core.info.networkHelper !== 'ready'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-install" @click="attempt(() => connect.manageHelper('install'))">
+    <OptionRow v-if="core.info?.networkHelper" :title="t(core.info.windowsTunCore ? 'helper.windowsTitle' : 'helper.title')" :hint="helperHint" :note="t(connect.helperInstallHint)">
+      <Button v-if="connect.helperIssue" size="sm" :disabled="connect.helperBusy" data-testid="helper-check" @click="attempt(() => connect.manageHelper('check'))">
+        {{ t('helper.check') }}
+      </Button>
+      <Button v-else-if="core.info.networkHelper !== 'ready'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-install" @click="attempt(() => connect.manageHelper('install'))">
         {{ t(core.info.networkHelper === 'missing' ? 'helper.install' : 'helper.update') }}
       </Button>
-      <Button v-if="core.info.networkHelper !== 'missing'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-remove" @click="attempt(() => connect.manageHelper('remove'))">
+      <Button v-if="!connect.helperIssue && core.info.networkHelper !== 'missing'" size="sm" :disabled="connect.helperChangeBlocked" data-testid="helper-remove" @click="attempt(() => connect.manageHelper('remove'))">
         {{ t('helper.remove') }}
       </Button>
     </OptionRow>
@@ -85,7 +90,7 @@ const protectionHint = computed(() => {
       :note="core.info?.nativeGuard ? t('settings.conn.killSwitchNote') : core.info?.helperGuard && core.settings?.tun ? t('helper.guardNote') : undefined"
       data-testid="kill-switch"
     >
-      <Segmented v-if="!core.info?.networkHelper || !core.settings?.tun || core.info.helperGuard" v-model="killSwitch" :disabled="core.killSwitch.activating || (core.info?.helperGuard && core.connection.tun)" :options="modes" :aria-label="t('settings.conn.killSwitch')" />
+      <Segmented v-if="!core.info?.networkHelper || !core.settings?.tun || core.info.helperGuard || connect.tunIssue === 'helper.windowsGuard'" v-model="killSwitch" :disabled="core.killSwitch.activating || (core.info?.helperGuard && core.connection.tun)" :options="modes" :aria-label="t('settings.conn.killSwitch')" />
     </OptionRow>
     <OptionRow :title="t('settings.conn.proxy')" :hint="t('settings.conn.proxyHint', { address: `${localProxyHost}:${core.proxyPort}` })">
       <Button size="sm" data-testid="conn-proxy" @click="ui.proxy = true">{{ t('settings.conn.proxyShow') }}</Button>

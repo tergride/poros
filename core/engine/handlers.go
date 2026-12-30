@@ -9,6 +9,7 @@ import (
 	"github.com/xtls/xray-core/core"
 
 	"PorosCore/internal/jsonrpc"
+	"PorosCore/internal/marker"
 	"PorosCore/internal/network"
 	"PorosCore/internal/qr"
 	"PorosCore/profile"
@@ -66,7 +67,7 @@ func (e *Engine) Info() AppInfo {
 		ResumeServer: resume, KillSwitchMigrated: migrated, ProfileProtection: protection,
 		SingBox: C.Version, Xray: core.Version(), DataDir: e.dataDir,
 		Elevated: elevated(), CanElevate: nativeWindowsTun,
-		TunSupported: windowsTun || helper != "", NetworkHelper: helper,
+		TunSupported: windowsTun || helper != "", NetworkHelper: helper, WindowsTunCore: network.WorkerRole(),
 		TunRequiresElevation: nativeWindowsTun, TunStrictRouteSupported: windowsTun,
 		WindowsFirewallPrompt: runtime.GOOS == "windows",
 		SystemProxyWinInet:    runtime.GOOS == "windows" && systemProxy,
@@ -109,10 +110,13 @@ func (e *Engine) networkHelper(ctx context.Context, p NetworkAction) (AppInfo, e
 	if p.Action != "check" && p.Action != "install" && p.Action != "remove" {
 		return AppInfo{}, jsonrpc.Failed(ReasonInvalidValue, "unknown network action")
 	}
-	if network.Status() == "" {
+	if !serviceTun && network.Status() == "" {
 		return AppInfo{}, jsonrpc.Failed(ReasonTunUnavailable, "network helper unavailable")
 	}
 	if p.Action != "remove" {
+		if serviceTun && marker.Taken(marker.Tun) {
+			return AppInfo{}, startRefusal(tunTaken())
+		}
 		s, err := e.Settings()
 		if err != nil {
 			return AppInfo{}, err

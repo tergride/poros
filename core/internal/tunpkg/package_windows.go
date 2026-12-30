@@ -70,6 +70,21 @@ func (p *Package) CanReplace(installed *Package) bool {
 	return previous != 0 && (next > previous || p.Matches(installed))
 }
 
+// CheckInstalled compares signed versions even across protocol changes.
+// Only OpenInstalled exposes a package that can be used by this protocol.
+func (p *Package) CheckInstalled() (compatible, canReplace bool, err error) {
+	dir, err := Directory()
+	if err != nil {
+		return false, false, err
+	}
+	installed, err := openProtected(dir)
+	if err != nil {
+		return false, false, err
+	}
+	defer installed.Close()
+	return p.Compatible(installed), p.CanReplace(installed), nil
+}
+
 func OpenInstalled() (*Package, error) {
 	dir, err := Directory()
 	if err != nil {

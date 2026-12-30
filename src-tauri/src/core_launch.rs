@@ -173,6 +173,15 @@ pub fn spawn_elevated(_program: &Path, _args: &Arguments) -> Result<Process, Ele
     ))
 }
 
+#[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+pub(crate) fn spawn_network_setup(
+    program: &Path,
+    install: bool,
+) -> Result<Process, ElevationError> {
+    let action = if install { "install" } else { "remove" };
+    elevated::spawn(program, &[action.into()]).map(Process::Elevated)
+}
+
 #[cfg(windows)]
 mod elevated {
     use std::os::windows::ffi::OsStrExt;
@@ -309,12 +318,12 @@ mod elevated {
             });
         }
         crate::applog::write(&format!(
-            "shell: started the elevated core in {} ms including UAC",
+            "shell: started the elevated process in {} ms including UAC",
             start.elapsed().as_millis()
         ));
         if info.hProcess.is_null() {
             return Err(ElevationError::Failed(
-                "Windows started the core without a process handle".to_string(),
+                "Windows returned no elevated process handle".to_string(),
             ));
         }
         let handle = Handle(info.hProcess);

@@ -604,6 +604,39 @@ async fn switches_to_a_verified_tunnel_worker() {
     .unwrap();
     wait_ready(&core, false, CONNECT_TIMEOUT).await;
     let before = core.status();
+    let service = |action: &'static str| {
+        core.call(
+            before.generation,
+            "network.helper",
+            json!({"action":action}),
+        )
+    };
+    let info = core
+        .call(before.generation, "app.info", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(info["windowsTunCore"], "portable");
+    match scenario.as_str() {
+        "ready" => assert_eq!(service("install").await.unwrap()["networkHelper"], "ready"),
+        "missing" => assert_eq!(service("remove").await.unwrap()["networkHelper"], "missing"),
+        "busy" => {
+            for action in ["check", "remove"] {
+                assert_eq!(
+                    service(action).await.unwrap_err().data.unwrap()["reason"],
+                    "tun_taken",
+                    "{action}"
+                );
+            }
+        }
+        "incompatible" => {
+            assert_eq!(info["networkHelper"], "newer");
+            assert_eq!(
+                service("install").await.unwrap_err().data.unwrap()["reason"],
+                "tun_unavailable"
+            );
+        }
+        _ => unreachable!(),
+    }
     let switch = core.tunnel(before.revision).await;
     if scenario == "ready" {
         switch.unwrap();
@@ -615,6 +648,7 @@ async fn switches_to_a_verified_tunnel_worker() {
             .await
             .unwrap();
         assert_eq!(info["networkHelper"], "ready");
+        assert_eq!(info["windowsTunCore"], "installed");
         assert_eq!(info["elevated"], false);
         assert_eq!(info["profileProtection"], "password");
         assert_eq!(
@@ -643,6 +677,64 @@ async fn switches_to_a_verified_tunnel_worker() {
     assert_idle_state(&core).await;
     core.shutdown().await;
     std::fs::remove_dir_all(data).unwrap();
+}
+
+#[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn maintains_the_network_component_without_elevating_the_core() {
+    if std::env::var("POROS_VM_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let Ok(scenario) = std::env::var("POROS_TEST_NETWORK_MAINTENANCE") else {
+        return;
+    };
+    assert!(matches!(
+        scenario.as_str(),
+        "install" | "refuse" | "invalid"
+    ));
+    let program = crate::core_program();
+    assert_eq!(
+        program,
+        std::env::current_exe()
+            .unwrap()
+            .with_file_name("PorosCore.exe")
+    );
+    let (core, data, _events) = start_test_core(program.into_os_string());
+    wait_ready(&core, false, CONNECT_TIMEOUT).await;
+    let initial = core.status();
+    let service = |action: &'static str| {
+        core.call(
+            initial.generation,
+            "network.helper",
+            json!({"action":action}),
+        )
+    };
+    assert_eq!(service("check").await.unwrap()["networkHelper"], "missing");
+
+    let change = service("install").await;
+    match scenario.as_str() {
+        "install" => {
+            let ready = change.unwrap();
+            assert_eq!(ready["networkHelper"], "ready");
+            assert_eq!(ready["windowsTunCore"], "portable");
+            assert_eq!(ready["elevated"], false);
+            assert_eq!(service("remove").await.unwrap()["networkHelper"], "missing");
+        }
+        "refuse" => assert_eq!(change.unwrap_err().code, CODE_ELEVATION_CANCELLED),
+        "invalid" => assert_eq!(
+            change.unwrap_err().data.unwrap()["reason"],
+            "tun_unavailable"
+        ),
+        _ => unreachable!(),
+    }
+    let info = service("check").await.unwrap();
+    assert_eq!(info["networkHelper"], "missing");
+    assert_eq!(info["elevated"], false);
+    assert_eq!(core.status().generation, initial.generation);
+    assert_idle_state(&core).await;
+    core.shutdown().await;
+    std::fs::remove_dir_all(data).unwrap();
+    println!("MAINTENANCE {scenario} verified");
 }
 
 /// Goes through UAC, so it runs only in the test machine with POROS_TEST_ELEVATE=1, where the prompt is

@@ -77,13 +77,16 @@ async function browserLogin(allow: boolean) {
       </Button>
     </template>
   </Dialog>
-  <Dialog v-if="connect.pendingTun" :open="true" :title="t('helper.title')" @update:open="connect.pendingTun = null">
-    <p v-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(core.info?.helperGuard && !core.info.pfReset ? 'helper.linuxInstall' : 'helper.installHint') }}</p>
-    <p class="text-warn">{{ t(core.info?.pfReset === 'required' ? 'helper.pfPending' : core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>
+  <Dialog v-if="connect.pendingTun" :open="true" :title="t(core.info?.windowsTunCore ? 'helper.windowsTitle' : 'helper.title')" @update:open="connect.pendingTun = null">
+    <p v-if="connect.tunIssue" class="text-warn" data-testid="helper-issue">{{ t(connect.tunIssue) }}</p>
+    <p v-else-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">{{ t(connect.helperInstallHint) }}</p>
+    <p v-if="!connect.tunIssue && core.info?.windowsTunCore" class="text-t2">{{ t(core.info.helperGuard ? 'helper.guardHint' : 'helper.noGuard') }}</p>
+    <p v-else-if="!connect.tunIssue" class="text-warn">{{ t(core.info?.pfReset === 'required' ? 'helper.pfPending' : core.info?.helperGuard ? 'helper.guardNote' : 'helper.warning') }}</p>
     <template #footer>
-      <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t('common.cancel') }}</Button>
-      <Button variant="primary" data-testid="confirm-network-helper" @click="attempt(() => connect.confirmTun())">
-        {{ t(core.info?.helperGuard ? 'helper.installTun' : core.info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow') }}
+      <Button variant="ghost" class="sp" @click="connect.pendingTun = null">{{ t(connect.tunIssue ? 'common.close' : 'common.cancel') }}</Button>
+      <Button v-if="!connect.tunIssue" variant="primary" data-testid="confirm-network-helper" @click="attempt(() => connect.confirmTun())">
+        {{ t(core.info?.windowsTunCore && core.info.networkHelper === 'outdated' ? 'helper.updateTun' :
+          core.info?.helperGuard || core.info?.windowsTunCore ? 'helper.installTun' : core.info?.networkHelper === 'ready' ? 'helper.allow' : 'helper.installAndAllow') }}
       </Button>
     </template>
   </Dialog>

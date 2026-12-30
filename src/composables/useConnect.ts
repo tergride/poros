@@ -42,7 +42,7 @@ export const useConnect = defineStore('connect', () => {
   const writes = useConnectionSettings()
   const { sameRoute, canContinue, switchTarget } = writes
   const {
-    helperBusy, helperChangeBlocked, manageHelper,
+    helperIssue, tunIssue, helperInstallHint, helperBusy, helperChangeBlocked, manageHelper,
     pendingTun, clearTun, needsConsent, checkTun, joinTunStart,
   } = useNetworkHelper(writes)
   const modesOpen = ref(false)
@@ -108,13 +108,13 @@ export const useConnect = defineStore('connect', () => {
 
   async function confirmTun(): Promise<void> {
     const request = pendingTun.value
-    if (!request || helperBusy.value) return
+    if (!request || helperBusy.value || tunIssue.value) return
     const { current, selected } = nextCommand()
     const approved = await checkTun(request, current, { confirmed: true })
     if (!approved) return
     const saved = await writes.save({
       tun: true,
-      ...(core.info?.helperGuard ? {} : { killSwitch: KillSwitchOff }),
+      ...(core.info?.helperGuard || core.info?.windowsTunCore ? {} : { killSwitch: KillSwitchOff }),
       ...writes.systemPatch(request),
     }, selected, approved)
     if (!saved || !current()) return
@@ -338,6 +338,9 @@ export const useConnect = defineStore('connect', () => {
   return {
     modesOpen,
     pendingTun,
+    helperIssue,
+    tunIssue,
+    helperInstallHint,
     helperBusy,
     helperChangeBlocked,
     confirmTun,

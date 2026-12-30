@@ -13,6 +13,8 @@ use tokio::process::Command;
 
 use super::{CODE_START_FAILED, CoreConfig, CoreError, Prepared};
 
+pub(super) mod maintenance;
+
 const SETUP: &str = "PorosNetworkSetup.exe";
 const CORE: &str = "PorosCore.exe";
 const EXPECTED: &[u8] = include_bytes!(env!("POROS_NETWORK_SETUP"));

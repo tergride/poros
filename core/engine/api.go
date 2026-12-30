@@ -30,7 +30,9 @@ type AppInfo struct {
 	HelperGuard bool `json:"helperGuard"`
 	// PFReset is required or allowed on Mac, absent on other platforms.
 	PFReset string `json:"pfReset,omitempty"`
-	// Empty on platforms without an optional helper, otherwise missing, outdated or ready.
+	// WindowsTunCore identifies a service build and its current unprivileged process.
+	WindowsTunCore string `json:"windowsTunCore,omitempty" tstype:"'portable' | 'installed'"`
+	// Empty without an optional helper. Windows also distinguishes a newer or unverifiable package.
 	NetworkHelper          string `json:"networkHelper"`
 	SystemProxySupported   bool   `json:"systemProxySupported"`
 	ScreenScanSupported    bool   `json:"screenScanSupported"`
