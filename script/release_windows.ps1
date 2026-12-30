@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# Publishes verified Windows, Linux and macOS packages from a single Desktop build. The Windows ZIP,
+# Publishes verified Windows, Linux and macOS packages from the same commit. The Windows ZIP,
 # self-extracting archive and latest.json keep the existing updater contract.
 # The release stays a draft until all six files are verified, so no Poros ever sees a release it cannot
 # install. A full release of a version that came out as a beta from the same commit makes that pre-release the latest
@@ -12,6 +12,8 @@
 #   script\release_windows.ps1 -DryRun  checks and builds Windows locally, publishes nothing
 #   script\release_windows.ps1 -PackageOnly  builds Windows without checking or publishing releases
 #
+# With -DesktopRun, use -NetworkPublicKey and -NetworkSequence to select the
+# already assembled local Windows release. Other targets still come from that run.
 # For a local service trial, add -NetworkPublicKey and -NetworkSequence to -PackageOnly.
 # Repeat the same command with -NetworkSignature FILE to package that exact build.
 # -PackageOnly also works with the build tools and windres on PATH.
@@ -21,8 +23,8 @@ param(
     [Parameter(ParameterSetName = 'Release')][switch]$Beta,
     [Parameter(ParameterSetName = 'Release')][long]$DesktopRun,
     [Parameter(Mandatory, ParameterSetName = 'Package')][switch]$PackageOnly,
-    [Parameter(ParameterSetName = 'Package')][string]$NetworkPublicKey,
-    [Parameter(ParameterSetName = 'Package')][uint64]$NetworkSequence,
+    [string]$NetworkPublicKey,
+    [uint64]$NetworkSequence,
     [Parameter(ParameterSetName = 'Package')][string]$NetworkSignature,
     [Parameter(Mandatory, ParameterSetName = 'Release')]
     [Parameter(ParameterSetName = 'Package')][string]$Toolchain
@@ -35,12 +37,17 @@ $deployment = Join-Path $root 'deployment\windows-amd64'
 $output = Join-Path $root 'deployment\release'
 . (Join-Path $PSScriptRoot 'windows_build_tools.ps1')
 $network = Get-PorosNetworkBuildPath $NetworkPublicKey $NetworkSequence
+if (!$network -and ($PSBoundParameters.ContainsKey('NetworkPublicKey') -or $PSBoundParameters.ContainsKey('NetworkSequence'))) {
+    throw 'Missing Windows signing parameters.'
+}
 if ($NetworkSignature) {
     if (!$network -or !$PackageOnly) { throw 'A network signature requires a local network package build.' }
     $NetworkSignature = (Resolve-Path -LiteralPath $NetworkSignature).ProviderPath
 }
-if ($network) {
-    if (!$PackageOnly) { throw 'Network builds are local only.' }
+if ($network -and !$PackageOnly) {
+    if ($DesktopRun -le 0) { throw 'A signed release requires a Desktop build ID.' }
+    Set-PorosWindowsBuildTools $Toolchain
+} elseif ($network) {
     $deployment = Join-Path $network 'windows-amd64'
     $output = Join-Path $network 'release'
 }
@@ -249,14 +256,14 @@ $assetNames = @(
     "Poros-$version-linux-amd64.deb", "Poros-$version-darwin-amd64.dmg", "Poros-$version-darwin-arm64.dmg"
 )
 
-function Assert-DesktopAssets($Release, [string]$Folder) {
+function Assert-DesktopAssets($Release, [hashtable]$Hashes) {
     if ($Release.assets.Count -ne $assetNames.Count) { throw "Unexpected number of release files for $tag." }
     foreach ($name in $assetNames) {
         $asset = @($Release.assets | Where-Object name -CEQ $name)
         if ($asset.Count -ne 1 -or $asset[0].state -ne 'uploaded' -or $asset[0].size -le 0) {
             throw "Missing or incomplete release file: $name"
         }
-        if ($Folder -and $asset[0].digest -ne "sha256:$((Get-FileHash -LiteralPath (Join-Path $Folder $name)).Hash)") {
+        if ($Hashes -and $asset[0].digest -ne "sha256:$($Hashes[$name])") {
             throw "GitHub digest does not match $name. The release is still a draft."
         }
     }
@@ -289,6 +296,7 @@ if (-not $PackageOnly) {
         if ($built -ne $head) {
             throw "the beta $tag was built from $built, and main is at ${head}: add a newer section to CHANGELOG.md for a full release."
         }
+        if ($network) { throw 'Promote the existing beta without selecting a new Windows package.' }
         Assert-DesktopAssets $released
         if ($DryRun) {
             "the beta $tag would become the latest full release (-DryRun)"
@@ -312,11 +320,19 @@ if (!$PackageOnly -and ($DesktopRun -or !$DryRun)) {
         if (!$DesktopRun) { throw "No successful Desktop build for $head." }
     }
     $folder = & (Join-Path $PSScriptRoot 'get_desktop_packages.ps1') -RunId $DesktopRun -Commit $head -Version $version
-    $feed = Get-Content -LiteralPath (Join-Path $folder 'latest.json') -Raw | ConvertFrom-Json
+    $files = Get-PorosDesktopFiles -Folder $folder -Names $assetNames -Commit $head -Version $version `
+        -Build $network -PublicKey $NetworkPublicKey -Sequence $NetworkSequence
+    $feed = Get-Content -LiteralPath $files['latest.json'] -Raw | ConvertFrom-Json
     if ($feed.version -cne $version -or $feed.notes.ru -cne $releaseNotes.ru -or $feed.notes.en -cne $releaseNotes.en) {
-        throw 'The downloaded Windows feed does not match CHANGELOG.md.'
+        throw 'The selected Windows feed does not match CHANGELOG.md.'
     }
-    if ($DryRun) { Write-Host "Verified $tag for all desktop targets in $folder"; return }
+    $hashes = @{}
+    foreach ($name in $assetNames) { $hashes[$name] = (Get-FileHash -LiteralPath $files[$name]).Hash }
+    if ($DryRun) {
+        Write-Host "Verified $tag for all desktop targets at $head"
+        if ($network) { Write-Host "Windows network package $NetworkSequence verified" }
+        return
+    }
     git fetch origin $branch --quiet
     Assert-Exit 'git fetch before publication'
     if ((git rev-parse HEAD) -ne $head -or (git rev-parse "origin/$branch") -ne $head -or
@@ -325,7 +341,7 @@ if (!$PackageOnly -and ($DesktopRun -or !$DryRun)) {
     }
     $notesPath = Join-Path $folder 'notes.md'
     Write-Utf8 $notesPath "$notes`n"
-    $paths = $assetNames | ForEach-Object { Join-Path $folder $_ }
+    $paths = $assetNames | ForEach-Object { $files[$_] }
     $create = 'release', 'create', $tag, '--repo', $repository, '--target', $head, '--title', "Poros $version",
     '--notes-file', $notesPath, '--draft'
     if ($Beta) { $create += '--prerelease' }
@@ -335,7 +351,7 @@ if (!$PackageOnly -and ($DesktopRun -or !$DryRun)) {
     if ($LASTEXITCODE -or !$draft.isDraft -or $draft.isPrerelease -ne [bool]$Beta -or $draft.targetCommitish -ne $head) {
         throw "Cannot verify the draft of $tag. Check its target and release channel on GitHub."
     }
-    Assert-DesktopAssets $draft $folder
+    Assert-DesktopAssets $draft $hashes
     $publish = 'release', 'edit', $tag, '--repo', $repository, '--draft=false'
     if (-not $Beta) { $publish += '--latest' }
     gh @publish

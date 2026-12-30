@@ -33,3 +33,40 @@ function Invoke-PorosNetworkManifest {
         if ($LASTEXITCODE) { throw "Cannot $Mode the network package manifest." }
     } finally { Pop-Location }
 }
+
+# Resolve the three local Windows files without replacing any downloaded
+# artifact. Their source receipt is separate from the service signature.
+function Get-PorosDesktopFiles {
+    param(
+        [string]$Folder, [string[]]$Names, [string]$Commit, [string]$Version,
+        [string]$Build, [string]$PublicKey, [uint64]$Sequence
+    )
+    $files = @{}
+    foreach ($name in $Names) { $files[$name] = Join-Path $Folder $name }
+    if (!$Build) {
+        if ($PublicKey -or $Sequence) { throw 'Missing Windows build folder.' }
+        return $files
+    }
+    if (!(Get-PorosNetworkBuildPath $PublicKey $Sequence)) { throw 'Missing Windows signing parameters.' }
+    if ($Commit -cnotmatch '^[0-9a-f]{40}$' -or $Version -cnotmatch '^\d+\.\d+\.\d+$' -or
+        (Test-Path -LiteralPath (Join-Path $Build 'trial.sig'))) {
+        throw 'Expected a signed release build for a specific commit and version.'
+    }
+    $receipt = Get-Content -LiteralPath (Join-Path $Build 'source.json') -Raw | ConvertFrom-Json -AsHashtable
+    if ($receipt.commit -isnot [string] -or $receipt.commit -cne $Commit -or
+        $receipt.files -isnot [Collections.IDictionary] -or $receipt.files.Count -ne 3) {
+        throw 'The Windows package was not built from this commit.'
+    }
+    $windows = Join-Path $Build 'release'
+    foreach ($name in "Poros-$Version-windows-amd64.zip","Poros-$Version-windows-amd64.exe",'latest.json') {
+        $path = Join-Path $windows $name
+        if (!$files.ContainsKey($name) -or $receipt.files[$name] -isnot [string] -or
+            $receipt.files[$name] -notmatch '\A[0-9a-f]{64}\z' -or
+            (Get-FileHash -LiteralPath $path).Hash -ne $receipt.files[$name]) {
+            throw "Local Windows package changed after assembly: $name"
+        }
+        $files[$name] = $path
+    }
+    $null = & (Join-Path $PSScriptRoot 'test_windows_package.ps1') -Path $windows -NetworkPublicKey $PublicKey -NetworkSequence $Sequence
+    return $files
+}
