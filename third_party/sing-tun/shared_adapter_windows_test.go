@@ -27,6 +27,16 @@ func TestSharedAdapterRetiredRow(t *testing.T) {
 	if !disconnectedSharedAdapter(&row, 0) || !disconnectedSharedAdapter(&row, 42) || disconnectedSharedAdapter(&row, 43) {
 		t.Fatal("expected to check whether the device has disappeared")
 	}
+	cold := row
+	cold.AdminStatus = winipcfg.NetIfAdminStatusDown
+	cold.OperStatus = winipcfg.IfOperStatusNotPresent
+	if !disconnectedSharedAdapter(&cold, 0) || !disconnectedSharedAdapter(&cold, 42) || disconnectedSharedAdapter(&cold, 43) {
+		t.Fatal("expected to check the absent device left by a power cut")
+	}
+	cold.AdminStatus = winipcfg.NetIfAdminStatusUp
+	if disconnectedSharedAdapter(&cold, 42) {
+		t.Fatal("accepted inconsistent state after a power cut")
+	}
 	for _, change := range []func(*winipcfg.MibIfRow2){
 		func(r *winipcfg.MibIfRow2) { r.InterfaceLUID = 0 },
 		func(r *winipcfg.MibIfRow2) { r.Type = winipcfg.IfTypeTunnel },

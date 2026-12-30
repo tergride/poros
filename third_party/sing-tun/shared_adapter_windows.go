@@ -4,6 +4,7 @@ package tun
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/sagernet/sing-tun/internal/winipcfg"
 	"github.com/sagernet/sing-tun/internal/wintun"
@@ -85,9 +86,44 @@ func (a *SharedAdapter) Configure(permit func(uintptr, windows.GUID) error) erro
 }
 
 func disconnectedSharedAdapter(row *winipcfg.MibIfRow2, owner winipcfg.LUID) bool {
-	return row.InterfaceLUID != 0 && (owner == 0 || row.InterfaceLUID == owner) &&
-		row.Type == winipcfg.IfTypePropVirtual && row.AdminStatus == winipcfg.NetIfAdminStatusUp &&
-		row.OperStatus == winipcfg.IfOperStatusDown && row.MediaConnectState == winipcfg.MediaConnectStateUnknown
+	if row.InterfaceLUID == 0 || (owner != 0 && row.InterfaceLUID != owner) ||
+		row.Type != winipcfg.IfTypePropVirtual || row.MediaConnectState != winipcfg.MediaConnectStateUnknown {
+		return false
+	}
+	// A process crash and a power cut leave different IP Helper rows.
+	switch row.OperStatus {
+	case winipcfg.IfOperStatusDown:
+		return row.AdminStatus == winipcfg.NetIfAdminStatusUp
+	case winipcfg.IfOperStatusNotPresent:
+		return row.AdminStatus == winipcfg.NetIfAdminStatusDown
+	}
+	return false
+}
+
+// A disabled adapter can lack a live interface and still have a PnP device.
+func sharedDevicePresent(instance string) (bool, error) {
+	class, err := windows.GUIDFromString("{4D36E972-E325-11CE-BFC1-08002BE10318}")
+	if err != nil {
+		return true, err
+	}
+	devices, err := windows.SetupDiGetClassDevsEx(&class, "SWD", 0, windows.DIGCF_PRESENT, 0, "")
+	if err != nil {
+		return true, err
+	}
+	defer devices.Close()
+	for i := 0; ; i++ {
+		device, err := devices.EnumDeviceInfo(i)
+		if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
+			return false, nil
+		}
+		if err != nil {
+			return true, err
+		}
+		id, err := devices.DeviceInstanceID(device)
+		if err != nil || strings.EqualFold(id, instance) {
+			return true, err
+		}
+	}
 }
 
 func sharedIPInUse(luid winipcfg.LUID, addresses []winipcfg.MibUnicastIPAddressRow, routes []winipcfg.MibIPforwardRow2) bool {
@@ -122,7 +158,11 @@ func sharedInterfacePresent(id windows.GUID, name string, owner winipcfg.LUID) (
 		if err != nil {
 			return true, err
 		}
-		_, err = windows.CM_Get_Device_Interface_List(`SWD\Wintun\`+id.String(), &class, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
+		instance := `SWD\Wintun\` + id.String()
+		if present, err := sharedDevicePresent(instance); err != nil || present {
+			return true, err
+		}
+		_, err = windows.CM_Get_Device_Interface_List(instance, &class, windows.CM_GET_DEVICE_INTERFACE_LIST_PRESENT)
 		if !errors.Is(err, windows.ERROR_NO_SUCH_DEVICE_INTERFACE) {
 			return true, err
 		}
