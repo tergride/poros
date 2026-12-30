@@ -14,7 +14,9 @@ import (
 
 // Peer keeps the kernel process object alive for the lifetime of the pipe.
 // Identity and the process receiving handles never come from the request.
-type Peer struct {
+type Peer struct{ *userProcess }
+
+type userProcess struct {
 	pid     uint32
 	created windows.Filetime
 	user    *windows.SID
@@ -22,7 +24,7 @@ type Peer struct {
 	process windows.Handle
 }
 
-func (p *Peer) User() *windows.SID { return p.user }
+func (p *userProcess) User() *windows.SID { return p.user }
 
 func pipeClient(conn net.Conn) (uint32, error) {
 	file, ok := conn.(interface{ Fd() uintptr })
@@ -45,11 +47,35 @@ func (pkg *Package) Authenticate(conn net.Conn) (_ *Peer, err error) {
 	if err != nil {
 		return nil, err
 	}
+	p, err := openUserProcess(pid)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			p.Close()
+		}
+	}()
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(p.process, 0, &buf[0], &size); err != nil {
+		return nil, fmt.Errorf("network: client image: %w", err)
+	}
+	if windows.UTF16ToString(buf[:size]) != pkg.Core() {
+		return nil, errors.New("unexpected network client")
+	}
+	if again, err := pipeClient(conn); err != nil || again != pid || !p.Alive() {
+		return nil, errors.New("network client changed")
+	}
+	return &Peer{p}, nil
+}
+
+func openUserProcess(pid uint32) (_ *userProcess, err error) {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, pid)
 	if err != nil {
 		return nil, fmt.Errorf("network: open client process: %w", err)
 	}
-	p := &Peer{pid: pid, process: process}
+	p := &userProcess{pid: pid, process: process}
 	defer func() {
 		if err != nil {
 			p.Close()
@@ -61,17 +87,6 @@ func (pkg *Package) Authenticate(conn net.Conn) (_ *Peer, err error) {
 	}
 	if p.user, err = clientUser(process); err != nil {
 		return nil, fmt.Errorf("network: client token: %w", err)
-	}
-	buf := make([]uint16, windows.MAX_LONG_PATH)
-	size := uint32(len(buf))
-	if err := windows.QueryFullProcessImageName(process, 0, &buf[0], &size); err != nil {
-		return nil, fmt.Errorf("network: client image: %w", err)
-	}
-	if windows.UTF16ToString(buf[:size]) != pkg.Core() {
-		return nil, errors.New("unexpected network client")
-	}
-	if again, err := pipeClient(conn); err != nil || again != pid || !p.Alive() {
-		return nil, errors.New("network client changed")
 	}
 	return p, nil
 }
@@ -126,7 +141,7 @@ func clientUser(process windows.Handle) (*windows.SID, error) {
 	return sid.Copy()
 }
 
-func (p *Peer) Alive() bool {
+func (p *userProcess) Alive() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.process == 0 {
@@ -136,7 +151,7 @@ func (p *Peer) Alive() bool {
 	return err == nil && state == uint32(windows.WAIT_TIMEOUT)
 }
 
-func (p *Peer) Close() {
+func (p *userProcess) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.process != 0 {

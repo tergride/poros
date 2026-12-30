@@ -66,6 +66,7 @@ type tunAdapter struct {
 
 type wfpBackend struct {
 	tunName  string
+	scoped   bool
 	stop     chan struct{}
 	stopOnce sync.Once
 	wg       sync.WaitGroup
@@ -187,6 +188,7 @@ func (b *wfpBackend) armForApp(cfg *config, events chan<- Event, app appPermit) 
 	}
 	var tuns []tunAdapter
 	b.tunName = cfg.TunName
+	b.scoped = app.user != nil
 	if b.tunName != "" {
 		var err error
 		if tuns, err = findTuns(b.tunName); err != nil {
@@ -216,13 +218,19 @@ func (b *wfpBackend) arm(cfg *config, tuns []tunAdapter, app appPermit) error {
 	b.access.Lock()
 	defer b.access.Unlock()
 	b.tuns = tuns
-	divert, err := divertLoaded()
-	if err != nil {
-		log.Printf("guard: %v", err)
+	// A service session may only admit its verified worker. A driver
+	// loaded by another program must not expand the worker's permissions.
+	var divert bool
+	if !b.scoped {
+		var err error
+		divert, err = divertLoaded()
+		if err != nil {
+			log.Printf("guard: %v", err)
+		}
 	}
 	var pin runtime.Pinner
 	defer pin.Unpin()
-	err = b.transaction(func() (err error) {
+	err := b.transaction(func() (err error) {
 		if err = b.addSublayer(); err != nil {
 			return err
 		}
@@ -387,15 +395,24 @@ func (b *wfpBackend) recheck() {
 		log.Printf("guard: %v", err)
 		return
 	}
+	if err = b.replaceTuns(tuns); err != nil {
+		log.Printf("guard: update the tun permits: %v", err)
+	}
+}
+
+func (b *wfpBackend) replaceTuns(tuns []tunAdapter) error {
 	b.access.Lock()
 	defer b.access.Unlock()
+	if b.engine == 0 {
+		return errors.New("the kill switch session is closed")
+	}
 	if slices.Equal(tuns, b.tuns) {
-		return
+		return nil
 	}
 	var pin runtime.Pinner
 	defer pin.Unpin()
 	var ids []uint64
-	err = b.transaction(func() (err error) {
+	err := b.transaction(func() (err error) {
 		if ids, err = b.install(tunRules(tuns, &pin)); err != nil {
 			return err
 		}
@@ -407,11 +424,13 @@ func (b *wfpBackend) recheck() {
 		return nil
 	})
 	if err != nil {
-		log.Printf("guard: update the tun permits: %v", err)
-		return
+		return err
 	}
 	b.tuns, b.tunFilters = tuns, ids
-	b.logTun()
+	if b.tunName != "" {
+		b.logTun()
+	}
+	return nil
 }
 
 func (b *wfpBackend) logTun() {
@@ -490,7 +509,9 @@ func (b *wfpBackend) watchdog(events chan<- Event) {
 			}
 			return
 		}
-		b.recheckDivert(events)
+		if !b.scoped {
+			b.recheckDivert(events)
+		}
 	}
 }
 
