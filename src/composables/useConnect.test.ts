@@ -279,13 +279,13 @@ describe('desktop capabilities', () => {
     expect(connect.helperBusy).toBe(false)
   })
 
-  it('clears only the previous TUN warning after the helper becomes ready', async () => {
+  it.each([ReasonTunUnavailable, ReasonTunTaken])('clears only the previous %s warning after the helper becomes ready', async (reason) => {
     const core = await prepare({})
     const connect = useConnect()
     const ui = useUiStore()
     const ready = { ...core.info!, canElevate: false, networkHelper: 'ready' }
     const call = vi.spyOn(core.core(), 'call')
-    ui.notice = { tone: 'warn', text: 'Unavailable', reason: ReasonTunUnavailable }
+    ui.notice = { tone: 'warn', text: 'Previous warning', reason }
     call.mockResolvedValueOnce(ready)
     await connect.manageHelper('install')
     expect(ui.notice).toBeNull()
@@ -295,10 +295,10 @@ describe('desktop capabilities', () => {
     await connect.manageHelper('check')
     expect(ui.notice?.text).toBe('Unrelated')
 
-    ui.notice = { tone: 'warn', text: 'Previous', reason: ReasonTunUnavailable }
+    ui.notice = { tone: 'warn', text: 'Previous', reason }
     call.mockResolvedValueOnce(ready)
     const retry = connect.manageHelper('check')
-    ui.notice = { tone: 'warn', text: 'New failure', reason: ReasonTunUnavailable }
+    ui.notice = { tone: 'warn', text: 'New failure', reason }
     await retry
     expect(ui.notice?.text).toBe('New failure')
     call.mockRestore()

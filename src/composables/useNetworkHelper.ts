@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 
 import { CodeElevationCancelled, isCoreError } from '@/platform'
-import { ConnectionIdle, type ConnectionTarget, KillSwitchOff, MethodAppInfo, MethodNetworkHelper, ReasonTunUnavailable } from '@/platform/core-types'
+import { ConnectionIdle, type ConnectionTarget, KillSwitchOff, MethodAppInfo, MethodNetworkHelper, ReasonTunTaken, ReasonTunUnavailable } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
@@ -72,7 +72,8 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
       if (generation !== core.generation) return false
       core.info = info
       if (action === 'allowPFReset' || action === 'denyPFReset') return info.pfReset === (action === 'allowPFReset' ? 'allowed' : 'required')
-      if (info.networkHelper === 'ready' && previous?.reason === ReasonTunUnavailable && ui.notice === previous) {
+      const tunWarning = previous?.reason === ReasonTunUnavailable || previous?.reason === ReasonTunTaken
+      if (info.networkHelper === 'ready' && tunWarning && ui.notice === previous) {
         ui.notice = null
       }
       if (action === 'remove' && (core.settings?.tun || writes.pending)) await writes.save({ tun: false })
