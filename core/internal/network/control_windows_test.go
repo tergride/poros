@@ -182,6 +182,9 @@ func TestExclusiveLease(t *testing.T) {
 	if err := c.start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	if s.ReserveMaintenance() {
+		t.Fatal("maintenance interrupted an active tunnel")
+	}
 	conn, waitOther := connect(t, &s, nil)
 	if _, _, err := claim(t.Context(), conn, request()); err != ErrBusy {
 		t.Fatalf("busy: %v", err)
@@ -202,6 +205,9 @@ func TestExclusiveLease(t *testing.T) {
 	}
 	if err := end(); err != nil || s.status(false) != nil {
 		t.Fatal("abort before activation failed")
+	}
+	if !s.ReserveMaintenance() || s.status(true) != ErrBusy {
+		t.Fatal("a client raced past service maintenance")
 	}
 }
 

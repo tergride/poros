@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 
 	"PorosCore/internal/tunpkg"
 
@@ -24,7 +23,7 @@ func Status() string {
 	defer service.Close()
 	config, err := service.Config()
 	dir, dirErr := tunpkg.Directory()
-	if err != nil || dirErr != nil || config.BinaryPathName != `"`+filepath.Join(dir, tunpkg.ServiceFile)+`"` || config.StartType == windows.SERVICE_DISABLED {
+	if err != nil || dirErr != nil || !tunpkg.ServiceMatches(config, dir) {
 		return "outdated"
 	}
 	installed, err := tunpkg.OpenInstalled()

@@ -20,7 +20,7 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 1 || svc.Run(tunpkg.ServiceName, new(service)) != nil {
+	if len(os.Args) != 1 || windows.SetDefaultDllDirectories(windows.LOAD_LIBRARY_SEARCH_SYSTEM32) != nil || svc.Run(tunpkg.ServiceName, new(service)) != nil {
 		os.Exit(1)
 	}
 }
@@ -42,6 +42,9 @@ func (s *service) Execute(args []string, controls <-chan svc.ChangeRequest, chan
 	exe, e := os.Executable()
 	if err != nil || e != nil || exe != filepath.Join(dir, tunpkg.ServiceFile) {
 		return true, 3
+	}
+	if tunpkg.MaintenancePending() {
+		return true, 8
 	}
 	pkg, err := tunpkg.OpenInstalled()
 	if err != nil {
@@ -73,7 +76,12 @@ func (s *service) Execute(args []string, controls <-chan svc.ChangeRequest, chan
 				changes <- running
 				continue
 			}
-			if ok && cmd.Cmd != svc.Stop && cmd.Cmd != svc.Shutdown {
+			if ok && cmd.Cmd == tunpkg.StopIfIdle {
+				if !s.sessions.ReserveMaintenance() {
+					changes <- running
+					continue
+				}
+			} else if ok && cmd.Cmd != svc.Stop && cmd.Cmd != svc.Shutdown {
 				continue
 			}
 			changes <- svc.Status{State: svc.StopPending, WaitHint: 15000}

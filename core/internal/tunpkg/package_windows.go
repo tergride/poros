@@ -23,6 +23,7 @@ func Directory() (string, error) {
 type Package struct {
 	pinnedFiles
 	directory string
+	root      *os.File
 	installed bool
 	manifest  []byte
 	images    [len(imageNames)]*os.File
@@ -39,7 +40,7 @@ func OpenInstalled() (*Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openPackage(dir, true)
+	return openProtected(dir)
 }
 
 // A portable source may contain other files. Only the signed components
@@ -67,7 +68,7 @@ func openPackage(dir string, installed bool) (_ *Package, err error) {
 			return nil, err
 		}
 	}
-	if _, err := p.pin(dir, true); err != nil {
+	if p.root, err = p.pin(dir, true); err != nil {
 		return nil, err
 	}
 	if installed {

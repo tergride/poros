@@ -31,6 +31,10 @@ func (s *Server) status(reserve bool) error {
 	return nil
 }
 
+// ReserveMaintenance wins the same race as Prepare. After success this
+// service instance must stop before accepting any more leases.
+func (s *Server) ReserveMaintenance() bool { return s.status(true) == nil }
+
 // Lease owns only resources created for this client. Lost closes when a
 // required resource is no longer operational, independently of client I/O.
 type Lease interface {
