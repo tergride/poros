@@ -11,10 +11,9 @@ import (
 
 type networkGuard struct{ window int }
 
-func (networkGuard) usesNetworkHelper()            {}
-func (networkGuard) ArmLocal() (LocalBlock, error) { return nil, nil }
-func (g networkGuard) Find() (GuardLink, error)    { return g.join(false) }
-func (g networkGuard) Arm() (GuardLink, error)     { return g.join(true) }
+func (networkGuard) usesNetworkHelper()         {}
+func (g networkGuard) Find() (GuardLink, error) { return g.join(false) }
+func (g networkGuard) Arm() (GuardLink, error)  { return g.join(true) }
 
 func (g networkGuard) join(start bool) (GuardLink, error) {
 	link, err := network.JoinGuard(g.window, start)

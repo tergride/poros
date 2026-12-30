@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"PorosCore/config"
 )
@@ -29,34 +28,22 @@ const markFile = "kill-switch.json"
 type killSwitch struct {
 	// mu guards the fields below. Arming and disarming happen under the connection's lifecycle, one at a time;
 	// only a block that went away is let go without it.
-	mu    sync.Mutex
-	link  GuardLink
-	local LocalBlock
+	mu   sync.Mutex
+	link GuardLink
 	// The guard may outlive its control channel. Only a fresh lookup can settle this.
 	guardUnknown bool
-	// Retain the identity for a retry without counting it as protection.
-	pendingLocal LocalBlock
 	// The recovery mark outlives a lost block. Only a proxy refusal or an
 	// independent system block can confirm protection while reconnecting.
 	marked, proxy, tun, activating bool
 	// failure is why the kill switch does not hold what its mode asks for, with the details in English.
 	failure, failureText string
 	// A lost acknowledgment is neither proof of protection nor permission to install an update.
-	linkReleaseErr, localReleaseErr error
-	state                           KillSwitchState
-	closed                          bool
-	// rearmed is the last try to bring the block back, and rearm the next one, waiting for its turn.
-	rearmed time.Time
-	rearm   *time.Timer
-	// rearmEvery stands in for rearmInterval in tests.
-	rearmEvery time.Duration
+	releaseErr error
+	state      KillSwitchState
+	closed     bool
 	window     int
 	// handover is a core that is being replaced: it leaves the system proxy and the mark to the next one.
 	handover atomic.Bool
-}
-
-func (k *killSwitch) releaseErr() error {
-	return errors.Join(k.linkReleaseErr, k.localReleaseErr)
 }
 
 func (s KillSwitchState) needsStop() bool {
@@ -64,7 +51,7 @@ func (s KillSwitchState) needsStop() bool {
 }
 
 func (k *killSwitch) mayHaveSystemBlock() bool {
-	return k.link != nil || k.local != nil || k.guardUnknown || k.activating || k.releaseErr() != nil
+	return k.link != nil || k.guardUnknown || k.activating || k.releaseErr != nil
 }
 
 func (e *Engine) KillSwitchState() KillSwitchState {
@@ -76,21 +63,20 @@ func (e *Engine) KillSwitchState() KillSwitchState {
 // announceKillSwitch tells what the kill switch holds; the caller holds ks.mu, so that events leave in the order of
 // the changes.
 func (e *Engine) announceKillSwitch() {
-	block := !e.ks.activating && (e.ks.link != nil || e.ks.local != nil)
+	block := !e.ks.activating && e.ks.link != nil
 	state := KillSwitchState{
 		On:           block || !e.ks.activating && e.ks.proxy,
 		Activating:   e.ks.activating,
 		GuardUnknown: e.ks.guardUnknown,
 		Tunnel:       block && e.ks.tun,
 		Full:         block && !e.ks.tun,
-		Compatible:   e.ks.link != nil && e.ks.link.Compatible(),
 		Error:        e.ks.failure,
 		ErrorText:    e.ks.failureText,
 	}
 	if state.GuardUnknown && state.Error == "" {
 		state.Error = ReasonKillSwitchFailed
 	}
-	if err := e.ks.releaseErr(); err != nil {
+	if err := e.ks.releaseErr; err != nil {
 		state.Error, state.ErrorText = ReasonKillSwitchReleaseFailed, err.Error()
 	}
 	if state == e.ks.state {
@@ -214,7 +200,7 @@ func (e *Engine) restoreProtection() {
 			log.Printf("kill switch: %v", err)
 			e.ks.mu.Lock()
 			if settings.KillSwitch == KillSwitchOff {
-				e.ks.linkReleaseErr = err
+				e.ks.releaseErr = err
 			} else {
 				e.ks.guardUnknown = true
 				e.ks.failure, e.ks.failureText = ReasonKillSwitchFailed, err.Error()
@@ -240,8 +226,6 @@ func (e *Engine) restoreProtection() {
 	if link != nil || e.needsRefusal() {
 		log.Print("kill switch: the previous core of this window held the traffic of the server")
 		e.startRefusal(settings)
-	} else {
-		e.syncStandby(settings)
 	}
 }
 
@@ -253,7 +237,6 @@ func (e *Engine) syncKillSwitch() {
 	if err != nil {
 		return
 	}
-	defer e.syncStandby(settings)
 	running := e.conn.running
 	switch {
 	case settings.KillSwitch == KillSwitchOff:
@@ -284,12 +267,10 @@ func (e *Engine) afterFailedStart(held, cancelled bool) {
 		return
 	}
 	_ = e.releaseKillSwitch()
-	e.syncStandby(settings)
 }
 
-// startRefusal brings up the refusal of the kill switch on the TUN, the system proxy and the local proxy the
-// settings ask for. The TUN needs rights: without them the block of Windows, if there is one, holds alone. The
-// caller holds the lifecycle and nothing runs.
+// startRefusal rejects server traffic while reconnecting. A TUN refusal
+// requires confirmed system protection. The caller holds the lifecycle.
 func (e *Engine) startRefusal(settings Settings) {
 	defer e.publishProxyRecovery()
 	e.ks.mu.Lock()
@@ -382,7 +363,6 @@ func (e *Engine) restartRefusal() {
 		return
 	}
 	if e.conn.running == nil || !e.conn.running.refusing {
-		e.syncStandby(settings)
 		return
 	}
 	_ = e.stopRunning(keepSystemProxy)
@@ -397,7 +377,7 @@ func (e *Engine) refusalFailed(settings Settings, err error) {
 	}
 	e.failKillSwitch(ReasonKillSwitchFailed, fmt.Errorf("the refusal did not start: %w", err))
 	e.ks.mu.Lock()
-	block := e.ks.link != nil || e.ks.local != nil
+	block := e.ks.link != nil
 	e.ks.mu.Unlock()
 	e.setGuarding(block && settings.Tun, nil)
 }
@@ -407,21 +387,12 @@ func (e *Engine) refusalFailed(settings Settings, err error) {
 func (e *Engine) closeKillSwitch() {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
-	e.syncStandby(Settings{})
 	e.ks.mu.Lock()
 	defer e.ks.mu.Unlock()
 	e.ks.closed = true
-	if e.ks.rearm != nil {
-		e.ks.rearm.Stop()
-		e.ks.rearm = nil
-	}
 	if e.ks.link != nil {
 		e.ks.link.Close()
 		e.ks.link = nil
-	}
-	if e.ks.local != nil {
-		e.ks.local.Disarm()
-		e.ks.local = nil
 	}
 	if !e.ks.handover.Load() && e.ks.window != 0 {
 		e.writeMark(false)

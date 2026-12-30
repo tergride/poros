@@ -207,7 +207,7 @@ describe('the core store over a new core', () => {
     await core.start()
     const { loading, release, reads, call } = delaySessionSnapshot(core)
     const running = { ...core.connection, state: ConnectionRunning, requestId: 1, since: 20, tun: true }
-    const protectedState = { ...core.killSwitch, on: true, tunnel: true, compatible: true }
+    const protectedState = { ...core.killSwitch, on: true, tunnel: true }
     reads.mockImplementation(async (method, ...params) => {
       if (method === MethodConnectionState) return { ...running }
       if (method === MethodKillSwitchState) return { ...protectedState }

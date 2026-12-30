@@ -914,11 +914,6 @@ export interface KillSwitchState {
    */
   full: boolean;
   /**
-   * Compatible is the block of Windows next to WinDivert, the driver of zapret and GoodbyeDPI: it lets out the
-   * packets the driver sends on, which Windows takes for raw ones of its System process.
-   */
-  compatible: boolean;
-  /**
    * Error is why the requested protection or its removal could not be confirmed.
    */
   error: string;

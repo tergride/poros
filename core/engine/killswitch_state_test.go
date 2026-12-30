@@ -3,15 +3,12 @@ package engine
 import (
 	"testing"
 	"testing/synctest"
-	"time"
 )
 
 func TestKillSwitchTunNeedsLiveBlock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := &fakeGuard{rights: true}
-		e := &Engine{guard: g, now: time.Now, notify: func(string, any) {}}
-		// Keep the automatic retry pending while the test removes each owner in turn.
-		e.ks.rearmed = e.now()
+		e := &Engine{guard: g, notify: func(string, any) {}}
 		defer e.closeKillSwitch()
 		e.conn.lifecycle.Lock()
 		defer e.conn.lifecycle.Unlock()
@@ -21,36 +18,24 @@ func TestKillSwitchTunNeedsLiveBlock(t *testing.T) {
 		}
 		e.setGuarding(true, &runningConnection{tun: true})
 		if state := e.KillSwitchState(); !state.On || !state.Tunnel || state.Full || state.Error != "" {
-			t.Fatalf("both owners active with TUN up: %+v", state)
+			t.Fatalf("live block with TUN up: %+v", state)
 		}
-		for _, first := range []string{"guard", "local"} {
-			link, local := g.current(), g.local
-			if link == nil || local == nil {
-				t.Fatal("expected both owners of the system block")
-			}
-			loseFirst, loseLast := func() { link.fail("guard stopped") }, local.lose
-			if first == "local" {
-				loseFirst, loseLast = loseLast, loseFirst
-			}
-			loseFirst()
-			synctest.Wait()
-			if state := e.KillSwitchState(); !state.On || !state.Tunnel || state.Full {
-				t.Fatalf("one owner remains after losing %s: %+v", first, state)
-			}
-			loseLast()
-			synctest.Wait()
-			if state := e.KillSwitchState(); state.On || state.Tunnel || state.Full || state.Error != ReasonKillSwitchFailed {
-				t.Fatalf("both owners lost, %s first: %+v", first, state)
-			}
-			if !e.needsRefusal() || !e.loginBlocked(true) {
-				t.Fatal("losing a guard must not allow an unprotected sign-in on reconnect")
-			}
-			if err := e.armBlock(); err != nil {
-				t.Fatal(err)
-			}
-			if state := e.KillSwitchState(); !state.On || !state.Tunnel || state.Full || state.Error != "" {
-				t.Fatalf("block restored with TUN still up: %+v", state)
-			}
+		g.current().fail("helper stopped")
+		synctest.Wait()
+		if state := e.KillSwitchState(); state.On || state.Tunnel || state.Full || !state.GuardUnknown || state.Error != ReasonKillSwitchFailed {
+			t.Fatalf("lost helper still confirms protection: %+v", state)
+		}
+		if !e.needsRefusal() || !e.loginBlocked(true) {
+			t.Fatal("losing a guard must not allow an unprotected sign-in on reconnect")
+		}
+		if arms, _ := g.counts(); arms != 1 {
+			t.Fatal("losing a guard must not launch another helper automatically")
+		}
+		if err := e.armBlock(); err != nil {
+			t.Fatal(err)
+		}
+		if state := e.KillSwitchState(); !state.On || !state.Tunnel || state.Full || state.GuardUnknown || state.Error != "" {
+			t.Fatalf("block restored with TUN still up: %+v", state)
 		}
 		e.tunnelStopped()
 		if state := e.KillSwitchState(); !state.On || state.Tunnel || !state.Full {

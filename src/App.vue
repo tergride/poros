@@ -65,7 +65,6 @@ async function addSubscription(): Promise<void> {
       :kill-switch-helper="core.helperBlocking"
       :kill-switch-blocking="killSwitchBlocking"
       :kill-switch-full="core.killSwitch.full"
-      :kill-switch-compatible="core.killSwitch.compatible"
       :restart-needed="!core.profileBlocked && restart.needed"
       :mode="uiMode.mode.value"
       @mode-chip="ui.modeDialog = true"

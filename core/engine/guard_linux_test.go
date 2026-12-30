@@ -20,7 +20,7 @@ func TestLinuxGuardLossClearsProtection(t *testing.T) {
 	g.current().fail("helper stopped")
 	e.watchLink(link)
 	state := e.KillSwitchState()
-	if state.On || state.Full || state.Error != ReasonKillSwitchFailed || state.ErrorText != "helper stopped" || e.ks.rearm != nil {
+	if state.On || state.Full || state.Error != ReasonKillSwitchFailed || state.ErrorText != "helper stopped" || !state.GuardUnknown {
 		t.Fatalf("unexpected protection state after helper loss: %+v", state)
 	}
 }

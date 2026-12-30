@@ -6,6 +6,8 @@ import { windowControls } from '@/platform'
 
 import TitleBar from './TitleBar.vue'
 
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
 vi.mock('@/platform', () => ({
   windowControls: {
     minimize: vi.fn(() => Promise.resolve()),
@@ -36,7 +38,7 @@ describe('TitleBar', () => {
     expect(mountBar({ killSwitch: 'off' }).find('[data-testid="kill-switch-chip"]').exists()).toBe(false)
     const enabled = mountBar({ killSwitch: 'connected', elevated: true })
     expect(enabled.get('[data-testid="kill-switch-chip"]').text()).toBe('Kill switch')
-    expect(enabled.get('[data-testid="admin-chip"]').attributes('data-tooltip')).toMatch(/^Ядро Poros работает с правами администратора/)
+    expect(enabled.get('[data-testid="admin-chip"]').attributes('data-tooltip')).toMatch(/^Ядро запущено с правами администратора\. Для TUN перезапустите Poros с обычными правами/)
     expect(mountBar({ killSwitch: 'connected' }).get('[data-testid="kill-switch-chip"]').attributes('data-tooltip')).toMatch(
       /^Kill switch при подключении: /,
     )
@@ -54,20 +56,7 @@ describe('TitleBar', () => {
     expect(chip.classes()).toContain('text-bad')
     expect(chip.attributes('data-tooltip')).toMatch(/^Kill switch сейчас блокирует трафик VPN: соединение с сервером прервано/)
     const full = mount(TitleBar, { props: { killSwitch: 'connected', killSwitchBlocking: true, killSwitchFull: true }, global: { plugins } })
-    expect(full.get('[data-testid="kill-switch-chip"]').attributes('data-tooltip')).toMatch(/^Kill switch сейчас блокирует весь интернет/)
-  })
-
-  it('marks the compatible mode of the kill switch next to its chip', async () => {
-    const plugins = [createAppI18n(['ru-RU'])]
-    const mountBar = (props: { killSwitch: string; killSwitchCompatible?: boolean }) => mount(TitleBar, { props, global: { plugins } })
-    expect(mountBar({ killSwitch: 'connected' }).find('[data-testid="kill-switch-compatible"]').exists()).toBe(false)
-    expect(mountBar({ killSwitch: 'off', killSwitchCompatible: true }).find('[data-testid="kill-switch-compatible"]').exists()).toBe(false)
-    const bar = mountBar({ killSwitch: 'connected', killSwitchCompatible: true })
-    const mark = bar.get('[data-testid="kill-switch-compatible"]')
-    expect(mark.attributes('data-tooltip')).toMatch(/^Обнаружен конфликт: загружен драйвер WinDivert.*совместимом режиме/)
-    expect(mark.attributes('aria-label')).toBe('Kill switch в совместимом режиме')
-    await mark.trigger('click')
-    expect(bar.emitted('killSwitch')).toHaveLength(1)
+    expect(full.get('[data-testid="kill-switch-chip"]').attributes('data-tooltip')).toMatch(/^TUN недоступен\. Kill switch блокирует прямой выход в интернет\. Локальная сеть доступна\./)
   })
 
   it('offers the restart of saved settings with a chip that asks for it', async () => {

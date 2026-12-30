@@ -261,8 +261,6 @@
     "administrator": "Administrator",
     "administratorHint": "The core is running as an administrator. To use TUN, restart Poros with standard permissions.",
     "killSwitch": "Kill switch",
-    "killSwitchCompatible": "Kill switch in compatible mode",
-    "killSwitchCompatibleHint": "Conflict found: the WinDivert driver, used by zapret and GoodbyeDPI, is loaded. The kill switch works in compatible mode: it lets out the packets WinDivert sends on and blocks the rest as usual.",
     "killSwitchHint": {
       "connected": "Kill switch on connection: if the connection to the server drops, VPN traffic does not go directly until you press Stop. Click to open its setting."
     },

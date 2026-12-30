@@ -14,10 +14,9 @@ type pendingPFGuard struct {
 	failure          error
 }
 
-func (*pendingPFGuard) usesNetworkHelper()              {}
-func (g *pendingPFGuard) resetAllowed() bool            { return g.allowed }
-func (g *pendingPFGuard) allowReset(yes bool) error     { g.allowed = yes; return nil }
-func (g *pendingPFGuard) ArmLocal() (LocalBlock, error) { return nil, nil }
+func (*pendingPFGuard) usesNetworkHelper()          {}
+func (g *pendingPFGuard) resetAllowed() bool        { return g.allowed }
+func (g *pendingPFGuard) allowReset(yes bool) error { g.allowed = yes; return nil }
 func (g *pendingPFGuard) Arm() (GuardLink, error) {
 	close(g.entered)
 	<-g.release

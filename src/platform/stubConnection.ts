@@ -66,7 +66,7 @@ const idle: ConnectionState = {
 
 const noAddress = { ip: '', ipv6: '', countryCode: '', city: '', isp: '', asn: 0 }
 
-const noBlock: KillSwitchState = { on: false, full: false, compatible: false, error: '', errorText: '' }
+const noBlock: KillSwitchState = { on: false, full: false, error: '', errorText: '' }
 
 const noCheck: NetworkState = {
   checking: false,
@@ -200,7 +200,6 @@ export function createStubConnection(source: Source, emit: StubEmit) {
       next.guardUnknown === block.guardUnknown &&
       next.full === block.full &&
       next.tunnel === block.tunnel &&
-      next.compatible === block.compatible &&
       next.error === block.error &&
       next.errorText === block.errorText
     ) {

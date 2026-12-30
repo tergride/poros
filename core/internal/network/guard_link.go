@@ -174,10 +174,8 @@ func bindGuard(c net.Conn, path string) *GuardLink {
 	return g
 }
 
-func (g *GuardLink) Lost() <-chan struct{}    { return g.lost }
-func (g *GuardLink) Changed() <-chan struct{} { return nil }
-func (g *GuardLink) Compatible() bool         { return false }
-func (g *GuardLink) Close() error             { return g.c.Close() }
+func (g *GuardLink) Lost() <-chan struct{} { return g.lost }
+func (g *GuardLink) Close() error          { return g.c.Close() }
 func (g *GuardLink) Reason() string {
 	return "lost contact with the network helper; traffic may leave outside the tunnel"
 }

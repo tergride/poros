@@ -28,7 +28,7 @@ const connection: CoreEvents[typeof EventConnectionChanged] = {
   state: ConnectionRunning, serverId: 'test', tun: false, systemProxy: false, since: 1, error: '', errorText: '',
 }
 const guard: CoreEvents[typeof EventKillSwitchChanged] = {
-  on: true, full: false, compatible: false, error: '', errorText: '',
+  on: true, full: false, error: '', errorText: '',
 }
 
 function emitChanges(generation: number) {

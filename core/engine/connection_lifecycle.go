@@ -159,10 +159,7 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	}
 	hadTun := e.conn.running != nil && e.conn.running.tun
 	err := e.releaseKillSwitch()
-	if !cleaning {
-		settings, _ := e.Settings()
-		e.syncStandby(settings)
-	} else if err == nil && hadTun && !waitTunGone(context.Background(), tunGoneTimeout) {
+	if cleaning && err == nil && hadTun && !waitTunGone(context.Background(), tunGoneTimeout) {
 		// Windows can forget a network only after its adapter disappears.
 		log.Print("cleanup: the TUN adapter is still there")
 	}

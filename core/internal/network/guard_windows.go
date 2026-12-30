@@ -121,9 +121,7 @@ func joinGuard(ctx context.Context, c net.Conn, start bool) (*GuardLink, error) 
 	return &GuardLink{c: s}, nil
 }
 
-func (l *GuardLink) Lost() <-chan struct{}    { return l.c.done }
-func (l *GuardLink) Reason() string           { return "the Windows protection channel closed" }
-func (l *GuardLink) Compatible() bool         { return false }
-func (l *GuardLink) Changed() <-chan struct{} { return nil }
-func (l *GuardLink) Disarm() error            { return l.c.close() }
-func (l *GuardLink) Close() error             { return l.c.conn.Close() }
+func (l *GuardLink) Lost() <-chan struct{} { return l.c.done }
+func (l *GuardLink) Reason() string        { return "the Windows protection channel closed" }
+func (l *GuardLink) Disarm() error         { return l.c.close() }
+func (l *GuardLink) Close() error          { return l.c.conn.Close() }

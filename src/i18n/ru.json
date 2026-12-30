@@ -261,8 +261,6 @@
     "administrator": "Администратор",
     "administratorHint": "Ядро запущено с правами администратора. Для TUN перезапустите Poros с обычными правами.",
     "killSwitch": "Kill switch",
-    "killSwitchCompatible": "Kill switch в совместимом режиме",
-    "killSwitchCompatibleHint": "Обнаружен конфликт: загружен драйвер WinDivert, его используют zapret и GoodbyeDPI. Kill switch работает в совместимом режиме: пропускает пакеты, которые WinDivert отправляет заново, а остальное блокирует как обычно.",
     "killSwitchHint": {
       "connected": "Kill switch при подключении: если соединение с сервером оборвётся, трафик VPN не пойдёт напрямую, пока вы не нажмёте «Стоп». Нажмите, чтобы открыть его настройку."
     },

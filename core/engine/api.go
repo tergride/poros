@@ -637,9 +637,6 @@ type KillSwitchState struct {
 	Tunnel bool `json:"tunnel,omitempty"`
 	// Full is the system block while the tunnel is down.
 	Full bool `json:"full"`
-	// Compatible is the block of Windows next to WinDivert, the driver of zapret and GoodbyeDPI: it lets out the
-	// packets the driver sends on, which Windows takes for raw ones of its System process.
-	Compatible bool `json:"compatible"`
 	// Error is why the requested protection or its removal could not be confirmed.
 	Error     string `json:"error"`
 	ErrorText string `json:"errorText"`

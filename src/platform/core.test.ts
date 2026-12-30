@@ -356,9 +356,9 @@ ${vless('se.example.com', 'Sweden')}` })
     expect((await core.call(MethodKillSwitchState)).on).toBe(true)
     await core.call(MethodConnectionStop)
     await settle()
-    expect(await core.call(MethodKillSwitchState)).toEqual({ on: false, full: false, compatible: false, error: '', errorText: '' })
+    expect(await core.call(MethodKillSwitchState)).toEqual({ on: false, full: false, error: '', errorText: '' })
 
-    expect(blocks).toHaveBeenLastCalledWith({ on: false, full: false, compatible: false, error: '', errorText: '' })
+    expect(blocks).toHaveBeenLastCalledWith({ on: false, full: false, error: '', errorText: '' })
     expect(await reasonOf(core.call(MethodSettingsSet, { killSwitch: 'always' }))).toBe(ReasonInvalidValue)
   })
 

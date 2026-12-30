@@ -17,11 +17,9 @@ import (
 // fakeGuard keeps a block that is only a flag, the way the guard process keeps it for a window: a new engine on the
 // same guard finds the block the previous one left.
 type fakeGuard struct {
-	mu      sync.Mutex
-	rights  bool
-	block   *fakeLink
-	local   *fakeLocalBlock
-	waiting atomic.Bool
+	mu     sync.Mutex
+	rights bool
+	block  *fakeLink
 	// taken is the block of another Poros on the computer.
 	taken        bool
 	arms         int
@@ -30,45 +28,13 @@ type fakeGuard struct {
 	failFind     atomic.Bool
 	loseArmReply bool
 	failDisarm   atomic.Bool
-	whileRun     bool
-	engine       *Engine
 }
 
 type fakeLink struct {
-	guard      *fakeGuard
-	lost       chan struct{}
-	once       sync.Once
-	reason     string
-	compatible atomic.Bool
-	changed    chan struct{}
-}
-
-type fakeLocalBlock struct {
-	lost       chan struct{}
-	once       sync.Once
-	failDisarm atomic.Bool
-	disarms    atomic.Int32
-}
-
-func (b *fakeLocalBlock) Lost() <-chan struct{} { return b.lost }
-func (b *fakeLocalBlock) lose()                 { b.once.Do(func() { close(b.lost) }) }
-func (b *fakeLocalBlock) Disarm() error {
-	b.disarms.Add(1)
-	b.lose()
-	if b.failDisarm.Load() {
-		return errors.New("local release failed")
-	}
-	return nil
-}
-
-func (g *fakeGuard) ArmLocal() (LocalBlock, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if !g.rights {
-		return nil, nil
-	}
-	g.local = &fakeLocalBlock{lost: make(chan struct{})}
-	return g.local, nil
+	guard  *fakeGuard
+	lost   chan struct{}
+	once   sync.Once
+	reason string
 }
 
 func (g *fakeGuard) Find() (GuardLink, error) {
@@ -84,8 +50,6 @@ func (g *fakeGuard) Find() (GuardLink, error) {
 	return g.block, nil
 }
 
-func (g *fakeGuard) setStandby(want bool) { g.waiting.Store(want && g.rights) }
-
 func (g *fakeGuard) Arm() (GuardLink, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -99,12 +63,7 @@ func (g *fakeGuard) Arm() (GuardLink, error) {
 		return nil, errors.New("guard refused activation")
 	}
 	g.arms++
-	g.waiting.Store(false)
-	// The block must be on before the connection: it is armed while nothing runs yet.
-	if g.engine != nil && g.engine.conn.box.Load() != nil {
-		g.whileRun = true
-	}
-	g.block = &fakeLink{guard: g, lost: make(chan struct{}), changed: make(chan struct{}, 1)}
+	g.block = &fakeLink{guard: g, lost: make(chan struct{})}
 	if g.loseArmReply {
 		return nil, errGuardUnconfirmed
 	}
@@ -114,15 +73,6 @@ func (g *fakeGuard) Arm() (GuardLink, error) {
 func (l *fakeLink) Lost() <-chan struct{} { return l.lost }
 func (l *fakeLink) Reason() string        { return l.reason }
 func (l *fakeLink) Close() error          { return nil }
-
-func (l *fakeLink) Compatible() bool         { return l.compatible.Load() }
-func (l *fakeLink) Changed() <-chan struct{} { return l.changed }
-
-// setCompatible is the guard finding or losing the driver of WinDivert.
-func (l *fakeLink) setCompatible(on bool) {
-	l.compatible.Store(on)
-	l.changed <- struct{}{}
-}
 
 func (l *fakeLink) Disarm() error {
 	l.guard.mu.Lock()
@@ -205,11 +155,6 @@ func openWindowTest(t *testing.T, g *fakeGuard, dir, mode string, window int) ks
 		presetRecord{ID: "split", Preset: config.Preset{Name: "Split", DefaultOutbound: config.OutboundProxy, Rules: []config.Rule{
 			{Action: config.ActionRoute, Outbound: config.OutboundDirect, IPCIDR: []string{"127.0.0.1/32"}},
 		}}})
-	if g != nil {
-		g.mu.Lock()
-		g.engine = e
-		g.mu.Unlock()
-	}
 	if settings, _ := e.Settings(); settings.Server == "" {
 		useServer(t, e, fmt.Sprintf("trojan://secret@127.0.0.1:%d?security=none#local", freePort(t)))
 	}
@@ -264,36 +209,6 @@ func failReconnect(t *testing.T, k ksTest) ConnectionState {
 	setSettings(t, k.Engine, func(s *Settings) { s.Server = "" })
 	k.StartConnection()
 	return waitState(t, k.states)
-}
-
-func TestKillSwitchTellsTheCompatibleMode(t *testing.T) {
-	g := &fakeGuard{rights: true}
-	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
-	e := k.Engine
-	if err := e.armBlock(); err != nil {
-		t.Fatal(err)
-	}
-	link := g.current()
-	wait := func(want bool) {
-		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); e.KillSwitchState().Compatible != want; time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("compatible must be %t: %+v", want, e.KillSwitchState())
-			}
-		}
-	}
-	wait(false)
-	link.setCompatible(true)
-	wait(true)
-	link.setCompatible(false)
-	wait(false)
-	link.setCompatible(true)
-	wait(true)
-	// The mode is of the block: it goes with it.
-	e.conn.lifecycle.Lock()
-	e.disarmBlock()
-	e.conn.lifecycle.Unlock()
-	wait(false)
 }
 
 func TestSystemProtectionWaitsForProxyConfirmation(t *testing.T) {
@@ -403,51 +318,6 @@ func TestKillSwitchFirstFailedStartHoldsNothing(t *testing.T) {
 	if refusing(k.Engine) || k.KillSwitchState().On {
 		t.Fatalf("a start that never ran has nothing to hold: %+v", k.KillSwitchState())
 	}
-}
-
-func TestKillSwitchStandbyOnlyBetweenTunConnections(t *testing.T) {
-	g := &fakeGuard{rights: true}
-	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
-	waitIdle := func(want bool) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for g.waiting.Load() != want && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		if g.waiting.Load() != want || k.KillSwitchState().On || g.on() {
-			t.Fatalf("want standby %t without a block, got %t, %+v", want, g.waiting.Load(), k.KillSwitchState())
-		}
-	}
-	k.StartKillSwitch()
-	waitIdle(false)
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	waitIdle(true)
-	k.conn.lifecycle.Lock()
-	err := k.armBlock()
-	k.conn.lifecycle.Unlock()
-	if err != nil || g.waiting.Load() || !g.on() || !k.KillSwitchState().Full {
-		t.Fatalf("activation: %+v, %v", k.KillSwitchState(), err)
-	}
-	k.StopConnection()
-	waitIdle(true)
-	setMode(t, k.Engine, KillSwitchOff)
-	waitIdle(false)
-	s, _ := k.Settings()
-	s.KillSwitch = KillSwitchConnected
-	if _, err := k.SetSettings(s); reason(err) != ReasonTunUnavailable {
-		t.Fatalf("TUN protection without a helper: %v", err)
-	}
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
-	setMode(t, k.Engine, KillSwitchConnected)
-	waitIdle(false)
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	waitIdle(true)
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = false })
-	waitIdle(false)
-	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
-	waitIdle(true)
-	k.close()
-	waitIdle(false)
 }
 
 // Simulate the mark that the previous core of a window left on failure.
@@ -668,15 +538,13 @@ func TestKillSwitchGoesOnWithTheNextCoreOfTheWindow(t *testing.T) {
 }
 
 func TestKillSwitchStopAfterLinkLoss(t *testing.T) {
-	for _, mode := range []string{"alive", "gone", "unreachable", "local"} {
+	for _, mode := range []string{"alive", "gone", "unreachable"} {
 		t.Run(mode, func(t *testing.T) {
 			g := &fakeGuard{rights: true}
 			if _, err := g.Arm(); err != nil {
 				t.Fatal(err)
 			}
-			g.rights = mode == "local"
 			k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
-			k.ks.rearmed = k.now()
 			k.conn.lifecycle.Lock()
 			err := k.armBlock()
 			k.conn.lifecycle.Unlock()
@@ -691,7 +559,7 @@ func TestKillSwitchStopAfterLinkLoss(t *testing.T) {
 				lost.fail("guard exited")
 			} else {
 				g.mu.Lock()
-				g.block = &fakeLink{guard: g, lost: make(chan struct{}), changed: make(chan struct{}, 1)}
+				g.block = &fakeLink{guard: g, lost: make(chan struct{})}
 				g.mu.Unlock()
 				lost.once.Do(func() { close(lost.lost) })
 			}
@@ -703,8 +571,8 @@ func TestKillSwitchStopAfterLinkLoss(t *testing.T) {
 					t.Fatal("missed control channel failure")
 				}
 			}
-			if state := k.KillSwitchState(); !state.GuardUnknown || state.On != (mode == "local") || state.Error != ReasonKillSwitchFailed {
-				t.Fatalf("only the surviving local block can confirm protection: %+v", state)
+			if state := k.KillSwitchState(); !state.GuardUnknown || state.On || state.Error != ReasonKillSwitchFailed {
+				t.Fatalf("a lost channel cannot confirm protection: %+v", state)
 			}
 			if err := k.reserveInstall(); reason(err) != ReasonUpdateDisconnect {
 				t.Errorf("update before Stop: %v", err)
@@ -819,226 +687,5 @@ func TestKillSwitchUnconfirmedStopPreventsInstallation(t *testing.T) {
 	}
 	if arms, disarms := g.counts(); arms != 1 || disarms != 2 {
 		t.Fatalf("expected a retry on the existing guard, got %d starts and %d stops", arms, disarms)
-	}
-}
-
-func TestKillSwitchUnconfirmedLocalRelease(t *testing.T) {
-	for _, mode := range []string{"stop", "lost", "both"} {
-		t.Run(mode, func(t *testing.T) {
-			g := &fakeGuard{rights: true}
-			k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
-			k.conn.lifecycle.Lock()
-			err := k.armBlock()
-			k.conn.lifecycle.Unlock()
-			if err != nil {
-				t.Fatal(err)
-			}
-			local := g.local
-			local.failDisarm.Store(true)
-			initialFinds := g.finds.Load()
-			if mode == "lost" {
-				local.lose()
-				deadline := time.After(3 * time.Second)
-				for k.KillSwitchState().Error == "" {
-					select {
-					case <-k.blocks:
-					case <-deadline:
-						t.Fatal("local release failure was not observed")
-					}
-				}
-				if block := k.KillSwitchState(); !block.On || block.Error != ReasonKillSwitchReleaseFailed {
-					t.Fatalf("the independent guard should still protect the system: %+v", block)
-				}
-			}
-			g.failDisarm.Store(mode == "both")
-			for i := 0; i < 2; i++ {
-				k.StopConnection()
-				if state := waitState(t, k.states); state.Error != ReasonKillSwitchReleaseFailed {
-					t.Fatalf("stop %d: %+v", i, state)
-				}
-				if block := k.KillSwitchState(); block.On || block.Error != ReasonKillSwitchReleaseFailed {
-					t.Fatalf("pending local cleanup is not an active block: %+v", block)
-				}
-				if reason(k.reserveInstall()) != ReasonKillSwitchReleaseFailed {
-					t.Fatal("update allowed with unconfirmed local release")
-				}
-				g.failDisarm.Store(false)
-			}
-			if g.on() {
-				t.Fatal("local failure prevented the independent guard from stopping")
-			}
-			local.failDisarm.Store(false)
-			k.StopConnection()
-			if state := waitState(t, k.states); state.Error != "" || k.KillSwitchState().Error != "" {
-				t.Fatalf("retry: %+v, %+v", state, k.KillSwitchState())
-			}
-			var expected int32
-			if mode == "both" {
-				expected = 1
-			}
-			if got := g.finds.Load() - initialFinds; got != expected {
-				t.Fatalf("looked up the independent guard %d times, want %d", got, expected)
-			}
-			if g.local != local || local.disarms.Load() < 3 {
-				t.Fatal("retry must check the same local block")
-			}
-			if err := k.reserveInstall(); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
-func TestKillSwitchLocalBlockOutlivesTheGuard(t *testing.T) {
-	g := &fakeGuard{rights: true}
-	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
-	arm := func() {
-		t.Helper()
-		k.conn.lifecycle.Lock()
-		defer k.conn.lifecycle.Unlock()
-		if err := k.armBlock(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	arm()
-	local := g.local
-	if local == nil {
-		t.Fatal("the core has no block of its own")
-	}
-	g.current().fail("guard stopped")
-	for deadline := time.Now().Add(5 * time.Second); k.KillSwitchState().Error == ""; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the core missed the guard failure")
-		}
-	}
-	if !k.KillSwitchState().Full || reason(k.reserveInstall()) != ReasonUpdateDisconnect {
-		t.Fatal("a local block must prevent installation")
-	}
-	arm()
-	if g.local != local || k.KillSwitchState().Error != "" {
-		t.Fatal("the new guard must join the existing local block")
-	}
-	select {
-	case <-local.Lost():
-		t.Fatal("the local block went away during the guard restart")
-	default:
-	}
-	g.current().fail("guard stopped again")
-	k.conn.lifecycle.Lock()
-	k.disarmBlock()
-	k.conn.lifecycle.Unlock()
-	select {
-	case <-local.Lost():
-	default:
-		t.Fatal("Stop left the local block on")
-	}
-}
-
-func TestKillSwitchRestoresTheLocalBlock(t *testing.T) {
-	g := &fakeGuard{rights: true}
-	k := openTunGuardTest(t, g)
-	restoreHeldTun(t, k)
-	waitBlock(t, k.Engine, true)
-	if !refusing(k.Engine) {
-		t.Fatal("the refusal did not start")
-	}
-	primary := g.current()
-	local := g.local
-	if primary == nil || local == nil {
-		t.Fatalf("missing guard or local block: %+v", k.KillSwitchState())
-	}
-	local.Disarm()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		k.ks.mu.Lock()
-		replacement := k.ks.local
-		k.ks.mu.Unlock()
-		if replacement != nil && replacement != local {
-			k.close()
-			select {
-			case <-replacement.Lost():
-			default:
-				t.Fatal("the local block outlived its core")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the local block was not restored")
-		}
-	}
-	if g.current() != primary {
-		t.Fatal("the independent guard must stay on")
-	}
-}
-
-func TestKillSwitchBlockComesBackAfterAFailure(t *testing.T) {
-	g := &fakeGuard{rights: true}
-	k := openTunGuardTest(t, g)
-	k.ks.mu.Lock()
-	k.ks.rearmEvery = time.Second
-	k.ks.mu.Unlock()
-	restoreHeldTun(t, k)
-	waitBlock(t, k.Engine, true)
-	if !g.on() {
-		t.Fatalf("missing guard: %+v", k.KillSwitchState())
-	}
-
-	g.current().fail("the rules were removed")
-	failed := false
-	timeout := time.After(5 * time.Second)
-	for !failed || !g.on() {
-		select {
-		case state := <-k.blocks:
-			failed = failed || state.Error == ReasonKillSwitchFailed && state.ErrorText == "the rules were removed"
-		case <-timeout:
-			t.Fatalf("the failure was not told, or the block did not come back: %+v", k.KillSwitchState())
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	// A second failure soon after is told, and the block comes back only once the interval since the last try has
-	// passed: one that keeps failing is not tried in a loop, nor left off.
-	g.current().fail("again")
-	time.Sleep(100 * time.Millisecond)
-	if state := k.KillSwitchState(); state.ErrorText != "again" || g.on() {
-		t.Errorf("after a second failure: %+v, on %v", state, g.on())
-	}
-	for deadline := time.Now().Add(5 * time.Second); !g.on(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the block did not come back after the second failure: %+v", k.KillSwitchState())
-		}
-	}
-	if arms, _ := g.counts(); arms != 3 {
-		t.Errorf("the block was armed %d times, want 3", arms)
-	}
-}
-
-// A try to bring the block back that fails is repeated while the connection still wants the block.
-func TestKillSwitchBlockTriesAgainWhileItFails(t *testing.T) {
-	g := &fakeGuard{rights: true}
-	k := openTunGuardTest(t, g)
-	k.ks.mu.Lock()
-	k.ks.rearmEvery = 200 * time.Millisecond
-	k.ks.mu.Unlock()
-	restoreHeldTun(t, k)
-	waitBlock(t, k.Engine, true)
-	if !g.on() {
-		t.Fatalf("missing guard: %+v", k.KillSwitchState())
-	}
-
-	// Another Poros takes the block for a while, as a guard that cannot start would.
-	g.mu.Lock()
-	g.taken = true
-	g.mu.Unlock()
-	g.current().fail("the rules were removed")
-	time.Sleep(700 * time.Millisecond)
-	if g.on() {
-		t.Fatal("the block came back while it could not")
-	}
-	g.mu.Lock()
-	g.taken = false
-	g.mu.Unlock()
-	for deadline := time.Now().Add(5 * time.Second); !g.on(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the block did not come back once it could: %+v", k.KillSwitchState())
-		}
 	}
 }
