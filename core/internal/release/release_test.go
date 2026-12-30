@@ -110,7 +110,7 @@ func TestInstallCreatesAMissingFolder(t *testing.T) {
 }
 
 func TestInstallRefusesAnArchiveThatLeavesTheFolder(t *testing.T) {
-	for _, name := range []string{"../outside.exe", `..\outside.exe`, "config/poros.db", `C:\outside.exe`, ".."} {
+	for _, name := range []string{"../outside.exe", `..\outside.exe`, "config/poros.db", `C:\outside.exe`, ".", "..", "config", "CONFIG", "config.", "config ", stageName, "UPDATE-STAGE"} {
 		t.Run(name, func(t *testing.T) {
 			dir := programFolder(t)
 			archive := filepath.Join(t.TempDir(), "release.zip")
@@ -125,6 +125,69 @@ func TestInstallRefusesAnArchiveThatLeavesTheFolder(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInstallPreservesFoldersAndUnrecognizedRecoveryFiles(t *testing.T) {
+	for _, path := range []string{
+		"extra",
+		filepath.Join(stageName, "other"),
+		filepath.Join(stageName, "incoming", "nested"),
+		filepath.Join(stageName, backupDir, "nested"),
+		filepath.Join(stageName, committedFile),
+	} {
+		t.Run(path, func(t *testing.T) {
+			dir := programFolder(t)
+			archive := filepath.Join(t.TempDir(), "release.zip")
+			protected := filepath.Join(dir, path, "keep")
+			writeFile(t, protected, "untouched")
+			writeArchive(t, archive, map[string]string{Program: "new program", "extra": "not a folder"})
+			if err := InstallFile(archive, dir, 0); err == nil {
+				t.Fatal("folder collision accepted")
+			}
+			if got := readFile(t, protected); got != "untouched" {
+				t.Fatal("changed an unrelated file")
+			}
+			if got := readFile(t, filepath.Join(dir, Program)); got != "old program" {
+				t.Fatal("changed the program")
+			}
+		})
+	}
+}
+
+func TestInstallRecognizesOnlyCompletedReplacement(t *testing.T) {
+	for _, content := range []string{"unexpected", ""} {
+		dir := programFolder(t)
+		archive := filepath.Join(t.TempDir(), "release.zip")
+		stage := filepath.Join(dir, stageName)
+		previous := filepath.Join(stage, backupDir, Program)
+		writeFile(t, previous, "backup")
+		writeFile(t, filepath.Join(stage, committedFile), content)
+		writeFile(t, filepath.Join(stage, "incoming", "PorosCore.exe"), "staged")
+		writeArchive(t, archive, map[string]string{Program: "next"})
+		err := InstallFile(archive, dir, 0)
+		if content != "" {
+			if !errors.Is(err, ErrRollback) || readFile(t, previous) != "backup" {
+				t.Fatal("lost backup after an invalid completion marker")
+			}
+			continue
+		}
+		if err != nil || readFile(t, filepath.Join(dir, Program)) != "next" {
+			t.Fatalf("completed stage blocked the next installation: %v", err)
+		}
+		if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("completed stage remains: %v", err)
+		}
+	}
+}
+
+func TestInstallRejectsDuplicateProgramNames(t *testing.T) {
+	dir := programFolder(t)
+	archive := filepath.Join(t.TempDir(), "release.zip")
+	writeArchive(t, archive, map[string]string{Program: "new program", "POROS.EXE": "duplicate"})
+	if err := InstallFile(archive, dir, 0); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("ambiguous program accepted: %v", err)
+	}
+	assertUntouched(t, dir)
 }
 
 func TestInstallRefusesAnArchiveWithoutTheProgram(t *testing.T) {

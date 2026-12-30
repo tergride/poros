@@ -53,17 +53,6 @@ func InstallFile(path, dir string, wait time.Duration) error {
 // wait. Everything else in dir, the data folder too, stays.
 func Install(archive *zip.Reader, dir string, wait time.Duration) error {
 	stage := filepath.Join(dir, stageName)
-	if _, err := os.Stat(filepath.Join(stage, committedFile)); errors.Is(err, os.ErrNotExist) {
-		backups, readErr := os.ReadDir(filepath.Join(stage, backupDir))
-		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			return &failure{ErrRollback, readErr}
-		}
-		if len(backups) != 0 {
-			return fmt.Errorf("%w: previous files are in %s", ErrRollback, filepath.Join(stage, backupDir))
-		}
-	} else if err != nil {
-		return err
-	}
 	if err := cleanStage(stage); err != nil {
 		return err
 	}
@@ -83,20 +72,86 @@ func Install(archive *zip.Reader, dir string, wait time.Duration) error {
 	return nil
 }
 
+// Old versions may leave a partially copied release or a completed update.
+// Only remove a known, flat staging layout, never an unrelated directory tree.
 func cleanStage(stage string) error {
-	if err := os.RemoveAll(filepath.Join(stage, backupDir)); err != nil {
+	info, err := os.Lstat(stage)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return os.RemoveAll(stage)
+	if !info.IsDir() {
+		return fmt.Errorf("%w: unexpected staging path", ErrRollback)
+	}
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return &failure{ErrRollback, err}
+	}
+	var files, metadata []string
+	var committed, hasBackup bool
+	for _, entry := range entries {
+		path := filepath.Join(stage, entry.Name())
+		switch entry.Name() {
+		case committedFile:
+			marker, err := entry.Info()
+			if err != nil || !marker.Mode().IsRegular() || marker.Size() != 0 {
+				return fmt.Errorf("%w: unexpected completion marker", ErrRollback)
+			}
+			committed = true
+		case "incoming", backupDir:
+			if !entry.IsDir() {
+				return fmt.Errorf("%w: expected a staging directory", ErrRollback)
+			}
+			children, err := os.ReadDir(path)
+			if err != nil {
+				return &failure{ErrRollback, err}
+			}
+			if entry.Name() == backupDir && len(children) > 0 {
+				hasBackup = true
+			}
+			for _, child := range children {
+				if !child.Type().IsRegular() || !releaseName(child.Name()) {
+					return fmt.Errorf("%w: unexpected staged file", ErrRollback)
+				}
+				files = append(files, filepath.Join(path, child.Name()))
+			}
+			metadata = append(metadata, path)
+		default:
+			return fmt.Errorf("%w: unexpected item in update stage", ErrRollback)
+		}
+	}
+	if hasBackup && !committed {
+		return fmt.Errorf("%w: previous files are in %s", ErrRollback, filepath.Join(stage, backupDir))
+	}
+	// Keep the completion marker until all superseded backups are gone.
+	if committed {
+		metadata = append(metadata, filepath.Join(stage, committedFile))
+	}
+	for _, path := range append(files, metadata...) {
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	return os.Remove(stage)
+}
+
+func releaseName(name string) bool {
+	return filepath.IsLocal(name) && !strings.ContainsAny(name, `/\:`) &&
+		name == strings.TrimRight(name, ". ") && !strings.EqualFold(name, "config") && !strings.EqualFold(name, stageName)
 }
 
 func unpack(archive *zip.Reader, stage string) ([]string, error) {
 	var names []string
+	seen := make(map[string]bool, len(archive.File))
 	for _, file := range archive.File {
-		// A release is flat, so nothing in it can reach the data folder.
-		if file.FileInfo().IsDir() || strings.ContainsAny(file.Name, `/\:`) || file.Name == ".." {
+		// The same flat release must be unambiguous on Windows.
+		key := strings.ToLower(file.Name)
+		if !file.Mode().IsRegular() || !releaseName(file.Name) || seen[key] {
 			return nil, fmt.Errorf("unexpected entry %q in the archive", file.Name)
 		}
+		seen[key] = true
 		names = append(names, file.Name)
 	}
 	if !slices.Contains(names, Program) {
@@ -120,15 +175,14 @@ func extract(file *zip.File, path string) error {
 		return err
 	}
 	defer source.Close()
-	target, err := os.Create(path)
+	target, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err
 	}
-	if _, err = io.Copy(target, source); err != nil {
-		target.Close()
-		return err
+	if _, err = io.Copy(target, source); err == nil {
+		err = target.Sync()
 	}
-	return target.Close()
+	return errors.Join(err, target.Close())
 }
 
 type replacedFile struct {
@@ -169,6 +223,18 @@ func removeIfPresent(path string) error {
 
 // replace swaps the files one by one and puts every old file back if one of them cannot be swapped.
 func replace(dir, stage string, names []string, wait time.Duration) error {
+	for _, name := range names {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("expected a program file at %q", name)
+		}
+	}
 	transaction := filepath.Dir(stage)
 	backups := filepath.Join(transaction, backupDir)
 	if err := os.Mkdir(backups, 0o755); err != nil {
