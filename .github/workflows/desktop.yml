@@ -126,7 +126,7 @@ jobs:
           npm test
           npx --no-install playwright install webkit
           cases='macOS requires explicit PF consent|unsupported desktop actions|System warns before OS confirmation|the kill switch guards System'
-          cases+='|a first start goes through|the first start remembers|a completed setup|a legacy backup replaces|starting minimized|the shell renders'
+          cases+='|a first start goes through|the first start remembers|a completed setup|a legacy backup|starting minimized|the shell renders'
           cases+='|the first Start|the local proxy opens|the DNS page saves|F5 sign-in|VLESS keeps|a WireGuard peer|«TUN» sets|«Connections» lists'
           # A cold Vite and WebKit start on Intel can use most of the default 30s test budget.
           npm run e2e -- --project webkit --grep "$cases" --workers 1 --timeout 90000

@@ -80,10 +80,15 @@ func TestConnectionsList(t *testing.T) {
 	}
 
 	// Without the statistics the connection runs, uncounted.
+	current := e.ConnectionState()
 	settings, _ := e.Settings()
 	settings.Stats = false
 	if _, err = e.SetSettings(settings); err != nil {
 		t.Fatal(err)
+	}
+	// The settings change publishes a running state for the old connection before the restart.
+	if pending := waitState(t, states); pending.RequestID != current.RequestID || pending.State != ConnectionRunning || !pending.RestartRequired {
+		t.Fatalf("disabling statistics should require restarting the current connection: %+v", pending)
 	}
 	connectAndFetch(t, e, states, page)
 	if list, _ := e.Connections(); list.Tracked || len(list.Connections) != 0 {

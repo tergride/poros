@@ -139,11 +139,12 @@ func fetchThrough(e *Engine, page string) (string, error) {
 
 func connectAndFetch(t *testing.T, e *Engine, states chan ConnectionState, page string) {
 	t.Helper()
-	if state, _ := e.StartConnection(); state.State != ConnectionStarting {
-		t.Fatalf("connection.start answers with the starting state, got %+v", state)
+	start, err := e.StartConnection()
+	if err != nil || start.State != ConnectionStarting {
+		t.Fatalf("connection.start: %+v, %v", start, err)
 	}
-	if state := waitState(t, states); state.State != ConnectionRunning || state.Error != "" {
-		t.Fatalf("the connection did not come up: %+v", state)
+	if state := waitState(t, states); state.RequestID != start.RequestID || state.State != ConnectionRunning || state.Error != "" {
+		t.Fatalf("request %d did not start: %+v", start.RequestID, state)
 	}
 	if body, err := fetchThrough(e, page); err != nil || body != "through the server" {
 		t.Fatalf("fetch through Poros: %q, %v", body, err)
