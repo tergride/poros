@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"os"
 	"time"
@@ -89,7 +90,11 @@ func JoinGuard(window int, start bool) (*GuardLink, error) {
 	if err != nil {
 		return nil, errors.Join(ErrGuardUnconfirmed, err)
 	}
-	return joinGuard(ctx, c, start)
+	link, err := joinGuard(ctx, c, start)
+	if start && err == nil && link != nil {
+		log.Printf("guard: Windows service protection confirmed at %s", time.Now().UTC().Format(time.RFC3339Nano))
+	}
+	return link, err
 }
 
 func joinGuard(ctx context.Context, c net.Conn, start bool) (*GuardLink, error) {
