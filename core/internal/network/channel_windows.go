@@ -26,10 +26,10 @@ func (s *channel) read(op operation) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.op != op || op != hello && m.id != s.id {
+	if m.op != op || !op.begins() && m.id != s.id {
 		return nil, ErrProtocol
 	}
-	if op == hello {
+	if op.begins() {
 		s.id = m.id
 	}
 	return m.result()
@@ -92,6 +92,11 @@ func (s *channel) start(ctx context.Context) error {
 		}
 		return err
 	}
+	s.watchRelease()
+	return nil
+}
+
+func (s *channel) watchRelease() {
 	s.done = make(chan struct{})
 	// A single reader detects a broken pipe and consumes the final
 	// acknowledgement. The service never sends an unsolicited heartbeat.
@@ -102,7 +107,6 @@ func (s *channel) start(ctx context.Context) error {
 		}
 		close(s.done)
 	}()
-	return nil
 }
 
 func (s *channel) close() error {

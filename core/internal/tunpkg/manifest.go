@@ -16,7 +16,7 @@ import (
 var PublicKey string
 
 const (
-	ProtocolVersion uint16 = 1
+	ProtocolVersion uint16 = 2
 	ServiceName            = "PorosNetwork"
 	ServiceFile            = ServiceName + ".exe"
 	SetupFile              = "PorosNetworkSetup.exe"

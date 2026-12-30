@@ -194,7 +194,7 @@ func connect(t *testing.T, s *Server, l *fakeLease) (net.Conn, func() error) {
 				return nil, wintunring.Grant{}, ErrUnsupported
 			}
 			return l, wintunring.Grant{8, 12, 16}, nil
-		})
+		}, nil)
 	}()
 	return a, func() error {
 		t.Helper()

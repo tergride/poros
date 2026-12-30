@@ -121,7 +121,7 @@ func (s *service) serve(ctx context.Context, cancel context.CancelFunc, ln net.L
 				defer peer.Close()
 				_ = s.sessions.Serve(c, func(r network.TunnelRequest) (network.Lease, wintunring.Grant, error) {
 					return prepare(ctx, pkg, peer, r)
-				})
+				}, nil)
 			})
 		default:
 			c.Close()

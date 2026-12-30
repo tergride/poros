@@ -29,7 +29,13 @@ const (
 	prepare
 	activate
 	release
+	findGuard
+	armGuard
 )
+
+func (op operation) begins() bool {
+	return op == hello || op == findGuard || op == armGuard
+}
 
 type outcome byte
 
@@ -40,6 +46,7 @@ const (
 	unsupported
 	failed
 	incomplete
+	absent
 	failedUplink
 	failedAdapter
 	failedRings
@@ -49,6 +56,7 @@ const (
 )
 
 var (
+	errNoGuard        = errors.New("window has no system block")
 	ErrProtocol       = errors.New("incompatible tunnel service protocol")
 	ErrInvalidRequest = errors.New("invalid tunnel request")
 	ErrUnsupported    = errors.New("unsupported tunnel configuration or driver")
@@ -81,6 +89,8 @@ func resultCode(err error) outcome {
 		return incomplete
 	case errors.Is(err, ErrBusy):
 		return busy
+	case errors.Is(err, errNoGuard):
+		return absent
 	case errors.Is(err, ErrInvalidRequest):
 		return rejected
 	case errors.Is(err, ErrUnsupported):
@@ -109,6 +119,8 @@ func (code outcome) err() error {
 		return ErrService
 	case incomplete:
 		return ErrCleanup
+	case absent:
+		return errNoGuard
 	default:
 		if code >= failedUplink && code <= failedVerify {
 			return phaseErrors[code]
@@ -148,10 +160,13 @@ type message struct {
 }
 
 func (m message) validSize(size int, reply bool) bool {
-	if m.op < hello || m.op > release || m.code > failedVerify || size > maxRequest {
+	if m.op < hello || m.op > armGuard || m.code > failedVerify || size > maxRequest {
 		return false
 	}
 	if reply {
+		if m.code == absent && m.op != findGuard {
+			return false
+		}
 		if (m.code >= failedUplink && m.code <= failedGrant && m.op != prepare) ||
 			(m.code >= failedConfigure && m.op != activate) {
 			return false
@@ -164,7 +179,7 @@ func (m message) validSize(size int, reply bool) bool {
 		}
 		return size == 0 || (m.code >= failedUplink && size == 4)
 	}
-	if m.code != success || (m.op == hello) != (m.id == ticket{}) {
+	if m.code != success || m.op.begins() != (m.id == ticket{}) {
 		return false
 	}
 	if m.op == prepare {

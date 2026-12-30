@@ -46,9 +46,9 @@ type Lease interface {
 type Prepare func(TunnelRequest) (Lease, wintunring.Grant, error)
 
 // Serve takes an authenticated local connection and a peer-bound factory.
-// Dropping a connection always cancels its own attempt. A failed cleanup
+// Dropping the tunnel channel cancels its own attempt. A failed cleanup
 // blocks new attempts until the service can reconcile the machine state.
-func (s *Server) Serve(c net.Conn, open Prepare) (result error) {
+func (s *Server) Serve(c net.Conn, open Prepare, join GuardRequest) (result error) {
 	defer c.Close()
 	if err := c.SetDeadline(time.Now().Add(controlTimeout)); err != nil {
 		return err
@@ -57,7 +57,7 @@ func (s *Server) Serve(c net.Conn, open Prepare) (result error) {
 	if err != nil {
 		return err
 	}
-	if first.op != hello {
+	if !first.op.begins() {
 		return ErrProtocol
 	}
 	var id ticket
@@ -71,6 +71,9 @@ func (s *Server) Serve(c net.Conn, open Prepare) (result error) {
 			data = failureData(code, err)
 		}
 		return (message{op: op, id: id, code: code, data: data}).write(c, true)
+	}
+	if first.op != hello {
+		return serveGuard(c, first.op, id, join, respond)
 	}
 	state := s.status(false)
 	if err := respond(hello, state, nil); err != nil || state != nil {

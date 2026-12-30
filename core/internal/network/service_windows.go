@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	PipeName      = `\\.\pipe\PorosNetwork.v1`
+	PipeName      = `\\.\pipe\PorosNetwork.v2`
 	InterfaceName = "poros-net"
 )
 
