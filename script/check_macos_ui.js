@@ -69,9 +69,11 @@ async (phase, step) => {
     await until(() => visible(byId(simple ? 'portal' : 'new-group')))
     check(location.hash === (simple ? '#/main' : '#/adv/profiles'))
     check(!byId('wizard-mode-simple') && !byId('profile-row') && !byId('connbar-ip') && !byId('portal-ip'))
-    check(visible(byId('start')) && byId('start').disabled && checked(byId('tun'), false) && checked(byId('system'), false))
+    check(visible(byId('start')) && byId('start').disabled)
+    check(checked(byId('segment-proxy'), true) && checked(byId('segment-system'), false) && checked(byId('segment-tun'), false))
     check(byId(simple ? 'portal-state' : 'connbar-state')?.innerText.trim())
     const saved = await call('settings.get')
+    check(!saved.tun && !saved.systemProxy)
     check(saved.onboardingDone && saved.uiMode === (simple ? 'simple' : 'advanced'))
     check(!saved.autostart && saved.autoConnect === simple && saved.checkIp === false)
     return simple ? 'portal' : 'profiles'
