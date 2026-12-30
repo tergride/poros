@@ -38,11 +38,13 @@ export function useNetworkHelper(writes: ReturnType<typeof useConnectionSettings
   const helperChangeBlocked = computed(() => helperBusy.value || core.connection.tun || core.systemGuardNeedsStop || !!helperIssue.value ||
     (core.info?.windowsTunCore === 'installed' && core.connection.state !== ConnectionIdle))
 
-  async function switchWorker(tun: boolean): Promise<void> {
+  async function switchWorker(tun: boolean, beforeReplace?: () => Promise<boolean>): Promise<boolean> {
     const current = core.requestGuard()
     switchingWorker.value = true
     try {
+      if (beforeReplace && !(await beforeReplace())) return false
       await core.switchWindowsCore(tun ? 'installed' : 'portable')
+      return true
     } catch (error) {
       // A different portable folder can replace or remove the service between checks.
       if (current() && isCoreError(error) && error.data?.reason === ReasonTunUnavailable) {

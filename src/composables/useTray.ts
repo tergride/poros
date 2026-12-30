@@ -47,8 +47,8 @@ export function useTray(): void {
     presetName,
   }
 
-  // The helper prompt can also come from a restored connection while the window starts hidden.
-  watch(() => connect.pendingTun, (request) => {
+  // A restored connection can require confirmation while the window starts hidden.
+  watch(() => connect.pendingTun ?? connect.pendingTLS, (request) => {
     if (request) void attempt(appControls.show)
   })
 

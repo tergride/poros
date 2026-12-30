@@ -8,6 +8,7 @@ import {
   EventKillSwitchChanged,
   EventNetworkChanged,
   LeakNone,
+  MethodConnectionNeedsTLSConsent,
   MethodConnectionStart,
   MethodConnectionState,
   MethodConnectionStop,
@@ -22,7 +23,7 @@ import {
   ReasonLoginBlocked,
   ReasonLoginCancelled,
   ReasonNeedsElevation,
-  ReasonSpoofNeedsElevation,
+  ReasonSpoofUnavailable,
   ReasonNoServer,
   ReasonSecretsLost,
   type ConnectionState,
@@ -37,6 +38,7 @@ import { lostSecrets } from './stubProfiles'
 import { createStubTimer, failed, type StubEmit, type StubMethods } from './stubRpc'
 
 type SessionMethods =
+  | typeof MethodConnectionNeedsTLSConsent
   | typeof MethodConnectionStart
   | typeof MethodConnectionStop
   | typeof MethodConnectionState
@@ -240,6 +242,7 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     return { ...connection }
   }
   const methods: StubMethods<SessionMethods> = {
+    [MethodConnectionNeedsTLSConsent]: () => !!source.settings.server && source.settings.spoofDefault,
     [MethodConnectionStart]: (params) => {
       const target = params?.target
       if (target) {
@@ -251,6 +254,13 @@ export function createStubConnection(source: Source, emit: StubEmit) {
       if (connection.state === ConnectionRunning && !connection.tun && source.settings.tun && !source.elevated && !source.worker) {
         throw failed(ReasonNeedsElevation, 'TUN needs administrator rights')
       }
+      const approval = params?.withoutSpoof
+      if (approval && (approval.requestId !== requestId || approval.server !== source.settings.server ||
+        approval.preset !== source.settings.preset || approval.tun !== source.settings.tun ||
+        approval.systemProxy !== source.settings.systemProxy)) return { ...connection }
+      if (!approval && source.settings.server && source.settings.spoofDefault) {
+        throw failed(ReasonSpoofUnavailable, 'confirmation required to connect without TLS spoofing')
+      }
       applied = startInputs()
       const { active } = applied
       const { serverId, preset, tun } = active
@@ -260,10 +270,6 @@ export function createStubConnection(source: Source, emit: StubEmit) {
         if (chosen.need?.length) return { ...idle, error: ReasonSecretsLost, errorText: lostSecrets(chosen).message }
         if (tun && !source.elevated && !source.worker) {
           return { ...idle, error: ReasonNeedsElevation, errorText: 'TUN needs administrator rights' }
-        }
-        // The core asks only where a server takes the forged handshake; every stub server does.
-        if (source.settings.spoofDefault && !source.elevated) {
-          return { ...idle, error: ReasonSpoofNeedsElevation, errorText: 'a forged TLS handshake needs administrator rights' }
         }
         const running: ConnectionState = {
           ...idle,

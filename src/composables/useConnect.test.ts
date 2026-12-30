@@ -86,6 +86,28 @@ describe('Windows service process selection', () => {
     }
   }
 
+  it('keeps the proxy while TLS is pending and carries the confirmed choice only into the requested TUN worker', async () => {
+    const { client, core, connect } = await windows(true)
+    await connect.start()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    await core.updateSettings({ spoofDefault: true, spoofSni: 'other.example.com' })
+    const restart = vi.spyOn(client, 'restart')
+    await connect.setMode('tun')
+    expect(connect.pendingTLS).not.toBeNull()
+    expect(restart).not.toHaveBeenCalled()
+    expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: false })
+    await connect.confirmTLS()
+    await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: true }))
+    expect(restart).toHaveBeenCalledTimes(1)
+    expect(core.info?.windowsTunCore).toBe('installed')
+    await connect.setMode('system')
+    expect(connect.pendingTLS).not.toBeNull()
+    expect(restart).toHaveBeenCalledTimes(1)
+    expect(core.connection.tun).toBe(true)
+    await connect.stop()
+    expect(connect.pendingTLS).toBeNull()
+  })
+
   it('switches a running proxy to the verified worker and back without carrying a request ID', async () => {
     const { client, core, connect } = await windows(true)
     await core.updateSettings({ killSwitch: 'connected' })
@@ -139,6 +161,7 @@ describe('Windows service process selection', () => {
     const call = vi.spyOn(client, 'call')
     const first = connect.start()
     expect(connect.restartBusy).toBe(true)
+    await vi.waitFor(() => expect(switchCore).toHaveBeenCalledOnce())
     if (action === 'stop') await connect.stop()
     else if (action === 'selection') await core.updateSettings({ server: '' })
     else await connect.start()
@@ -146,6 +169,22 @@ describe('Windows service process selection', () => {
     await first
     expect(switchCore).toHaveBeenCalledTimes(1)
     expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(action === 'repeat' ? 1 : 0)
+    expect(connect.restartBusy).toBe(false)
+  })
+
+  it('does not replace the proxy after Stop during the TLS check', async () => {
+    const { client, connect } = await windows(true, true)
+    const restart = vi.spyOn(client, 'restart')
+    let finish!: (value: boolean) => void
+    const wait = new Promise<boolean>((resolve) => { finish = resolve })
+    vi.spyOn(client, 'call').mockReturnValueOnce(wait)
+    const starting = connect.start()
+    expect(connect.restartBusy).toBe(true)
+    await connect.stop()
+    finish(true)
+    await starting
+    expect(restart).not.toHaveBeenCalled()
+    expect(connect.pendingTLS).toBeNull()
     expect(connect.restartBusy).toBe(false)
   })
 
@@ -459,23 +498,75 @@ describe('desktop capabilities', () => {
 describe('TLS spoofing', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('offers rights after a start that forges a handshake without them, and connects with them', async () => {
-    const core = await prepare({ spoofDefault: true, spoofSni: 'www.example.com' })
+  const saved = { spoofDefault: true, spoofSni: 'www.example.com' }
+
+  beforeEach(() => {
+    const source = vi.spyOn(platform, 'useCore').mockResolvedValue(createStubCore())
+    return () => { source.mockRestore() }
+  })
+
+  it('asks before restoring a connection and grants exactly one start without changing the saved options', async () => {
+    const core = await prepare(saved)
+    core.info!.resumeServer = core.settings!.server
+    const connect = useConnect()
+    await connect.autoStart()
+    expect(connect.pendingTLS).not.toBeNull()
+    expect(core.connection.state).toBe(ConnectionIdle)
+    const call = vi.spyOn(core.core(), 'call')
+    try {
+      await Promise.all([connect.confirmTLS(), connect.confirmTLS()])
+      await vi.waitFor(() => expect(core.running).toBe(true))
+      expect(call.mock.calls.filter(([method]) => method === MethodConnectionStart)).toHaveLength(1)
+    } finally {
+      call.mockRestore()
+    }
+    expect(core.status.elevated).toBe(false)
+    expect(connect.pendingTLS).toBeNull()
+    expect(core.settings).toMatchObject(saved)
+    const current = core.connection.requestId
+    await connect.start()
+    expect(connect.pendingTLS).not.toBeNull()
+    connect.pendingTLS = null
+    await connect.confirmTLS()
+    expect(core.connection.requestId).toBe(current)
+    expect(core.running).toBe(true)
+  })
+
+  it('drops pending consent after a mode change, a settings edit or Stop', async () => {
+    const core = await prepare(saved)
     const connect = useConnect()
     await connect.start()
-    await settle()
-    expect(connect.spoofFailed).toBe(true)
-    expect(connect.tunFailed).toBe(false)
-
-    await declining(core, () => connect.elevateForSpoof())
-    expect(connect.spoofFailed).toBe(true)
+    expect(connect.pendingTLS).not.toBeNull()
+    await connect.setMode('proxy')
+    await connect.confirmTLS()
     expect(core.connection.state).toBe(ConnectionIdle)
-
-    await connect.elevateForSpoof()
+    await connect.start()
+    expect(connect.pendingTLS).not.toBeNull()
+    await core.updateSettings({ spoofSni: 'other.example.com' })
+    expect(connect.pendingTLS).toBeNull()
+    await connect.start()
+    await connect.stop()
+    expect(connect.pendingTLS).toBeNull()
+    await connect.confirmTLS()
     await settle()
-    expect(core.status.elevated).toBe(true)
-    expect(core.connection.state).not.toBe(ConnectionIdle)
-    expect(connect.spoofFailed).toBe(false)
+    expect(core.connection.state).toBe(ConnectionIdle)
+  })
+
+  it('checks a reset before giving up a working proxy', async () => {
+    const core = await prepare({})
+    const connect = useConnect()
+    await connect.start()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    const generation = core.generation
+    await core.updateSettings(saved)
+    await connect.resetConnection()
+    expect(connect.pendingTLS?.reset).toBe(true)
+    expect(core.generation).toBe(generation)
+    expect(core.running).toBe(true)
+    await connect.confirmTLS()
+    await vi.waitFor(() => expect(core.running).toBe(true))
+    expect(core.generation).toBeGreaterThan(generation)
+    expect(core.settings).toMatchObject(saved)
   })
 })
 
@@ -829,7 +920,9 @@ describe('restoring the last session', () => {
       const connect = useConnect()
       await connect.connect()
       await vi.waitFor(() => expect(core.running).toBe(true))
-      const call = vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('incomplete snapshot'))
+      const call = vi.spyOn(client, 'call')
+        .mockResolvedValueOnce(false) // No TLS confirmation before the planned reset.
+        .mockRejectedValueOnce(new Error('incomplete snapshot'))
       const result = connect.resetConnection().then(() => 'continued', () => 'cancelled')
       await vi.waitFor(() => expect(core.loadFailed).toBe(true))
       await core.start()
@@ -940,7 +1033,7 @@ describe('rights at launch', () => {
     }
   })
 
-  it.each(['elevateAndConnect', 'elevateForSpoof', 'resetConnection'] as const)(
+  it.each(['elevateAndConnect', 'resetConnection'] as const)(
     'ignores a second %s while an elevation is pending without losing the first start',
     async (again) => {
       const core = await prepare({ tun: true })

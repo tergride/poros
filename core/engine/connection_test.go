@@ -471,19 +471,4 @@ func TestConnectionRefusals(t *testing.T) {
 	if state := waitState(t, states); state.State != ConnectionIdle || state.Error != ReasonTunUnavailable {
 		t.Errorf("TUN without a helper: %+v", state)
 	}
-	if elevated() {
-		t.Skip("the remaining check requires an unprivileged process")
-	}
-
-	// A forged handshake takes the rights of its driver, and only for a server it can forge for.
-	useServer(t, e, fmt.Sprintf("trojan://secret@127.0.0.1:%d?security=tls&sni=t.example.com#tls", freePort(t)))
-	settings, _ = e.Settings()
-	settings.Tun, settings.SpoofDefault, settings.SpoofSNI = false, true, "www.example.com"
-	if _, err = e.SetSettings(settings); err != nil {
-		t.Fatal(err)
-	}
-	e.StartConnection()
-	if state := waitState(t, states); state.Error != ReasonSpoofNeedsElevation {
-		t.Errorf("a forged handshake without rights: %+v", state)
-	}
 }

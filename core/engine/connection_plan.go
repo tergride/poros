@@ -17,10 +17,11 @@ import (
 // The plan belongs to one attempt. A later write may mark the applied route stale,
 // but it cannot replace a profile or endpoint during authentication.
 type connectionPlan struct {
-	settings  Settings
-	route     serverRoute
-	preset    config.Preset
-	endpoints []profile.Profile
+	settings     Settings
+	route        serverRoute
+	preset       config.Preset
+	endpoints    []profile.Profile
+	withoutSpoof bool
 }
 
 func startIntentChanged(a, b Settings) bool {
@@ -137,6 +138,10 @@ func (e *Engine) readConnectionPlan(ctx context.Context, settings Settings) (*co
 	if err := e.conn.checkIntent(ctx); err != nil {
 		return nil, err
 	}
+	plan.withoutSpoof = e.conn.applied.withoutSpoof
+	if !plan.withoutSpoof && needsTLSConsent(plan.settings, plan.route) {
+		return nil, spoofUnavailable()
+	}
 	e.conn.applied.servers = plan.route.ids
 	e.conn.applied.endpoints = plan.preset.Endpoints
 	return plan, nil
@@ -186,7 +191,7 @@ func (e *Engine) loadConnectionPlan(settings Settings) (*connectionPlan, error) 
 
 // The caller holds writeMu. Do not spend a code, start a login or claim resources
 // until the switch has been accepted. Startup repeats these checks after handoff.
-func (e *Engine) checkTunnelSwitch(settings Settings) error {
+func (e *Engine) checkTunnelSwitch(settings Settings, withoutSpoof bool) error {
 	if e.KillSwitchState().Error == ReasonKillSwitchReleaseFailed {
 		return failure(ReasonKillSwitchReleaseFailed, "system block removal is not confirmed")
 	}
@@ -197,12 +202,8 @@ func (e *Engine) checkTunnelSwitch(settings Settings) error {
 	if err := checkTunAccess(settings); err != nil {
 		return err
 	}
-	return plan.checkSpoof(config.Entry(plan.route.server, plan.route.links))
-}
-
-func (plan *connectionPlan) checkSpoof(entry profile.Profile) error {
-	if !elevated() && tuningOf(plan.settings).Spoofs(entry, plan.settings.RealityOnXray) {
-		return failure(ReasonSpoofNeedsElevation, "a forged TLS handshake needs administrator rights")
+	if !withoutSpoof && needsTLSConsent(settings, plan.route) {
+		return spoofUnavailable()
 	}
 	return nil
 }
@@ -211,9 +212,6 @@ func (e *Engine) prepareNetwork(ctx context.Context, plan *connectionPlan) (uint
 	settings := plan.settings
 	server := plan.route.server
 	entry := config.Entry(server, plan.route.links)
-	if err := plan.checkSpoof(entry); err != nil {
-		return 0, 0, err
-	}
 	onXray := config.RunsOnXray(entry, settings.RealityOnXray)
 	log.Printf("connection: starting %s on %s, TUN %t, System %t, kill switch %s, IPv6 %t, preset %s, %d endpoints",
 		server.Type, coreName(onXray), settings.Tun, settings.SystemProxy, settings.KillSwitch, settings.IPv6, settings.Preset, len(plan.endpoints))

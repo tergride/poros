@@ -65,14 +65,19 @@ func (e *Engine) requestConnection(req ConnectionStart) (ConnectionState, error)
 	if err != nil {
 		return ConnectionState{}, err
 	}
+	approval := req.WithoutSpoof
+	if approval != nil && (approval.RequestID != requestID || !approval.matches(settings)) {
+		return e.ConnectionState(), nil
+	}
 	if checkSwitch {
 		if startIntentChanged(checked, settings) || tunChanged(checked, settings) {
 			return e.ConnectionState(), nil
 		}
 		if settings.Tun && refused == nil && (target == nil || target.matches(settings)) {
-			refused = e.checkTunnelSwitch(settings)
+			refused = e.checkTunnelSwitch(settings, approval != nil)
 		}
 	}
+	consentNeeded := approval == nil && !(checkSwitch && settings.Tun) && e.routeNeedsTLSConsent(settings)
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
 	if requestID != e.conn.serial || target != nil && !e.conn.accepts(*target, settings) {
@@ -81,7 +86,10 @@ func (e *Engine) requestConnection(req ConnectionStart) (ConnectionState, error)
 	if refused != nil && e.conn.liveProxy() {
 		return e.conn.state, startRefusal(refused)
 	}
-	return e.startConnectionLocked(settings)
+	if consentNeeded {
+		return e.conn.state, startRefusal(spoofUnavailable())
+	}
+	return e.startConnectionLocked(settings, approval != nil)
 }
 
 func startRefusal(err error) error {

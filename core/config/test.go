@@ -67,7 +67,7 @@ func BuildTest(in TestInput) (TestConfigs, error) {
 			b := bridgeOutbound(tag, server.Bridge)
 			bridge = &b
 		}
-		built, err := serverParts(server.Server, server.Links, server.Tag, bridge, in.Tuning.forTest())
+		built, err := serverParts(server.Server, server.Links, server.Tag, bridge, in.Tuning.WithoutSpoof())
 		if err != nil {
 			configs.Failed[server.Tag] = err
 			continue

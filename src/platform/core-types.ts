@@ -155,8 +155,8 @@ export interface SettingsFields {
   /**
    * The defaults of profiles that leave a choice «As by default»: the multiplex (MuxProtocol smux, yamux or h2mux,
    * MuxConcurrency streams a connection), split TLS handshakes, the uTLS fingerprint ("" none), and a handshake
-   * forged with SpoofSNI that the server drops by SpoofMethod ("" the core's). A forged handshake takes
-   * administrator rights.
+   * forged with SpoofSNI that the server drops by SpoofMethod ("" the core's). Poros keeps these options when
+   * a connection has to proceed without spoofing.
    */
   muxDefault: boolean;
   muxProtocol: string;
@@ -794,6 +794,10 @@ export const ConnectionStopping = "stopping";
  */
 export interface ConnectionStart {
   target?: ConnectionTarget;
+  /**
+   * WithoutSpoof confirms a single start with the saved selection and current request ID, including idle.
+   */
+  withoutSpoof?: ConnectionTarget;
 }
 /**
  * ConnectionTarget applies an already saved selection to a specific attempt.
@@ -2277,6 +2281,11 @@ export const MethodServersCheck = "servers.check";
  */
 export const MethodPresetsList = "presets.list";
 /**
+ * MethodConnectionNeedsTLSConsent checks the selected route before replacing a process.
+ * A true result requires confirmation to connect without TLS spoofing.
+ */
+export const MethodConnectionNeedsTLSConsent = "connection.needsTLSConsent";
+/**
  * MethodConnectionStart accepts an optional ConnectionStart and returns the state immediately.
  * The result of an accepted start arrives in connection.changed.
  */
@@ -2696,10 +2705,9 @@ export const ReasonServerUnsupported = "server_unsupported";
  */
 export const ReasonNeedsElevation = "needs_elevation";
 /**
- * ReasonSpoofNeedsElevation is a forged TLS handshake in a core without administrator rights: the driver that
- * sends it takes them.
+ * ReasonSpoofUnavailable leaves the current session intact until the caller explicitly confirms a retry.
  */
-export const ReasonSpoofNeedsElevation = "spoof_needs_elevation";
+export const ReasonSpoofUnavailable = "spoof_unavailable";
 /**
  * ReasonKillSwitchNeedsElevation is the kill switch in a core without administrator rights.
  */

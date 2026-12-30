@@ -117,8 +117,8 @@ type SettingsFields struct {
 	RealityOnXray bool `json:"realityOnXray"`
 	// The defaults of profiles that leave a choice «As by default»: the multiplex (MuxProtocol smux, yamux or h2mux,
 	// MuxConcurrency streams a connection), split TLS handshakes, the uTLS fingerprint ("" none), and a handshake
-	// forged with SpoofSNI that the server drops by SpoofMethod ("" the core's). A forged handshake takes
-	// administrator rights.
+	// forged with SpoofSNI that the server drops by SpoofMethod ("" the core's). Poros keeps these options when
+	// a connection has to proceed without spoofing.
 	MuxDefault         bool   `json:"muxDefault"`
 	MuxProtocol        string `json:"muxProtocol"`
 	MuxConcurrency     int    `json:"muxConcurrency"`
@@ -563,6 +563,8 @@ const (
 // ConnectionStart without a target is an explicit Start or Restart.
 type ConnectionStart struct {
 	Target *ConnectionTarget `json:"target,omitempty"`
+	// WithoutSpoof confirms a single start with the saved selection and current request ID, including idle.
+	WithoutSpoof *ConnectionTarget `json:"withoutSpoof,omitempty"`
 }
 
 // ConnectionTarget applies an already saved selection to a specific attempt.
@@ -1535,6 +1537,9 @@ const (
 	// share link; it takes servers.save's parameters.
 	MethodServersCheck = "servers.check"
 	MethodPresetsList  = "presets.list"
+	// MethodConnectionNeedsTLSConsent checks the selected route before replacing a process.
+	// A true result requires confirmation to connect without TLS spoofing.
+	MethodConnectionNeedsTLSConsent = "connection.needsTLSConsent"
 	// MethodConnectionStart accepts an optional ConnectionStart and returns the state immediately.
 	// The result of an accepted start arrives in connection.changed.
 	MethodConnectionStart = "connection.start"
@@ -1710,9 +1715,8 @@ const (
 	ReasonServerUnsupported = "server_unsupported"
 	// ReasonNeedsElevation is TUN in a core without administrator rights.
 	ReasonNeedsElevation = "needs_elevation"
-	// ReasonSpoofNeedsElevation is a forged TLS handshake in a core without administrator rights: the driver that
-	// sends it takes them.
-	ReasonSpoofNeedsElevation = "spoof_needs_elevation"
+	// ReasonSpoofUnavailable leaves the current session intact until the caller explicitly confirms a retry.
+	ReasonSpoofUnavailable = "spoof_unavailable"
 	// ReasonKillSwitchNeedsElevation is the kill switch in a core without administrator rights.
 	ReasonKillSwitchNeedsElevation = "kill_switch_needs_elevation"
 	// ReasonKillSwitchFailed is a block of the kill switch that did not turn on or went away.

@@ -17,6 +17,31 @@ async function savedUnavailableTunnel(page: Page) {
   })
 }
 
+test('TLS spoofing requires consent for one start and preserves the profile on cancel', async ({ page }) => {
+  await throughWizard(page)
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    await useCoreStore().updateSettings({ systemProxy: true, tun: false, spoofDefault: true, spoofSni: 'test.example.com' })
+  })
+  const prompt = page.getByRole('dialog', { name: 'Подключиться без подмены TLS?' })
+  await page.getByTestId('start').click()
+  await expect(prompt).toContainText('сервер может не ответить')
+  await shot(page, 'tls-confirmation')
+  await page.getByTestId('tls-cancel').click()
+  await expect(prompt).toBeHidden()
+  await expect(page.getByTestId('start')).toBeEnabled()
+  await page.getByTestId('start').click()
+  await page.getByTestId('tls-continue').click()
+  await expect(page.getByTestId('portal-state')).toContainText('Подключено')
+  await page.getByTestId('stop').click()
+  await page.getByTestId('start').click()
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(prompt).toBeHidden()
+  await expect(page.getByTestId('start')).toBeEnabled()
+})
+
 test('unsigned Windows explains an unavailable TUN in the advanced connection bar', async ({ page }) => {
   await toAdvanced(page)
   await page.keyboard.press('Escape')

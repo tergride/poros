@@ -10,6 +10,7 @@ import { ConnectionRunning, MethodOTPCode, MethodSubscriptionsAdd } from '@/plat
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
 
+import { useConnect } from './useConnect'
 import { useTray } from './useTray'
 
 afterEach(() => {
@@ -64,6 +65,26 @@ it.each(['missing', 'ready'])('shows a hidden window for a helper prompt or a fa
     await vi.advanceTimersByTimeAsync(0)
     expect(show).toHaveBeenCalledOnce()
     expect(core.settings?.tun).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('shows a hidden window when restoring a connection requires TLS consent', async () => {
+  const { wrapper, core } = mountTray()
+  const show = vi.spyOn(platform.appControls, 'show').mockResolvedValue()
+  try {
+    await core.start()
+    await core.core().call(MethodSubscriptionsAdd, { url: 'https://example.invalid/list', name: 'Group' })
+    await core.load()
+    const server = core.servers[0]!.id
+    await core.updateSettings({ server, onboardingDone: true, autoConnect: true, spoofDefault: true, spoofSni: 'other.example.com' })
+    core.info!.resumeServer = server
+    await useConnect().autoStart()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(show).toHaveBeenCalledOnce()
+    expect(useConnect().pendingTLS).not.toBeNull()
+    expect(core.running).toBe(false)
   } finally {
     wrapper.unmount()
   }

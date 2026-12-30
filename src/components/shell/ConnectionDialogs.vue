@@ -100,6 +100,16 @@ async function browserLogin(allow: boolean) {
       </Button>
     </template>
   </Dialog>
+  <Dialog v-if="connect.pendingTLS && !migration" :open="true" :title="t('tlsConsent.title')" @update:open="connect.pendingTLS = null">
+    <p class="text-t2" data-testid="tls-confirmation">{{ t('tlsConsent.body') }}</p>
+    <p class="mt-2 text-t3">{{ t('tlsConsent.settings') }}</p>
+    <template #footer>
+      <Button variant="ghost" class="sp" data-testid="tls-cancel" @click="connect.pendingTLS = null">{{ t('common.cancel') }}</Button>
+      <Button variant="primary" data-testid="tls-continue" :disabled="connect.restartBusy" @click="attempt(() => connect.confirmTLS())">
+        {{ t('tlsConsent.continue') }}
+      </Button>
+    </template>
+  </Dialog>
   <Dialog v-if="connect.pendingTun" :open="true" :title="t(core.info?.windowsTunCore ? 'helper.windowsTitle' : 'helper.title')" @update:open="connect.pendingTun = null">
     <p v-if="connect.tunIssue" class="text-warn" data-testid="helper-issue">{{ t(connect.tunIssue) }}</p>
     <p v-else-if="core.info?.networkHelper !== 'ready'" class="mb-2.5 text-t2">

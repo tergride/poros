@@ -52,6 +52,9 @@ func (e *Engine) buildConnection(ctx context.Context, plan *connectionPlan, port
 		Tuning:        tuningOf(settings),
 		NTP:           ntpOf(settings),
 	}
+	if plan.withoutSpoof {
+		in.Tuning = in.Tuning.WithoutSpoof()
+	}
 	if settings.KillSwitch != KillSwitchOff && settings.Tun && !windowsTun {
 		// Subnets routed around the TUN lose Poros's socket credentials.
 		// Let the preset route them through its direct outbound instead.

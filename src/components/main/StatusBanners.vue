@@ -27,7 +27,7 @@ import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
 // The lines over the servers of the simple mode and under the connection bar of the advanced one: the core, a failed
-// TUN, TLS spoofing or kill switch, the connection's failure, an update, and what the last action did.
+// TUN or kill switch, the connection's failure, an update, and what the last action did.
 const core = useCoreStore()
 const ui = useUiStore()
 const router = useRouter()
@@ -78,7 +78,6 @@ const connectionError = computed(
     !!core.connection.error &&
     core.connection.error !== ReasonSystemProxyReleaseFailed &&
     !connect.tunFailed &&
-    !connect.spoofFailed &&
     !guardBanner.value &&
     !windowsGuardLost.value &&
     errorClosed.value !== `${core.connection.error}:${core.connection.since}:${core.connection.errorText}`,
@@ -118,13 +117,6 @@ const lostGroup = computed(() => {
       <Button size="sm" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateAndConnect())">{{ t('admin.restart') }}</Button>
       <Button size="sm" @click="attempt(() => connect.useSystemInstead())">{{ t('admin.useSystemShort') }}</Button>
       <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.tunFailed = false"><X /></Button>
-    </template>
-  </Banner>
-  <Banner v-if="connect.spoofFailed && !connect.tunFailed" data-testid="spoof-failed">
-    {{ t('admin.spoofFailed') }}
-    <template #actions>
-      <Button size="sm" :disabled="connect.restartBusy" @click="attempt(() => connect.elevateForSpoof())">{{ t('admin.restart') }}</Button>
-      <Button variant="ghost" size="icon-sm" :aria-label="t('common.close')" @click="connect.spoofFailed = false"><X /></Button>
     </template>
   </Banner>
   <Banner v-if="connect.killSwitchFailed && !connect.tunFailed" data-testid="kill-switch-failed">

@@ -12,6 +12,7 @@ type appliedConnection struct {
 	servers, endpoints   []string
 	changed, edited      bool
 	intentChanged, login bool
+	withoutSpoof         bool
 }
 
 func (a *appliedConnection) needsRestart() bool {
@@ -41,7 +42,8 @@ func (e *Engine) beginApplied(ctx context.Context, settings Settings) {
 	if ctx.Err() != nil {
 		return
 	}
-	e.conn.applied = &appliedConnection{settings: settings}
+	approved := e.conn.applied != nil && e.conn.applied.withoutSpoof
+	e.conn.applied = &appliedConnection{settings: settings, withoutSpoof: approved}
 	state := e.conn.state
 	state.Preset = settings.Preset
 	e.setState(state)

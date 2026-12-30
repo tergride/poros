@@ -2,14 +2,17 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { type ConnectionMode, modeIssue, modeSettings } from '@/lib/connectionMode'
+import { isCoreError } from '@/platform'
 import {
   ConnectionIdle,
   ConnectionRunning,
   ConnectionStarting,
   type ConnectionTarget,
   KillSwitchOff,
+  MethodConnectionNeedsTLSConsent,
   MethodConnectionStart,
   MethodConnectionStop,
+  ReasonSpoofUnavailable,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
@@ -47,9 +50,10 @@ export const useConnect = defineStore('connect', () => {
     pendingTun, clearTun, needsConsent, checkTun, joinTunStart,
   } = useNetworkHelper(writes)
   const modesOpen = ref(false)
+  const pendingTLS = ref<{ target?: ConnectionTarget; reset?: boolean } | null>(null)
   const resetting = ref(false)
   const {
-    restartBusy, tunFailed, killSwitchFailed, spoofFailed, rightsNeeded,
+    restartBusy, tunFailed, killSwitchFailed, rightsNeeded,
     wantsRightsAtLaunch, refusedTunSwitch, gainRights, failedWithout,
   } = useConnectionRights(computed(() => resetting.value || switchingWorker.value))
   let adminTarget: ConnectionTarget | undefined
@@ -68,6 +72,7 @@ export const useConnect = defineStore('connect', () => {
     switching = undefined
     adminTarget = undefined
     clearTun()
+    pendingTLS.value = null
     adminOpen.value = modesOpen.value = false
     picking.value = ''
   }
@@ -92,7 +97,13 @@ export const useConnect = defineStore('connect', () => {
     adminOpen.value = false
     adminTarget = undefined
     pendingTun.value = null
+    pendingTLS.value = null
   }, { flush: 'sync' })
+  watch([
+    () => core.profileGeneration, () => core.groups, () => core.connection.requestId,
+    () => core.settings?.spoofDefault,
+    () => core.settings?.spoofSni, () => core.settings?.spoofMethod, () => core.settings?.realityOnXray,
+  ], () => { pendingTLS.value = null }, { flush: 'sync' })
 
   watch(() => core.profileGeneration, () => {
     // An initial unlock must still allow auto-start when there has been no command.
@@ -122,20 +133,36 @@ export const useConnect = defineStore('connect', () => {
     if (request.start) await launch('switch', request.target)
   }
 
-  async function requestStart(target?: ConnectionTarget): Promise<void> {
+  async function confirmTLS(): Promise<void> {
+    const request = pendingTLS.value
+    if (!request || restartBusy.value || !canContinue(request.target)) return
+    nextCommand()
+    if (request.reset) await reset(true)
+    else await launch('switch', request.target, true)
+  }
+
+  async function requestStart(target?: ConnectionTarget, confirmed = false): Promise<void> {
     const before = command
     const generation = core.generation
+    const unchanged = writes.selectionGuard()
     try {
-      if (target) await core.core().call(MethodConnectionStart, { target })
+      if (confirmed && core.settings) {
+        const withoutSpoof = switchTarget(core.connection.requestId ?? 0, core.settings)
+        await core.core().call(MethodConnectionStart, { target, withoutSpoof })
+      } else if (target) await core.core().call(MethodConnectionStart, { target })
       else await core.core().call(MethodConnectionStart)
     } catch (error) {
       if (before !== command || generation !== core.generation) return
+      if (!confirmed && isCoreError(error) && error.data?.reason === ReasonSpoofUnavailable) {
+        if (unchanged() && canContinue(target)) pendingTLS.value = { target }
+        return
+      }
       if (refusedTunSwitch(error)) return
       throw error
     }
   }
 
-  async function launch(source: 'manual' | 'switch' | 'resume', target?: ConnectionTarget): Promise<void> {
+  async function launch(source: 'manual' | 'switch' | 'resume', target?: ConnectionTarget, confirmed = false): Promise<void> {
     const settings = core.settings
     if (!settings || !canContinue(target) || modeIssue(settings, core.info)) return
     if (source === 'manual' && !settings.tun && !settings.systemProxy && !modesChosen.value && !modesAsked()) {
@@ -154,8 +181,15 @@ export const useConnect = defineStore('connect', () => {
       const owner = command
       const unchanged = writes.selectionGuard()
       const valid = () => owner === command && unchanged() && sameRoute(target) && core.settings?.tun === settings.tun
+      const current = core.requestGuard()
+      const beforeReplace = async () => {
+        const needsTLS = await core.core().call(MethodConnectionNeedsTLSConsent)
+        if (!current() || !valid() || !canContinue(target)) return false
+        if (needsTLS) pendingTLS.value = { target }
+        return !needsTLS
+      }
       try {
-        await switchWorker(settings.tun)
+        if (!(await switchWorker(settings.tun, confirmed ? undefined : beforeReplace))) return
       } catch (error) {
         if (!valid() || (settings.tun && needsConsent({ start: true, target }))) return
         throw error
@@ -163,9 +197,9 @@ export const useConnect = defineStore('connect', () => {
       if (!valid() || core.connection.state !== ConnectionIdle) return
       // A new process has no request ID from the previous connection.
       if (settings.tun && needsConsent({ start: true })) return
-      return requestStart()
+      return requestStart(undefined, confirmed)
     }
-    await requestStart(target)
+    await requestStart(target, confirmed)
   }
 
   async function begin(source: 'manual' | 'resume'): Promise<void> {
@@ -209,7 +243,7 @@ export const useConnect = defineStore('connect', () => {
     await core.core().call(MethodConnectionStop)
   }
 
-  async function resetConnection(): Promise<void> {
+  async function reset(confirmed: boolean): Promise<void> {
     if (restartBusy.value) return
     const { owns } = nextCommand()
     const profile = core.profileGeneration
@@ -217,8 +251,17 @@ export const useConnect = defineStore('connect', () => {
     const wasRunning = core.running
     resetting.value = true
     try {
+      if (wasRunning && !confirmed) {
+        const current = core.requestGuard()
+        const needsTLS = await core.core().call(MethodConnectionNeedsTLSConsent)
+        if (!owns() || !current() || !unchanged()) return
+        if (needsTLS) {
+          pendingTLS.value = { reset: true }
+          return
+        }
+      }
       await core.restartCore(core.status.elevated)
-      if (owns() && unchanged() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch')
+      if (owns() && unchanged() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch', undefined, confirmed)
     } catch (error) {
       if (profile === core.profileGeneration) throw error
     } finally {
@@ -259,11 +302,6 @@ export const useConnect = defineStore('connect', () => {
   /** The TUN banner's restart: rights, then the connection. */
   async function elevateAndConnect(): Promise<void> {
     await elevate(true, 'tun')
-  }
-
-  /** The TLS spoofing banner's restart: rights, then the connection. */
-  async function elevateForSpoof(): Promise<void> {
-    await elevate(true, 'spoof')
   }
 
   /** The kill switch banner's restart: the block comes with the new core; a running connection starts again. */
@@ -355,17 +393,17 @@ export const useConnect = defineStore('connect', () => {
     adminOpen,
     tunFailed,
     killSwitchFailed,
-    spoofFailed,
+    pendingTLS,
     start,
     autoStart,
     stop,
-    resetConnection,
+    resetConnection: () => reset(false),
     resetting,
     restartBusy,
     elevateFromDialog,
     elevateAndConnect,
     elevateForKillSwitch,
-    elevateForSpoof,
+    confirmTLS,
     tryWithoutRights,
     useSystemInstead,
     setMode,

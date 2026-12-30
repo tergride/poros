@@ -51,9 +51,8 @@ func (t Tuning) inner() Tuning {
 	return t
 }
 
-// forTest is the tuning of a test of servers: a forged handshake takes administrator rights, which a test does not
-// ask for.
-func (t Tuning) forTest() Tuning {
+// WithoutSpoof preserves the rest of the TLS settings, including the actual SNI.
+func (t Tuning) WithoutSpoof() Tuning {
 	t.noSpoof = true
 	return t
 }

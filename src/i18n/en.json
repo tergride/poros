@@ -582,6 +582,12 @@
     "noGuard": "TUN runs without Kill switch on this system. Apps may connect directly if the tunnel drops.",
     "dns": "DNS is configured for the session. Apps can still send direct DNS queries."
   },
+  "tlsConsent": {
+    "title": "Connect without TLS spoofing?",
+    "body": "This connection uses TLS spoofing, which is unavailable in this version of Poros. The server may be unreachable without it.",
+    "settings": "Regular TLS and SNI stay the same. This choice applies only to this connection. Your saved settings stay intact.",
+    "continue": "Connect without spoofing"
+  },
   "admin": {
     "title": "TUN needs administrator rights",
     "text": "TUN creates a network adapter in Windows, which only an administrator may do. The Poros core restarts with rights and connects to the server right away.",
@@ -590,7 +596,6 @@
     "tryWithout": "Try without rights",
     "restart": "Restart with rights",
     "failed": "TUN did not start without administrator rights.",
-    "spoofFailed": "TLS spoofing did not start without administrator rights, which its WinDivert driver needs.",
     "useSystemShort": "Use System",
     "killSwitchFailed": "The kill switch did not turn on without administrator rights."
   },
@@ -952,8 +957,8 @@
       "spoof": "TLS spoofing",
       "method": "Method",
       "coreMethod": "The core’s default",
-      "spoofHint": "A forged start of TLS with another site's name misleads a blocker. Needs administrator rights; only for servers with a name in the SNI.",
-      "spoofNote": "Before the real ClientHello, the first message of TLS, Poros sends a forged one with the name of “Spoof SNI”. The forged packet is spoiled in the way of “Method”, so the server drops it, while a blocker that reads only the first ClientHello takes the connection for one to an allowed site. Poros sends it through the WinDivert driver, which needs administrator rights.",
+      "spoofHint": "Settings are saved. TLS spoofing is unavailable in this version.",
+      "spoofNote": "If the selected server uses spoofing, Poros will ask whether to proceed without it or cancel before connecting. Regular TLS and the server name (SNI) are unchanged.",
       "quic": "HTTP/2 and QUIC",
       "quicHint": "For Hysteria, Hysteria2, TUIC and MASQUE. Empty is the core’s own."
     },
@@ -1470,7 +1475,7 @@
     "no_server": "no server is chosen",
     "server_unsupported": "Poros cannot connect to this server",
     "needs_elevation": "TUN needs administrator rights",
-    "spoof_needs_elevation": "TLS spoofing needs administrator rights",
+    "spoof_unavailable": "TLS spoofing is unavailable",
     "kill_switch_needs_elevation": "the kill switch needs administrator rights",
     "kill_switch_failed": "the kill switch did not turn on",
     "kill_switch_release_failed": "Poros could not confirm that the kill switch released the network. Press Stop again. If the error persists, quit and reopen Poros",
@@ -2384,7 +2389,7 @@
         "certificatePin": "SHA-256 of the certificate in base64, split by commas",
         "publicKeyPin": "SHA-256 of the server key in base64, split by commas",
         "echConfig": "Empty asks DNS for it",
-        "spoof": "Needs administrator rights",
+        "spoof": "TLS spoofing is unavailable",
         "spoofSni": "Empty takes the one of “Protocols and bypass”",
         "disableSni": "TLS spoofing does not work without the SNI."
       },

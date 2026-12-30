@@ -114,7 +114,7 @@ func (c *connection) reservationError() error {
 }
 
 // The caller holds writeMu and conn.mu so the selection cannot change between admission and tracking.
-func (e *Engine) startConnectionLocked(settings Settings) (ConnectionState, error) {
+func (e *Engine) startConnectionLocked(settings Settings, withoutSpoof bool) (ConnectionState, error) {
 	if err := e.conn.reservationError(); err != nil {
 		return ConnectionState{}, err
 	}
@@ -124,7 +124,7 @@ func (e *Engine) startConnectionLocked(settings Settings) (ConnectionState, erro
 	}
 	serial := e.nextRequest()
 	e.conn.replacing = replacing
-	e.conn.applied = &appliedConnection{settings: settings}
+	e.conn.applied = &appliedConnection{settings: settings, withoutSpoof: withoutSpoof}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.conn.cancelStart = cancel
 	e.setState(ConnectionState{State: ConnectionStarting})
@@ -223,11 +223,15 @@ func (e *Engine) rebindConnection(generation uint64, name string, observed *boxb
 	if state.State != ConnectionRunning || generation != e.latency.network.Load() {
 		return false
 	}
-	target := ConnectionTarget{Server: state.ServerID, Preset: state.Preset, Tun: state.Tun}
+	target := ConnectionTarget{Server: state.ServerID, Preset: state.Preset, Tun: state.Tun, SystemProxy: state.SystemProxy}
 	if !target.matches(settings) {
 		return false
 	}
-	_, err = e.startConnectionLocked(settings)
+	a := e.conn.applied
+	if a == nil || a.needsRestart() {
+		return false
+	}
+	_, err = e.startConnectionLocked(settings, a.withoutSpoof)
 	return err == nil
 }
 

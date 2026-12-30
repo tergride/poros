@@ -116,6 +116,7 @@ import {
   MethodBackupRestore,
   MethodCleanupRun,
   MethodCleanupScan,
+  MethodConnectionNeedsTLSConsent,
   MethodConnectionStart,
   MethodConnectionState,
   MethodConnectionStop,
@@ -257,6 +258,7 @@ export interface CoreMethods {
   [MethodPresetsReadLists]: { params: PresetListsInput; result: PresetListsRead }
   [MethodProgramsRunning]: { params: undefined; result: RunningProgram[] }
   [MethodLinksParse]: { params: OutsideLink; result: LinkInfo }
+  [MethodConnectionNeedsTLSConsent]: { params: undefined; result: boolean }
   [MethodConnectionStart]: { params: ConnectionStart | undefined; result: ConnectionState }
   [MethodConnectionStop]: { params: undefined; result: ConnectionState }
   [MethodConnectionsList]: { params: undefined; result: ConnectionList }
