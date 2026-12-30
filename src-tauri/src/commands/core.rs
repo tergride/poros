@@ -56,7 +56,14 @@ pub(super) async fn core_elevate(
 pub(super) async fn core_restart(
     core: tauri::State<'_, Core>,
     revision: u64,
+    tunnel: Option<bool>,
 ) -> Result<(), CoreError> {
+    if tunnel == Some(true) {
+        #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+        return core.tunnel(revision).await;
+        #[cfg(not(all(windows, target_arch = "x86_64", feature = "windows-tun-service")))]
+        return Err(CoreError::local(-32601, "network worker unavailable"));
+    }
     core.restart(revision).await
 }
 

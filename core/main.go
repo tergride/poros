@@ -140,6 +140,7 @@ const (
 	exitProfileChanged     = 9
 	exitProfileUnavailable = 10
 	exitProfileWrite       = 11
+	exitWorkerBusy         = 12
 )
 
 // openLog appends to the log in the logs folder of the data folder: a core after a crash or a UAC prompt keeps what
@@ -174,12 +175,24 @@ func runCore() {
 	}
 	// Before anything else: a core of the other account that replaces this one waits for its process.
 	openErr := host.OpenTo(opts.hostUser)
-	release, err := network.PinWorker()
+	release, err := network.PinWorker(opts.waitPID != 0)
+	if errors.Is(err, network.ErrBusy) {
+		os.Exit(exitWorkerBusy)
+	}
 	if err != nil {
 		log.Fatalf("network package: %v", err)
 	}
+	var conn net.Conn
 	if release != nil {
 		defer release()
+		// A replacement worker connects only after pinning its package and
+		// checking the service. The shell can keep the old proxy on failure.
+		if opts.waitPID != 0 {
+			conn, err = ipc.Dial(opts.pipe)
+			if err != nil {
+				log.Fatalf("signal worker readiness: %v", err)
+			}
+		}
 	}
 	if opts.waitPID != 0 {
 		if err = host.WaitExit(opts.waitPID, waitPrevious); err != nil {
@@ -191,9 +204,11 @@ func runCore() {
 	if openErr != nil {
 		log.Printf("open the core to the administrators and its window's account: %v", openErr)
 	}
-	conn, err := ipc.Dial(opts.pipe)
-	if err != nil {
-		log.Fatalf("connect to the shell: %v", err)
+	if conn == nil {
+		conn, err = ipc.Dial(opts.pipe)
+		if err != nil {
+			log.Fatalf("connect to the shell: %v", err)
+		}
 	}
 	if opts.token == "" {
 		opts.token, err = readLaunchToken(conn)

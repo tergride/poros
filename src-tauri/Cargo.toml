@@ -17,6 +17,9 @@ name = "poros_lib"
 path = "src/entry.rs"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+windows-tun-service = []
+
 [build-dependencies]
 tauri-build = { version = "2.7", features = [] }
 

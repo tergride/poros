@@ -15,7 +15,7 @@ import (
 
 // PinWorker keeps the installed images in place even between connections.
 // Ordinary portable sessions have no dependency on the service.
-func PinWorker() (func(), error) {
+func PinWorker(replacing bool) (func(), error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -27,6 +27,12 @@ func PinWorker() (func(), error) {
 	p, err := tunpkg.OpenWorker()
 	if err != nil {
 		return nil, err
+	}
+	if replacing {
+		if err := CheckService(context.Background()); err != nil {
+			p.Close()
+			return nil, err
+		}
 	}
 	return p.Close, nil
 }

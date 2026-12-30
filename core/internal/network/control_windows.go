@@ -50,7 +50,6 @@ const (
 
 var (
 	ErrProtocol       = errors.New("incompatible tunnel service protocol")
-	ErrBusy           = errors.New("tunnel is in use")
 	ErrInvalidRequest = errors.New("invalid tunnel request")
 	ErrUnsupported    = errors.New("unsupported tunnel configuration or driver")
 	ErrService        = errors.New("tunnel service failed")

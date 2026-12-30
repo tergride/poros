@@ -45,11 +45,15 @@ func dialService(ctx context.Context) (net.Conn, error) {
 	if err != nil || dirErr != nil || exe != filepath.Join(dir, tunpkg.CoreFile) || windows.GetCurrentProcessToken().IsElevated() {
 		return nil, ErrUnsupported
 	}
-	service, err := systemService(windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)
+	service, err := systemService(windows.SERVICE_QUERY_CONFIG | windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)
 	if err != nil {
 		return nil, err
 	}
 	defer service.Close()
+	config, err := service.Config()
+	if err != nil || !tunpkg.ServiceMatches(config, dir) {
+		return nil, ErrUnsupported
+	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	started := false

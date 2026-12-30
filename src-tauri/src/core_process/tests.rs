@@ -569,8 +569,85 @@ async fn protected_profile_lasts_only_until_shell_exit() {
     std::fs::remove_dir_all(&data_dir).unwrap();
 }
 
+#[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn switches_to_a_verified_tunnel_worker() {
+    use crate::core_profile::Mode;
+
+    let Ok(scenario) = std::env::var("POROS_TEST_NETWORK_SERVICE") else {
+        return;
+    };
+    assert!(matches!(
+        scenario.as_str(),
+        "missing" | "ready" | "busy" | "incompatible"
+    ));
+    let program = std::env::var_os("POROS_TEST_CORE").unwrap();
+    let (core, data, _events) = start_test_core(program);
+    wait_ready(&core, false, CONNECT_TIMEOUT).await;
+    assert!(core.elevate(core.status().revision).await.is_err());
+    core.call(
+        core.status().generation,
+        "settings.set",
+        json!({"proxyUsername":"portable-user"}),
+    )
+    .await
+    .unwrap();
+    core.open_profile(
+        core.status().revision,
+        ProfileRequest::Change {
+            mode: Mode::Password,
+            password: random_hex(16).unwrap(),
+            stop: false,
+        },
+    )
+    .await
+    .unwrap();
+    wait_ready(&core, false, CONNECT_TIMEOUT).await;
+    let before = core.status();
+    let switch = core.tunnel(before.revision).await;
+    if scenario == "ready" {
+        switch.unwrap();
+        wait_ready(&core, false, HANDOVER_TIMEOUT).await;
+        assert_eq!(core.status().generation, before.generation + 1);
+        assert!(core.tunnel(before.revision).await.is_err());
+        let info = core
+            .call(core.status().generation, "app.info", Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(info["networkHelper"], "ready");
+        assert_eq!(info["elevated"], false);
+        assert_eq!(info["profileProtection"], "password");
+        assert_eq!(
+            info["dataDir"].as_str().map(Path::new),
+            Some(data.as_path())
+        );
+        core.restart(core.status().revision).await.unwrap();
+        wait_ready(&core, false, HANDOVER_TIMEOUT).await;
+        assert_eq!(core.status().generation, before.generation + 2);
+    } else {
+        let error = switch.unwrap_err();
+        let reason = if scenario == "busy" {
+            "tun_taken"
+        } else {
+            "tun_unavailable"
+        };
+        assert_eq!(error.data.unwrap()["reason"], reason);
+        assert_eq!(core.status().generation, before.generation);
+        assert_eq!(core.status().state, CoreState::Ready);
+    }
+    let settings = core
+        .call(core.status().generation, "settings.get", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(settings["proxyUsername"], "portable-user");
+    assert_idle_state(&core).await;
+    core.shutdown().await;
+    std::fs::remove_dir_all(data).unwrap();
+}
+
 /// Goes through UAC, so it runs only in the test machine with POROS_TEST_ELEVATE=1, where the prompt is
 /// turned off for the run.
+#[cfg(not(all(windows, target_arch = "x86_64", feature = "windows-tun-service")))]
 #[tokio::test(flavor = "multi_thread")]
 async fn elevates_the_core_and_comes_back_without_rights() {
     let (Some(program), Some(_)) = (

@@ -15,6 +15,8 @@ use crate::core_rpc::{CODE_NOT_RUNNING, Link};
 enum Action {
     Restart,
     Elevate,
+    #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+    Tunnel,
     ResetData,
     Profile(ProfileRequest),
 }
@@ -34,7 +36,22 @@ fn stopped() -> CoreError {
 
 impl Core {
     pub async fn elevate(&self, revision: u64) -> Result<(), CoreError> {
+        if cfg!(all(
+            windows,
+            target_arch = "x86_64",
+            feature = "windows-tun-service"
+        )) {
+            return Err(CoreError::local(
+                CODE_START_FAILED,
+                "core elevation is disabled",
+            ));
+        }
         self.replace(revision, Action::Elevate).await
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+    pub async fn tunnel(&self, revision: u64) -> Result<(), CoreError> {
+        self.replace(revision, Action::Tunnel).await
     }
 
     pub async fn restart(&self, revision: u64) -> Result<(), CoreError> {
@@ -73,6 +90,13 @@ impl Core {
                 return Err(CoreError::local(
                     CODE_START_FAILED,
                     "unexpected profile request",
+                ));
+            }
+            #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+            Action::Tunnel if !ready || status.elevated => {
+                return Err(CoreError::local(
+                    CODE_NOT_RUNNING,
+                    "open a portable profile first",
                 ));
             }
             Action::Elevate if status.needs_input() => {
@@ -156,7 +180,12 @@ impl Request {
 
         let elevated = matches!(self.action, Action::Elevate);
         let pid = running.and_then(|(_, pid)| pid);
-        let mut next = match prepare(config, elevated, pid).await {
+        let launch = match self.action {
+            #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+            Action::Tunnel => super::network::prepare(config, pid).await,
+            _ => prepare(config, elevated, pid).await,
+        };
+        let mut next = match launch {
             Ok(next) => next,
             Err(error) => {
                 if change.is_some() {
@@ -184,7 +213,7 @@ impl Request {
                 }
             }
             Action::Profile(profile) => next.profile = Some(profile),
-            Action::Restart | Action::Elevate => {
+            _ => {
                 if let Some((link, _)) = running {
                     // A normal handover keeps the proxy and the guard for the next core.
                     let _ = shared.rpc.ask(link, "app.handOver").await;

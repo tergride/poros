@@ -17,7 +17,7 @@ mod platform {
 
     use crate::core_launch::pipe_security;
 
-    pub struct Listener(NamedPipeServer);
+    pub struct Listener(NamedPipeServer, bool);
 
     impl Listener {
         /// A single instance that must be the first with this name, so nothing can sit in front of it, open to
@@ -35,17 +35,25 @@ mod platform {
                         (&raw mut security.attributes).cast(),
                     )
             }
-            .map(|pipe| (Self(pipe), std::process::Stdio::null()))
+            .map(|pipe| (Self(pipe, false), std::process::Stdio::null()))
         }
 
-        pub async fn accept(self, expected: Option<u32>) -> io::Result<NamedPipeServer> {
-            self.0.connect().await?;
+        pub async fn connect(&mut self, expected: Option<u32>) -> io::Result<()> {
+            if !self.1 {
+                self.0.connect().await?;
+                self.1 = true;
+            }
             if !matches_child(client_pid(&self.0), expected) {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "an unexpected process connected to the core channel",
                 ));
             }
+            Ok(())
+        }
+
+        pub async fn accept(mut self, expected: Option<u32>) -> io::Result<NamedPipeServer> {
+            self.connect(expected).await?;
             Ok(self.0)
         }
     }
@@ -79,6 +87,17 @@ mod platform {
             ] {
                 assert!(!matches_child(client, expected), "{client:?}, {expected:?}");
             }
+        }
+
+        #[tokio::test]
+        async fn preconnected_workers_still_require_the_expected_process() {
+            let client = std::process::id();
+            let name = super::super::name().unwrap();
+            let (mut listener, _) = Listener::bind(&name, "").unwrap();
+            let _peer = ClientOptions::new().open(&name).unwrap();
+            listener.connect(Some(client)).await.unwrap();
+            let result = listener.accept(Some(client.wrapping_add(1))).await;
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         }
 
         #[tokio::test]

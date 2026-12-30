@@ -3,9 +3,8 @@
 //! answers nothing before a hello with the launch token. The interface never touches the channel: it
 //! calls `core_call`.
 //!
-//! TUN needs administrator rights, which only the core gets: `elevate` starts a core through UAC next to the
-//! running one, which keeps working if the user says no. The new core waits for the old one to exit, so the data
-//! folder, the port and the TUN are free when it takes them.
+//! A replacement process must be available before the previous core hands over the data folder.
+//! The service build keeps both cores unprivileged and checks the worker before handover.
 //!
 //! A process becomes ready after the profile handshake and confirmation of its access level.
 //! Repeated failed health checks trigger a bounded restart sequence.
@@ -27,6 +26,8 @@ use crate::core_rpc::{Link, Rpc};
 mod changes;
 mod channel;
 mod diagnostics;
+#[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+mod network;
 mod replacement;
 pub(crate) use changes::CoreChanges;
 use diagnostics::Tail;
@@ -252,7 +253,7 @@ struct Prepared {
     token: String,
     process: Process,
     stderr: Tail,
-    /// It replaces a running core and connects only once that one has exited.
+    /// Replacements cannot open the data folder until the previous process exits.
     handover: bool,
     profile: Option<ProfileRequest>,
 }

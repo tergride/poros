@@ -2,4 +2,4 @@
 
 package network
 
-func PinWorker() (func(), error) { return nil, nil }
+func PinWorker(bool) (func(), error) { return nil, nil }

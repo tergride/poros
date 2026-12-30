@@ -1,7 +1,5 @@
-//! Starting the core process: as a child of the shell, or with administrator rights through UAC, which TUN needs. The
-//! window always runs without rights; only the core is elevated. UAC elevates it under the account of the
-//! administrator who gave the rights, which on a standard account is not the window's own: the core gets the
-//! window's account in its arguments, and the window lets administrators watch its process.
+//! Launches a child core for the shell. The service variant only elevates
+//! the fixed maintenance program, leaving profile access with the user.
 
 use std::path::Path;
 
@@ -138,6 +136,10 @@ pub fn spawn(
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
+        #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+        if let Some(dir) = program.parent() {
+            command.current_dir(dir);
+        }
     }
     command.spawn().map(|child| Process::Child(Box::new(child)))
 }
@@ -154,6 +156,13 @@ pub enum ElevationError {
 /// Starts the core with administrator rights. Waiting for UAC requires a thread that may block.
 #[cfg(windows)]
 pub fn spawn_elevated(program: &Path, args: &Arguments) -> Result<Process, ElevationError> {
+    if cfg!(all(
+        windows,
+        target_arch = "x86_64",
+        feature = "windows-tun-service"
+    )) {
+        return Err(ElevationError::Failed("core elevation is disabled".into()));
+    }
     elevated::spawn(program, &args.list()).map(Process::Elevated)
 }
 
