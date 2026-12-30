@@ -47,82 +47,87 @@ fn check_dir(dir: &Path, uid: u32) -> io::Result<()> {
 }
 
 pub fn claim(data_dir: &Path, args: &[String]) -> io::Result<Claim> {
+    tauri::async_runtime::block_on(async {
+        timeout(TIMEOUT, claim_or_forward(data_dir, args)).await?
+    })
+}
+
+async fn claim_or_forward(data_dir: &Path, args: &[String]) -> io::Result<Claim> {
     let profile = File::open(data_dir)?;
     let meta = profile.metadata()?;
     let uid = meta.uid();
     let dir = socket_dir(&meta);
     let path = dir.join("app");
-    match profile.try_lock() {
-        Ok(()) => {
-            if let Err(err) = fs::DirBuilder::new().mode(0o700).create(&dir)
-                && err.kind() != io::ErrorKind::AlreadyExists
-            {
-                return Err(err);
-            }
-            check_dir(&dir, uid)?;
-            match fs::symlink_metadata(&path) {
-                Ok(old) if old.file_type().is_socket() && old.uid() == uid => {
-                    fs::remove_file(&path)?;
-                }
-                Ok(_) => return Err(io::Error::other("unexpected instance file")),
-                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                Err(err) => return Err(err),
-            }
-            let listener = tauri::async_runtime::block_on(async { UnixListener::bind(&path) })?;
-            Ok(Claim::Primary(Incoming {
-                listener,
-                path,
-                uid,
-                _lock: profile,
-            }))
+    loop {
+        match profile.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(err)) => return Err(err),
         }
-        Err(TryLockError::WouldBlock) => {
-            tauri::async_runtime::block_on(async {
-                timeout(TIMEOUT, forward(&dir, &path, uid, args)).await?
-            })?;
-            Ok(Claim::Handed)
+        if forward(&dir, &path, uid, args).await? {
+            return Ok(Claim::Handed);
         }
-        Err(TryLockError::Error(err)) => Err(err),
+        // The owner may be starting or exiting. Retry the lock as well as the socket.
+        sleep(Duration::from_millis(40)).await;
     }
+
+    if let Err(err) = fs::DirBuilder::new().mode(0o700).create(&dir)
+        && err.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(err);
+    }
+    check_dir(&dir, uid)?;
+    match fs::symlink_metadata(&path) {
+        Ok(old) if old.file_type().is_socket() && old.uid() == uid => {
+            fs::remove_file(&path)?;
+        }
+        Ok(_) => return Err(io::Error::other("unexpected instance file")),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    let listener = UnixListener::bind(&path)?;
+    Ok(Claim::Primary(Incoming {
+        listener,
+        path,
+        uid,
+        _lock: profile,
+    }))
 }
 
-async fn forward(dir: &Path, path: &Path, uid: u32, args: &[String]) -> io::Result<()> {
+// Only retry before a connection is established. Arguments must never be delivered twice.
+async fn forward(dir: &Path, path: &Path, uid: u32, args: &[String]) -> io::Result<bool> {
     let data = serde_json::to_vec(args)?;
     if data.len() as u64 > LIMIT {
         return Err(io::Error::other("too many launch arguments"));
     }
-    loop {
-        // The first process can hold the lock before it has bound the socket.
-        let connect = match check_dir(dir, uid) {
-            Ok(()) => UnixStream::connect(path).await,
-            Err(err) => Err(err),
-        };
-        match connect {
-            Ok(mut stream) => {
-                if stream.peer_cred()?.uid() != uid {
-                    return Err(io::Error::other("unexpected instance owner"));
-                }
-                stream.write_all(&data).await?;
-                stream.shutdown().await?;
-                // Darwin's LOCAL_PEEREPID fails once the peer disconnects. Signal EOF
-                // but keep the socket alive until the primary closes its end.
-                #[cfg(target_os = "macos")]
-                if stream.read(&mut [0]).await? != 0 {
-                    return Err(io::Error::other("unexpected instance reply"));
-                }
-                return Ok(());
-            }
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                sleep(Duration::from_millis(40)).await;
-            }
-            Err(err) => return Err(err),
+    let connect = match check_dir(dir, uid) {
+        Ok(()) => UnixStream::connect(path).await,
+        Err(err) => Err(err),
+    };
+    let mut stream = match connect {
+        Ok(stream) => stream,
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(false);
         }
+        Err(err) => return Err(err),
+    };
+    if stream.peer_cred()?.uid() != uid {
+        return Err(io::Error::other("unexpected instance owner"));
     }
+    stream.write_all(&data).await?;
+    stream.shutdown().await?;
+    // Darwin's LOCAL_PEEREPID fails once the peer disconnects. Signal EOF
+    // but keep the socket alive until the primary closes its end.
+    #[cfg(target_os = "macos")]
+    if stream.read(&mut [0]).await? != 0 {
+        return Err(io::Error::other("unexpected instance reply"));
+    }
+    Ok(true)
 }
 
 impl Incoming {
@@ -162,7 +167,18 @@ mod tests {
     #[test]
     fn forwards_links_and_reclaims_stale_socket() {
         let dir = profile();
-        let Claim::Primary(first) = claim(&dir, &[]).unwrap() else {
+        // Poll once while the closing owner still holds the lock but has no socket.
+        let closing = File::open(&dir).unwrap();
+        closing.try_lock().unwrap();
+        let claimed = tauri::async_runtime::block_on(async {
+            let (claim, ()) = timeout(TIMEOUT, async {
+                tokio::join!(biased; claim_or_forward(&dir, &[]), async { drop(closing) })
+            })
+            .await
+            .unwrap();
+            claim.unwrap()
+        });
+        let Claim::Primary(first) = claimed else {
             panic!()
         };
         let path = first.path.clone();
@@ -180,7 +196,7 @@ mod tests {
             let (sent, ()) = timeout(TIMEOUT, async { tokio::join!(send, receive) })
                 .await
                 .unwrap();
-            sent.unwrap();
+            assert!(sent.unwrap());
         });
         let (tx, rx) = std::sync::mpsc::channel();
         let task = first
