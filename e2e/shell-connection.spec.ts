@@ -355,6 +355,31 @@ test('TUN protection follows the surviving block and reports connection errors s
   await expect(connection).toContainText('Kill switch')
 })
 
+test('Windows service loss combines only the related tunnel and guard messages', async ({ page }) => {
+  await throughWizard(page)
+  const show = (error: string, detached: boolean) => page.evaluate(async ({ error, detached }) => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const core = useCoreStore()
+    core.info = { ...core.info!, windowsTunCore: 'installed', helperGuard: true }
+    core.connection = { ...core.connection, state: 'idle', error }
+    core.killSwitch = { ...core.killSwitch, on: false, guardUnknown: detached, error: detached ? 'kill_switch_failed' : '' }
+  }, { error, detached })
+  const broken = page.getByTestId('kill-switch-broken')
+  const connection = page.getByTestId('connection-error')
+  await show('tun_unavailable', true)
+  await expect(broken).toContainText('TUN отключён')
+  await expect(broken.getByRole('button', { name: 'Стоп' })).toBeEnabled()
+  await expect(connection).toBeHidden()
+  await expect(page.getByTestId('kill-switch-lock')).toBeHidden()
+  await show('no_server', true)
+  await expect(broken).toContainText('Фильтры могут оставаться активными')
+  await expect(connection).toContainText(/сервер не выбран/i)
+  await show('tun_unavailable', false)
+  await expect(broken).toBeHidden()
+  await expect(connection).toContainText('службу Poros')
+})
+
 test('a detached guard can be checked with Stop without claiming protection', async ({ page }) => {
   await throughWizard(page)
   await page.evaluate(async () => {

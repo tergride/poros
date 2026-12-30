@@ -21,6 +21,7 @@ import {
   ReasonKillSwitchTaken,
   ReasonSecretsLost,
   ReasonSystemProxyReleaseFailed,
+  ReasonTunUnavailable,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -68,6 +69,8 @@ const guardBanner = computed(() => core.connection.error === ReasonKillSwitchNee
     [ReasonKillSwitchFailed, ReasonKillSwitchTaken, ReasonKillSwitchReleaseFailed].includes(core.connection.error))
 const killSwitchBroken = computed(() => core.killSwitch.error === ReasonKillSwitchFailed)
 const guardDetached = computed(() => core.killSwitch.guardUnknown && !core.protectionActive && core.connection.state === ConnectionIdle)
+const windowsTunFailed = computed(() => !!core.info?.windowsTunCore && core.connection.error === ReasonTunUnavailable)
+const windowsGuardLost = computed(() => windowsTunFailed.value && killSwitchBroken.value && guardDetached.value)
 // Another Poros on the computer holds the block of Windows: rights would not help, only its own Stop.
 const killSwitchTaken = computed(() => core.killSwitch.error === ReasonKillSwitchTaken)
 const connectionError = computed(
@@ -77,10 +80,13 @@ const connectionError = computed(
     !connect.tunFailed &&
     !connect.spoofFailed &&
     !guardBanner.value &&
+    !windowsGuardLost.value &&
     errorClosed.value !== `${core.connection.error}:${core.connection.since}:${core.connection.errorText}`,
 )
 const connectionErrorText = computed(() =>
-  failure({ code: 1, message: core.connection.errorText, data: { reason: core.connection.error } }),
+  windowsTunFailed.value
+    ? t('helper.windowsTunFailed')
+    : failure({ code: 1, message: core.connection.errorText, data: { reason: core.connection.error } }),
 )
 function closeConnectionError(): void {
   errorClosed.value = `${core.connection.error}:${core.connection.since}:${core.connection.errorText}`
@@ -139,7 +145,7 @@ const lostGroup = computed(() => {
     </template>
   </Banner>
   <Banner v-if="killSwitchBroken" :data-testid="core.protectionActive ? 'kill-switch-degraded' : 'kill-switch-broken'">
-    <template v-if="guardDetached">{{ t('killSwitch.disconnected') }}</template>
+    <template v-if="guardDetached">{{ t(windowsGuardLost ? 'helper.windowsGuardLost' : 'killSwitch.disconnected') }}</template>
     <template v-else>{{ t(core.protectionActive ? 'killSwitch.degraded' : core.info?.helperGuard ? 'helper.guardFailed' : 'killSwitch.broken') }}</template>
     <template #actions>
       <Button v-if="guardDetached && !core.proxyRecoveryPending" size="sm" :disabled="!core.ready" @click="attempt(() => connect.stop())">
