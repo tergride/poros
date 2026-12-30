@@ -3,10 +3,31 @@ package main
 import (
 	"io"
 	"net"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestWorkerProgramDir(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "Poros 新版")
+	config := filepath.Join(folder, "config")
+	for _, tc := range []struct {
+		role, dataDir, want string
+	}{
+		{"installed", config, folder},
+		{"installed", config + string(filepath.Separator), folder},
+		{"installed", filepath.Join("relative", "config"), ""},
+		{"installed", filepath.Join(folder, "other"), ""},
+		{"portable", config, ""},
+		{"", config, ""},
+	} {
+		opts := options{dataDir: tc.dataDir}
+		if got := opts.programDir(tc.role); got != tc.want {
+			t.Errorf("program directory for role %q and data %q = %q, want %q", tc.role, tc.dataDir, got, tc.want)
+		}
+	}
+}
 
 func TestLaunchTokenSource(t *testing.T) {
 	for _, test := range []struct {

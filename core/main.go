@@ -103,6 +103,19 @@ type options struct {
 	updateFeed string
 }
 
+// The installed TUN worker shares the window's portable config folder.
+// Updates and cleanup still belong to the copy that opened the window.
+func (opts options) programDir(workerRole string) string {
+	if workerRole != "installed" || !filepath.IsAbs(opts.dataDir) {
+		return ""
+	}
+	dir := filepath.Clean(opts.dataDir)
+	if filepath.Base(dir) != "config" {
+		return ""
+	}
+	return filepath.Dir(dir)
+}
+
 func parseOptions(args []string) (options, error) {
 	var opts options
 	flags := flag.NewFlagSet("PorosCore", flag.ContinueOnError)
@@ -329,7 +342,8 @@ func serve(opts options, conn net.Conn) {
 		opts.version = ""
 	}
 	cfg := engine.Config{
-		DataDir: opts.dataDir, Version: opts.version, Notify: peer.Notify, ForeignUser: foreignUser,
+		DataDir: opts.dataDir, ProgramDir: opts.programDir(network.WorkerRole()),
+		Version: opts.version, Notify: peer.Notify, ForeignUser: foreignUser,
 		Guard:  engine.NewGuard(opts.hostPID, opts.hostUser, opts.dataDir),
 		Window: opts.hostPID, UpdateFeed: opts.updateFeed,
 	}
