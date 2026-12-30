@@ -36,9 +36,10 @@ func TestPFPermissionWhileGuardUnconfirmed(t *testing.T) {
 	pf := &pendingPFGuard{fakeGuard: g, allowed: true}
 	k.guard = pf
 	k.StartKillSwitch()
-	k.conn.lifecycle.Lock()
-	k.conn.lifecycle.Unlock()
 	revoke := func() error {
+		// Stop publishes idle before releasing the lifecycle lock. Wait for the guard state to settle.
+		k.conn.lifecycle.Lock()
+		k.conn.lifecycle.Unlock()
 		_, err := k.networkHelper(t.Context(), NetworkAction{Action: "denyPFReset"})
 		return err
 	}
