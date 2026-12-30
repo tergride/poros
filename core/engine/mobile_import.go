@@ -201,10 +201,11 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 				if err := checkSubscriptionURL(text); err != nil {
 					return nil, err
 				}
-				if err := e.checkNewSubscription(text); err != nil {
+				addedAt, err := e.checkNewSubscription(text)
+				if err != nil {
 					return nil, err
 				}
-				rec.Kind, rec.URL = GroupSubscription, text
+				rec.Kind, rec.URL, rec.AddedAt = GroupSubscription, text, addedAt
 			}
 			u, err := url.Parse(rec.URL)
 			if err != nil || u.Scheme != "https" || u.User != nil {

@@ -108,6 +108,7 @@ func TestAddSubscriptionRejectsLinks(t *testing.T) {
 
 func TestAddSubscription(t *testing.T) {
 	e, events := openTest(t, tempDir(t))
+	e.now = func() time.Time { return time.UnixMilli(1_000_000) }
 	p := newProvider(t)
 	p.headers["Profile-Title"] = "base64:" + base64.StdEncoding.EncodeToString([]byte("Основная подписка"))
 	p.headers["Subscription-Userinfo"] = "upload=100; download=200; total=1000; expire=1765497600"
@@ -171,6 +172,9 @@ func TestAddSubscription(t *testing.T) {
 	named, err := e.AddSubscription(t.Context(), AddSubscription{URL: other.url, Name: " Work "})
 	if err != nil || named.Group.Name != "Work" {
 		t.Fatalf("the user's name wins over the host: %+v, %v", named.Group, err)
+	}
+	if named.Group.AddedAt <= sub.AddedAt || named.Group.UpdatedAt != sub.UpdatedAt {
+		t.Fatalf("same-millisecond additions must preserve order and actual update times: %d, %d (updated %d, %d)", sub.AddedAt, named.Group.AddedAt, sub.UpdatedAt, named.Group.UpdatedAt)
 	}
 	if servers, _ = e.Servers(ServersQuery{GroupID: named.Group.ID}); len(servers) != 1 || servers[0].Name != "fi.example.com:443" {
 		t.Fatalf("a server without a name is named by its address: %+v", servers)

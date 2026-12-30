@@ -54,11 +54,11 @@ func (e *Engine) linkView(p OutsideLink) (LinkInfo, error) {
 	if err != nil || info.Kind != LinkSubscription {
 		return info, err
 	}
-	id, err := e.subscriptionID(info.URL)
+	list, err := e.groups()
 	if err != nil {
 		return LinkInfo{}, err
 	}
-	if id != "" {
+	if id := subscriptionID(list, info.URL); id != "" {
 		info.GroupID, info.URL = id, ""
 	}
 	return info, nil

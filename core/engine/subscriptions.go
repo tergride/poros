@@ -32,7 +32,7 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 	if err := checkSubscriptionURL(link); err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	if err := e.checkNewSubscription(link); err != nil {
+	if _, err := e.checkNewSubscription(link); err != nil {
 		return SubscriptionUpdate{}, err
 	}
 	doc, info, failure := e.download(ctx, groupRecord{Kind: GroupSubscription, URL: link})
@@ -49,12 +49,12 @@ func (e *Engine) AddSubscription(ctx context.Context, req AddSubscription) (Subs
 		return SubscriptionUpdate{}, subscriptionChanged()
 	}
 	// The same link may have been added while this one downloaded.
-	if err := e.checkNewSubscription(link); err != nil {
+	addedAt, err := e.checkNewSubscription(link)
+	if err != nil {
 		return SubscriptionUpdate{}, err
 	}
-	now := e.now().UnixMilli()
-	rec := groupRecord{ID: newID(), Kind: GroupSubscription, URL: link, Name: strings.TrimSpace(req.Name), AddedAt: now}
-	servers, update := e.applySubscription(&rec, doc, info, nil, now)
+	rec := groupRecord{ID: newID(), Kind: GroupSubscription, URL: link, Name: strings.TrimSpace(req.Name), AddedAt: addedAt}
+	servers, update := e.applySubscription(&rec, doc, info, nil, e.now().UnixMilli())
 	if err := e.addSubscriptionGroup(ctx, rec, servers, req.SelectIfEmpty); err != nil {
 		return SubscriptionUpdate{}, err
 	}
@@ -124,28 +124,32 @@ func checkSubscriptionURL(link string) error {
 	return jsonrpc.Failed(ReasonInvalidURL, "a subscription link starts with http:// or https://")
 }
 
-func (e *Engine) subscriptionID(link string) (string, error) {
-	list, err := e.groups()
-	if err != nil {
-		return "", err
-	}
+func subscriptionID(list []groupRecord, link string) string {
 	for _, r := range list {
 		if r.Kind == GroupSubscription && r.URL == link {
-			return r.ID, nil
+			return r.ID
 		}
 	}
-	return "", nil
+	return ""
 }
 
-func (e *Engine) checkNewSubscription(link string) error {
-	id, err := e.subscriptionID(link)
+// AddedAt orders subscriptions even when two downloads finish in the same millisecond.
+// UpdatedAt and CheckedAt still use the wall clock for refresh scheduling.
+func (e *Engine) checkNewSubscription(link string) (int64, error) {
+	list, err := e.groups()
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if id != "" {
-		return jsonrpc.Failed(ReasonDuplicate, "this subscription is already added")
+	if subscriptionID(list, link) != "" {
+		return 0, jsonrpc.Failed(ReasonDuplicate, "this subscription is already added")
 	}
-	return nil
+	addedAt := e.now().UnixMilli()
+	for _, r := range list {
+		if r.Kind == GroupSubscription {
+			addedAt = max(addedAt, r.AddedAt+1)
+		}
+	}
+	return addedAt, nil
 }
 
 // download fetches and reads a subscription as its group asks. Its errors leave out the URL, which carries the
