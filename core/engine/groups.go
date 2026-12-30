@@ -145,23 +145,42 @@ func (e *Engine) storeGroup(rec groupRecord, servers []serverRecord) error {
 	return e.db.Update(func(tx *profileTx) error { return storeGroup(tx, &rec, servers) })
 }
 
-func (e *Engine) newManualGroup(name string) (groupRecord, error) {
+// AddedAt orders groups of the same kind even if the clock stalls or moves back.
+// Refresh scheduling uses the unadjusted UpdatedAt and CheckedAt timestamps.
+func nextGroupAddedAt(list []groupRecord, kind string, now int64) int64 {
+	for _, group := range list {
+		if group.Kind == kind {
+			now = max(now, group.AddedAt+1)
+		}
+	}
+	return now
+}
+
+func (e *Engine) newManualGroup(name string, list []groupRecord) (groupRecord, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return groupRecord{}, jsonrpc.Failed(ReasonInvalidValue, "a group needs a name")
 	}
-	return groupRecord{ID: newID(), Kind: GroupManual, Name: name, AddedAt: e.now().UnixMilli()}, nil
+	addedAt := nextGroupAddedAt(list, GroupManual, e.now().UnixMilli())
+	return groupRecord{ID: newID(), Kind: GroupManual, Name: name, AddedAt: addedAt}, nil
 }
 
 // AddGroup creates a group of the user's, empty.
 func (e *Engine) AddGroup(req AddGroup) (Group, error) {
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
-	rec, err := e.newManualGroup(req.Name)
-	if err != nil {
-		return Group{}, err
-	}
-	if err := e.storeGroup(rec, []serverRecord{}); err != nil {
+	var rec groupRecord
+	if err := e.db.Update(func(tx *profileTx) error {
+		list, err := groups(tx)
+		if err != nil {
+			return err
+		}
+		rec, err = e.newManualGroup(req.Name, list)
+		if err != nil {
+			return err
+		}
+		return storeGroup(tx, &rec, []serverRecord{})
+	}); err != nil {
 		return Group{}, err
 	}
 	e.catalogChanged()

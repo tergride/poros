@@ -133,8 +133,6 @@ func subscriptionID(list []groupRecord, link string) string {
 	return ""
 }
 
-// AddedAt orders subscriptions even when two downloads finish in the same millisecond.
-// UpdatedAt and CheckedAt still use the wall clock for refresh scheduling.
 func (e *Engine) checkNewSubscription(link string) (int64, error) {
 	list, err := e.groups()
 	if err != nil {
@@ -143,13 +141,7 @@ func (e *Engine) checkNewSubscription(link string) (int64, error) {
 	if subscriptionID(list, link) != "" {
 		return 0, jsonrpc.Failed(ReasonDuplicate, "this subscription is already added")
 	}
-	addedAt := e.now().UnixMilli()
-	for _, r := range list {
-		if r.Kind == GroupSubscription {
-			addedAt = max(addedAt, r.AddedAt+1)
-		}
-	}
-	return addedAt, nil
+	return nextGroupAddedAt(list, GroupSubscription, e.now().UnixMilli()), nil
 }
 
 // download fetches and reads a subscription as its group asks. Its errors leave out the URL, which carries the

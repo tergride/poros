@@ -95,12 +95,14 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 	}
 	revision := e.catalogRevision.Load()
 	known := map[string]bool{}
+	var existing []groupRecord
 	if err := e.db.View(func(tx *profileTx) error {
-		list, err := groups(tx)
+		var err error
+		existing, err = groups(tx)
 		if err != nil {
 			return err
 		}
-		for _, g := range list {
+		for _, g := range existing {
 			if kind == "update" && g.ID == id {
 				continue
 			}
@@ -175,7 +177,7 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 		}
 	} else {
 		now := e.now().UnixMilli()
-		rec := groupRecord{ID: newID(), Kind: GroupManual, Name: strings.TrimSpace(name), AddedAt: now}
+		rec := groupRecord{ID: newID(), Name: strings.TrimSpace(name)}
 		var rows []serverRecord
 		switch kind {
 		case "subscription", "update":
@@ -226,6 +228,7 @@ func (e *Engine) PreviewMobile(ctx context.Context, kind, text, name, password, 
 				return nil, jsonrpc.Failed(ReasonNoServers, "no servers")
 			}
 			kind = "text"
+			rec.Kind, rec.AddedAt = GroupManual, nextGroupAddedAt(existing, GroupManual, now)
 			if rec.Name == "" {
 				rec.Name = "Poros"
 			}

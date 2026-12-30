@@ -45,7 +45,7 @@ func (s *serverStore) locate(id string) (int, int) {
 // A new destination belongs to this edit. save writes it only with its servers.
 func (e *Engine) manualTarget(s *serverStore, id, name string) (int, error) {
 	if id == "" {
-		group, err := e.newManualGroup(name)
+		group, err := e.newManualGroup(name, s.groups)
 		if err != nil {
 			return -1, err
 		}

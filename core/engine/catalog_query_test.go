@@ -3,10 +3,12 @@ package engine
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestServerSelectionOrder(t *testing.T) {
 	e, _ := openTest(t, tempDir(t))
+	e.now = func() time.Time { return time.UnixMilli(1_000_000) }
 	first, err := e.AddServers(AddServers{NewGroup: "First", Text: trojanLink("a.example", "A") + "\n" + trojanLink("b.example", "B")})
 	if err != nil || len(first.IDs) != 2 {
 		t.Fatalf("first group: %v", err)
@@ -14,6 +16,9 @@ func TestServerSelectionOrder(t *testing.T) {
 	second, err := e.AddServers(AddServers{NewGroup: "Second", Text: trojanLink("c.example", "C")})
 	if err != nil || len(second.IDs) != 1 {
 		t.Fatalf("second group: %v", err)
+	}
+	if first.Group.AddedAt >= second.Group.AddedAt {
+		t.Fatalf("groups created in the same millisecond lost their order: %d, %d", first.Group.AddedAt, second.Group.AddedAt)
 	}
 	a, b, c := first.IDs[0], first.IDs[1], second.IDs[0]
 	for _, test := range []struct {
@@ -65,5 +70,21 @@ func TestServerSelectionOrder(t *testing.T) {
 				t.Fatalf("grouped: %v, want %v", grouped, test.listed)
 			}
 		})
+	}
+
+	empty, err := e.AddGroup(AddGroup{Name: "Empty"})
+	if err != nil || empty.AddedAt <= second.Group.AddedAt {
+		t.Fatalf("empty group should follow the imported groups: %d, %v", empty.AddedAt, err)
+	}
+	preview, err := e.PreviewMobile(t.Context(), "text", trojanLink("d.example", "D"), "Mobile", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := preview.Confirm(preview.Token, false); err != nil {
+		t.Fatal(err)
+	}
+	list, err := e.Groups()
+	if err != nil || len(list) != 4 || list[3].Name != "Mobile" || list[3].AddedAt <= empty.AddedAt {
+		t.Fatalf("mobile import should follow the empty group: %d groups, %v", len(list), err)
 	}
 }
