@@ -219,7 +219,9 @@ export function createStubConnection(source: Source, emit: StubEmit) {
   const disarm = () => setBlock({ ...noBlock })
   const syncBlock = () => {
     if (source.settings.killSwitch === KillSwitchOff) disarm()
-    else if (connection.state === ConnectionRunning || block.on) arm(connection.tun)
+    else if (connection.state === ConnectionIdle && block.on && source.worker && source.settings.tun) {
+      setBlock({ ...noBlock, on: true, full: true })
+    } else if (connection.state === ConnectionRunning || block.on) arm(connection.tun)
   }
 
   // Like the engine, a start or stop answers at once and settles a moment later; the latest request wins.

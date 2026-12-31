@@ -145,19 +145,31 @@ impl Request {
             Action::Profile(profile) => profile.change(),
             _ => None,
         };
-        if let Some(stop) = change {
-            let reserve = json!({"protection":"prepare", "stop":stop});
-            if let Err(error) = shared
+        #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
+        let replacing_tunnel = matches!(self.action, Action::Tunnel)
+            && running.is_some()
+            && shared
+                .installed_worker
+                .load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(all(windows, target_arch = "x86_64", feature = "windows-tun-service")))]
+        let replacing_tunnel = false;
+        let reservation = if replacing_tunnel {
+            Some(json!({"tunnel":"prepare"}))
+        } else {
+            change.map(|stop| json!({"protection":"prepare", "stop":stop}))
+        };
+        let reserved = reservation.is_some();
+        if let Some(reserve) = reservation
+            && let Err(error) = shared
                 .rpc
                 .call(self.generation, "app.handOver", reserve)
                 .await
-            {
-                if error.code == CODE_TIMEOUT {
-                    cancel_change(shared, self.generation).await;
-                }
-                self.reject(error);
-                return None;
+        {
+            if error.code == CODE_TIMEOUT {
+                cancel_change(shared, self.generation, replacing_tunnel).await;
             }
+            self.reject(error);
+            return None;
         }
 
         let pid = running.and_then(|(_, pid)| pid);
@@ -173,7 +185,7 @@ impl Request {
             #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
             Action::Tunnel if pid.is_none_or(|pid| pid == 0) => Err(CoreError::local(
                 CODE_START_FAILED,
-                "a running portable core is required",
+                "a running core is required",
             )),
             #[cfg(all(windows, target_arch = "x86_64", feature = "windows-tun-service"))]
             _ if installed => super::network::prepare(config, pid).await,
@@ -182,8 +194,8 @@ impl Request {
         let mut next = match launch {
             Ok(next) => next,
             Err(error) => {
-                if change.is_some() {
-                    cancel_change(shared, self.generation).await;
+                if reserved {
+                    cancel_change(shared, self.generation, replacing_tunnel).await;
                 }
                 self.reject(error);
                 return None;
@@ -191,8 +203,8 @@ impl Request {
         };
         if self.reply.is_closed() || *shared.stop.borrow() {
             next.process.kill().await;
-            if change.is_some() {
-                cancel_change(shared, self.generation).await;
+            if reserved {
+                cancel_change(shared, self.generation, replacing_tunnel).await;
             }
             self.reject(stopped());
             return None;
@@ -214,14 +226,19 @@ impl Request {
                         .installed_worker
                         .load(std::sync::atomic::Ordering::Relaxed)
                     {
+                        let handover = if replacing_tunnel {
+                            json!({"tunnel":"commit"})
+                        } else {
+                            json!({})
+                        };
                         if let Err(error) = shared
                             .rpc
-                            .call(self.generation, "app.handOver", json!({}))
+                            .call(self.generation, "app.handOver", handover)
                             .await
                         {
                             next.process.kill().await;
-                            if error.code == CODE_TIMEOUT {
-                                cancel_change(shared, self.generation).await;
+                            if replacing_tunnel || error.code == CODE_TIMEOUT {
+                                cancel_change(shared, self.generation, replacing_tunnel).await;
                             }
                             self.reject(error);
                             return None;
@@ -242,6 +259,7 @@ impl Request {
         shared
             .installed_worker
             .store(installed, std::sync::atomic::Ordering::Relaxed);
+        next.tunnel_restart = replacing_tunnel;
         if running.is_some() {
             shared.rpc.detach();
         }
@@ -252,11 +270,13 @@ impl Request {
     }
 }
 
-async fn cancel_change(shared: &Shared, generation: u64) {
-    let _ = shared
-        .rpc
-        .call(generation, "app.handOver", json!({"protection":"cancel"}))
-        .await;
+async fn cancel_change(shared: &Shared, generation: u64, tunnel: bool) {
+    let cancel = if tunnel {
+        json!({"tunnel":"cancel"})
+    } else {
+        json!({"protection":"cancel"})
+    };
+    let _ = shared.rpc.call(generation, "app.handOver", cancel).await;
 }
 
 fn preserve_damaged_data(data_dir: &Path) -> Result<(), CoreError> {

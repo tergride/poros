@@ -28,6 +28,16 @@ var (
 	errCloseFailed  = errors.New("connection shutdown failed")
 )
 
+// Only a lost service acknowledgement can be verified again. A combined
+// error must never inherit this capability from one of its causes.
+type pendingRelease struct {
+	cause error
+	check func(context.Context) error
+}
+
+func (p *pendingRelease) Error() string { return p.cause.Error() }
+func (p *pendingRelease) Unwrap() error { return p.cause }
+
 type runningConnection struct {
 	network interface {
 		Close() error
@@ -229,7 +239,11 @@ func (e *Engine) stopRunning(proxy proxyOnStop) error {
 	e.recordHistory(e.conn.history.Swap(nil))
 	closeErr := r.close(stopTimeout)
 	if closeErr != nil {
+		lost, retry := closeErr.(interface{ ConfirmRelease(context.Context) error })
 		closeErr = fmt.Errorf("%w: %w", errCloseFailed, closeErr)
+		if r.tun && retry {
+			closeErr = &pendingRelease{cause: closeErr, check: lost.ConfirmRelease}
+		}
 	}
 	e.conn.mu.Lock()
 	e.conn.lastCloseErr = closeErr
@@ -247,13 +261,18 @@ func (r *runningConnection) close(timeout time.Duration) error {
 	go func() {
 		r.cancel()
 		err := r.box.Close()
+		var releaseErr error
 		if shared {
-			err = errors.Join(err, r.network.Close())
+			releaseErr = r.network.Close()
 		}
 		if r.xray != nil {
 			err = errors.Join(err, r.xray.Close())
 		}
-		done <- err
+		if err != nil {
+			done <- errors.Join(err, releaseErr)
+		} else {
+			done <- releaseErr
+		}
 	}()
 	var err error
 	select {

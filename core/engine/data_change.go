@@ -12,11 +12,18 @@ const stopWait = 20 * time.Second
 type handoverRequest struct {
 	Protection string `json:"protection,omitempty"`
 	Stop       bool   `json:"stop,omitempty"`
+	Tunnel     string `json:"tunnel,omitempty"`
 }
 
 // Only the native supervisor can reserve the interval between a confirmed
 // stop and the replacement core. A normal handover keeps existing protection.
 func (e *Engine) prepareHandover(req handoverRequest) (any, error) {
+	if req.Tunnel != "" {
+		if !serviceTun || network.WorkerRole() != "installed" || req.Protection != "" || req.Stop {
+			return nil, jsonrpc.Failed(ReasonInvalidValue, "unexpected tunnel handover")
+		}
+		return nil, e.handoverTunnel(req.Tunnel)
+	}
 	if req.Protection == "" && !req.Stop {
 		if serviceTun && network.WorkerRole() == "installed" {
 			if err := e.returnToPortable(); err != nil {
@@ -53,6 +60,86 @@ func (e *Engine) prepareHandover(req handoverRequest) (any, error) {
 	default:
 		return nil, jsonrpc.Failed(ReasonInvalidValue, "unknown profile operation")
 	}
+}
+
+// The installed replacement checks service availability before opening the
+// profile. Give up the adapter first, keeping the window's WFP block in place.
+func (e *Engine) handoverTunnel(phase string) error {
+	e.conn.lifecycle.Lock()
+	defer e.conn.lifecycle.Unlock()
+	switch phase {
+	case "cancel":
+		e.conn.mu.Lock()
+		if e.conn.dataChange == ReasonTunBusy {
+			// A commit reply can time out after the old worker has accepted it.
+			e.ks.handover.Store(false)
+			e.conn.dataChange = ""
+		}
+		e.conn.mu.Unlock()
+		return nil
+	case "commit":
+		e.conn.mu.Lock()
+		pending := e.conn.dataChange == ReasonTunBusy && e.conn.state.State == ConnectionIdle && e.conn.stopDone == nil
+		e.conn.mu.Unlock()
+		if !pending || e.conn.running != nil {
+			return jsonrpc.Failed(ReasonTunBusy, "the tunnel handover changed")
+		}
+		if err := e.checkTunnelHandover(); err != nil {
+			return err
+		}
+		e.HandOver()
+		return nil
+	case "prepare":
+	default:
+		return jsonrpc.Failed(ReasonInvalidValue, "unknown tunnel handover")
+	}
+	if err := e.reserveDataChange(ReasonTunBusy, true); err != nil {
+		return err
+	}
+	previous := e.ConnectionState()
+	if previous.State != ConnectionRunning && previous.State != ConnectionIdle || e.conn.running != nil && !e.conn.running.tun {
+		e.finishDataChange(ReasonTunBusy)
+		return jsonrpc.Failed(ReasonTunBusy, "the connection is changing")
+	}
+	if err := e.checkShutdown(previous); err != nil {
+		e.finishDataChange(ReasonTunBusy)
+		return err
+	}
+	err := e.stopRunning(keepSystemProxy)
+	state := ConnectionState{State: ConnectionIdle}
+	if err != nil {
+		state.Error, state.ErrorText = e.stopFailure(err), err.Error()
+		err = jsonrpc.Failed(state.Error, "could not confirm tunnel shutdown")
+	} else {
+		err = e.checkTunnelHandover()
+	}
+	e.conn.mu.Lock()
+	if e.conn.serial == previous.RequestID {
+		e.setState(state)
+	} else {
+		err = jsonrpc.Failed(ReasonTunBusy, "the tunnel handover was superseded")
+	}
+	e.conn.mu.Unlock()
+	if err != nil {
+		e.finishDataChange(ReasonTunBusy)
+	}
+	return err
+}
+
+func (e *Engine) checkTunnelHandover() error {
+	settings, err := e.Settings()
+	if err != nil {
+		return err
+	}
+	if !settings.Tun || e.sysProxy.Active() {
+		return jsonrpc.Failed(ReasonTunBusy, "the tunnel mode changed")
+	}
+	block := e.KillSwitchState()
+	if block.Error != "" || block.GuardUnknown || block.Activating ||
+		(settings.KillSwitch != KillSwitchOff || block.On) && !block.Full {
+		return jsonrpc.Failed(ReasonKillSwitchFailed, "the tunnel block is unconfirmed")
+	}
+	return nil
 }
 
 // A portable replacement cannot issue privileged requests. Confirm the

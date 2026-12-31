@@ -359,11 +359,18 @@ func serve(opts options, conn net.Conn) {
 	var eng *engine.Engine
 	var change bool
 	err := peer.ServeWithOpen(context.Background(), opts.token, func(raw json.RawMessage) (map[string]jsonrpc.Handler, any, error) {
-		var access engine.ProfileAccess
-		if len(raw) > 64<<10 || jsonrpc.DecodeParams(raw, &access) != nil {
+		var request struct {
+			engine.ProfileAccess
+			TunnelRestart bool `json:"tunnelRestart,omitempty"`
+		}
+		if len(raw) > 64<<10 || jsonrpc.DecodeParams(raw, &request) != nil {
 			return nil, nil, engine.ErrProfileChanged
 		}
+		access := request.ProfileAccess
 		defer clear(access.Session)
+		if request.TunnelRestart && (network.WorkerRole() != "installed" || access.Action != "" || access.Mode != "" || access.Password != "") {
+			return nil, nil, engine.ErrProfileChanged
+		}
 		change = access.Action == "migrate" || access.Action == "change"
 		opened, key, err := engine.OpenWithProfile(cfg, access)
 		if err != nil {
@@ -373,7 +380,11 @@ func serve(opts options, conn net.Conn) {
 		eng = opened
 		eng.StartSchedule()
 		eng.StartNetworkChecks()
-		eng.StartKillSwitch()
+		if request.TunnelRestart {
+			eng.ResumeTunnelGuard()
+		} else {
+			eng.StartKillSwitch()
+		}
 		reply, err := json.Marshal(struct {
 			Session []byte `json:"session,omitempty"`
 		}{Session: key})

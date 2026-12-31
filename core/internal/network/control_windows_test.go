@@ -149,6 +149,10 @@ func TestControlFrame(t *testing.T) {
 	if _, err := readMessage(bytes.NewReader(v), false); err != ErrProtocol {
 		t.Fatal("oversized frame")
 	}
+	binary.LittleEndian.PutUint16(v[24:], uint16(grantSize))
+	if _, err := readMessage(bytes.NewReader(v), true); err != io.ErrUnexpectedEOF {
+		t.Fatal("missing payload treated as a lost reply")
+	}
 	v[6] = byte(release)
 	binary.LittleEndian.PutUint16(v[24:], 0)
 	if _, err := readMessage(bytes.NewReader(v[:len(v)-1]), false); !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -383,6 +387,20 @@ func TestActivePipeLoss(t *testing.T) {
 		if !errors.Is(c.close(), ErrCleanup) || l.closes != 1 || s.status(false) != nil {
 			t.Fatal("lost pipe acknowledged as clean")
 		}
+		if c.lostAck != serverLoss {
+			t.Fatalf("server loss: %t, missing reply: %t", serverLoss, c.lostAck)
+		}
+	}
+}
+
+func TestReleaseRefusalIsNotALostAck(t *testing.T) {
+	s := new(Server)
+	c, end := openChannel(t, s, &fakeLease{dirty: true})
+	if err := c.start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(c.close(), ErrCleanup) || c.lostAck || !errors.Is(end(), ErrCleanup) {
+		t.Fatal("service refused release but the client allowed recovery")
 	}
 }
 

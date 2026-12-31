@@ -19,6 +19,7 @@ import {
   MethodServersSave,
   MethodSettingsSet,
   MethodSubscriptionsAdd,
+  ReasonKillSwitchFailed,
   ReasonKillSwitchReleaseFailed,
   ReasonLoginCancelled,
   ReasonTunTaken,
@@ -91,6 +92,33 @@ describe('Windows service process selection', () => {
     expect(core.connection.tun).toBe(true)
     await connect.stop()
     expect(connect.pendingTLS).toBeNull()
+  })
+
+  it.each(['protected', 'unknown', 'stop'])('resets the installed worker with the guard %s', async (outcome) => {
+    const { client, core, connect } = await windows(true, true)
+    await core.updateSettings({ killSwitch: KillSwitchConnected })
+    await connect.start()
+    await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: true }))
+    const server = core.connection.serverId
+    const restart = vi.spyOn(client, 'restart')
+    const replace = core.restartCore
+    vi.spyOn(core, 'restartCore').mockImplementationOnce(async () => {
+      await replace()
+      if (outcome === 'unknown') client.loseGuard()
+      if (outcome === 'stop') await connect.stop()
+    })
+    const call = vi.spyOn(client, 'call')
+    if (outcome === 'unknown') {
+      await expect(connect.resetConnection()).rejects.toMatchObject({ data: { reason: ReasonKillSwitchFailed } })
+    } else await connect.resetConnection()
+    expect(restart.mock.calls).toEqual([[{ tunnel: true }]])
+    expect(core.info?.windowsTunCore).toBe('installed')
+    if (outcome === 'protected') {
+      await vi.waitFor(() => expect(core.connection).toMatchObject({ state: ConnectionRunning, tun: true, serverId: server }))
+      expect(core.killSwitch).toMatchObject({ on: true, tunnel: true, error: '' })
+    } else {
+      expect(call.mock.calls.some(([m]) => m === MethodConnectionStart)).toBe(false)
+    }
   })
 
   it('switches a running proxy to the verified worker and back without carrying a request ID', async () => {

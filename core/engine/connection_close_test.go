@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -18,6 +19,73 @@ type failingCloseNetwork struct {
 
 func (n failingCloseNetwork) Close() error          { return n.err }
 func (n failingCloseNetwork) Lost() <-chan struct{} { return n.lost }
+
+type missingReleaseAck struct {
+	err   error
+	calls int
+}
+
+func (*missingReleaseAck) Error() string { return "missing release acknowledgement" }
+func (m *missingReleaseAck) ConfirmRelease(context.Context) error {
+	m.calls++
+	return m.err
+}
+
+type lostTunnel struct{ failingCloseNetwork }
+
+func (lostTunnel) Revoke() error { return nil }
+
+func TestStopRetriesLostTunnelAcknowledgement(t *testing.T) {
+	guard := &fakeGuard{rights: true}
+	k := openKillSwitchTest(t, guard, tempDir(t), KillSwitchOff)
+	if _, err := k.StartConnection(); err != nil {
+		t.Fatal(err)
+	}
+	if state := waitState(t, k.states); state.State != ConnectionRunning {
+		t.Fatalf("start: %+v", state)
+	}
+	ack := &missingReleaseAck{err: errors.New("adapter still present")}
+	lost := make(chan struct{})
+	close(lost)
+	k.conn.lifecycle.Lock()
+	r := k.conn.running
+	r.network = lostTunnel{failingCloseNetwork{err: ack, lost: lost}}
+	r.tun = true
+	err := k.armBlock()
+	k.conn.lifecycle.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.watchNetwork(r)
+	if s := waitState(t, k.states); s.Error != ReasonTunUnavailable || ack.calls != 0 {
+		t.Fatalf("loss: %+v, checks: %d", s, ack.calls)
+	}
+	stop := func() ConnectionState {
+		t.Helper()
+		if _, err := k.StopConnection(); err != nil {
+			t.Fatal(err)
+		}
+		return waitState(t, k.states)
+	}
+	guard.failDisarm.Store(true)
+	if s := stop(); s.Error != ReasonStopFailed || !guard.on() || ack.calls != 0 {
+		t.Fatalf("checked release before disarming the guard: %+v, checks: %d", s, ack.calls)
+	}
+	guard.failDisarm.Store(false)
+	if s := stop(); s.Error != ReasonStopFailed || guard.on() || ack.calls != 1 {
+		t.Fatalf("unconfirmed stop: %+v, checks: %d", s, ack.calls)
+	}
+	if err := k.reserveInstall(); reason(err) != ReasonStopFailed {
+		t.Fatalf("installation before confirmation: %v", err)
+	}
+	ack.err = nil
+	if s := stop(); s.State != ConnectionIdle || s.Error != "" || s.ErrorText != "" || ack.calls != 2 {
+		t.Fatalf("confirmed stop: %+v, checks: %d", s, ack.calls)
+	}
+	if err := k.stopForDataChange(false); err != nil {
+		t.Fatalf("confirmed release still blocks a data change: %v", err)
+	}
+}
 
 func TestRunningConnectionCloseTimeout(t *testing.T) {
 	port := freePort(t)

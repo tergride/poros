@@ -77,3 +77,84 @@ func TestServiceTunnelLossKeepsTheRecoveryMark(t *testing.T) {
 		t.Fatal("a lost tunnel needs recovery without reporting a live filter")
 	}
 }
+
+func TestServiceTunnelRestartReservesTheWorkerAndKeepsProtection(t *testing.T) {
+	for _, outcome := range []string{"commit", "cancel", "lost", "timeout"} {
+		t.Run(outcome, func(t *testing.T) {
+			g := &fakeGuard{rights: true}
+			k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+			if err := k.handoverTunnel("commit"); reason(err) != ReasonTunBusy {
+				t.Fatalf("commit without preparation: %v", err)
+			}
+			if _, err := k.StartConnection(); err != nil {
+				t.Fatal(err)
+			}
+			if s := waitState(t, k.states); s.State != ConnectionRunning {
+				t.Fatalf("start: %+v", s)
+			}
+			setSettings(t, k.Engine, func(s *Settings) { s.Tun, s.SystemProxy = true, false })
+			k.conn.lifecycle.Lock()
+			r := k.conn.running
+			r.tun = true
+			err := k.armBlock()
+			k.setGuarding(true, r)
+			k.conn.lifecycle.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := k.handoverTunnel("prepare"); err != nil {
+				t.Fatalf("prepare: %v", err)
+			}
+			if k.ConnectionState().State != ConnectionIdle || !k.KillSwitchState().Full || !g.on() || k.ks.handover.Load() {
+				t.Fatal("the old worker did not leave a full block")
+			}
+			if _, err := k.StartConnection(); reason(err) != ReasonTunBusy {
+				t.Fatalf("start during replacement: %v", err)
+			}
+			if outcome == "commit" || outcome == "timeout" {
+				if err := k.handoverTunnel("commit"); err != nil || !k.ks.handover.Load() || !g.on() {
+					t.Fatalf("handover: %v", err)
+				}
+				if outcome == "commit" {
+					return
+				}
+			}
+			if outcome == "lost" {
+				g.current().fail("guard disappeared during replacement")
+				waitBlock(t, k.Engine, false)
+				if err := k.handoverTunnel("commit"); reason(err) != ReasonKillSwitchFailed {
+					t.Fatalf("unconfirmed protection: %v", err)
+				}
+			}
+			if err := k.handoverTunnel("cancel"); err != nil || k.ks.handover.Load() || g.on() != (outcome != "lost") {
+				t.Fatalf("cancel: %v", err)
+			}
+			checkProfileHandoverReleased(t, k.Engine)
+		})
+	}
+}
+
+func TestServiceTunnelRestartPreservesUnconfirmedStop(t *testing.T) {
+	k := openKillSwitchTest(t, &fakeGuard{rights: true}, tempDir(t), KillSwitchOff)
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
+	k.conn.mu.Lock()
+	k.conn.lastCloseErr = errCloseFailed
+	k.conn.mu.Unlock()
+	if err := k.handoverTunnel("prepare"); reason(err) != ReasonStopFailed {
+		t.Fatalf("replacing a worker after failed shutdown: %v", err)
+	}
+	checkProfileHandoverReleased(t, k.Engine)
+	if err := k.checkShutdown(k.ConnectionState()); reason(err) != ReasonStopFailed {
+		t.Fatalf("restart erased a previous shutdown failure: %v", err)
+	}
+}
+
+func TestServiceTunnelRestartCannotReplaceMissingProtection(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	setSettings(t, k.Engine, func(s *Settings) { s.Tun = true })
+	k.ResumeTunnelGuard()
+	if block := k.KillSwitchState(); !block.GuardUnknown || block.On || block.Error != ReasonKillSwitchFailed || g.on() {
+		t.Fatalf("new worker armed a replacement instead of reporting lost protection: %+v", block)
+	}
+}

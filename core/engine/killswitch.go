@@ -182,13 +182,20 @@ func (e *Engine) StartKillSwitch() {
 	if e.helperGuard() {
 		// An authorization prompt can outlast the shell's hello deadline.
 		// Keep connection attempts serialized while the shell starts.
-		go e.restoreProtection()
+		go e.restoreProtection(false)
 		return
 	}
-	e.restoreProtection()
+	e.restoreProtection(false)
 }
 
-func (e *Engine) restoreProtection() {
+// ResumeTunnelGuard checks the inherited block before the replacement worker
+// publishes its first snapshot. Joining the Windows service needs no prompt.
+func (e *Engine) ResumeTunnelGuard() {
+	e.conn.lifecycle.Lock()
+	e.restoreProtection(true)
+}
+
+func (e *Engine) restoreProtection(restartingTunnel bool) {
 	defer e.conn.lifecycle.Unlock()
 	settings, err := e.Settings()
 	if err != nil {
@@ -222,6 +229,10 @@ func (e *Engine) restoreProtection() {
 		e.ks.mu.Lock()
 		e.holdLink(link)
 		e.ks.mu.Unlock()
+	} else if restartingTunnel {
+		// Starting a new block would hide an unprotected handover.
+		e.failKillSwitch(ReasonKillSwitchFailed, errGuardUnconfirmed)
+		return
 	}
 	if link != nil || e.needsRefusal() {
 		log.Print("kill switch: the previous core of this window held the traffic of the server")

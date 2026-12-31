@@ -185,7 +185,16 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 		state.Error, state.ErrorText = shutdownFailure(lastCloseErr), lastCloseErr.Error()
 	}
 	hadTun := e.conn.running != nil && e.conn.running.tun
+	recheck, pending := lastCloseErr.(*pendingRelease)
+	pending = pending && e.conn.running == nil && state.Error == ReasonStopFailed
 	err := e.releaseKillSwitch()
+	confirmed := false
+	if pending && err == nil && !e.KillSwitchState().needsStop() && !e.sysProxy.Active() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		checkErr := recheck.check(ctx)
+		confirmed = checkErr == nil && ctx.Err() == nil
+		cancel()
+	}
 	if cleaning && err == nil && hadTun && !waitTunGone(context.Background(), tunGoneTimeout) {
 		// Windows can forget a network only after its adapter disappears.
 		log.Print("cleanup: the TUN adapter is still there")
@@ -199,6 +208,10 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
 	if serial == e.conn.serial {
+		if confirmed {
+			e.conn.lastCloseErr = nil
+			state.Error, state.ErrorText = "", ""
+		}
 		e.setState(state)
 		if changesNetwork && !cleaning {
 			go e.requestNetworkCheck()

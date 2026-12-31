@@ -307,19 +307,26 @@ export const useCoreStore = defineStore('core', () => {
     if (info.value?.profileProtection !== mode.mode) throw new Error('the profile protection did not change')
   }
 
-  async function switchWindowsCore(role: NonNullable<AppInfo['windowsTunCore']>): Promise<void> {
+  async function replaceWindowsCore(role: NonNullable<AppInfo['windowsTunCore']>): Promise<void> {
     const source = status.value.generation
     const unavailable = () => Object.assign(new Error('the network worker is unavailable'), {
       code: CodeStartFailed, data: { reason: ReasonTunUnavailable },
     })
     if (!ready.value || !info.value?.windowsTunCore || status.value.elevated) throw unavailable()
-    if (info.value.windowsTunCore === role) return
     await replaceCore((client) => role === 'installed' ? client.restart({ tunnel: true }) : client.restart())
     if (info.value?.windowsTunCore !== role || status.value.elevated ||
       (source !== undefined && status.value.generation !== source + 1)) throw unavailable()
   }
 
+  async function switchWindowsCore(role: NonNullable<AppInfo['windowsTunCore']>): Promise<void> {
+    if (info.value?.windowsTunCore !== role || !ready.value || status.value.elevated) await replaceWindowsCore(role)
+  }
+
   function restartCore(): Promise<void> {
+    if (info.value?.windowsTunCore === 'installed' && settings.value?.tun &&
+      (connection.value.tun || killSwitch.value.on || killSwitch.value.guardUnknown)) {
+      return replaceWindowsCore('installed')
+    }
     return replaceCore((client) => client.restart())
   }
 

@@ -5,6 +5,7 @@ package network
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ type channel struct {
 	closed   bool
 	done     chan struct{}
 	released error
+	lostAck  bool
 }
 
 func (s *channel) read(op operation) ([]byte, error) {
@@ -144,6 +146,9 @@ func (s *channel) close() error {
 		s.conn.Close()
 	}
 	<-s.done
+	// Only an empty response on the active pipe is eligible for a new
+	// status check. A negative reply or a partial frame stays a failure.
+	s.lostAck = errors.Is(s.released, io.EOF)
 	if err != nil {
 		s.released = errors.Join(ErrCleanup, err, s.released)
 	}

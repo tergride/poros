@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { type ConnectionMode, modeIssue, modeSettings } from '@/lib/connectionMode'
-import { isCoreError } from '@/platform'
+import { CodeStartFailed, isCoreError } from '@/platform'
 import {
   ConnectionIdle,
   ConnectionRunning,
@@ -12,6 +12,7 @@ import {
   MethodConnectionNeedsTLSConsent,
   MethodConnectionStart,
   MethodConnectionStop,
+  ReasonKillSwitchFailed,
   ReasonSpoofUnavailable,
 } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -227,6 +228,8 @@ export const useConnect = defineStore('connect', () => {
     const profile = core.profileGeneration
     const unchanged = writes.selectionGuard()
     const wasRunning = core.running
+    const protectedTun = wasRunning && core.connection.tun && core.info?.windowsTunCore === 'installed' &&
+      core.settings?.killSwitch !== KillSwitchOff
     resetting.value = true
     try {
       if (wasRunning && !confirmed) {
@@ -239,7 +242,14 @@ export const useConnect = defineStore('connect', () => {
         }
       }
       await core.restartCore()
-      if (owns() && unchanged() && wasRunning && core.connection.state === ConnectionIdle) await launch('switch', undefined, confirmed)
+      if (!owns() || !unchanged() || !wasRunning || core.connection.state !== ConnectionIdle) return
+      const guard = core.killSwitch
+      if (protectedTun && (!guard.on || !(guard.full || guard.tunnel) || guard.guardUnknown || guard.activating || guard.error)) {
+        throw Object.assign(new Error('the replacement worker did not confirm protection'), {
+          code: CodeStartFailed, data: { reason: ReasonKillSwitchFailed },
+        })
+      }
+      await launch('switch', undefined, confirmed)
     } catch (error) {
       if (profile === core.profileGeneration) throw error
     } finally {

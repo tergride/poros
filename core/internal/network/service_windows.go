@@ -104,6 +104,7 @@ func dialService(ctx context.Context) (net.Conn, error) {
 type Session struct {
 	control *channel
 	Device  *wintunring.Device
+	adapter adapterIdentity
 	lost    chan struct{}
 	once    sync.Once
 	err     error
@@ -140,6 +141,9 @@ func (s *Session) Activate(ctx context.Context) error {
 	if err := s.control.start(ctx); err != nil {
 		return err
 	}
+	// Failure to record the identity only prevents recovery after a lost
+	// acknowledgement. Normal release is verified by the service itself.
+	s.adapter = activeAdapter()
 	go func() {
 		defer close(s.lost)
 		select {
@@ -161,6 +165,12 @@ func (s *Session) Revoke() error {
 
 // The stack must stop reading before the view and event handles can close.
 func (s *Session) Close() error {
-	s.once.Do(func() { s.err = errors.Join(s.control.close(), s.Device.Close()) })
+	s.once.Do(func() {
+		controlErr, deviceErr := s.control.close(), s.Device.Close()
+		s.err = errors.Join(controlErr, deviceErr)
+		if s.control.lostAck && deviceErr == nil && s.adapter.valid() {
+			s.err = &lostRelease{cause: controlErr, adapter: s.adapter}
+		}
+	})
 	return s.err
 }

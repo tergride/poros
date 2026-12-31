@@ -263,6 +263,7 @@ struct Prepared {
     stderr: Tail,
     /// Replacements cannot open the data folder until the previous process exits.
     handover: bool,
+    tunnel_restart: bool,
     profile: Option<ProfileRequest>,
 }
 
@@ -477,6 +478,7 @@ async fn prepare(config: &CoreConfig, replaces: Option<u32>) -> Result<Prepared,
         process,
         stderr,
         handover: replaces.is_some(),
+        tunnel_restart: false,
         profile: None,
     })
 }
@@ -496,6 +498,7 @@ async fn run_once(
         mut process,
         stderr,
         handover,
+        tunnel_restart,
         profile,
     } = prepared;
     let connect_timeout = if handover {
@@ -536,7 +539,10 @@ async fn run_once(
         });
 
     // A core that cannot read its data exits before it answers the handshake.
-    let params = session.hello(&token, profile);
+    let mut params = session.hello(&token, profile);
+    if tunnel_restart {
+        params["profile"]["tunnelRestart"] = serde_json::Value::Bool(true);
+    }
     let handshake: Result<bool, Outcome> = tokio::select! {
         reply = shared.rpc.handshake(&link, params, session) => reply.map_err(Outcome::from),
         exit = process.wait() => Err(exited(exit, &stderr, &config.data_dir)),

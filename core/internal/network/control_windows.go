@@ -226,6 +226,9 @@ func readMessage(r io.Reader, reply bool) (message, error) {
 	if size > 0 {
 		m.data = make([]byte, size)
 		if _, err := io.ReadFull(r, m.data); err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
 			return message{}, err
 		}
 	}
