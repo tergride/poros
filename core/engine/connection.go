@@ -47,6 +47,8 @@ type connection struct {
 	cancelStart  context.CancelFunc
 	stopDone     chan struct{}
 	login        *pendingLogin
+	// Under mu, independent of the visible error and the request that closed the runtime.
+	lastCloseErr error
 	// lifecycle runs one start or stop at a time and guards running.
 	lifecycle sync.Mutex
 	running   *runningConnection

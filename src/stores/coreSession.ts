@@ -54,10 +54,13 @@ export function createCoreSession(info: Ref<AppInfo | null>, settings: Ref<Setti
     const guard = killSwitch.value
     const wanted = settings.value
     if (guard.activating) return 'tun'
-    if (!wanted || guard.full || active.tun || active.systemProxy) return undefined
+    if (!wanted || guard.full) return undefined
+    if (active.state === ConnectionStarting && wanted.tun && wanted.killSwitch === KillSwitchConnected) {
+      return guard.on && guard.tunnel ? undefined : 'tun'
+    }
+    if (active.tun || active.systemProxy) return undefined
     if (active.state === ConnectionStarting) {
       if (guard.on) return undefined
-      if (wanted.tun && wanted.killSwitch === KillSwitchConnected) return 'tun'
     } else if (!running.value) return undefined
     return wanted.systemProxy ? 'system' : undefined
   })

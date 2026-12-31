@@ -241,12 +241,13 @@ func (e *Engine) syncKillSwitch() {
 	switch {
 	case settings.KillSwitch == KillSwitchOff:
 		if running != nil && running.refusing {
-			_ = e.releaseKillSwitch()
+			e.publishIdleRecovery(e.releaseKillSwitch())
 			return
 		}
 		e.clearFailure()
 		_ = e.disarmBlock()
 		e.setGuarding(false, running)
+		e.publishIdleRecovery(nil)
 	case running != nil:
 		if running.tun {
 			_ = e.armBlock()
@@ -272,7 +273,7 @@ func (e *Engine) afterFailedStart(held, cancelled bool) {
 // startRefusal rejects server traffic while reconnecting. A TUN refusal
 // requires confirmed system protection. The caller holds the lifecycle.
 func (e *Engine) startRefusal(settings Settings) {
-	defer e.publishProxyRecovery()
+	defer e.publishIdleRecovery(nil)
 	e.ks.mu.Lock()
 	closed := e.ks.closed
 	e.ks.mu.Unlock()

@@ -23,6 +23,54 @@ func (p *pendingStopProxy) Clear() error {
 	return nil
 }
 
+// A recovery file may fail to clear even when the OS proxy is already off.
+type inactiveStopProxy struct{ pendingStopProxy }
+
+func (*inactiveStopProxy) Active() bool { return false }
+
+func TestRefusalPublishesPendingProxyRecovery(t *testing.T) {
+	for _, action := range []string{"disable", "lost"} {
+		t.Run(action, func(t *testing.T) {
+			k := openKillSwitchTest(t, nil, tempDir(t), KillSwitchConnected)
+			if _, err := k.StartConnection(); err != nil {
+				t.Fatal(err)
+			}
+			if state := waitState(t, k.states); state.State != ConnectionRunning {
+				t.Fatalf("start: %+v", state)
+			}
+			failed := failReconnect(t, k)
+			if failed.State != ConnectionIdle || !refusing(k.Engine) {
+				t.Fatalf("expected a refusal: %+v", failed)
+			}
+			k.conn.lifecycle.Lock()
+			k.sysProxy = &inactiveStopProxy{}
+			r := k.conn.running
+			if action == "lost" {
+				lost := make(chan struct{})
+				close(lost)
+				r.network = failingCloseNetwork{lost: lost}
+			}
+			k.conn.lifecycle.Unlock()
+			if action == "lost" {
+				k.watchNetwork(r)
+			} else {
+				setMode(t, k.Engine, KillSwitchOff)
+				k.syncKillSwitch()
+			}
+			state := k.ConnectionState()
+			if !state.ProxyReleaseFailed || state.Error != failed.Error || state.RequestID != failed.RequestID {
+				t.Fatalf("lost proxy recovery or original error: %+v", state)
+			}
+			if err := k.stopForDataChange(false); reason(err) != ReasonSystemProxyReleaseFailed {
+				t.Fatalf("data change before proxy recovery: %v", err)
+			}
+			if err := k.stopForDataChange(true); err != nil || k.ConnectionState().ProxyReleaseFailed {
+				t.Fatalf("retry after pending recovery: %v", err)
+			}
+		})
+	}
+}
+
 func TestSystemProxyWaitsForRuntimeMode(t *testing.T) {
 	for _, tun := range []bool{false, true} {
 		e, _ := openTest(t, tempDir(t))

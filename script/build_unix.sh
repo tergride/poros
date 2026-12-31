@@ -59,6 +59,8 @@ export VITE_POROS_UNIX_PLATFORM="$platform"
     desktop_tests+='|TestF5Login|TestF5LoginScope|TestF5LoginProtection|TestBrowserLoginCancellation'
     desktop_tests+='|TestMissingTunnelSecrets|TestF5EndpointWithoutStoredPassword|TestWireGuardEndpointFile|TestUpdateKeepsWireGuardPeersDistinct'
     desktop_tests+='|TestKillSwitchMigration|TestRestoreConnectionOnLaunch|TestKillSwitchUnconfirmedStopPreventsInstallation|TestUpdateReservesIdleDuringBackgroundWork'
+    desktop_tests+='|TestOverlappingStopsKeepRuntimeFailure|TestNetworkLossBelongsToOneConnection|TestRefusalPublishesPendingProxyRecovery'
+    desktop_tests+='|TestKillSwitchDisableClearsConfirmedReleaseFailure|TestStopRetainsShutdownErrorAfterProxyRecovery|TestStopRetriesSystemProxyRelease'
     go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -timeout 90s ./engine -run "^($desktop_tests)$"
     if [[ "${POROS_CHECK_TUN:-}" == 1 ]]; then
         go test -mod=readonly -tags "$tags" -ldflags "-checklinkname=0" -c -o "$out/handoff.test" ./internal/boxmain

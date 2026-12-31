@@ -141,11 +141,36 @@ func (e *Engine) stopFailure(err error) string {
 	return ReasonKillSwitchReleaseFailed
 }
 
+// A refusal or system block can change outside Stop while the connection
+// stays idle. The caller holds lifecycle.
+func (e *Engine) publishIdleRecovery(stopErr error) {
+	block := e.KillSwitchState()
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	state := e.conn.state
+	if state.State != ConnectionIdle {
+		return
+	}
+	pending := e.conn.proxyReleaseFailed.Load()
+	reason := shutdownFailure(stopErr)
+	switch {
+	case reason != "":
+		state.Error, state.ErrorText = reason, stopErr.Error()
+	case state.Error == ReasonSystemProxyReleaseFailed && !pending,
+		state.Error == ReasonKillSwitchReleaseFailed && !block.needsStop() && block.Error == "":
+		state.Error, state.ErrorText = "", ""
+	}
+	if state.ProxyReleaseFailed != pending || state.Error != e.conn.state.Error || state.ErrorText != e.conn.state.ErrorText {
+		e.setState(state)
+	}
+}
+
 func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	e.conn.lifecycle.Lock()
 	defer e.conn.lifecycle.Unlock()
 	e.conn.mu.Lock()
 	latest, previous := serial == e.conn.serial, e.conn.state
+	lastCloseErr := e.conn.lastCloseErr
 	cleaning := e.conn.dataChange == ReasonCleanupInProgress
 	e.conn.mu.Unlock()
 	if !latest {
@@ -156,6 +181,8 @@ func (e *Engine) runStop(serial uint64, changesNetwork bool) {
 	// runtime the previous Stop already handed off to a stalled engine.
 	if previous.State == ConnectionIdle && (previous.Error == ReasonStopTimeout || previous.Error == ReasonStopFailed) {
 		state.Error, state.ErrorText = previous.Error, previous.ErrorText
+	} else if e.conn.running == nil && lastCloseErr != nil {
+		state.Error, state.ErrorText = shutdownFailure(lastCloseErr), lastCloseErr.Error()
 	}
 	hadTun := e.conn.running != nil && e.conn.running.tun
 	err := e.releaseKillSwitch()
@@ -230,6 +257,10 @@ func (e *Engine) watchNetwork(r *runningConnection) {
 		e.tunnelStopped()
 	} else if e.helperGuard() {
 		e.setGuarding(false, nil)
+	}
+	if r.refusing {
+		e.publishIdleRecovery(err)
+		return
 	}
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()

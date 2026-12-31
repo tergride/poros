@@ -657,6 +657,34 @@ func TestKillSwitchStartupLookupFailure(t *testing.T) {
 	}
 }
 
+func TestKillSwitchDisableClearsConfirmedReleaseFailure(t *testing.T) {
+	g := &fakeGuard{rights: true}
+	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
+	k.conn.lifecycle.Lock()
+	err := k.armBlock()
+	k.conn.lifecycle.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.failDisarm.Store(true)
+	if _, err := k.StopConnection(); err != nil {
+		t.Fatal(err)
+	}
+	if state := waitState(t, k.states); state.Error != ReasonKillSwitchReleaseFailed {
+		t.Fatalf("stop: %+v", state)
+	}
+	g.failDisarm.Store(false)
+	setMode(t, k.Engine, KillSwitchOff)
+	k.syncKillSwitch()
+	if state := k.ConnectionState(); g.on() || k.KillSwitchState().needsStop() || state.Error != "" {
+		t.Fatalf("release confirmed but Stop still required: %+v", state)
+	}
+	if err := k.reserveInstall(); err != nil {
+		t.Fatalf("install after confirmed release: %v", err)
+	}
+	k.cancelInstall()
+}
+
 func TestKillSwitchUnconfirmedStopPreventsInstallation(t *testing.T) {
 	g := &fakeGuard{rights: true}
 	k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)

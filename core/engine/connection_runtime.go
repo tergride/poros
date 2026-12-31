@@ -229,12 +229,15 @@ func (e *Engine) stopRunning(proxy proxyOnStop) error {
 	e.recordHistory(e.conn.history.Swap(nil))
 	closeErr := r.close(stopTimeout)
 	if closeErr != nil {
-		return errors.Join(fmt.Errorf("%w: %w", errCloseFailed, closeErr), err)
+		closeErr = fmt.Errorf("%w: %w", errCloseFailed, closeErr)
 	}
-	if r.tun {
+	e.conn.mu.Lock()
+	e.conn.lastCloseErr = closeErr
+	e.conn.mu.Unlock()
+	if closeErr == nil && r.tun {
 		e.tunnelStopped()
 	}
-	return err
+	return errors.Join(closeErr, err)
 }
 
 func (r *runningConnection) close(timeout time.Duration) error {

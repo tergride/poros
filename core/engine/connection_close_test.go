@@ -150,6 +150,40 @@ func TestStopBeforeRunningPublication(t *testing.T) {
 	}
 }
 
+func TestOverlappingStopsKeepRuntimeFailure(t *testing.T) {
+	k := openKillSwitchTest(t, nil, tempDir(t), KillSwitchOff)
+	if _, err := k.StartConnection(); err != nil {
+		t.Fatal(err)
+	}
+	if state := waitState(t, k.states); state.State != ConnectionRunning {
+		t.Fatalf("start: %+v", state)
+	}
+	k.conn.lifecycle.Lock()
+	r := k.conn.running
+	r.network = failingCloseNetwork{err: errors.New("unconfirmed network close")}
+	cancel := r.cancel
+	r.cancel = func() {
+		// The second Stop supersedes the first while it still owns the runtime.
+		if _, err := k.StopConnection(); err != nil {
+			t.Error(err)
+		}
+		cancel()
+	}
+	k.conn.lifecycle.Unlock()
+	first, err := k.StopConnection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := waitState(t, k.states)
+	if state.RequestID <= first.RequestID || state.State != ConnectionIdle || state.Error != ReasonStopFailed ||
+		!strings.Contains(state.ErrorText, "unconfirmed network close") {
+		t.Fatalf("the second Stop lost the runtime failure: %+v", state)
+	}
+	if err := k.reserveInstall(); reason(err) != ReasonStopFailed {
+		t.Fatalf("installation after overlapping stops: %v", err)
+	}
+}
+
 func TestNetworkLossBelongsToOneConnection(t *testing.T) {
 	k := openKillSwitchTest(t, nil, tempDir(t), KillSwitchOff)
 	start := func() ConnectionState {
@@ -175,9 +209,18 @@ func TestNetworkLossBelongsToOneConnection(t *testing.T) {
 		s.Error != ReasonTunUnavailable || !strings.Contains(s.ErrorText, "test close failed") {
 		t.Fatalf("network loss: %+v", s)
 	}
+	if err := k.stopForDataChange(false); reason(err) != ReasonStopFailed {
+		t.Fatalf("data change after a failed network close: %v", err)
+	}
+	if err := k.reserveInstall(); reason(err) != ReasonStopFailed {
+		t.Fatalf("install after a failed network close: %v", err)
+	}
 	next := start()
 	k.watchNetwork(r)
 	if s := k.ConnectionState(); s.State != ConnectionRunning || s.RequestID != next.RequestID || len(k.states) != 0 {
 		t.Fatalf("an old network notification affected the new connection: %+v", s)
+	}
+	if err := k.stopForDataChange(true); err != nil {
+		t.Fatalf("confirmed shutdown of the new connection: %v", err)
 	}
 }

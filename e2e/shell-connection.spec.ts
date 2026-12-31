@@ -333,23 +333,26 @@ test('System warns before OS confirmation and preserves an existing block on res
   await throughWizard(page)
   await page.getByTestId('segment-system').click()
   const pending = page.getByTestId('system-unconfirmed')
-  const showStart = (protectedAlready: boolean, tun = false) => page.evaluate(async ({ protectedAlready, tun }) => {
+  const showStart = (guard: 'off' | 'proxy' | 'full' | 'tunnel', tun = false) => page.evaluate(async ({ guard, tun }) => {
     const path = '/src/stores/core.ts'
     const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
     const core = useCoreStore()
     core.settings = { ...core.settings!, systemProxy: !tun, tun }
     core.connection = { ...core.connection, state: 'starting' }
-    core.killSwitch.on = protectedAlready
-  }, { protectedAlready, tun })
-  await showStart(false)
+    core.killSwitch = { ...core.killSwitch, on: guard !== 'off', full: guard === 'full', tunnel: guard === 'tunnel' }
+  }, { guard, tun })
+  await showStart('off')
   await expect(pending).toContainText('трафик может идти напрямую')
   await expect(page.getByTestId('portal')).toContainText('После включения прокси')
   await expect(page.getByTestId('kill-switch-chip')).toBeHidden()
   await shot(page, 'main-system-before-proxy')
-  await showStart(true)
+  await showStart('proxy')
   await expect(pending).toBeHidden()
   await expect(page.getByTestId('kill-switch-chip')).toBeVisible()
-  await showStart(false, true)
+  await showStart('proxy', true)
+  await expect(page.getByTestId('guard-activating')).toBeVisible()
+  await expect(page.getByTestId('kill-switch-chip')).toBeHidden()
+  await showStart('off', true)
   await expect(page.getByTestId('guard-activating')).toContainText('До подтверждения')
   const portal = page.getByTestId('portal')
   const state = page.getByTestId('portal-state')
@@ -357,8 +360,12 @@ test('System warns before OS confirmation and preserves an existing block on res
   await expect(portal).toContainText('ждёт подтверждения защиты TUN')
   await expect(pending).toBeHidden()
   await shot(page, 'main-tun-before-protection')
-  await showStart(true, true)
+  await showStart('full', true)
   await expect(page.getByTestId('guard-activating')).toBeHidden()
+  await expect(page.getByTestId('kill-switch-chip')).toBeVisible()
+  await showStart('tunnel', true)
+  await expect(page.getByTestId('guard-activating')).toBeHidden()
+  await expect(page.getByTestId('kill-switch-chip')).toBeVisible()
   await expect(state).toHaveText('Подключение…')
   await expect(portal).toContainText('TUN запускается')
   await expect(portal).not.toContainText('TUN направляет трафик')

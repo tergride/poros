@@ -157,6 +157,13 @@ func (e *Engine) checkShutdown(state ConnectionState) error {
 	if state.ProxyReleaseFailed {
 		return jsonrpc.Failed(ReasonSystemProxyReleaseFailed, "system proxy recovery is not confirmed")
 	}
+	// A lost helper or failed reconnect can be the primary connection error.
+	e.conn.mu.Lock()
+	closeErr := e.conn.lastCloseErr
+	e.conn.mu.Unlock()
+	if reason := shutdownFailure(closeErr); reason != "" {
+		return jsonrpc.Failed(reason, "could not confirm that the connection stopped")
+	}
 	switch state.Error {
 	case ReasonStopFailed, ReasonStopTimeout, ReasonKillSwitchReleaseFailed, ReasonSystemProxyReleaseFailed:
 		return jsonrpc.Failed(state.Error, "could not confirm that the connection stopped")
