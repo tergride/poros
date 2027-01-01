@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"PorosCore/internal/network"
 	"PorosCore/internal/wintunring"
 
+	tun "github.com/sagernet/sing-tun"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
@@ -41,6 +43,48 @@ func TestDriverProbeFailure(t *testing.T) {
 	}
 	if err := checkDriver(wintunring.DriverVersion+1, nil, true); !errors.Is(err, network.ErrUnsupported) {
 		t.Fatalf("unknown driver: %v", err)
+	}
+}
+
+func TestAdapterRetryBeforeGrant(t *testing.T) {
+	for _, tt := range []struct {
+		name                string
+		first, check, again error
+		cancel              bool
+		want                error
+		calls, checks       int
+	}{
+		{"transient", windows.ERROR_FILE_NOT_FOUND, nil, nil, false, nil, 2, 1},
+		{"persistent", windows.ERROR_FILE_NOT_FOUND, nil, windows.ERROR_FILE_NOT_FOUND, false, windows.ERROR_FILE_NOT_FOUND, 2, 1},
+		{"busy", windows.ERROR_FILE_NOT_FOUND, network.ErrBusy, nil, false, network.ErrBusy, 1, 1},
+		{"canceled", windows.ERROR_FILE_NOT_FOUND, nil, nil, true, context.Canceled, 1, 0},
+		{"access", windows.ERROR_ACCESS_DENIED, nil, nil, false, windows.ERROR_ACCESS_DENIED, 1, 0},
+		{"present", tun.ErrSharedAdapterPresent, nil, nil, false, tun.ErrSharedAdapterPresent, 1, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls, checks := 0, 0
+			a, err := createAdapter(ctx, func() (*tun.SharedAdapter, error) {
+				calls++
+				if calls == 1 {
+					if tt.cancel {
+						cancel()
+					}
+					return nil, tt.first
+				}
+				if tt.again != nil {
+					return nil, tt.again
+				}
+				return &tun.SharedAdapter{}, nil
+			}, func() error {
+				checks++
+				return tt.check
+			})
+			if !errors.Is(err, tt.want) || (a != nil) != (tt.want == nil) || calls != tt.calls || checks != tt.checks {
+				t.Fatalf("adapter=%v err=%v calls=%d checks=%d", a != nil, err, calls, checks)
+			}
+		})
 	}
 }
 

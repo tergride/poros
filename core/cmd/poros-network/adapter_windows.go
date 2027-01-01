@@ -99,6 +99,27 @@ func checkDriver(version uint32, queryErr error, created bool) error {
 	return err
 }
 
+// Windows can briefly lose the device during a rapid replacement. Retry once
+// before any rings or permissions are granted, keeping the original reservation.
+func createAdapter(ctx context.Context, create func() (*tun.SharedAdapter, error), recheck func() error) (*tun.SharedAdapter, error) {
+	a, err := create()
+	if a != nil || !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return a, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := recheck(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return create()
+}
+
 func (p *protection) prepare(ctx context.Context, pkg *tunpkg.Package, peer *tunpkg.Peer, r network.TunnelRequest) (network.Lease, wintunring.Grant, error) {
 	var none wintunring.Grant
 	o, routes, err := options(r)
@@ -120,7 +141,20 @@ func (p *protection) prepare(ctx context.Context, pkg *tunpkg.Package, peer *tun
 	}
 	// Return the partially created lease too: the server owns cleanup before
 	// sending any negative response and before allowing another client.
-	a, err := tun.CreateSharedAdapter(o, checkDriver)
+	a, err := createAdapter(ctx, func() (*tun.SharedAdapter, error) {
+		return tun.CreateSharedAdapter(o, checkDriver)
+	}, func() error {
+		if !peer.Alive() {
+			return network.ErrService
+		}
+		if err := p.check(l); err != nil {
+			return err
+		}
+		if netmon.DefaultInterface() == nil {
+			return network.ErrUplink
+		}
+		return vacant(r)
+	})
 	if errors.Is(err, tun.ErrSharedAdapterPresent) {
 		return l, none, network.ErrBusy
 	}
