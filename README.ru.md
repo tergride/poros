@@ -212,7 +212,7 @@ pwsh -NoProfile -File ./script/build_android.ps1 -Abi armeabi-v7a
 
 ## Лицензия
 
-© 2026 Tergride. Файл метаданных AppStream для Linux доступен по CC0-1.0.
+© 2026-2027 Tergride. Файл метаданных AppStream для Linux доступен по CC0-1.0.
 
 Project Poros распространяется под лицензией GPL-3.0: см. [LICENSE](LICENSE).
 

@@ -233,7 +233,7 @@ For publication, omit `-DryRun`. Use a clean, synchronized `dev` with `-Alpha` f
 
 ## License
 
-© 2026 Tergride. The Linux AppStream metadata file is available under CC0-1.0.
+© 2026-2027 Tergride. The Linux AppStream metadata file is available under CC0-1.0.
 
 Project Poros is licensed under GPL-3.0: see [LICENSE](LICENSE).
 

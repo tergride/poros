@@ -94,7 +94,7 @@ async function copyDebugInfo(): Promise<void> {
   <SettingsCard :title="t('settings.help.about')">
     <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[13px] text-t2">
       <p>{{ t('settings.help.description') }}</p>
-      <p class="text-xs text-t3">© 2026 Tergride · GPL-3.0-only</p>
+      <p class="text-xs text-t3">© 2026-2027 Tergride · GPL-3.0-only</p>
     </div>
     <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1" data-testid="project-links">
       <button

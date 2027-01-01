@@ -186,7 +186,7 @@ else
     test "$(plutil -extract CFBundleVersion raw "$plist")" = "$bundle_version"
     test "$(plutil -extract CFBundleName raw "$plist")" = Poros
     test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = "$MACOSX_DEPLOYMENT_TARGET"
-    test "$(plutil -extract NSHumanReadableCopyright raw "$plist")" = "© 2026 Tergride"
+    test "$(plutil -extract NSHumanReadableCopyright raw "$plist")" = "© 2026-2027 Tergride"
     for language in en ru; do
         plutil -lint "$app/Contents/Resources/$language.lproj/InfoPlist.strings"
     done

@@ -93,7 +93,7 @@ try {
         $description = $descriptions[$exe]
         if ($info.FileVersion -cne $version -or $info.ProductVersion -cne $version -or
             $info.CompanyName -cne 'Tergride' -or $info.ProductName -cne 'Poros' -or
-            $info.FileDescription -cne $description -or $info.LegalCopyright -cne '© 2026 Tergride') {
+            $info.FileDescription -cne $description -or $info.LegalCopyright -cne '© 2026-2027 Tergride') {
             throw "Unexpected metadata in $exe.exe"
         }
     }
