@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.14.0-beta.1
+
+<!-- ru -->
+- **Linux и macOS.** Используйте тестовые данные. Работа сети и защита ключей пока экспериментальны. Обновляйте Poros вручную. Linux рассчитан на Ubuntu 24.04 x64 с GNOME. На macOS 13 и новее система может заблокировать запуск из-за подписи ad hoc без нотаризации Apple.
+- **Перед обновлением** отключите VPN и сделайте резервную копию с паролем. С версии 0.13.x и более ранних перейдите на бету вручную. В Windows с 0.14.0-alpha.1 бета доступна при включённой настройке «Получать бета-версии».
+- **Режимы Windows.** Прокси и System работают без службы и прав администратора. Для TUN установите или обновите подписанный сетевой компонент по запросу Poros. На ПК доступен один TUN. Если раньше были включены и System, и TUN, Poros выберет TUN и сообщит об этом.
+- **Профили Windows.** По умолчанию новые данные открыты для всех, кто может прочитать папку. Для шифрования профилей и настроек задайте мастер-пароль. Старые данные DPAPI сначала откройте под прежней учётной записью на исходном ПК. Обратный переход на старый формат не поддерживается.
+- **Восстановление TUN.** В Windows команда «Помощь → Сбросить» сохраняет Kill switch при перезапуске ядра и восстанавливает туннель. При временной ошибке создания адаптера Poros повторяет попытку.
+- **Защита подключения.** До подтверждения Kill switch трафик может идти напрямую. Если Poros не смог подтвердить остановку, повторно нажмите «Стоп». Poros перепроверит службу, адаптер и снятие блокировки. При частых переключениях возможны тайм-ауты коротких запросов.
+- **Задержка сервера.** Если подписка или правка профиля изменила параметры активного сервера, Poros показывает задержку текущего соединения с подсказкой. Сортировка и очистка обновлённого профиля этот замер не учитывают.
+- **Подмена TLS.** Настройки сохранены. Перед подключением Poros предложит продолжить без подмены один раз или отменить запуск. Обычный TLS и SNI работают.
+
+<!-- en -->
+- **Linux and macOS.** Use test data. Networking and key storage are experimental. Update Poros manually. Linux targets Ubuntu 24.04 x64 with GNOME. On macOS 13 or later, the system may block the app because it is ad hoc signed without Apple notarization.
+- **Before updating**, disconnect the VPN and make a password-protected backup. From 0.13.x or earlier, install the beta manually. On Windows, 0.14.0-alpha.1 can find the beta when beta updates are enabled.
+- **Windows modes.** Proxy and System work without a service or administrator rights. For TUN, install or update the signed network component when prompted. Only one TUN can run per PC. If you previously enabled both System and TUN, Poros selects TUN and shows a notice.
+- **Windows profiles.** By default, anyone with access to the folder can read new data. Set a master password to encrypt profiles and settings. Open older DPAPI data on the original PC under the original account first. Switching back to the old format is unsupported.
+- **TUN recovery.** On Windows, **Help → Reset** keeps the kill switch active while restarting the core and restores the tunnel. Poros retries adapter creation after a temporary device error.
+- **Connection protection.** Traffic may go directly to the network until the kill switch is confirmed. If Poros cannot confirm shutdown, press **Stop** again. Poros rechecks the service, adapter, and removal of the network block. Short requests may time out during frequent switching.
+- **Server latency.** If a subscription update or profile edit changes the active server settings, Poros shows the current connection’s latency with a tooltip. Sorting and cleanup ignore that measurement for the updated profile.
+- **TLS spoofing.** Poros keeps the settings and asks you to connect without spoofing once or cancel. Regular TLS and SNI still work.
+
 ## 0.14.0-alpha.1
 
 <!-- ru -->
