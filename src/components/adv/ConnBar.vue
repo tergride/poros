@@ -10,7 +10,6 @@ import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useConnectionView } from '@/composables/useConnectionView'
 import { useKeepFocus } from '@/composables/useKeepFocus'
-import { latencyTone } from '@/lib/format'
 import { ConnectionStopping } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
@@ -22,7 +21,7 @@ const connect = useConnect()
 const attempt = useAttempt()
 const router = useRouter()
 const { t, te } = useI18n()
-const { state, on, busy, canStart, unavailable, server, group, blocked, full, held, cancellable, stateText, address, shownIp, ipText, latencyText, speed, serverName } =
+const { state, on, busy, canStart, unavailable, group, blocked, full, held, cancellable, stateText, address, shownIp, ipText, latency, speed, serverName } =
   useConnectionView()
 // Start, Cancel and Stop take each other's place: Enter on the keyboard goes on from the one that comes.
 const actions = ref<HTMLElement | null>(null)
@@ -105,9 +104,9 @@ const lockTitle = computed(() =>
           </button>
           <template v-if="shownIp && address.countryCode"> · <Flag :code="address.countryCode" /></template>
         </span>
-        <span v-if="on && server && latencyText(server.latency)" class="flex-none">
+        <span v-if="on && latency" class="flex-none">
           ·
-          <span v-tooltip="t('ping.hint')" :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
+          <span v-tooltip="latency.hint" :class="{ 'text-ok': latency.tone === 'good' }">{{ latency.text }}</span>
         </span>
       </small>
     </div>

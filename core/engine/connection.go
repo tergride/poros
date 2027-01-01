@@ -89,6 +89,9 @@ func (e *Engine) setState(state ConnectionState) {
 	if state.State == ConnectionIdle {
 		e.conn.applied = nil
 	}
+	if state.State != ConnectionRunning {
+		state.LiveLatency = 0
+	}
 	state.RestartRequired = state.State == ConnectionRunning && e.conn.applied.needsRestart()
 	e.conn.state = state
 	e.notify(EventConnectionChanged, state)
@@ -124,7 +127,8 @@ func (e *Engine) startConnectionLocked(settings Settings, withoutSpoof bool) (Co
 	}
 	replacing := e.conn.replacing
 	if e.conn.state.State == ConnectionRunning {
-		replacing = &queuedReplacement{state: e.conn.state, applied: e.conn.applied}
+		replacing = &queuedReplacement{state: e.conn.state, applied: e.conn.applied,
+			routeEdited: e.latency.changedSerial != 0 && e.latency.changedSerial == e.conn.serial}
 	}
 	serial := e.nextRequest()
 	e.conn.replacing = replacing

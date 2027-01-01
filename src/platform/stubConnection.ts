@@ -33,6 +33,7 @@ import {
   type Settings,
 } from './core-types'
 import type { Profile } from './profile-types'
+import { stubServers } from './stubExamples'
 import { lostSecrets } from './stubProfiles'
 import { createStubTimer, failed, type StubEmit, type StubMethods } from './stubRpc'
 
@@ -107,6 +108,8 @@ export function createStubConnection(source: Source, emit: StubEmit) {
       tunMtu,
       allowLan,
       debugLog,
+      serverHost: source.servers.find((s) => s.id === server)?.host,
+      routeEdited: false,
       edited: false,
     }
   }
@@ -293,7 +296,7 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     [MethodConnectionStop]: () => {
       const initial = connection.state === ConnectionIdle
         ? connection
-        : { ...connection, state: ConnectionStopping, login: undefined, restartRequired: undefined }
+        : { ...connection, state: ConnectionStopping, login: undefined, restartRequired: undefined, liveLatency: undefined }
       return requestConnection(initial, () => {
         disarm()
         return idle
@@ -312,6 +315,17 @@ export function createStubConnection(source: Source, emit: StubEmit) {
     methods,
     get connection() { return connection },
     get active() { return applied.active },
+    serversEdited(ids: string[]) {
+      if (!ids.some((id) => applied.active.servers.includes(id))) return
+      applied.routeEdited = true
+      refreshConnection(true)
+    },
+    measureLive(id: string, clear: boolean): boolean {
+      if (connection.state !== ConnectionRunning || !applied.routeEdited || connection.serverId !== id) return false
+      connection.liveLatency = clear ? undefined : (stubServers.find((s) => s.host === applied.serverHost)?.measured ?? -1)
+      emit(EventConnectionChanged, { ...connection })
+      return true
+    },
     get guardUnknown() { return !!block.guardUnknown },
     get needsStop() { return connection.state !== ConnectionIdle || block.on || !!block.activating || !!block.guardUnknown },
     loseGuard() { setBlock({ ...noBlock, guardUnknown: true, error: ReasonKillSwitchFailed }) },

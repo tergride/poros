@@ -838,6 +838,11 @@ export interface ConnectionState {
    */
   restartRequired?: boolean;
   /**
+   * LiveLatency belongs only to the running route after its saved profile changed.
+   * It is never a measurement of the replacement profile.
+   */
+  liveLatency?: number /* int */;
+  /**
    * Login requests approval in the main window. The URL and the reply stay on the native channel.
    */
   login?: BrowserLogin;

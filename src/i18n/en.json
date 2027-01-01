@@ -493,6 +493,7 @@
     "ended": "The subscription ended on {date}. Providers usually turn the servers off until it is renewed."
   },
   "ping": {
+    "live": "Latency of the current connection. The profile has changed. Poros will measure latency with the new settings after you reconnect.",
     "hint": "Poros times an HTTP request through the server until the test site returns its first response headers. This includes connection setup. Pinging the server directly can be faster.",
     "none": "no answer",
     "untested": "—",

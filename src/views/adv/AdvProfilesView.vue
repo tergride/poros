@@ -49,6 +49,7 @@ import { useCopySubscription, useProfileActions } from '@/composables/useProfile
 import { useProfileImport } from '@/composables/useProfileImport'
 import { useProfileQr } from '@/composables/useProfileQr'
 import { useProfileRows } from '@/composables/useProfileRows'
+import { useServerLatency } from '@/composables/useServerLatency'
 import { useSubscriptionUpdates } from '@/composables/useSubscriptionUpdates'
 import { inField, isShortcut } from '@/lib/shortcuts'
 import { formatAgo, formatBytes, latencyTone, protocolName, serverTitle } from '@/lib/format'
@@ -60,6 +61,7 @@ import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
 
 const core = useCoreStore()
+const { latencyOf, latencyHint } = useServerLatency()
 const ui = useUiStore()
 const connect = useConnect()
 const attempt = useAttempt()
@@ -93,8 +95,9 @@ const bytes = (value: number) => formatBytes(value, locale.value, (unit) => t(`u
 const toneClass = { good: 'text-ok', mid: 'text-warn', bad: 'text-bad', none: 'text-t3' }
 function result(s: Server): string {
   const parts: string[] = []
-  if (s.latency > 0) parts.push(t('ping.ms', { n: s.latency }))
-  if (s.latency < 0) parts.push(t('ping.none'))
+  const latency = latencyOf(s)
+  if (latency > 0) parts.push(t('ping.ms', { n: latency }))
+  if (latency < 0) parts.push(t('ping.none'))
   if (s.speedDown) parts.push(`↓ ${s.speedDown}`)
   if (s.speedUp) parts.push(`↑ ${s.speedUp}`)
   if (s.exitIp) parts.push(s.exitIp)
@@ -351,8 +354,8 @@ const { qr, qrOpen, showQr } = useProfileQr(one)
                         </span>
                       </span>
                     </td>
-                    <td :class="['px-2.5 py-2 whitespace-nowrap', toneClass[latencyTone(s.latency)]]">
-                      <div v-if="s.latency" v-tooltip="result(s) + '\n' + t('ping.hint')" class="max-w-[190px] truncate">{{ result(s) }}</div>
+                    <td :class="['px-2.5 py-2 whitespace-nowrap', toneClass[latencyTone(latencyOf(s))]]">
+                      <div v-if="latencyOf(s)" v-tooltip="result(s) + ' · ' + latencyHint(s)" class="max-w-[190px] truncate">{{ result(s) }}</div>
                       <div v-else v-tooltip.cut="result(s)" class="max-w-[190px] truncate">{{ result(s) || '—' }}</div>
                     </td>
                     <td class="px-2.5 py-2 text-right font-mono text-xs whitespace-nowrap text-t2">

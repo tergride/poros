@@ -5,8 +5,9 @@ import { useRoute, useRouter } from 'vue-router'
 
 import SpeedChart from '@/components/adv/SpeedChart.vue'
 import TrafficHistory from '@/components/adv/TrafficHistory.vue'
-import { LoadingState, Tabs, TabsList, TabsTrigger } from '@/components/ui'
+import { LoadingState, Tabs, TabsList, TabsTrigger, vTooltip } from '@/components/ui'
 import { usePolling } from '@/composables/usePolling'
+import { useServerLatency } from '@/composables/useServerLatency'
 import { flagOf, formatAgo, formatBytes, formatDuration, serverTitle } from '@/lib/format'
 import { ConnectionRunning, MethodStatsNow, type StatsNow } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
@@ -15,6 +16,7 @@ import { useCoreStore } from '@/stores/core'
 // and the next update of subscriptions, asked of the core every two seconds while the tab is open. «Traffic»: the
 // history of traffic.
 const core = useCoreStore()
+const { latencyOf, latencyHint } = useServerLatency()
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
@@ -50,7 +52,7 @@ const cards = computed(() => {
         ['profile', s ? serverTitle(s.name, s.country) : none],
         ['country', flagOf(s?.country || proxy.countryCode) || none],
         ['ip', (running.value && (proxy.ip || proxy.ipv6)) || none],
-        ['latency', s && s.latency > 0 ? t('adv.stats.ms', { n: s.latency }) : none],
+        ['latency', s && latencyOf(s) > 0 ? t('adv.stats.ms', { n: latencyOf(s) }) : none],
         ['endpoint', s?.host ? `${s.host}:${s.port}` : none],
       ],
     },
@@ -96,7 +98,7 @@ watch(tab, () => void refresh())
           <h3 class="mb-1.5 text-[13px] font-semibold">{{ t(`adv.stats.${card.id}`) }}</h3>
           <div v-for="[name, value] in card.rows" :key="name" class="flex items-baseline justify-between gap-3 py-[3px] text-[13px]">
             <span class="text-t2">{{ t(`adv.stats.${name}`) }}</span>
-            <span class="truncate font-mono text-xs text-t1">{{ value }}</span>
+            <span v-tooltip="name === 'latency' && server ? latencyHint(server) : undefined" class="truncate font-mono text-xs text-t1">{{ value }}</span>
           </div>
         </section>
       </div>

@@ -592,6 +592,9 @@ type ConnectionState struct {
 	Preset string `json:"preset,omitempty"`
 	// RestartRequired means saved settings or routes have not been applied to this running connection.
 	RestartRequired bool `json:"restartRequired,omitempty"`
+	// LiveLatency belongs only to the running route after its saved profile changed.
+	// It is never a measurement of the replacement profile.
+	LiveLatency int `json:"liveLatency,omitempty"`
 	// Login requests approval in the main window. The URL and the reply stay on the native channel.
 	Login *BrowserLogin `json:"login,omitempty"`
 	// Since is when the connection came up, Unix milliseconds.

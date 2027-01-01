@@ -5,7 +5,10 @@ import { defineComponent, h, nextTick, ref } from 'vue'
 
 import { createAppI18n } from '@/i18n'
 import * as platform from '@/platform'
-import { MethodSubscriptionsAdd, type ServerLinks } from '@/platform/core-types'
+import {
+  MethodConnectionStart, MethodConnectionStop, MethodServersClearResults, MethodServersGet,
+  MethodServersSave, MethodServersTest, MethodSettingsSet, MethodSubscriptionsAdd, type ServerLinks,
+} from '@/platform/core-types'
 import { createStubCore } from '@/platform/stubCore'
 import { useCoreStore } from '@/stores/core'
 import { useUiStore } from '@/stores/ui'
@@ -13,8 +16,10 @@ import { pending } from '@/test/pending'
 
 import { useProfileQr } from './useProfileQr'
 import { useProfileRows } from './useProfileRows'
+import { useServerLatency } from './useServerLatency'
 
 let table: ReturnType<typeof useProfileRows>
+let delays: ReturnType<typeof useServerLatency>
 let dialog: ReturnType<typeof useProfileQr>
 let unmount: () => void
 const start = vi.fn()
@@ -31,6 +36,7 @@ beforeEach(async () => {
   const wrapper = mount(defineComponent({
     setup() {
       table = useProfileRows(ref(null), start)
+      delays = useServerLatency()
       dialog = useProfileQr(table.one)
       return () => h('div')
     },
@@ -39,9 +45,37 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   unmount()
   start.mockClear()
   vi.restoreAllMocks()
+})
+
+it('shows the running route delay without measuring the edited profile', async () => {
+  vi.useFakeTimers()
+  const store = useCoreStore()
+  const client = store.core()
+  const id = store.servers[0]!.id
+  const query = { groupId: '', ids: [id] }
+  await client.call(MethodSettingsSet, { server: id })
+  await client.call(MethodConnectionStart)
+  await vi.advanceTimersByTimeAsync(500)
+  const { profile } = await client.call(MethodServersGet, { id })
+  await client.call(MethodServersSave, { id, groupId: '', profile: { ...profile, server: 'edited.invalid' } })
+  await client.call(MethodServersTest, query)
+  await vi.advanceTimersByTimeAsync(100)
+  const row = store.byId.get(id)!
+  expect(row.latency).toBe(0)
+  expect(delays.latencyOf(row)).toBe(42)
+  expect(delays.latencyHint(row)).toContain('current connection')
+  expect(delays.latencyOf(store.servers[1]!)).toBe(0)
+  await client.call(MethodServersClearResults, query)
+  expect(delays.latencyOf(row)).toBe(0)
+  await client.call(MethodServersTest, query)
+  await vi.advanceTimersByTimeAsync(100)
+  await client.call(MethodConnectionStop)
+  await vi.advanceTimersByTimeAsync(500)
+  expect(delays.latencyOf(row)).toBe(0)
 })
 
 it('selects the result in its own group and clears the table search before Enter', async () => {

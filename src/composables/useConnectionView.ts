@@ -2,8 +2,9 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { useClock } from '@/composables/useClock'
+import { useServerLatency } from '@/composables/useServerLatency'
 import { modeIssue } from '@/lib/connectionMode'
-import { formatBytes, formatDuration, serverTitle } from '@/lib/format'
+import { formatBytes, formatDuration, latencyTone, serverTitle } from '@/lib/format'
 import { ConnectionRunning, ConnectionStarting, ConnectionStopping } from '@/platform/core-types'
 import { useCoreStore } from '@/stores/core'
 
@@ -59,10 +60,17 @@ export function useConnectionView() {
     return t('portal.ip', { ip: shownIp.value })
   })
 
-  function latencyText(latency: number): string {
-    if (latency === 0) return ''
-    return latency < 0 ? t('ping.none') : t('ping.ms', { n: latency })
-  }
+  const { latencyOf, latencyHint } = useServerLatency()
+  const latency = computed(() => {
+    if (!server.value) return null
+    const ms = latencyOf(server.value)
+    if (!ms) return null
+    return {
+      text: ms < 0 ? t('ping.none') : t('ping.ms', { n: ms }),
+      hint: latencyHint(server.value),
+      tone: latencyTone(ms),
+    }
+  })
 
   const speed = (bytes: number) => t('units.perSecond', { value: formatBytes(bytes, locale.value, (unit) => t(`units.${unit}`)) })
 
@@ -94,7 +102,7 @@ export function useConnectionView() {
     address,
     shownIp,
     ipText,
-    latencyText,
+    latency,
     speed,
     presetName,
     exitCountry,

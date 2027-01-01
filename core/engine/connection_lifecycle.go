@@ -31,6 +31,10 @@ func (e *Engine) takeStart(serial uint64) bool {
 	if a := e.conn.applied; a != nil && a.intentChanged {
 		if old != nil && e.conn.running != nil && !e.conn.running.refusing {
 			e.conn.applied = old.applied
+			e.latency.changedSerial = 0
+			if old.routeEdited {
+				e.latency.changedSerial = serial
+			}
 			e.setState(old.state)
 		} else {
 			e.setState(ConnectionState{State: ConnectionIdle, Error: ReasonStartFailed, ErrorText: "connection selection or protection changed before startup"})

@@ -10,7 +10,6 @@ import { useAttempt } from '@/composables/useAttempt'
 import { useConnect } from '@/composables/useConnect'
 import { useConnectionView } from '@/composables/useConnectionView'
 import { useKeepFocus } from '@/composables/useKeepFocus'
-import { latencyTone } from '@/lib/format'
 import { localProxyHost } from '@/platform/core'
 import { ConnectionStarting, ConnectionStopping } from '@/platform/core-types'
 import { TypeWireGuard } from '@/platform/profile-types'
@@ -39,7 +38,7 @@ const {
   address,
   shownIp,
   ipText,
-  latencyText,
+  latency,
   speed,
   presetName,
   exitCountry,
@@ -122,9 +121,9 @@ const wireGuard = computed(() => core.info?.windowsFirewallPrompt && server.valu
             · <Flag :code="address.countryCode" class="text-[13px]" />
           </template>
           <template v-if="!on && group"><template v-if="ipText"> · </template>{{ group.name }}</template>
-          <template v-if="server && latencyText(server.latency)">
+          <template v-if="latency">
             ·
-            <span v-tooltip="t('ping.hint')" :class="{ 'text-ok': latencyTone(server.latency) === 'good' }">{{ latencyText(server.latency) }}</span>
+            <span v-tooltip="latency.hint" :class="{ 'text-ok': latency.tone === 'good' }">{{ latency.text }}</span>
           </template>
         </template>
       </span>

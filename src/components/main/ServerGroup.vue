@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 
 import SubscriptionQuota from '@/components/main/SubscriptionQuota.vue'
 import { useClock } from '@/composables/useClock'
+import { useServerLatency } from '@/composables/useServerLatency'
 import { useVirtualRows } from '@/composables/useVirtualRows'
 import { Button, Flag, Menu, MenuItem, MenuSeparator, vTooltip } from '@/components/ui'
 import { formatAgo, latencyTone, serverTitle } from '@/lib/format'
@@ -26,6 +27,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { latencyOf, latencyHint } = useServerLatency()
 const now = useClock(60_000)
 
 // A group of the user's has no provider: no quota, no update and no link. A subscription whose link was saved on
@@ -130,10 +132,10 @@ function latencyText(latency: number): string {
           </span>
         </span>
         <span
-          v-tooltip="server.latency ? t('ping.hint') : undefined"
-          :class="['font-mono text-[12.5px] font-medium whitespace-nowrap', toneClass[latencyTone(server.latency)]]"
+          v-tooltip="latencyHint(server)"
+          :class="['font-mono text-[12.5px] font-medium whitespace-nowrap', toneClass[latencyTone(latencyOf(server))]]"
         >
-          {{ latencyText(server.latency) }}
+          {{ latencyText(latencyOf(server)) }}
         </span>
         <LoaderCircle v-if="server.id === picking" class="size-4 animate-spin justify-self-end text-act" />
         <span

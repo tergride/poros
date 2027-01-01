@@ -9,8 +9,9 @@ import (
 
 // The old session remains live until a replacement owns the lifecycle and can recheck its selection.
 type queuedReplacement struct {
-	state   ConnectionState
-	applied *appliedConnection
+	state       ConnectionState
+	applied     *appliedConnection
+	routeEdited bool
 }
 
 func (c *connection) liveProxy() bool {

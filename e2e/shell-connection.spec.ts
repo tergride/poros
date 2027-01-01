@@ -17,6 +17,32 @@ async function savedUnavailableTunnel(page: Page) {
   })
 }
 
+test('both server lists explain a delay measured on the previous route', async ({ page }) => {
+  await throughWizard(page)
+  await page.getByTestId('start').click()
+  await page.getByRole('dialog').getByTestId('modes-system').click()
+  await page.getByTestId('modes-connect').click()
+  await expect(page.getByTestId('portal-state')).toContainText('Подключено')
+  await page.evaluate(async () => {
+    const path = '/src/stores/core.ts'
+    const { useCoreStore } = (await import(path)) as typeof import('../src/stores/core')
+    const store = useCoreStore()
+    const id = store.connection.serverId
+    const { profile } = await store.core().call('servers.get', { id })
+    await store.core().call('servers.save', { id, groupId: '', profile: { ...profile, server: 'edited.invalid' } })
+  })
+  await page.getByRole('button', { name: 'Проверить серверы' }).click()
+  await page.getByTestId('server').first().getByText('42 мс', { exact: true }).hover()
+  await expect(page.getByTestId('tooltip')).toContainText('Задержка текущего подключения')
+  await shot(page, 'main-live-latency')
+  await page.getByRole('button', { name: 'Меню' }).click()
+  await page.getByTestId('segment-advanced').click()
+  await page.keyboard.press('Escape')
+  await page.getByTestId('profile-row').first().getByText('42 мс', { exact: true }).hover()
+  await expect(page.getByTestId('tooltip')).toContainText('Профиль изменился')
+  await shot(page, 'adv-live-latency')
+})
+
 test('TLS spoofing requires consent for one start and preserves the profile on cancel', async ({ page }) => {
   await throughWizard(page)
   await page.evaluate(async () => {

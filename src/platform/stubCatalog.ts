@@ -61,6 +61,7 @@ interface CatalogHost {
   nextId(): string
   select(server: string, announce: () => void): void
   edited(ids: string[]): void
+  measureLive(id: string, clear: boolean): boolean
 }
 
 function routeChanged(a: GroupSettings, b: GroupSettings): boolean {
@@ -94,7 +95,7 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
     emit(EventGroupsChanged, groupList())
     for (const groupId of ids) emit(EventServersChanged, { groupId })
   }
-  const measurements = createStubMeasurements(selected, changed, emit)
+  const measurements = createStubMeasurements(selected, changed, emit, host.measureLive)
   const find = (id: string) => {
     const group = groups.find((g) => g.id === id)
     if (!group) throw failed(ReasonNotFound, `there is no group "${id}"`)
@@ -326,16 +327,18 @@ export function createStubCatalog(host: CatalogHost, emit: StubEmit) {
       if (id) {
         const old = findServer(id)
         const need = stillLost(old.need, profile)
-        saved = { ...serverOf(profile, id, old.groupId), latency: old.latency, ...(need && { need }) }
+        const previous = profiles.get(id)
+        const edited = JSON.stringify({ ...previous, name: '' }) !== JSON.stringify({ ...profile, name: '' })
+        saved = { ...serverOf(profile, id, old.groupId), latency: edited ? 0 : old.latency, ...(need && { need }) }
         profiles.set(id, profile)
         servers = servers.map((s) => (s.id === id ? saved : s))
+        if (edited) host.edited([saved.id])
       } else {
         const target = manualTarget(groupId, name)
         if (!groupId) groups.push(target)
         saved = addServer(profile, target.id)
       }
       changed(saved.groupId)
-      host.edited([saved.id])
       return { ...saved }
     },
     [MethodServersRemove]: ({ ids }) => {

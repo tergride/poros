@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,6 +66,92 @@ func TestPingRejectsReplacedSession(t *testing.T) {
 	*events = nil
 	if e.publishPing(live, e.latency.pingEpoch, 7) || e.latencyOf(live.id) != 42 || len(*events) != 0 {
 		t.Fatal("a late ping changed the new session's delay or announced a result")
+	}
+}
+
+func TestPingKeepsEditedRouteSeparate(t *testing.T) {
+	e, live, events := measurementSession()
+	e.latency.results = map[string]int{live.id: 12}
+	e.forgetResults(map[string]bool{live.id: true}, true)
+	if !e.publishPing(live, 0, 9) || len(*events) != 0 {
+		t.Fatal("late ping after an edit")
+	}
+	for _, ms := range []int{38, -1} {
+		if !e.publishPing(live, e.latency.pingEpoch, ms) || e.ConnectionState().LiveLatency != ms || e.latencyOf(live.id) != 0 {
+			t.Fatalf("edited route leaked into profile measurements: %d", ms)
+		}
+	}
+	e.forgetResults(map[string]bool{live.id: true}, false)
+	if e.ConnectionState().LiveLatency != 0 || !e.publishPing(live, 1, 23) || e.ConnectionState().LiveLatency != 0 {
+		t.Fatal("result reset was undone by an in-flight measurement")
+	}
+	e.conn.state.State = ConnectionStarting
+	if !e.publishPing(live, e.latency.pingEpoch, 22) || e.ConnectionState().LiveLatency != 0 {
+		t.Fatal("a pending replacement ended the current worker or published a sample")
+	}
+}
+
+func TestLatencyMeasuresRunningRouteAfterSubscriptionUpdate(t *testing.T) {
+	e, states := openConnectionTest(t)
+	link, _ := startTrojanServer(t)
+	p := newProvider(t)
+	p.serve(http.StatusOK, link)
+	added, err := e.AddSubscription(t.Context(), AddSubscription{URL: p.url, SelectIfEmpty: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setSettings(t, e, func(s *Settings) { s.Preset = "through" })
+	e.latencyURL = webPage(t)
+	if _, err := e.StartConnection(); err != nil {
+		t.Fatal(err)
+	}
+	state := waitState(t, states)
+	if state.State != ConnectionRunning {
+		t.Fatal("server did not start")
+	}
+	// The provider keeps the account and address, but the new profile requires
+	// TLS, which the already running test server does not speak.
+	p.serve(http.StatusOK, strings.Replace(link, "security=none", "security=tls", 1))
+	update, err := e.UpdateSubscription(t.Context(), added.Group.ID)
+	if err != nil || update.Changed != 1 {
+		t.Fatalf("expected one profile change: %d, %v", update.Changed, err)
+	}
+	servers, err := e.testServersOf(ServersQuery{IDs: []string{state.ServerID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	others, live := e.takeLive(servers)
+	if len(others) != 0 || live == nil || e.stillLive(live) {
+		t.Fatal("the test must use the previous session without opening another tunnel")
+	}
+	ctx, done := e.tests.start(testLatency, time.Minute)
+	defer done()
+	results := e.runLatencyTest(ctx, others, DefaultSettings(), live)
+	_, measured := results[state.ServerID]
+	if results == nil || measured || e.ConnectionState().LiveLatency <= 0 || e.latencyOf(state.ServerID) != 0 {
+		t.Fatalf("live delay=%d, profile delay=%d, confirmed=%v", e.ConnectionState().LiveLatency, e.latencyOf(state.ServerID), measured)
+	}
+}
+
+func TestLatencyAfterCanceledReplacement(t *testing.T) {
+	e, states, servers := openRestartTest(t)
+	startForRestartTest(t, e, states)
+	live := &liveServer{id: servers.IDs[0], box: e.conn.box.Load()}
+	var restart ConnectionState
+	func() {
+		e.conn.lifecycle.Lock()
+		defer e.conn.lifecycle.Unlock()
+		restart = callConnectionStart(t, e, nil)
+		// The profile changed while the new start was queued. A later selection
+		// cancels the queued start, leaving the original route active.
+		e.forgetResults(map[string]bool{live.id: true}, true)
+		setSettings(t, e, func(s *Settings) { s.Server = servers.IDs[1] })
+	}()
+	if state := waitState(t, states); state.RequestID != restart.RequestID || state.ServerID != live.id || state.State != ConnectionRunning {
+		t.Fatal("the queued start did not return to the original connection")
+	}
+	if !e.publishPing(live, e.latency.pingEpoch, 36) || e.ConnectionState().LiveLatency != 36 || e.latencyOf(live.id) != 0 {
+		t.Fatal("old connection measured the updated profile after a canceled replacement")
 	}
 }
 

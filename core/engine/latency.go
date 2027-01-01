@@ -119,7 +119,13 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 	// them sooner would let manual cleanup remove servers after a disconnect.
 	publish := func(id string, ms int) {
 		e.tests.publish(testLatency, ctx, func(ignored map[string]bool) {
-			if e.skipMeasurement(ignored, live, id) {
+			if ignored == nil || ignored[id] {
+				return
+			}
+			if live != nil && live.id == id && !e.stillLive(live) {
+				if !unreliable() && e.publishRouteLatency(live, ms) {
+					delete(all, id)
+				}
 				return
 			}
 			all[id] = ms
@@ -135,9 +141,11 @@ func (e *Engine) runLatencyTest(ctx context.Context, servers []config.TestServer
 	url, timeout, concurrency := e.latencyTest(settings)
 	// A malformed test address saved by an older version says nothing about the servers.
 	complete := validHTTPURL(url)
-	if complete && !offline && live != nil && e.stillLive(live) {
-		if ms, measured := e.latencyThrough(ctx, live.box, url, timeout); measured {
-			publish(live.id, ms)
+	if complete && !offline && live != nil {
+		if current, _ := e.liveRoute(live); current {
+			if ms, measured := e.latencyThrough(ctx, live.box, url, timeout); measured {
+				publish(live.id, ms)
+			}
 		}
 	}
 	if complete && len(servers) > 0 && ctx.Err() == nil && !unreliable() {
@@ -171,7 +179,11 @@ func (e *Engine) finishLatencyTest(ctx context.Context, live *liveServer, all ma
 		case !complete || ctx.Err() != nil:
 			report.Reason = ReasonTestIncomplete
 		}
-		expired := live != nil && !e.stillLive(live)
+		expired := false
+		if live != nil {
+			_, included := all[live.id]
+			expired = included && !e.stillLive(live)
+		}
 		if expired && report.Reason == "" {
 			report.Reason = ReasonTestIncomplete
 		}

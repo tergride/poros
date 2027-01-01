@@ -123,10 +123,34 @@ func (e *Engine) takeLive(servers []config.TestServer) ([]config.TestServer, *li
 }
 
 func (e *Engine) stillLive(live *liveServer) bool {
+	current, edited := e.liveRoute(live)
+	return current && !edited
+}
+
+func (e *Engine) liveRoute(live *liveServer) (current, edited bool) {
 	e.conn.mu.Lock()
 	defer e.conn.mu.Unlock()
-	return e.conn.state.State == ConnectionRunning && e.conn.state.ServerID == live.id && e.conn.box.Load() == live.box &&
-		(e.latency.changedSerial == 0 || e.latency.changedSerial != e.conn.serial)
+	return e.matchesLive(live), e.latency.changedSerial != 0 && e.latency.changedSerial == e.conn.serial
+}
+
+// The caller holds conn.mu.
+func (e *Engine) matchesLive(live *liveServer) bool {
+	return e.conn.state.State == ConnectionRunning && e.conn.state.ServerID == live.id && e.conn.box.Load() == live.box
+}
+
+// An updated subscription can reuse the same ID while the previous route
+// still carries traffic. Keep its delay out of the saved profile's results.
+func (e *Engine) publishRouteLatency(live *liveServer, ms int) bool {
+	e.conn.mu.Lock()
+	defer e.conn.mu.Unlock()
+	if !e.matchesLive(live) || e.latency.changedSerial == 0 || e.latency.changedSerial != e.conn.serial {
+		return false
+	}
+	if state := e.conn.state; state.LiveLatency != ms {
+		state.LiveLatency = ms
+		e.setState(state)
+	}
+	return true
 }
 
 // serverResults holds the speed and IP tests of the servers, by ID, until they are cleared or Poros closes.
@@ -185,14 +209,17 @@ func (e *Engine) finishIPTest(ctx context.Context, live *liveServer, results []S
 func (e *Engine) publishPing(live *liveServer, epoch uint64, latency int) bool {
 	e.tests.mu.Lock()
 	defer e.tests.mu.Unlock()
-	if e.tests.closed || !e.stillLive(live) {
+	if e.tests.closed || e.conn.box.Load() != live.box {
 		return false
 	}
 	e.latency.mu.Lock()
-	if epoch != e.latency.pingEpoch {
-		e.latency.mu.Unlock()
+	reset := epoch != e.latency.pingEpoch
+	e.latency.mu.Unlock()
+	// A pending replacement can be canceled and return to the same worker.
+	if reset || e.publishRouteLatency(live, latency) || !e.stillLive(live) {
 		return true
 	}
+	e.latency.mu.Lock()
 	e.latency.results[live.id] = latency
 	e.latency.mu.Unlock()
 	e.notify(EventServersTested, ServersTested{Results: []ServerLatency{{ServerID: live.id, Latency: latency}}})
@@ -219,6 +246,17 @@ func (e *Engine) forgetResults(ids map[string]bool, edited bool) {
 	active := all || ids[e.conn.state.ServerID] || a != nil && len(a.servers) != 0 && ids[a.settings.Server]
 	if active && edited {
 		e.latency.changedSerial = e.conn.serial
+	}
+	if old := e.conn.replacing; old != nil && (all || ids[old.state.ServerID]) {
+		old.routeEdited = old.routeEdited || edited
+		if !edited {
+			old.state.LiveLatency = 0
+		}
+		active = true
+	}
+	if state := e.conn.state; active && !edited && state.LiveLatency != 0 {
+		state.LiveLatency = 0
+		e.setState(state)
 	}
 	e.conn.mu.Unlock()
 	e.latency.mu.Lock()

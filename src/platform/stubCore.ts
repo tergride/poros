@@ -107,9 +107,8 @@ function createEngine(host: StubHost): StubEngine {
     nextId,
     get selected() { return settings.server },
     select: (server, announce) => select('server', server, announce),
-    edited(ids) {
-      session.refresh(ids.some((id) => session.active.servers.includes(id)))
-    },
+    edited: (ids) => session.serversEdited(ids),
+    measureLive: (id, clear) => session.measureLive(id, clear),
   }, emit)
   const routing = createStubRouting({
     nextId,

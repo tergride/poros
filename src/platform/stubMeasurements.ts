@@ -18,7 +18,10 @@ import type { StubEmit, StubMethods } from './stubRpc'
 
 type Test = typeof MethodServersTest | typeof MethodServersSpeedTest | typeof MethodServersIPTest
 
-export function createStubMeasurements(selected: (query: ServersQuery) => Server[], changed: (...ids: string[]) => void, emit: StubEmit) {
+export function createStubMeasurements(
+  selected: (query: ServersQuery) => Server[], changed: (...ids: string[]) => void, emit: StubEmit,
+  measureLive: (id: string, clear: boolean) => boolean,
+) {
   const pending = new Map<Test, { timer: ReturnType<typeof setTimeout>; targets: Set<Server> }>()
 
   function start(kind: Test, query: ServersQuery, finish: (servers: Server[], incomplete: boolean) => void) {
@@ -47,7 +50,7 @@ export function createStubMeasurements(selected: (query: ServersQuery) => Server
     [MethodServersTest]: (query) =>
       start(MethodServersTest, query, (servers, incomplete) => {
         const offline = globalThis.navigator?.onLine === false
-        const results = servers.map((s) => {
+        const results = servers.filter((s) => !measureLive(s.id, offline)).map((s) => {
           s.latency = offline ? 0 : (stubServers.find((item) => item.host === s.host)?.measured ?? -1)
           return { serverId: s.id, latency: s.latency }
         })
@@ -77,6 +80,7 @@ export function createStubMeasurements(selected: (query: ServersQuery) => Server
       const servers = selected(query)
       for (const s of servers) {
         for (const { targets } of pending.values()) targets.delete(s)
+        measureLive(s.id, true)
         Object.assign(s, { latency: 0, speedDown: '', speedUp: '', exitIp: '', exitCountry: '' })
       }
       changed(...new Set(servers.map((s) => s.groupId)))
