@@ -28,6 +28,38 @@ type inactiveStopProxy struct{ pendingStopProxy }
 
 func (*inactiveStopProxy) Active() bool { return false }
 
+type appliedStopProxy struct{ pendingStopProxy }
+
+func (p *appliedStopProxy) Active() bool {
+	return p.applies.Load() > 0 && p.pendingStopProxy.Active()
+}
+
+func (p *appliedStopProxy) Apply(string, uint16) error {
+	p.applies.Add(1)
+	return nil
+}
+
+func startWithPendingStopProxy(t *testing.T, k ksTest) *appliedStopProxy {
+	t.Helper()
+	// A delayed settings sync would clear an active proxy injected into a proxy-only connection.
+	proxy := &appliedStopProxy{}
+	k.conn.lifecycle.Lock()
+	k.sysProxy = proxy
+	k.conn.lifecycle.Unlock()
+	setSettings(t, k.Engine, func(s *Settings) { s.SystemProxy, s.Tun, s.CheckIP = true, false, false })
+	if _, err := k.StartConnection(); err != nil {
+		t.Fatal(err)
+	}
+	if state := waitState(t, k.states); state.State != ConnectionRunning || state.Error != "" || !state.SystemProxy {
+		t.Fatalf("expected a running system proxy: %+v", state)
+	}
+	k.syncSystemProxy()
+	if !proxy.Active() || proxy.applies.Load() != 1 || proxy.attempts.Load() != 0 {
+		t.Fatal("proxy must stay active until Stop")
+	}
+	return proxy
+}
+
 func TestRefusalPublishesPendingProxyRecovery(t *testing.T) {
 	for _, action := range []string{"disable", "lost"} {
 		t.Run(action, func(t *testing.T) {
@@ -96,14 +128,8 @@ func TestSystemProxyWaitsForRuntimeMode(t *testing.T) {
 
 func TestStopRetainsShutdownErrorAfterProxyRecovery(t *testing.T) {
 	k := openKillSwitchTest(t, nil, tempDir(t), KillSwitchOff)
-	if _, err := k.StartConnection(); err != nil {
-		t.Fatal(err)
-	}
-	if state := waitState(t, k.states); state.State != ConnectionRunning || state.Error != "" {
-		t.Fatalf("start: %+v", state)
-	}
+	startWithPendingStopProxy(t, k)
 	k.conn.lifecycle.Lock()
-	k.sysProxy = &pendingStopProxy{}
 	k.conn.running.network = failingCloseNetwork{err: errors.New("network close failed")}
 	k.conn.lifecycle.Unlock()
 	for _, pending := range []bool{true, false} {
@@ -131,16 +157,8 @@ func TestStopRetriesSystemProxyRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &fakeGuard{rights: true}
 			k := openKillSwitchTest(t, g, tempDir(t), KillSwitchConnected)
-			setSettings(t, k.Engine, func(s *Settings) { s.SystemProxy, s.Tun, s.CheckIP = false, false, false })
-			if _, err := k.StartConnection(); err != nil {
-				t.Fatal(err)
-			}
-			if state := waitState(t, k.states); state.State != ConnectionRunning || state.Error != "" {
-				t.Fatalf("expected a local proxy only: %+v", state)
-			}
-			proxy := &pendingStopProxy{}
+			proxy := startWithPendingStopProxy(t, k)
 			k.conn.lifecycle.Lock()
-			k.sysProxy = proxy
 			var err error
 			if tc.guardFails {
 				err = k.armBlock()
