@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { describe, expect, it } from 'vitest'
 
 import { createAppI18n } from '@/i18n'
@@ -55,7 +56,7 @@ const servers: Server[] = [
 function mountGroup(props: Partial<{ group: Group; servers: Server[] }>) {
   return mount(ServerGroup, {
     props: { group, servers, selected: 's1', open: true, updating: false, ...props },
-    global: { plugins: [createAppI18n(['ru-RU'])] },
+    global: { plugins: [createPinia(), createAppI18n(['ru-RU'])] },
   })
 }
 
